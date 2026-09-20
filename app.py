@@ -3,6 +3,7 @@ import os
 from flask import Flask, render_template, request
 from dotenv import load_dotenv
 from google import genai
+from google.genai import errors
 
 app = Flask(__name__)
 
@@ -17,14 +18,30 @@ def home():
 
     if request.method == "POST":
 
-        prompt = request.form["prompt"]
+        prompt = request.form["prompt"].strip()
 
-        response = client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=prompt
-        )
+        if not prompt:
+            return render_template(
+                "index.html",
+                error="Please enter a prompt."
+            )
 
-        return render_template("index.html", response=response.text)
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.6-flash",
+                contents=prompt
+            )
+
+            return render_template(
+                "index.html",
+                response=response.text
+            )
+
+        except errors.APIError:
+            return render_template(
+                "index.html",
+                error="Something went wrong while contacting the AI service."
+            )
 
     return render_template("index.html")
 
