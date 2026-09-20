@@ -11,7 +11,25 @@
 
     <h1>AI API Playground</h1>
 
-    <p>V1</p>
+    <form method="POST">
+
+        <textarea
+            name="prompt"
+            placeholder="Enter your prompt..."
+            rows="5"
+            cols="50"
+        ></textarea>
+
+        <br><br>
+
+        <button type="submit">Send</button>
+
+    </form>
+
+    {% if response %}
+        <h2>Response:</h2>
+        <p>{{ response }}</p>
+    {% endif %}
 
 </body>
 </html>
