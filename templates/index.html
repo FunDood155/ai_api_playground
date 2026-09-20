@@ -7,6 +7,8 @@
     <title>AI API Playground</title>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 
 <body>
@@ -27,7 +29,7 @@
             {% if response %}
                 <div class="message ai-message">
                     <strong>AI</strong>
-                    <p>{{ response }}</p>
+                    <div id="ai-response">{{ response }}</div>
                 </div>
             {% endif %}
 
@@ -39,7 +41,7 @@
 
         </div>
 
-        <form method="POST">
+        <form method="POST" id="prompt-form">
 
             <textarea
                 name="prompt"
@@ -47,11 +49,37 @@
                 rows="4"
             ></textarea>
 
-            <button type="submit">Send</button>
+            <button type="submit" id="send-button">
+                Send
+            </button>
+
+            <p id="loading" style="display: none;">
+                AI is thinking...
+            </p>
 
         </form>
 
     </div>
+
+    <script>
+        const response = document.getElementById("ai-response");
+
+        if (response) {
+            response.innerHTML = marked.parse(response.textContent);
+        }
+    </script>
+
+    <script>
+        const form = document.getElementById("prompt-form");
+        const sendButton = document.getElementById("send-button");
+        const loading = document.getElementById("loading");
+
+        form.addEventListener("submit", function () {
+            sendButton.disabled = true;
+            sendButton.textContent = "Sending...";
+            loading.style.display = "block";
+        });
+    </script>
 
 </body>
 </html>
