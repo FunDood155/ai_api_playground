@@ -3,37 +3,55 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>AI API Playground</title>
+
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
 <body>
 
-    <h1>AI API Playground</h1>
+    <div class="container">
 
-    <form method="POST">
+        <h1>AI API Playground</h1>
 
-        <textarea
-            name="prompt"
-            placeholder="Enter your prompt..."
-            rows="5"
-            cols="50"
-        ></textarea>
+        <div class="chat">
 
-        <br><br>
+            {% if prompt %}
+                <div class="message user-message">
+                    <strong>You</strong>
+                    <p>{{ prompt }}</p>
+                </div>
+            {% endif %}
 
-        <button type="submit">Send</button>
+            {% if response %}
+                <div class="message ai-message">
+                    <strong>AI</strong>
+                    <p>{{ response }}</p>
+                </div>
+            {% endif %}
 
-    </form>
+            {% if error %}
+                <div class="error-message">
+                    {{ error }}
+                </div>
+            {% endif %}
 
-    {% if error %}
-        <p>{{ error }}</p>
-    {% endif %}
+        </div>
 
-    {% if response %}
-        <h2>Response:</h2>
-        <p>{{ response }}</p>
-    {% endif %}
+        <form method="POST">
+
+            <textarea
+                name="prompt"
+                placeholder="Enter your message..."
+                rows="4"
+            ></textarea>
+
+            <button type="submit">Send</button>
+
+        </form>
+
+    </div>
 
 </body>
 </html>

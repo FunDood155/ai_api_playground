@@ -34,13 +34,17 @@ def home():
 
             return render_template(
                 "index.html",
+                prompt=prompt,
                 response=response.text
             )
 
-        except errors.APIError:
+        except errors.APIError as e:
+            print("Gemini API Error:", e)
+
             return render_template(
                 "index.html",
-                error="Something went wrong while contacting the AI service."
+                prompt=prompt,
+                error="The AI service is temporarily busy. Please try again."
             )
 
     return render_template("index.html")
