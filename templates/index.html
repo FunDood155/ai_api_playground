@@ -19,19 +19,22 @@
 
         <div class="chat">
 
-            {% if prompt %}
-                <div class="message user-message">
-                    <strong>You</strong>
-                    <p>{{ prompt }}</p>
-                </div>
-            {% endif %}
+            {% for message in conversation %}
 
-            {% if response %}
-                <div class="message ai-message">
-                    <strong>AI</strong>
-                    <div id="ai-response">{{ response }}</div>
-                </div>
-            {% endif %}
+                {% if message.role == "user" %}
+                    <div class="message user-message">
+                        <strong>You</strong>
+                        <p>{{ message.content }}</p>
+                    </div>
+
+                {% elif message.role == "ai" %}
+                    <div class="message ai-message">
+                        <strong>AI</strong>
+                        <div class="ai-response">{{ message.content }}</div>
+                    </div>
+                {% endif %}
+
+            {% endfor %}
 
             {% if error %}
                 <div class="error-message">
@@ -62,11 +65,11 @@
     </div>
 
     <script>
-        const response = document.getElementById("ai-response");
+        const responses = document.querySelectorAll(".ai-response");
 
-        if (response) {
+        responses.forEach(function (response) {
             response.innerHTML = marked.parse(response.textContent);
-        }
+        });
     </script>
 
     <script>

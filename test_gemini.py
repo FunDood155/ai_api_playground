@@ -1,16 +1,15 @@
-import os
-from dotenv import load_dotenv
 from google import genai
+from dotenv import load_dotenv
+import os
 
 load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY")
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-client = genai.Client(api_key=api_key)
+chat = client.chats.create(model="gemini-3.6-flash")
 
-response = client.models.generate_content(
-    model="gemini-3.6-flash",
-    contents="Explain recursion in one sentence."
-)
+response1 = chat.send_message("My name is Alex.")
+print("AI:", response1.text)
 
-print(response.text)
+response2 = chat.send_message("What is my name?")
+print("AI:", response2.text)
