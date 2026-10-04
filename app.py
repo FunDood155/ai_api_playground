@@ -10,21 +10,32 @@ app = Flask(__name__)
 
 load_dotenv()
 
+# Supabase
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
+# Gemini
 api_key = os.getenv("GEMINI_API_KEY")
 
 client = genai.Client(api_key=api_key)
 chat = client.chats.create(model="gemini-3.6-flash")
+
+# Stores the current conversation ID
+conversation_id = None
+
+# Stores messages for displaying them in the UI
 conversation = []
+
 
 @app.route("/", methods=["GET", "POST"])
 def home():
 
+    global conversation_id
+
     if request.method == "POST":
 
+        # Get the user's prompt
         prompt = request.form["prompt"].strip()
 
         if not prompt:
@@ -33,14 +44,40 @@ def home():
                 error="Please enter a prompt."
             )
 
+        # Create a conversation if this is the first message
+        if conversation_id is None:
+
+            result = supabase.table("conversations").insert({
+                "title": "New Conversation"
+            }).execute()
+
+            conversation_id = result.data[0]["id"]
+
+        # Save user's message to database
+        supabase.table("messages").insert({
+            "conversation_id": conversation_id,
+            "role": "user",
+            "content": prompt
+        }).execute()
+
         try:
+
+            # Send prompt to Gemini
             response = chat.send_message(prompt)
 
+            supabase.table("messages").insert({
+                "conversation_id": conversation_id,
+                "role": "ai",
+                "content": response.text
+            }).execute()
+
+            # Add user message to UI conversation
             conversation.append({
                 "role": "user",
                 "content": prompt
             })
 
+            # Add AI response to UI conversation
             conversation.append({
                 "role": "ai",
                 "content": response.text
@@ -52,6 +89,7 @@ def home():
             )
 
         except errors.APIError as e:
+
             print("Gemini API Error:", e)
 
             return render_template(
@@ -59,8 +97,12 @@ def home():
                 prompt=prompt,
                 error="The AI service is temporarily busy. Please try again."
             )
+
+    # Get conversations from database
     data = supabase.table("conversations").select("*").execute()
+
     print(data.data)
+
     return render_template("index.html")
 
 
