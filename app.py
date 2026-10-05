@@ -98,10 +98,22 @@ def home():
                 error="The AI service is temporarily busy. Please try again."
             )
 
-    # Get conversations from database
-    data = supabase.table("conversations").select("*").execute()
+    if conversation_id is not None:
+        messages = (
+            supabase
+            .table("messages")
+            .select("*")
+            .eq("conversation_id", conversation_id)
+            .order("created_at")
+            .execute()
+        )
 
-    print(data.data)
+        conversation = messages.data
+
+        return render_template(
+            "index.html",
+            conversation=conversation
+        )
 
     return render_template("index.html")
 
