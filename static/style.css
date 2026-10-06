@@ -70,3 +70,25 @@ button {
     margin-top: 10px;
     font-size: 14px;
 }
+.conversation-menu {
+    margin-bottom: 30px;
+}
+
+.conversation-menu h3 {
+    margin-bottom: 20px;
+}
+
+.conversation-menu a {
+    display: block;
+    width: 250px;
+    padding: 10px;
+    margin: 5px 0;
+
+    color: white;
+    text-decoration: none;
+    border-radius: 6px;
+}
+
+.conversation-menu a:hover {
+    background-color: #2a2a2a;
+}

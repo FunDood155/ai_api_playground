@@ -15,11 +15,27 @@
 
     <div class="container">
 
+        <div class="conversation-menu">
+
+            <h3>Conversations</h3>
+
+            <a href="/new-chat" class="new-chat">
+                + New Chat
+            </a>
+
+            {% for conversation in conversations %}
+                <a href="/conversation/{{ conversation.id }}">
+                    {{ conversation.title }}
+                </a>
+            {% endfor %}
+
+        </div>
+
         <h1>AI API Playground</h1>
 
         <div class="chat">
 
-            {% for message in conversation %}
+            {% for message in messages %}
 
                 {% if message.role == "user" %}
                     <div class="message user-message">

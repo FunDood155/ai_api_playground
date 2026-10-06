@@ -1,42 +1,51 @@
 import os
 
-from flask import Flask, render_template, request
+from flask import Flask, render_template, request, session, redirect
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors
 from supabase import create_client
 
+
 app = Flask(__name__)
+app.secret_key = "your-secret-key"
 
 load_dotenv()
 
+
+# -------------------------
 # Supabase
+# -------------------------
+
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 
 supabase = create_client(supabase_url, supabase_key)
 
+
+# -------------------------
 # Gemini
+# -------------------------
+
 api_key = os.getenv("GEMINI_API_KEY")
 
 client = genai.Client(api_key=api_key)
 chat = client.chats.create(model="gemini-3.6-flash")
 
-# Stores the current conversation ID
-conversation_id = None
 
-# Stores messages for displaying them in the UI
-conversation = []
 
+
+# -------------------------
+# Main route
+# -------------------------
 
 @app.route("/", methods=["GET", "POST"])
 def home():
 
-    global conversation_id
+    conversation_id = session.get("conversation_id")
 
     if request.method == "POST":
 
-        # Get the user's prompt
         prompt = request.form["prompt"].strip()
 
         if not prompt:
@@ -45,16 +54,16 @@ def home():
                 error="Please enter a prompt."
             )
 
-        # Create a conversation if this is the first message
         if conversation_id is None:
 
             result = supabase.table("conversations").insert({
-                "title": "New Conversation"
+                "title": prompt
             }).execute()
 
             conversation_id = result.data[0]["id"]
+            session["conversation_id"] = conversation_id
 
-        # Save user's message to database
+        # Store user's message
         supabase.table("messages").insert({
             "conversation_id": conversation_id,
             "role": "user",
@@ -63,31 +72,15 @@ def home():
 
         try:
 
-            # Send prompt to Gemini
+            # Ask Gemini
             response = chat.send_message(prompt)
 
+            # Store AI response
             supabase.table("messages").insert({
                 "conversation_id": conversation_id,
                 "role": "ai",
                 "content": response.text
             }).execute()
-
-            # Add user message to UI conversation
-            conversation.append({
-                "role": "user",
-                "content": prompt
-            })
-
-            # Add AI response to UI conversation
-            conversation.append({
-                "role": "ai",
-                "content": response.text
-            })
-
-            return render_template(
-                "index.html",
-                conversation=conversation
-            )
 
         except errors.APIError as e:
 
@@ -98,9 +91,21 @@ def home():
                 prompt=prompt,
                 error="The AI service is temporarily busy. Please try again."
             )
+    # Get all conversations
+    conversations = (
+        supabase
+        .table("conversations")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+    ).data
+
+    # Get conversation history from PostgreSQL
+    messages = []
 
     if conversation_id is not None:
-        messages = (
+
+        result = (
             supabase
             .table("messages")
             .select("*")
@@ -109,15 +114,27 @@ def home():
             .execute()
         )
 
-        conversation = messages.data
+        messages = result.data
 
-        return render_template(
-            "index.html",
-            conversation=conversation
-        )
+    return render_template(
+        "index.html",
+        messages=messages,
+        conversations=conversations
+    )
 
-    return render_template("index.html")
+@app.route("/conversation/<int:conversation_id>")
+def select_conversation(conversation_id):
 
+    session["conversation_id"] = conversation_id
+
+    return redirect("/")
+
+@app.route("/new-chat")
+def new_chat():
+
+    session.pop("conversation_id", None)
+
+    return redirect("/")
 
 if __name__ == "__main__":
     app.run(debug=True)
