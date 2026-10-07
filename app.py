@@ -1,6 +1,6 @@
 import os
-
 from flask import Flask, render_template, request, session, redirect
+from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors
@@ -12,35 +12,21 @@ app.secret_key = "your-secret-key"
 
 load_dotenv()
 
-
-# -------------------------
-# Supabase
-# -------------------------
-
+api_key = os.getenv("GEMINI_API_KEY")
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 
 supabase = create_client(supabase_url, supabase_key)
 
-
-# -------------------------
-# Gemini
-# -------------------------
-
-api_key = os.getenv("GEMINI_API_KEY")
-
 client = genai.Client(api_key=api_key)
 chat = client.chats.create(model="gemini-3.6-flash")
 
 
-
-
-# -------------------------
-# Main route
-# -------------------------
-
 @app.route("/", methods=["GET", "POST"])
 def home():
+
+    if "user_id" not in session:
+        return redirect("/login")
 
     conversation_id = session.get("conversation_id")
 
@@ -55,9 +41,9 @@ def home():
             )
 
         if conversation_id is None:
-
             result = supabase.table("conversations").insert({
-                "title": prompt
+                "title": prompt,
+                "user_id": session["user_id"]
             }).execute()
 
             conversation_id = result.data[0]["id"]
@@ -91,11 +77,12 @@ def home():
                 prompt=prompt,
                 error="The AI service is temporarily busy. Please try again."
             )
-    # Get all conversations
+    # Get all conversations to the current user_id
     conversations = (
         supabase
         .table("conversations")
         .select("*")
+        .eq("user_id", session["user_id"])
         .order("created_at", desc=True)
         .execute()
     ).data
@@ -122,8 +109,85 @@ def home():
         conversations=conversations
     )
 
+@app.route("/register", methods=["GET", "POST"])
+def register():
+
+    if request.method == "POST":
+
+        username = request.form["username"].strip()
+        password = request.form["password"]
+
+        password_hash = generate_password_hash(password)
+
+        supabase.table("users").insert({
+            "username": username,
+            "password_hash": password_hash
+        }).execute()
+
+        return redirect("/login")
+
+    return render_template("register.html")
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+
+    if request.method == "POST":
+
+        username = request.form["username"].strip()
+        password = request.form["password"]
+
+        # Find the user in the users table
+        result = (
+            supabase
+            .table("users")
+            .select("*")
+            .eq("username", username)
+            .execute()
+        )
+
+        # Username doesn't exist
+        if not result.data:
+            return render_template(
+                "login.html",
+                error="Invalid username or password."
+            )
+
+        user = result.data[0]
+
+        # Check password against stored hash
+        if not check_password_hash(user["password_hash"], password):
+            return render_template(
+                "login.html",
+                error="Invalid username or password."
+            )
+
+        # Login successful
+        session["user_id"] = user["id"]
+        session["username"] = user["username"]
+
+        session.pop("conversation_id", None)
+
+        return redirect("/")
+
+    return render_template("login.html")
+
 @app.route("/conversation/<int:conversation_id>")
 def select_conversation(conversation_id):
+
+    if "user_id" not in session:
+        return redirect("/login")
+
+    result = (
+        supabase
+        .table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    if not result.data:
+        return "Conversation not found.", 404
 
     session["conversation_id"] = conversation_id
 
