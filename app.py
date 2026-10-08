@@ -106,7 +106,8 @@ def home():
     return render_template(
         "index.html",
         messages=messages,
-        conversations=conversations
+        conversations=conversations,
+        conversation_id=conversation_id
     )
 
 @app.route("/register", methods=["GET", "POST"])
@@ -171,6 +172,13 @@ def login():
 
     return render_template("login.html")
 
+@app.route("/logout")
+def logout():
+
+    session.clear()
+
+    return redirect("/login")
+
 @app.route("/conversation/<int:conversation_id>")
 def select_conversation(conversation_id):
 
@@ -200,5 +208,50 @@ def new_chat():
 
     return redirect("/")
 
-if __name__ == "__main__":
+@app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
+def rename_conversation(conversation_id):
+
+    if "user_id" not in session:
+        return redirect("/login")
+
+    new_title = request.form["title"].strip()
+
+    if not new_title:
+        return redirect("/")
+
+    (
+        supabase
+        .table("conversations")
+        .update({"title": new_title})
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    return redirect("/")
+
+@app.route("/delete-conversation/<int:conversation_id>", methods=["POST"])
+def delete_conversation(conversation_id):
+
+    if "user_id" not in session:
+        return redirect("/login")
+
+    (
+        supabase
+        .table("conversations")
+        .delete()
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    # If the deleted conversation was currently open
+    if session.get("conversation_id") == conversation_id:
+        session.pop("conversation_id", None)
+
+    return redirect("/")
+
+app.config['TEMPLATES_AUTO_RELOAD'] = True
+
+if __name__ == '__main__':
     app.run(debug=True)

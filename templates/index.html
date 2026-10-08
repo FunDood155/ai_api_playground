@@ -24,10 +24,65 @@
             </a>
 
             {% for conversation in conversations %}
-                <a href="/conversation/{{ conversation.id }}">
-                    {{ conversation.title }}
-                </a>
+
+                <div class="conversation-item">
+
+                    <div class="conversation-row">
+
+                        <a
+                            href="/conversation/{{ conversation.id }}"
+                            class="{% if conversation.id == conversation_id %}active{% endif %}"
+                        >
+                            {{ conversation.title }}
+                        </a>
+
+                        <button
+                            type="button"
+                            class="rename-button"
+                            onclick="showRenameForm({{ conversation.id }})"
+                        >
+                            ✏️
+                        </button>
+                        <form
+                            method="POST"
+                            action="/delete-conversation/{{ conversation.id }}"
+                            onsubmit="return confirm('Delete this conversation?');"
+                        >
+                            <button
+                                type="submit"
+                                class="delete-button"
+                            >
+                                🗑️
+                            </button>
+                        </form>
+
+                    </div>
+
+                    <form
+                        id="rename-form-{{ conversation.id }}"
+                        class="rename-form"
+                        method="POST"
+                        action="/rename-conversation/{{ conversation.id }}"
+                    >
+                        <input
+                            type="text"
+                            name="title"
+                            value="{{ conversation.title }}"
+                            required
+                        >
+
+                        <button type="submit">
+                            Save
+                        </button>
+                    </form>
+
+                </div>
+
             {% endfor %}
+
+            <a href="/logout">
+                Logout
+            </a>
 
         </div>
 
@@ -35,22 +90,44 @@
 
         <div class="chat">
 
-            {% for message in messages %}
+            {% if messages %}
 
-                {% if message.role == "user" %}
-                    <div class="message user-message">
-                        <strong>You</strong>
-                        <p>{{ message.content }}</p>
-                    </div>
+                {% for message in messages %}
 
-                {% elif message.role == "ai" %}
-                    <div class="message ai-message">
-                        <strong>AI</strong>
-                        <div class="ai-response">{{ message.content }}</div>
-                    </div>
-                {% endif %}
+                    {% if message.role == "user" %}
+                        <div class="message user-message">
+                            <strong>You</strong>
 
-            {% endfor %}
+                            <span class="message-time">
+                                {{ message.created_at }}
+                            </span>
+
+                            <p>{{ message.content }}</p>
+                        </div>
+
+                    {% elif message.role == "ai" %}
+                        <div class="message ai-message">
+                            <strong>AI</strong>
+
+                            <span class="message-time">
+                                {{ message.created_at }}
+                            </span>
+
+                            <div class="ai-response">{{ message.content }}</div>
+                        </div>
+                    {% endif %}
+
+                {% endfor %}
+
+            {% else %}
+
+                <div class="empty-state">
+                    <h2>Start a new conversation</h2>
+                    <p>Ask me anything and let's get started.</p>
+                </div>
+
+            {% endif %}
+
 
             {% if error %}
                 <div class="error-message">
@@ -63,9 +140,10 @@
         <form method="POST" id="prompt-form">
 
             <textarea
+                id="prompt-input"
                 name="prompt"
-                placeholder="Enter your message..."
-                rows="4"
+                placeholder="Ask something..."
+                required
             ></textarea>
 
             <button type="submit" id="send-button">
@@ -99,6 +177,29 @@
             loading.style.display = "block";
         });
     </script>
+    <script>
+        function showRenameForm(conversationId) {
+
+            const form = document.getElementById(
+                "rename-form-" + conversationId
+            );
+
+            form.style.display = "block";
+        }
+    </script>
+    <script>
+        const promptInput = document.getElementById("prompt-input");
+
+        promptInput.addEventListener("keydown", function(event) {
+
+            if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+
+                this.form.submit();
+            }
+
+        });
+        </script>
 
 </body>
 </html>
