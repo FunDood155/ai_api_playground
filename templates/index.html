@@ -158,48 +158,126 @@
 
     </div>
 
-    <script>
-        const responses = document.querySelectorAll(".ai-response");
+<script>
+    // -------------------------
+    // Markdown rendering
+    // -------------------------
 
-        responses.forEach(function (response) {
-            response.innerHTML = marked.parse(response.textContent);
-        });
-    </script>
+    const responses = document.querySelectorAll(".ai-response");
 
-    <script>
-        const form = document.getElementById("prompt-form");
-        const sendButton = document.getElementById("send-button");
-        const loading = document.getElementById("loading");
+    responses.forEach(function (response) {
+        response.innerHTML = marked.parse(response.textContent);
+    });
 
-        form.addEventListener("submit", function () {
-            sendButton.disabled = true;
-            sendButton.textContent = "Sending...";
-            loading.style.display = "block";
-        });
-    </script>
-    <script>
-        function showRenameForm(conversationId) {
 
-            const form = document.getElementById(
-                "rename-form-" + conversationId
-            );
+    // -------------------------
+    // Chat form + loading state
+    // -------------------------
 
-            form.style.display = "block";
+    const form = document.getElementById("prompt-form");
+    const sendButton = document.getElementById("send-button");
+    const loading = document.getElementById("loading");
+
+    form.addEventListener("submit", function () {
+        sendButton.disabled = true;
+        sendButton.textContent = "Sending...";
+        loading.style.display = "block";
+
+        // Remember that we are sending a new message
+        sessionStorage.setItem("scrollToLastUser", "true");
+    });
+
+
+    // -------------------------
+    // Rename conversation
+    // -------------------------
+
+    function showRenameForm(conversationId) {
+
+        const renameForm = document.getElementById(
+            "rename-form-" + conversationId
+        );
+
+        renameForm.style.display = "block";
+    }
+
+
+    // -------------------------
+    // Prompt input
+    // -------------------------
+
+    const promptInput = document.getElementById("prompt-input");
+
+
+    // Enter = Send
+    // Shift + Enter = New line
+
+    promptInput.addEventListener("keydown", function (event) {
+
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+
+            this.form.requestSubmit();
         }
-    </script>
-    <script>
-        const promptInput = document.getElementById("prompt-input");
 
-        promptInput.addEventListener("keydown", function(event) {
+    });
 
-            if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
 
-                this.form.submit();
-            }
+    // Auto-resize textarea
 
+    promptInput.addEventListener("input", function () {
+
+        this.style.height = "auto";
+
+        const maxHeight = 200;
+
+        this.style.height =
+            Math.min(this.scrollHeight, maxHeight) + "px";
+
+    });
+
+
+// -------------------------
+// Scroll to latest user message
+// -------------------------
+
+window.history.scrollRestoration = "manual";
+
+window.addEventListener("load", function () {
+
+    if (sessionStorage.getItem("scrollToLastUser") !== "true") {
+        return;
+    }
+
+    const userMessages =
+        document.querySelectorAll(".user-message");
+
+    if (userMessages.length === 0) {
+        return;
+    }
+
+    const lastUserMessage =
+        userMessages[userMessages.length - 1];
+
+    setTimeout(function () {
+
+        const position =
+            lastUserMessage.getBoundingClientRect().top +
+            window.scrollY -
+            30;
+
+        window.scrollTo({
+            top: position,
+            behavior: "auto"
         });
-        </script>
+
+        sessionStorage.removeItem("scrollToLastUser");
+
+    }, 100);
+
+});
+</script>
+
 
 </body>
 </html>

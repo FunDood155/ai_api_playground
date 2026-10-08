@@ -58,7 +58,10 @@ textarea {
     color: #eee;
     border: 1px solid #555;
     border-radius: 6px;
-    resize: vertical;
+    resize: none;
+    overflow-y: auto;
+    min-height: 40px;
+    max-height: 200px;
 }
 
 button {
