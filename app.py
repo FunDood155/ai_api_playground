@@ -1,26 +1,27 @@
 import os
-from flask import Flask, render_template, request, session, redirect
 from werkzeug.security import generate_password_hash, check_password_hash
+
+#Load env stuff
 from dotenv import load_dotenv
-from google import genai
-from google.genai import errors
-from supabase import create_client
-
-
-app = Flask(__name__)
-app.secret_key = "your-secret-key"
-
 load_dotenv()
 
+#Gemini api key and model
+from google import genai
+from google.genai import errors
 api_key = os.getenv("GEMINI_API_KEY")
-supabase_url = os.getenv("SUPABASE_URL")
-supabase_key = os.getenv("SUPABASE_KEY")
-
-supabase = create_client(supabase_url, supabase_key)
-
 client = genai.Client(api_key=api_key)
 chat = client.chats.create(model="gemini-3.6-flash")
 
+#Supabase Postgre SQL database
+from supabase import create_client
+supabase_url = os.getenv("SUPABASE_URL")
+supabase_key = os.getenv("SUPABASE_KEY")
+supabase = create_client(supabase_url, supabase_key)
+
+#Flask app
+from flask import Flask, render_template, request, session, redirect
+app = Flask(__name__)
+app.secret_key = "your-secret-key"
 
 @app.route("/", methods=["GET", "POST"])
 def home():
@@ -251,7 +252,9 @@ def delete_conversation(conversation_id):
 
     return redirect("/")
 
-app.config['TEMPLATES_AUTO_RELOAD'] = True
-
-if __name__ == '__main__':
-    app.run(debug=True)
+from livereload import Server
+if __name__ == "__main__":
+    server = Server(app)
+    server.watch("templates/")
+    server.watch("static/")
+    server.serve(port=5000, debug=True)
