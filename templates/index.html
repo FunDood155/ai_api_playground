@@ -177,14 +177,138 @@
     const form = document.getElementById("prompt-form");
     const sendButton = document.getElementById("send-button");
     const loading = document.getElementById("loading");
+    const promptInput = document.getElementById("prompt-input");
+    const chat = document.querySelector(".chat");
 
-    form.addEventListener("submit", function () {
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault(); // Prevent the full-page refresh
+
+        const prompt = promptInput.value.trim();
+
+        if (!prompt) {
+            return;
+        }
+
         sendButton.disabled = true;
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
 
-        // Remember that we are sending a new message
-        sessionStorage.setItem("scrollToLastUser", "true");
+        // Remove the empty-state message, if present
+        const emptyState = chat.querySelector(".empty-state");
+        if (emptyState) {
+            emptyState.remove();
+        }
+
+        // Remove any previous error message
+        const previousError = chat.querySelector(".error-message");
+        if (previousError) {
+            previousError.remove();
+        }
+
+        // Display the user's prompt immediately
+        const userMessage = document.createElement("div");
+        userMessage.className = "message user-message";
+
+        const userName = document.createElement("strong");
+        userName.textContent = "You";
+
+        const userText = document.createElement("p");
+        userText.textContent = prompt;
+
+        userMessage.append(userName, userText);
+        chat.appendChild(userMessage);
+
+        // Helper to keep the latest message visible
+        function scrollToLatest() {
+            userMessage.scrollIntoView({
+                behavior: "auto",
+                block: "start"
+            });
+        }
+
+        scrollToLatest();
+
+        try {
+            const response = await fetch("/", {
+                method: "POST",
+                body: new FormData(form)
+            });
+
+            const data = await response.json();
+
+            // If this was the first prompt in a new conversation,
+            // add that conversation to the sidebar without reloading.
+            if (
+                data.is_new_conversation &&
+                data.conversation_id
+            ) {
+                const link = document.createElement("a");
+                link.href = "/conversation/" + data.conversation_id;
+                link.textContent = data.conversation_title;
+                link.className = "active";
+
+                const item = document.createElement("div");
+                item.className = "conversation-item";
+
+                const row = document.createElement("div");
+                row.className = "conversation-row";
+                row.appendChild(link);
+                item.appendChild(row);
+
+                const logoutLink = document.querySelector(
+                    '.conversation-menu a[href="/logout"]'
+                );
+
+                const menu = document.querySelector(".conversation-menu");
+                menu.insertBefore(item, logoutLink);
+            }
+
+            if (!response.ok) {
+                const errorMessage = document.createElement("div");
+                errorMessage.className = "error-message";
+                errorMessage.textContent =
+                    data.error || "Something went wrong. Please try again.";
+
+                userMessage.appendChild(errorMessage);
+                scrollToLatest();
+                return;
+            }
+
+            // Display the AI response
+            const aiMessage = document.createElement("div");
+            aiMessage.className = "message ai-message";
+
+            const aiName = document.createElement("strong");
+            aiName.textContent = "AI";
+
+            const aiResponse = document.createElement("div");
+            aiResponse.className = "ai-response";
+            aiResponse.innerHTML = marked.parse(data.ai_message || "");
+
+            aiMessage.append(aiName, aiResponse);
+            chat.appendChild(aiMessage);
+
+            // Clear the input after a successful response
+            promptInput.value = "";
+            promptInput.style.height = "auto";
+
+            scrollToLatest();
+
+        } catch (error) {
+            const errorMessage = document.createElement("div");
+            errorMessage.className = "error-message";
+            errorMessage.textContent =
+                "Unable to reach the server. Please try again.";
+
+            userMessage.appendChild(errorMessage);
+            scrollToLatest();
+
+        } finally {
+            sendButton.disabled = false;
+            sendButton.textContent = "Send";
+            loading.style.display = "none";
+            promptInput.focus();
+        }
     });
 
 

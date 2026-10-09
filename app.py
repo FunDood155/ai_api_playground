@@ -19,27 +19,29 @@ supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
 #Flask app
-from flask import Flask, render_template, request, session, redirect
+from flask import Flask, render_template, request, session, redirect, jsonify
 app = Flask(__name__)
 app.secret_key = "your-secret-key"
 
 @app.route("/", methods=["GET", "POST"])
 def home():
-
     if "user_id" not in session:
+        if request.method == "POST":
+            return jsonify({"error": "Please log in again."}), 401
         return redirect("/login")
 
     conversation_id = session.get("conversation_id")
+    error = None
 
     if request.method == "POST":
-
-        prompt = request.form["prompt"].strip()
+        prompt = request.form.get("prompt", "").strip()
 
         if not prompt:
-            session["error"] = "Please enter a prompt."
-            return redirect("/")
+            return jsonify({"error": "Please enter a prompt."}), 400
 
-        if conversation_id is None:
+        is_new_conversation = conversation_id is None
+
+        if is_new_conversation:
             result = supabase.table("conversations").insert({
                 "title": prompt,
                 "user_id": session["user_id"]
@@ -48,34 +50,45 @@ def home():
             conversation_id = result.data[0]["id"]
             session["conversation_id"] = conversation_id
 
-        # Store user's message
+        # Save the user's prompt
         supabase.table("messages").insert({
             "conversation_id": conversation_id,
             "role": "user",
             "content": prompt
         }).execute()
 
-    try:
-        # Ask Gemini
-        response = chat.send_message(prompt)
+        try:
+            response = chat.send_message(prompt)
 
-        # Store AI response
-        supabase.table("messages").insert({
-            "conversation_id": conversation_id,
-            "role": "ai",
-            "content": response.text
-        }).execute()
+            # Save the AI response
+            supabase.table("messages").insert({
+                "conversation_id": conversation_id,
+                "role": "ai",
+                "content": response.text
+            }).execute()
 
-    except errors.APIError as e:
-        print("Gemini API Error:", e)
+            # Return data instead of redirecting/reloading
+            return jsonify({
+                "conversation_id": conversation_id,
+                "conversation_title": prompt,
+                "is_new_conversation": is_new_conversation,
+                "user_message": prompt,
+                "ai_message": response.text
+            })
 
-        session["error"] = (
-            "The AI service is temporarily busy. Please try again."
-        )
+        except errors.APIError as e:
+            print("Gemini API Error:", e)
 
-    return redirect("/")
+            # No redirect: keep the current page open
+            return jsonify({
+                "conversation_id": conversation_id,
+                "conversation_title": prompt,
+                "is_new_conversation": is_new_conversation,
+                "user_message": prompt,
+                "error": "The AI service is temporarily busy. Please try again."
+            }), 503
 
-    # Get all conversations to the current user_id
+    # GET: load the page and conversation history
     conversations = (
         supabase
         .table("conversations")
@@ -85,11 +98,9 @@ def home():
         .execute()
     ).data
 
-    # Get conversation history from PostgreSQL
     messages = []
 
     if conversation_id is not None:
-
         result = (
             supabase
             .table("messages")
@@ -98,8 +109,9 @@ def home():
             .order("created_at")
             .execute()
         )
-
         messages = result.data
+
+    error = session.pop("error", error)
 
     return render_template(
         "index.html",
