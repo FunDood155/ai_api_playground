@@ -36,10 +36,8 @@ def home():
         prompt = request.form["prompt"].strip()
 
         if not prompt:
-            return render_template(
-                "index.html",
-                error="Please enter a prompt."
-            )
+            session["error"] = "Please enter a prompt."
+            return redirect("/")
 
         if conversation_id is None:
             result = supabase.table("conversations").insert({
@@ -57,27 +55,26 @@ def home():
             "content": prompt
         }).execute()
 
-        try:
+    try:
+        # Ask Gemini
+        response = chat.send_message(prompt)
 
-            # Ask Gemini
-            response = chat.send_message(prompt)
+        # Store AI response
+        supabase.table("messages").insert({
+            "conversation_id": conversation_id,
+            "role": "ai",
+            "content": response.text
+        }).execute()
 
-            # Store AI response
-            supabase.table("messages").insert({
-                "conversation_id": conversation_id,
-                "role": "ai",
-                "content": response.text
-            }).execute()
+    except errors.APIError as e:
+        print("Gemini API Error:", e)
 
-        except errors.APIError as e:
+        session["error"] = (
+            "The AI service is temporarily busy. Please try again."
+        )
 
-            print("Gemini API Error:", e)
+    return redirect("/")
 
-            return render_template(
-                "index.html",
-                prompt=prompt,
-                error="The AI service is temporarily busy. Please try again."
-            )
     # Get all conversations to the current user_id
     conversations = (
         supabase
@@ -108,7 +105,8 @@ def home():
         "index.html",
         messages=messages,
         conversations=conversations,
-        conversation_id=conversation_id
+        conversation_id=conversation_id,
+        error=error
     )
 
 @app.route("/register", methods=["GET", "POST"])
