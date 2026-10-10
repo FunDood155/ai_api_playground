@@ -1,2 +1,5 @@
 Flask
 google-genai
+supabase
+python-dotenv
+livereload

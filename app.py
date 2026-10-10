@@ -21,7 +21,10 @@ supabase = create_client(supabase_url, supabase_key)
 #Flask app
 from flask import Flask, render_template, request, session, redirect, jsonify
 app = Flask(__name__)
-app.secret_key = "your-secret-key"
+app.secret_key = os.getenv("FLASK_SECRET_KEY")
+if not app.secret_key:
+    raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+
 
 @app.route("/", methods=["GET", "POST"])
 def home():
