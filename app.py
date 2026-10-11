@@ -7,10 +7,10 @@ load_dotenv()
 
 #Gemini api key and model
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key)
-chat = client.chats.create(model="gemini-3.6-flash")
+# chat = client.chats.create(model="gemini-3.6-flash")
 
 #Supabase Postgre SQL database
 from supabase import create_client
@@ -24,6 +24,72 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+
+def create_conversation_chat(conversation_id, user_id):
+    # Confirm that this conversation belongs to the logged-in user
+    conversation = (
+        supabase
+        .table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    if not conversation.data:
+        raise PermissionError("Conversation not found.")
+
+    # Load only this conversation's saved messages
+    result = (
+        supabase
+        .table("messages")
+        .select("role, content")
+        .eq("conversation_id", conversation_id)
+        .order("created_at")
+        .execute()
+    )
+
+
+    history = []
+    pending_user_message = None
+
+    for message in result.data:
+        if message["role"] == "user":
+            # Keep the latest unanswered prompt.
+            # Earlier failed prompts should not enter Gemini's history.
+            pending_user_message = message["content"]
+
+        elif message["role"] == "ai":
+            # Add only complete user/AI turns.
+            if pending_user_message is not None:
+                history.append(
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_text(
+                                text=pending_user_message
+                            )
+                        ]
+                    )
+                )
+
+                history.append(
+                    types.Content(
+                        role="model",
+                        parts=[
+                            types.Part.from_text(
+                                text=message["content"]
+                            )
+                        ]
+                    )
+                )
+
+                pending_user_message = None
+
+    return client.chats.create(
+        model="gemini-3.6-flash",
+        history=history
+    )
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -61,6 +127,10 @@ def home():
         }).execute()
 
         try:
+            chat = create_conversation_chat(
+                conversation_id,
+                session["user_id"]
+            )
             response = chat.send_message(prompt)
 
             # Save the AI response
@@ -78,6 +148,11 @@ def home():
                 "user_message": prompt,
                 "ai_message": response.text
             })
+
+        except PermissionError:
+            return jsonify({
+                "error": "Conversation not found."
+            }), 404
 
         except errors.APIError as e:
             print("Gemini API Error:", e)
