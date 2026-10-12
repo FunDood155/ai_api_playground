@@ -1,4 +1,5 @@
 import os
+#Passwd hashing
 from werkzeug.security import generate_password_hash, check_password_hash
 
 #Load env stuff
@@ -10,7 +11,6 @@ from google import genai
 from google.genai import errors, types
 api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key)
-# chat = client.chats.create(model="gemini-3.6-flash")
 
 #Supabase Postgre SQL database
 from supabase import create_client
@@ -90,7 +90,6 @@ def create_conversation_chat(conversation_id, user_id):
         model="gemini-3.6-flash",
         history=history
     )
-
 
 @app.route("/", methods=["GET", "POST"])
 def home():
