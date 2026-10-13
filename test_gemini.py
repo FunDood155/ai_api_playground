@@ -7,6 +7,7 @@ load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 chat = client.chats.create(model="gemini-3.6-flash")
+# chat = client.chats.create(model="gemini-3.8-flash")
 
 response1 = chat.send_message("define recursion in one line with eg")
 print()
