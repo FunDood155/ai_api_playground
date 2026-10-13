@@ -10,7 +10,10 @@ load_dotenv()
 from google import genai
 from google.genai import errors, types
 api_key = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=api_key)
+client = genai.Client(
+    api_key=api_key,
+    http_options=types.HttpOptions(timeout=120000)
+)
 
 #Supabase Postgre SQL database
 from supabase import create_client
@@ -43,9 +46,9 @@ def create_conversation_chat(conversation_id, user_id):
     result = (
         supabase
         .table("messages")
-        .select("role, content")
+        .select("role, content, status")
         .eq("conversation_id", conversation_id)
-        .order("created_at")
+        .order("id")
         .execute()
     )
 
@@ -55,9 +58,10 @@ def create_conversation_chat(conversation_id, user_id):
 
     for message in result.data:
         if message["role"] == "user":
-            # Keep the latest unanswered prompt.
-            # Earlier failed prompts should not enter Gemini's history.
-            pending_user_message = message["content"]
+            if message["status"] == "completed":
+                pending_user_message = message["content"]
+            else:
+                pending_user_message = None
 
         elif message["role"] == "ai":
             # Add only complete user/AI turns.
@@ -118,12 +122,29 @@ def home():
             conversation_id = result.data[0]["id"]
             session["conversation_id"] = conversation_id
 
+        else:
+            ownership = (
+                supabase.table("conversations")
+                .select("id")
+                .eq("id", conversation_id)
+                .eq("user_id", session["user_id"])
+                .execute()
+            )
+
+            if not ownership.data:
+                return jsonify({
+                    "error": "Conversation not found."
+                }), 404
+
         # Save the user's prompt
-        supabase.table("messages").insert({
+        result = supabase.table("messages").insert({
             "conversation_id": conversation_id,
             "role": "user",
-            "content": prompt
+            "content": prompt,
+            "status": "pending"
         }).execute()
+
+        message_id = result.data[0]["id"]
 
         try:
             chat = create_conversation_chat(
@@ -132,12 +153,17 @@ def home():
             )
             response = chat.send_message(prompt)
 
-            # Save the AI response
-            supabase.table("messages").insert({
-                "conversation_id": conversation_id,
-                "role": "ai",
-                "content": response.text
+            # Atomically save the AI reply and complete the prompt
+            completion = supabase.rpc("complete_ai_prompt", {
+                "p_message_id": message_id,
+                "p_conversation_id": conversation_id,
+                "p_reply": response.text
             }).execute()
+
+            if completion.data is not True:
+                return jsonify({
+                    "error": "This request has expired. Please send it again."
+                }), 409
 
             # Return data instead of redirecting/reloading
             return jsonify({
@@ -149,12 +175,21 @@ def home():
             })
 
         except PermissionError:
+            supabase.table("messages").update({
+                "status": "failed"
+            }).eq("id", message_id).eq("status", "pending").execute()
+
             return jsonify({
                 "error": "Conversation not found."
             }), 404
 
         except errors.APIError as e:
             print("Gemini API Error:", e)
+
+            # Mark the user prompt as failed
+            supabase.table("messages").update({
+                "status": "failed"
+            }).eq("id", message_id).eq("status", "pending").execute()
 
             status_code = e.code
 
@@ -178,7 +213,21 @@ def home():
                 "error": error_message
             }), status_code if status_code in (404, 429, 503) else 502
 
+        except Exception as e:
+            print("Unexpected backend error:", e)
 
+            supabase.table("messages").update({
+                "status": "failed"
+            }).eq("id", message_id).eq("status", "pending").execute()
+
+            return jsonify({
+                "conversation_id": conversation_id,
+                "conversation_title": prompt,
+                "is_new_conversation": is_new_conversation,
+                "user_message": prompt,
+                "error": "An unexpected server error occurred. Please try again."
+            }), 500
+        
     # GET: load the page and conversation history
     conversations = (
         supabase
