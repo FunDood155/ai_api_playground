@@ -156,14 +156,28 @@ def home():
         except errors.APIError as e:
             print("Gemini API Error:", e)
 
-            # No redirect: keep the current page open
+            status_code = e.code
+
+            if status_code == 404:
+                error_message = "The selected AI model is unavailable."
+
+            elif status_code == 429:
+                error_message = "API quota exceeded. Please try again later."
+
+            elif status_code == 503:
+                error_message = "The AI service is temporarily busy. Please try again."
+
+            else:
+                error_message = "An unexpected AI service error occurred."
+
             return jsonify({
                 "conversation_id": conversation_id,
                 "conversation_title": prompt,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
-                "error": "The AI service is temporarily busy. Please try again."
-            }), 503
+                "error": error_message
+            }), status_code if status_code in (404, 429, 503) else 502
+
 
     # GET: load the page and conversation history
     conversations = (
