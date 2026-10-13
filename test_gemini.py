@@ -8,8 +8,10 @@ client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 chat = client.chats.create(model="gemini-3.6-flash")
 
-response1 = chat.send_message("My name is Alex.")
+response1 = chat.send_message("define recursion in one line with eg")
+print()
 print("AI:", response1.text)
+print()
 
-response2 = chat.send_message("What is my name?")
-print("AI:", response2.text)
+# response2 = chat.send_message("What is my name?")
+# print("AI:", response2.text)
