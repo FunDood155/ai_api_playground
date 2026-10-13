@@ -178,10 +178,18 @@
     const sendButton = document.getElementById("send-button");
     const loading = document.getElementById("loading");
     const promptInput = document.getElementById("prompt-input");
+    
     const chat = document.querySelector(".chat");
+
+    let isRequestInProgress = false;
 
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
+
+        if (isRequestInProgress) {
+            return;
+        }
+
 
         const prompt = promptInput.value.trim();
 
@@ -189,6 +197,7 @@
             return;
         }
 
+        isRequestInProgress = true;
         sendButton.disabled = true;
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
@@ -304,6 +313,7 @@
             scrollToLatest();
 
         } finally {
+            isRequestInProgress = false;
             sendButton.disabled = false;
             sendButton.textContent = "Send";
             loading.style.display = "none";
