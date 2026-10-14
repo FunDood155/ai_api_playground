@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.3.2/dist/purify.min.js"></script>
 </head>
 
 <body>
@@ -165,7 +166,8 @@
     const responses = document.querySelectorAll(".ai-response");
 
     responses.forEach(function (response) {
-        response.innerHTML = marked.parse(response.textContent);
+        const html = marked.parse(response.textContent);
+        response.innerHTML = DOMPurify.sanitize(html);
     });
 
 
@@ -277,7 +279,13 @@
                 errorMessage.textContent =
                     data.error || "Something went wrong. Please try again.";
 
-                userMessage.appendChild(errorMessage);
+                if (response.status === 409) {
+                    userMessage.remove();
+                    chat.appendChild(errorMessage);
+                } else {
+                    userMessage.appendChild(errorMessage);
+                }
+
                 scrollToLatest();
                 return;
             }
@@ -291,7 +299,9 @@
 
             const aiResponse = document.createElement("div");
             aiResponse.className = "ai-response";
-            aiResponse.innerHTML = marked.parse(data.ai_message || "");
+
+            const html = marked.parse(data.ai_message || "");
+            aiResponse.innerHTML = DOMPurify.sanitize(html);
 
             aiMessage.append(aiName, aiResponse);
             chat.appendChild(aiMessage);

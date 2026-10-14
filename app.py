@@ -17,6 +17,7 @@ client = genai.Client(
 
 #Supabase Postgre SQL database
 from supabase import create_client
+from postgrest.exceptions import APIError as PostgrestAPIError
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
@@ -137,12 +138,21 @@ def home():
                 }), 404
 
         # Save the user's prompt
-        result = supabase.table("messages").insert({
-            "conversation_id": conversation_id,
-            "role": "user",
-            "content": prompt,
-            "status": "pending"
-        }).execute()
+        try:
+            result = supabase.table("messages").insert({
+                "conversation_id": conversation_id,
+                "role": "user",
+                "content": prompt,
+                "status": "pending"
+            }).execute()
+
+        except PostgrestAPIError as e:
+            if e.code == "23505":
+                return jsonify({
+                    "error": "Another message is already being processed in this conversation. Please wait."
+                }), 409
+
+            raise
 
         message_id = result.data[0]["id"]
 

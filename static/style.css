@@ -33,7 +33,7 @@ h1 {
     background: #1d3a2a;
 }
 
-.message strong {
+.message > strong {
     display: block;
     margin-bottom: 8px;
 }
