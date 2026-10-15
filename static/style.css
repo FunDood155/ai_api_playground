@@ -750,3 +750,41 @@ body.sidebar-collapsed .conversation-menu {
 .status-pending {
     color: #e9c46a;
 }
+
+/* -------------------------
+   Failed prompt Retry button
+------------------------- */
+
+.retry-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+
+    margin: 10px 0 0;
+    padding: 7px 12px;
+
+    background: #363636;
+    color: #f1f1f1;
+    border: 1px solid #555;
+    border-radius: 7px;
+
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.retry-button:hover:not(:disabled) {
+    background: #454545;
+    border-color: #777;
+}
+
+.retry-button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.retry-button:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 2px;
+}

@@ -198,6 +198,10 @@
                                     ⚠ AI response failed.
                                 </div>
 
+                                <button type="button" class="retry-button">
+                                    ↻ Retry
+                                </button>
+
                             {% elif message.status == "pending" %}
                                 <div class="saved-message-status status-pending">
                                     ⏳ Waiting for AI response...
@@ -294,6 +298,52 @@
 
     let isRequestInProgress = false;
 
+    // -------------------------
+    // Retry failed prompts
+    // -------------------------
+
+    chat.addEventListener("click", function (event) {
+        const retryButton = event.target.closest(".retry-button");
+
+        if (!retryButton || isRequestInProgress) {
+            return;
+        }
+
+        const failedMessage = retryButton.closest(".user-message");
+
+        if (!failedMessage) {
+            return;
+        }
+
+        const originalPrompt = failedMessage.querySelector("p")?.textContent;
+
+        if (!originalPrompt) {
+            return;
+        }
+
+        // Protect any different draft the user is currently typing.
+        const currentDraft = promptInput.value.trim();
+
+        if (currentDraft && currentDraft !== originalPrompt.trim()) {
+            const replaceDraft = confirm(
+                "Replace your current draft with this failed prompt?"
+            );
+
+            if (!replaceDraft) {
+                return;
+            }
+        }
+
+        // Reuse the existing form submission and backend protections.
+        promptInput.value = originalPrompt;
+
+        promptInput.dispatchEvent(new Event("input", {
+            bubbles: true
+        }));
+
+        form.requestSubmit();
+    });
+
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
 
@@ -310,6 +360,10 @@
 
         isRequestInProgress = true;
         sendButton.disabled = true;
+
+        chat.querySelectorAll(".retry-button").forEach(function (button) {
+            button.disabled = true;
+        });
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
 
@@ -466,8 +520,23 @@
                         block: "nearest"
                     });
                 } else {
-                    // The prompt may already exist in Supabase.
                     userMessage.appendChild(errorMessage);
+
+                    // Only offer Retry when the backend confirms
+                    // that a prompt was saved in a conversation.
+                    if (data.conversation_id && data.user_message) {
+                        const failedStatus = document.createElement("div");
+                        failedStatus.className = "saved-message-status status-failed";
+                        failedStatus.textContent = "⚠ AI response failed.";
+
+                        const retryButton = document.createElement("button");
+                        retryButton.type = "button";
+                        retryButton.className = "retry-button";
+                        retryButton.textContent = "↻ Retry";
+
+                        userMessage.append(failedStatus, retryButton);
+                    }
+
                     scrollToLatest();
                 }
 
@@ -508,6 +577,10 @@
         } finally {
             isRequestInProgress = false;
             sendButton.disabled = false;
+
+            chat.querySelectorAll(".retry-button").forEach(function (button) {
+                button.disabled = false;
+            });
             sendButton.textContent = "Send";
             loading.style.display = "none";
             promptInput.focus();
