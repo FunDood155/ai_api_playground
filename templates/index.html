@@ -184,9 +184,12 @@
                         <div class="message user-message">
                             <strong>You</strong>
 
-                            <span class="message-time">
+                            <time
+                                class="message-time"
+                                datetime="{{ message.created_at }}"
+                            >
                                 {{ message.created_at }}
-                            </span>
+                            </time>
 
                             <p>{{ message.content }}</p>
                             {% if message.status == "failed" %}
@@ -209,9 +212,12 @@
                         <div class="message ai-message">
                             <strong>AI</strong>
 
-                            <span class="message-time">
+                            <time
+                                class="message-time"
+                                datetime="{{ message.created_at }}"
+                            >
                                 {{ message.created_at }}
-                            </span>
+                            </time>
 
                             <div class="ai-response">{{ message.content }}</div>
                         </div>
@@ -286,6 +292,98 @@
     </div>
 
 <script>
+    // -------------------------
+    // Readable message timestamps
+    // -------------------------
+
+    function formatMessageTime(value) {
+        const date = new Date(value);
+
+        if (Number.isNaN(date.getTime())) {
+            return value;
+        }
+
+        const now = new Date();
+
+        const today = new Date(
+            now.getFullYear(),
+            now.getMonth(),
+            now.getDate()
+        );
+
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+
+        const messageDay = new Date(
+            date.getFullYear(),
+            date.getMonth(),
+            date.getDate()
+        );
+
+        let dateLabel;
+
+        if (messageDay.getTime() === today.getTime()) {
+            dateLabel = "Today";
+
+        } else if (messageDay.getTime() === yesterday.getTime()) {
+            dateLabel = "Yesterday";
+
+        } else {
+            const options = {
+                month: "short",
+                day: "numeric"
+            };
+
+            if (date.getFullYear() !== now.getFullYear()) {
+                options.year = "numeric";
+            }
+
+            dateLabel = date.toLocaleDateString(undefined, options);
+        }
+
+        const timeLabel = date.toLocaleTimeString(undefined, {
+            hour: "numeric",
+            minute: "2-digit",
+            hour12: true
+        });
+
+        return `${dateLabel}, ${timeLabel}`;
+    }
+
+    function formatTimestampElement(element) {
+        const rawTimestamp = element.dateTime;
+        const date = new Date(rawTimestamp);
+
+        if (Number.isNaN(date.getTime())) {
+            return;
+        }
+
+        element.textContent = formatMessageTime(rawTimestamp);
+
+        // Hover to view the full local date and time
+        element.title = date.toLocaleString(undefined, {
+            dateStyle: "full",
+            timeStyle: "long"
+        });
+    }
+
+    // Format timestamps already saved in Supabase
+    document.querySelectorAll("time.message-time").forEach(
+        formatTimestampElement
+    );
+
+    // Create a timestamp for a new live message
+    function createMessageTimestamp() {
+        const element = document.createElement("time");
+
+        element.className = "message-time";
+        element.dateTime = new Date().toISOString();
+
+        formatTimestampElement(element);
+
+        return element;
+    }
+
     // -------------------------
     // Markdown rendering
     // -------------------------
@@ -489,10 +587,12 @@
         const userName = document.createElement("strong");
         userName.textContent = "You";
 
+        const userTime = createMessageTimestamp();
+
         const userText = document.createElement("p");
         userText.textContent = prompt;
 
-        userMessage.append(userName, userText);
+        userMessage.append(userName, userTime, userText);
         chat.appendChild(userMessage);
         chat.appendChild(loading);
 
@@ -676,12 +776,14 @@
             const aiName = document.createElement("strong");
             aiName.textContent = "AI";
 
+            const aiTime = createMessageTimestamp();
+
             const aiResponse = document.createElement("div");
             aiResponse.className = "ai-response";
 
             renderAiMarkdown(aiResponse, data.ai_message || "");
 
-            aiMessage.append(aiName, aiResponse);
+            aiMessage.append(aiName, aiTime, aiResponse);
             chat.appendChild(aiMessage);
 
             // Clear the input after a successful response
