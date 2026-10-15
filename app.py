@@ -296,7 +296,23 @@ def home():
             .order("created_at")
             .execute()
         )
-        messages = result.data
+        # Hide consecutive identical failed prompts from the UI.
+        # Keep every original message in Supabase.
+        messages = []
+
+        for message in result.data:
+            if (
+                messages
+                and message["role"] == "user"
+                and message.get("status") == "failed"
+                and messages[-1]["role"] == "user"
+                and messages[-1].get("status") == "failed"
+                and message["content"] == messages[-1]["content"]
+            ):
+                # Display only the latest failed attempt
+                messages[-1] = message
+            else:
+                messages.append(message)
 
     error = session.pop("error", error)
 

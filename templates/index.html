@@ -290,11 +290,61 @@
     // Markdown rendering
     // -------------------------
 
+    function renderAiMarkdown(container, markdown) {
+
+        // Convert Markdown to HTML and sanitize it
+        const html = marked.parse(markdown || "");
+        container.innerHTML = DOMPurify.sanitize(html);
+
+        // Enhance every code block
+        container.querySelectorAll("pre").forEach(function (pre) {
+
+            const code = pre.querySelector("code");
+
+            if (!code) {
+                return;
+            }
+
+            // Detect language, e.g. language-python
+            const languageClass = Array.from(code.classList).find(
+                className => className.startsWith("language-")
+            );
+
+            const language = languageClass
+                ? languageClass.slice(9)
+                : "Plain text";
+
+            // Create the code-block container
+            const wrapper = document.createElement("div");
+            wrapper.className = "code-block";
+
+            // Create header
+            const header = document.createElement("div");
+            header.className = "code-header";
+
+            const languageLabel = document.createElement("span");
+            languageLabel.className = "code-language";
+            languageLabel.textContent = language;
+
+            const copyButton = document.createElement("button");
+            copyButton.type = "button";
+            copyButton.className = "copy-code-button";
+            copyButton.textContent = "Copy code";
+            copyButton.setAttribute("aria-label", "Copy code to clipboard");
+
+            header.append(languageLabel, copyButton);
+
+            // Wrap the existing pre element
+            pre.parentNode.insertBefore(wrapper, pre);
+            wrapper.append(header, pre);
+        });
+    }
+
+    // Render previously saved AI responses
     const responses = document.querySelectorAll(".ai-response");
 
     responses.forEach(function (response) {
-        const html = marked.parse(response.textContent);
-        response.innerHTML = DOMPurify.sanitize(html);
+        renderAiMarkdown(response, response.textContent);
     });
 
 
@@ -309,6 +359,45 @@
     const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
+
+    // -------------------------
+    // Copy code to clipboard
+    // -------------------------
+
+    chat.addEventListener("click", async function (event) {
+
+        const copyButton = event.target.closest(".copy-code-button");
+
+        if (!copyButton || copyButton.disabled) {
+            return;
+        }
+
+        const codeBlock = copyButton.closest(".code-block");
+        const code = codeBlock?.querySelector("pre code");
+
+        if (!code) {
+            return;
+        }
+
+        const originalText = copyButton.textContent;
+        copyButton.disabled = true;
+
+        try {
+            await navigator.clipboard.writeText(code.textContent);
+
+            copyButton.textContent = "Copied!";
+
+        } catch (error) {
+            console.error("Copy failed:", error);
+
+            copyButton.textContent = "Copy failed";
+        }
+
+        setTimeout(function () {
+            copyButton.textContent = originalText;
+            copyButton.disabled = false;
+        }, 1600);
+    });    
 
     let isRequestInProgress = false;
 
@@ -550,6 +639,28 @@
                         retryButton.textContent = "↻ Retry";
 
                         userMessage.append(failedStatus, retryButton);
+
+                        // Hide older consecutive identical failed messages
+                        const allMessages = Array.from(
+                            chat.querySelectorAll(".message")
+                        );
+
+                        let previousIndex = allMessages.indexOf(userMessage) - 1;
+
+                        while (previousIndex >= 0) {
+                            const previous = allMessages[previousIndex];
+
+                            if (
+                                !previous.classList.contains("user-message") ||
+                                !previous.querySelector(".status-failed") ||
+                                previous.querySelector("p")?.textContent.trim() !== prompt
+                            ) {
+                                break;
+                            }
+
+                            previous.remove();
+                            previousIndex--;
+                        }
                     }
 
                     scrollToLatest();
@@ -568,8 +679,7 @@
             const aiResponse = document.createElement("div");
             aiResponse.className = "ai-response";
 
-            const html = marked.parse(data.ai_message || "");
-            aiResponse.innerHTML = DOMPurify.sanitize(html);
+            renderAiMarkdown(aiResponse, data.ai_message || "");
 
             aiMessage.append(aiName, aiResponse);
             chat.appendChild(aiMessage);
