@@ -346,22 +346,6 @@ def register():
 
     return render_template("register.html")
 
-    if request.method == "POST":
-
-        username = request.form["username"].strip()
-        password = request.form["password"]
-
-        password_hash = generate_password_hash(password)
-
-        supabase.table("users").insert({
-            "username": username,
-            "password_hash": password_hash
-        }).execute()
-
-        return redirect("/login")
-
-    return render_template("register.html")
-
 @app.route("/login", methods=["GET", "POST"])
 def login():
 

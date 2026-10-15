@@ -193,6 +193,16 @@
                             </span>
 
                             <p>{{ message.content }}</p>
+                            {% if message.status == "failed" %}
+                                <div class="saved-message-status status-failed">
+                                    ⚠ AI response failed.
+                                </div>
+
+                            {% elif message.status == "pending" %}
+                                <div class="saved-message-status status-pending">
+                                    ⏳ Waiting for AI response...
+                                </div>
+                            {% endif %}
                         </div>
 
                     {% elif message.role == "ai" %}
@@ -256,8 +266,6 @@
         </main>
 
     </div>
-
-</body>
 
 <script>
     // -------------------------
@@ -720,5 +728,7 @@ window.addEventListener("load", function () {
 
 });
 </script>
+
+</body>
 
 </html>

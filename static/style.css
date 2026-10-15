@@ -735,3 +735,18 @@ body.sidebar-collapsed .conversation-menu {
         font-size: clamp(1.3rem, 5vw, 1.9rem);
     }
 }
+
+/* Saved message statuses */
+
+.saved-message-status {
+    margin-top: 10px;
+    font-size: 12px;
+}
+
+.status-failed {
+    color: #ffb8b8;
+}
+
+.status-pending {
+    color: #e9c46a;
+}
