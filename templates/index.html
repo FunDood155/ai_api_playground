@@ -48,6 +48,11 @@
                             action="/delete-conversation/{{ conversation.id }}"
                             onsubmit="return confirm('Delete this conversation?');"
                         >
+                        <input
+                            type="hidden"
+                            name="return_conversation_id"
+                            value="{{ conversation_id if conversation_id is not none else '' }}"
+                        >
                             <button
                                 type="submit"
                                 class="delete-button"
@@ -139,6 +144,13 @@
 
         <form method="POST" id="prompt-form">
 
+            <input
+                type="hidden"
+                id="conversation-id"
+                name="conversation_id"
+                value="{{ conversation_id if conversation_id is not none else '' }}"
+            >
+
             <textarea
                 id="prompt-input"
                 name="prompt"
@@ -179,6 +191,7 @@
     const sendButton = document.getElementById("send-button");
     const loading = document.getElementById("loading");
     const promptInput = document.getElementById("prompt-input");
+    const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
 
@@ -252,6 +265,14 @@
                 data.is_new_conversation &&
                 data.conversation_id
             ) {
+
+                conversationIdInput.value = String(data.conversation_id);
+
+                window.history.replaceState(
+                    null,
+                    "",
+                    "/?conversation_id=" + encodeURIComponent(data.conversation_id)
+                );
                 const link = document.createElement("a");
                 link.href = "/conversation/" + data.conversation_id;
                 link.textContent = data.conversation_title;
@@ -279,14 +300,21 @@
                 errorMessage.textContent =
                     data.error || "Something went wrong. Please try again.";
 
-                if (response.status === 409) {
+                if (data.error_code === "request_in_progress") {
+                    // This prompt was rejected before being saved.
                     userMessage.remove();
                     chat.appendChild(errorMessage);
+
+                    errorMessage.scrollIntoView({
+                        behavior: "auto",
+                        block: "nearest"
+                    });
                 } else {
+                    // The prompt may already exist in Supabase.
                     userMessage.appendChild(errorMessage);
+                    scrollToLatest();
                 }
 
-                scrollToLatest();
                 return;
             }
 

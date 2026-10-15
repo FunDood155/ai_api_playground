@@ -23,7 +23,7 @@ supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
 #Flask app
-from flask import Flask, render_template, request, session, redirect, jsonify
+from flask import Flask, render_template, request, session, redirect, jsonify, url_for
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
@@ -103,7 +103,50 @@ def home():
             return jsonify({"error": "Please log in again."}), 401
         return redirect("/login")
 
-    conversation_id = session.get("conversation_id")
+    # Each browser tab identifies its own conversation.
+    # GET reads the URL; POST reads the submitted form.
+    raw_conversation_id = (
+        request.form.get("conversation_id", "")
+        if request.method == "POST"
+        else request.args.get("conversation_id", "")
+    )
+
+    try:
+        conversation_id = (
+            int(raw_conversation_id)
+            if raw_conversation_id
+            else None
+        )
+
+        if conversation_id is not None and conversation_id <= 0:
+            raise ValueError
+
+    except (ValueError, TypeError):
+        if request.method == "POST":
+            return jsonify({
+                "error": "Invalid conversation ID."
+            }), 400
+
+        return "Conversation not found.", 404
+
+    # Check ownership for both GET and POST requests.
+    if conversation_id is not None:
+        ownership = (
+            supabase.table("conversations")
+            .select("id")
+            .eq("id", conversation_id)
+            .eq("user_id", session["user_id"])
+            .execute()
+        )
+
+        if not ownership.data:
+            if request.method == "POST":
+                return jsonify({
+                    "error": "Conversation not found."
+                }), 404
+
+            return "Conversation not found.", 404
+
     error = None
 
     if request.method == "POST":
@@ -121,21 +164,6 @@ def home():
             }).execute()
 
             conversation_id = result.data[0]["id"]
-            session["conversation_id"] = conversation_id
-
-        else:
-            ownership = (
-                supabase.table("conversations")
-                .select("id")
-                .eq("id", conversation_id)
-                .eq("user_id", session["user_id"])
-                .execute()
-            )
-
-            if not ownership.data:
-                return jsonify({
-                    "error": "Conversation not found."
-                }), 404
 
         # Save the user's prompt
         try:
@@ -147,8 +175,12 @@ def home():
             }).execute()
 
         except PostgrestAPIError as e:
-            if e.code == "23505":
+            if (
+                str(e.code) == "23505"
+                and "one_pending_prompt_per_conversation" in str(e)
+            ):
                 return jsonify({
+                    "error_code": "request_in_progress",
                     "error": "Another message is already being processed in this conversation. Please wait."
                 }), 409
 
@@ -172,6 +204,11 @@ def home():
 
             if completion.data is not True:
                 return jsonify({
+                    "conversation_id": conversation_id,
+                    "conversation_title": prompt,
+                    "is_new_conversation": is_new_conversation,
+                    "user_message": prompt,
+                    "error_code": "request_expired",
                     "error": "This request has expired. Please send it again."
                 }), 409
 
@@ -327,8 +364,6 @@ def login():
         session["user_id"] = user["id"]
         session["username"] = user["username"]
 
-        session.pop("conversation_id", None)
-
         return redirect("/")
 
     return render_template("login.html")
@@ -358,16 +393,17 @@ def select_conversation(conversation_id):
     if not result.data:
         return "Conversation not found.", 404
 
-    session["conversation_id"] = conversation_id
-
-    return redirect("/")
+    return redirect(url_for(
+        "home",
+        conversation_id=conversation_id
+    ))
 
 @app.route("/new-chat")
 def new_chat():
+    if "user_id" not in session:
+        return redirect("/login")
 
-    session.pop("conversation_id", None)
-
-    return redirect("/")
+    return redirect(url_for("home"))
 
 @app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
 def rename_conversation(conversation_id):
@@ -389,7 +425,10 @@ def rename_conversation(conversation_id):
         .execute()
     )
 
-    return redirect("/")
+    return redirect(url_for(
+        "home",
+        conversation_id=conversation_id
+    ))
 
 @app.route("/delete-conversation/<int:conversation_id>", methods=["POST"])
 def delete_conversation(conversation_id):
@@ -406,11 +445,16 @@ def delete_conversation(conversation_id):
         .execute()
     )
 
-    # If the deleted conversation was currently open
-    if session.get("conversation_id") == conversation_id:
-        session.pop("conversation_id", None)
+    # Keep the current chat open if a different chat was deleted.
+    return_id = request.form.get("return_conversation_id", "")
 
-    return redirect("/")
+    if return_id.isdecimal() and int(return_id) != conversation_id:
+        return redirect(url_for(
+            "home",
+            conversation_id=int(return_id)
+        ))
+
+    return redirect(url_for("home"))
 
 from livereload import Server
 if __name__ == "__main__":
