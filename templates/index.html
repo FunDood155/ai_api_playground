@@ -15,13 +15,26 @@
 <body>
     <div class="container">
 
-        <div class="conversation-menu">
+        <div class="conversation-menu" id="conversation-sidebar">
 
-            <h3>Conversations</h3>
+            <div class="sidebar-header">
+                <h3>Conversations</h3>
+
+                <button
+                    type="button"
+                    class="sidebar-close"
+                    id="sidebar-close"
+                    aria-label="Close sidebar"
+                >
+                    ✕
+                </button>
+            </div>
 
             <a href="/new-chat" class="new-chat">
                 + New Chat
             </a>
+
+            <div class="conversation-list">
 
             {% for conversation in conversations %}
 
@@ -61,14 +74,13 @@
                             </button>
                         </form>
 
-                    </div>
+                </div>
 
                     <form
                         id="rename-form-{{ conversation.id }}"
                         class="rename-form"
                         method="POST"
-                        action="/rename-conversation/{{ conversation.id }}"
-                    >
+                        action="/rename-conversation/{{ conversation.id }}">
                         <input
                             type="text"
                             name="title"
@@ -81,17 +93,90 @@
                         </button>
                     </form>
 
-                </div>
+            </div>
 
-            {% endfor %}
-
-            <a href="/logout">
-                Logout
-            </a>
+                {% endfor %}
 
         </div>
 
-        <h1>AI API Playground</h1>
+    <!-- Bottom user account section -->
+    <div class="account-section">
+
+        <!-- Account popup -->
+        <div class="account-menu" id="account-menu" hidden>
+
+            <button type="button" class="account-menu-item">
+                <span>🧠</span>
+                Memory
+            </button>
+
+            <button type="button" class="account-menu-item">
+                <span>⚙️</span>
+                Settings
+            </button>
+
+            <div class="account-menu-divider"></div>
+
+            <a href="/logout" class="account-menu-item logout-option">
+                <span>↪</span>
+                Log out
+            </a>
+
+        </div>
+            <!-- Avatar and username -->
+            <button
+                type="button"
+                class="account-trigger"
+                id="account-trigger"
+                aria-expanded="false"
+                aria-controls="account-menu"
+                aria-label="Open account menu">
+                <span class="user-avatar">
+                    {{ session.get("username", "U")[0] | upper }}
+                </span>
+
+                <span class="account-info">
+                    <span class="account-username">
+                        {{ session.get("username", "User") }}
+                    </span>
+
+                    <span class="account-id">
+                        User ID: {{ session.get("user_id") }}
+                    </span>
+                </span>
+
+                <span class="account-chevron">⌃</span>
+            </button>
+
+        </div>
+
+    </div>
+
+    <div
+        class="sidebar-backdrop"
+        id="sidebar-backdrop"
+        hidden
+    ></div>
+
+    <main class="chat-main">
+
+        <div class="chat-toolbar">
+            <button
+                type="button"
+                class="sidebar-toggle"
+                id="sidebar-toggle"
+                aria-label="Toggle sidebar"
+                aria-controls="conversation-sidebar"
+                aria-expanded="true"
+                title="Toggle sidebar"
+            >
+                ☰
+            </button>
+
+            <h1>AI API Playground</h1>
+        </div>
+
+        <!-- <h1>AI API Playground</h1> -->
 
         <div class="chat">
 
@@ -168,7 +253,11 @@
 
         </form>
 
+        </main>
+
     </div>
+
+</body>
 
 <script>
     // -------------------------
@@ -259,39 +348,98 @@
 
             const data = await response.json();
 
-            // If this was the first prompt in a new conversation,
-            // add that conversation to the sidebar without reloading.
+            // Add a newly created conversation to the sidebar
             if (
                 data.is_new_conversation &&
                 data.conversation_id
             ) {
+                const conversationId = String(data.conversation_id);
+                const conversationTitle = data.conversation_title || prompt;
 
-                conversationIdInput.value = String(data.conversation_id);
+                // Update current conversation and URL
+                conversationIdInput.value = conversationId;
 
                 window.history.replaceState(
                     null,
                     "",
-                    "/?conversation_id=" + encodeURIComponent(data.conversation_id)
+                    "/?conversation_id=" + encodeURIComponent(conversationId)
                 );
-                const link = document.createElement("a");
-                link.href = "/conversation/" + data.conversation_id;
-                link.textContent = data.conversation_title;
-                link.className = "active";
 
+                // Main conversation container
                 const item = document.createElement("div");
                 item.className = "conversation-item";
 
                 const row = document.createElement("div");
                 row.className = "conversation-row";
-                row.appendChild(link);
-                item.appendChild(row);
 
-                const logoutLink = document.querySelector(
-                    '.conversation-menu a[href="/logout"]'
-                );
+                // Conversation title
+                const link = document.createElement("a");
+                link.href = "/conversation/" + conversationId;
+                link.textContent = conversationTitle;
+                link.className = "active";
 
-                const menu = document.querySelector(".conversation-menu");
-                menu.insertBefore(item, logoutLink);
+                // Rename button
+                const renameButton = document.createElement("button");
+                renameButton.type = "button";
+                renameButton.className = "rename-button";
+                renameButton.textContent = "✏️";
+
+                renameButton.addEventListener("click", function () {
+                    showRenameForm(conversationId);
+                });
+
+                // Delete form
+                const deleteForm = document.createElement("form");
+                deleteForm.method = "POST";
+                deleteForm.action = "/delete-conversation/" + conversationId;
+
+                deleteForm.addEventListener("submit", function (event) {
+                    if (!confirm("Delete this conversation?")) {
+                        event.preventDefault();
+                    }
+                });
+
+                // Preserve current conversation after deletion
+                const returnInput = document.createElement("input");
+                returnInput.type = "hidden";
+                returnInput.name = "return_conversation_id";
+                returnInput.value = conversationId;
+
+                const deleteButton = document.createElement("button");
+                deleteButton.type = "submit";
+                deleteButton.className = "delete-button";
+                deleteButton.textContent = "🗑️";
+
+                deleteForm.append(returnInput, deleteButton);
+
+                // Assemble conversation row
+                row.append(link, renameButton, deleteForm);
+
+                // Hidden rename form
+                const renameForm = document.createElement("form");
+                renameForm.id = "rename-form-" + conversationId;
+                renameForm.className = "rename-form";
+                renameForm.method = "POST";
+                renameForm.action = "/rename-conversation/" + conversationId;
+
+                const renameInput = document.createElement("input");
+                renameInput.type = "text";
+                renameInput.name = "title";
+                renameInput.value = conversationTitle;
+                renameInput.required = true;
+
+                const saveButton = document.createElement("button");
+                saveButton.type = "submit";
+                saveButton.textContent = "Save";
+
+                renameForm.append(renameInput, saveButton);
+
+                // Assemble full conversation item
+                item.append(row, renameForm);
+
+                // Insert into the scrollable sidebar list
+                const conversationList = document.querySelector(".conversation-list");
+                conversationList.prepend(item);
             }
 
             if (!response.ok) {
@@ -357,6 +505,138 @@
             promptInput.focus();
         }
     });
+
+    // -------------------------
+    // User account menu
+    // -------------------------
+
+    const accountTrigger = document.getElementById("account-trigger");
+    const accountMenu = document.getElementById("account-menu");
+
+    function closeAccountMenu() {
+        accountMenu.hidden = true;
+        accountTrigger.setAttribute("aria-expanded", "false");
+    }
+
+    accountTrigger.addEventListener("click", function () {
+        const willOpen = accountMenu.hidden;
+
+        accountMenu.hidden = !willOpen;
+
+        accountTrigger.setAttribute(
+            "aria-expanded",
+            String(willOpen)
+        );
+    });
+
+    // Close when clicking outside
+    document.addEventListener("click", function (event) {
+        if (!event.target.closest(".account-section")) {
+            closeAccountMenu();
+        }
+    });
+
+    // Close with Escape
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && !accountMenu.hidden) {
+            closeAccountMenu();
+            accountTrigger.focus();
+        }
+    });
+
+    // -------------------------
+    // Responsive sidebar toggle
+    // -------------------------
+
+    const sidebar = document.getElementById("conversation-sidebar");
+    const sidebarToggle = document.getElementById("sidebar-toggle");
+    const sidebarClose = document.getElementById("sidebar-close");
+    const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+
+    const mobileSidebarQuery = window.matchMedia("(max-width: 700px)");
+
+    function updateSidebarState() {
+        const isMobile = mobileSidebarQuery.matches;
+
+        const isOpen = isMobile
+            ? document.body.classList.contains("sidebar-open")
+            : !document.body.classList.contains("sidebar-collapsed");
+
+        // Keep the backdrop synchronized with the sidebar.
+        sidebarBackdrop.hidden = !(isMobile && isOpen);
+
+        // Accessibility attributes.
+        sidebarToggle.setAttribute("aria-expanded", String(isOpen));
+        sidebarToggle.setAttribute(
+            "aria-label",
+            isOpen ? "Hide sidebar" : "Show sidebar"
+        );
+
+        sidebar.inert = !isOpen;
+
+        // Prevent background scrolling while the mobile menu is open.
+        document.body.style.overflow =
+            isMobile && isOpen ? "hidden" : "";
+    }
+
+    function closeMobileSidebar() {
+        document.body.classList.remove("sidebar-open");
+        updateSidebarState();
+    }
+
+    // Toggle from the chat toolbar.
+    sidebarToggle.addEventListener("click", function () {
+        if (mobileSidebarQuery.matches) {
+            document.body.classList.toggle("sidebar-open");
+        } else {
+            document.body.classList.toggle("sidebar-collapsed");
+        }
+
+        updateSidebarState();
+
+        if (
+            mobileSidebarQuery.matches &&
+            document.body.classList.contains("sidebar-open")
+        ) {
+            sidebarClose.focus();
+        }
+    });
+
+    // Mobile close button.
+    sidebarClose.addEventListener("click", function () {
+        closeMobileSidebar();
+        sidebarToggle.focus();
+    });
+
+    // Click outside the sidebar.
+    sidebarBackdrop.addEventListener("click", function () {
+        closeMobileSidebar();
+        sidebarToggle.focus();
+    });
+
+    // Escape closes mobile sidebar.
+    document.addEventListener("keydown", function (event) {
+        if (
+            event.key === "Escape" &&
+            document.body.classList.contains("sidebar-open")
+        ) {
+            closeMobileSidebar();
+            sidebarToggle.focus();
+        }
+    });
+
+    // Reset sidebar state when crossing the mobile breakpoint.
+    mobileSidebarQuery.addEventListener("change", function () {
+        document.body.classList.remove(
+            "sidebar-open",
+            "sidebar-collapsed"
+        );
+
+        updateSidebarState();
+    });
+
+    // Set the correct initial state.
+    updateSidebarState();
 
 
     // -------------------------
@@ -441,6 +721,4 @@ window.addEventListener("load", function () {
 });
 </script>
 
-
-</body>
 </html>

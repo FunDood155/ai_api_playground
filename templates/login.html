@@ -10,22 +10,26 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
-<body>
+<body class="auth-page">
 
-    <div class="container">
+    <main class="auth-card">
 
-        <h1>Login</h1>
+        <p class="auth-brand">AI API Playground</p>
+
+        <h1>Welcome back</h1>
+        <p class="auth-subtitle">Log in to continue your conversations.</p>
 
         {% if error %}
-            <p>{{ error }}</p>
+            <p class="auth-error" role="alert">{{ error }}</p>
         {% endif %}
 
-        <form method="POST">
+        <form method="POST" class="auth-form">
 
             <input
                 type="text"
                 name="username"
                 placeholder="Username"
+                autocomplete="username"
                 required
             >
 
@@ -33,22 +37,22 @@
                 type="password"
                 name="password"
                 placeholder="Password"
+                autocomplete="current-password"
                 required
             >
 
             <button type="submit">
-                Login
+                Log in
             </button>
 
         </form>
 
-        <p>
+        <p class="auth-switch">
             Don't have an account?
-            <a href="/register">Register</a>
+            <a href="{{ url_for('register') }}">Register</a>
         </p>
 
-    </div>
+    </main>
 
 </body>
-
 </html>

@@ -313,6 +313,41 @@ def register():
 
     if request.method == "POST":
 
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not password:
+            return render_template(
+                "register.html",
+                error="Please enter a username and password.",
+                username=username
+            ), 400
+
+        password_hash = generate_password_hash(password)
+
+        try:
+            supabase.table("users").insert({
+                "username": username,
+                "password_hash": password_hash
+            }).execute()
+
+        except PostgrestAPIError as e:
+
+            if str(e.code) == "23505":
+                return render_template(
+                    "register.html",
+                    error="This username is already taken. Please choose another username or log in.",
+                    username=username
+                ), 409
+
+            raise
+
+        return redirect(url_for("login"))
+
+    return render_template("register.html")
+
+    if request.method == "POST":
+
         username = request.form["username"].strip()
         password = request.form["password"]
 
