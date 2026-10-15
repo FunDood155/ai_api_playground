@@ -52,29 +52,25 @@
                         <button
                             type="button"
                             class="rename-button"
-                            onclick="showRenameForm({{ conversation.id }})"
-                        >
+                            onclick="showRenameForm({{ conversation.id }})">
                             ✏️
                         </button>
                         <form
                             method="POST"
                             action="/delete-conversation/{{ conversation.id }}"
-                            onsubmit="return confirm('Delete this conversation?');"
-                        >
+                            onsubmit="return confirm('Delete this conversation?');">
                         <input
                             type="hidden"
                             name="return_conversation_id"
-                            value="{{ conversation_id if conversation_id is not none else '' }}"
-                        >
+                            value="{{ conversation_id if conversation_id is not none else '' }}">
                             <button
                                 type="submit"
-                                class="delete-button"
-                            >
+                                class="delete-button">
                                 🗑️
                             </button>
                         </form>
 
-                </div>
+                    </div>
 
                     <form
                         id="rename-form-{{ conversation.id }}"
@@ -93,9 +89,9 @@
                         </button>
                     </form>
 
-            </div>
+                </div>
 
-                {% endfor %}
+            {% endfor %}
 
         </div>
 
@@ -150,7 +146,7 @@
 
         </div>
 
-    </div>
+        </div>
 
     <div
         class="sidebar-backdrop"
@@ -239,6 +235,14 @@
                 </div>
             {% endif %}
 
+            <p id="loading" class="composer-loading"
+            style="display: none;"
+            role="status"
+            aria-live="polite">
+                <span class="loading-spinner" aria-hidden="true"></span>
+                AI is thinking...
+            </p>        
+
         </div>
 
         <form method="POST" id="prompt-form">
@@ -250,20 +254,30 @@
                 value="{{ conversation_id if conversation_id is not none else '' }}"
             >
 
-            <textarea
-                id="prompt-input"
-                name="prompt"
-                placeholder="Ask something..."
-                required
-            ></textarea>
+            <div class="prompt-composer">
 
-            <button type="submit" id="send-button">
-                Send
-            </button>
+                <textarea
+                    id="prompt-input"
+                    name="prompt"
+                    placeholder="Ask anything..."
+                    rows="2"
+                    aria-label="Your message"
+                    required
+                ></textarea>
 
-            <p id="loading" style="display: none;">
-                AI is thinking...
-            </p>
+                <div class="composer-actions">
+
+                    <span class="composer-hint">
+                        Enter to send · Shift+Enter for newline
+                    </span>
+
+                    <button type="submit" id="send-button" disabled>
+                        ↑ Send
+                    </button>
+
+                </div>
+
+            </div>
 
         </form>
 
@@ -391,6 +405,7 @@
 
         userMessage.append(userName, userText);
         chat.appendChild(userMessage);
+        chat.appendChild(loading);
 
         // Helper to keep the latest message visible
         function scrollToLatest() {
@@ -576,7 +591,7 @@
 
         } finally {
             isRequestInProgress = false;
-            sendButton.disabled = false;
+            sendButton.disabled = !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
                 button.disabled = false;
@@ -751,12 +766,18 @@
 
     promptInput.addEventListener("input", function () {
 
+        // Automatically resize the prompt box
         this.style.height = "auto";
 
         const maxHeight = 200;
 
         this.style.height =
             Math.min(this.scrollHeight, maxHeight) + "px";
+
+        // Enable Send only when text exists
+        // and no request is already processing
+        sendButton.disabled =
+            isRequestInProgress || !this.value.trim();
 
     });
 
