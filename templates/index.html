@@ -34,6 +34,16 @@
                 + New Chat
             </a>
 
+            <div class="sidebar-search">
+                <input
+                    type="search"
+                    id="conversation-search"
+                    placeholder="Search conversations..."
+                    aria-label="Search conversations"
+                    autocomplete="off"
+                >
+            </div>
+
             <div class="conversation-list">
 
             {% for conversation in conversations %}
@@ -92,6 +102,10 @@
                 </div>
 
             {% endfor %}
+
+            <p id="search-empty" hidden>
+                No matching conversations.
+            </p>
 
         </div>
 
@@ -292,6 +306,172 @@
     </div>
 
 <script>
+    // -------------------------
+    // Title + message search
+    // -------------------------
+
+    const conversationSearch = document.getElementById(
+        "conversation-search"
+    );
+
+    const searchEmpty = document.getElementById("search-empty");
+
+    let searchTimer = null;
+    let searchVersion = 0;
+
+    // Display matching conversation items
+    function displaySearchResults(
+        query,
+        messageIds = new Set(),
+        searching = false,
+        failed = false
+    ) {
+        const items = document.querySelectorAll(
+            ".conversation-list .conversation-item"
+        );
+
+        let matchCount = 0;
+
+        items.forEach(function (item) {
+
+            const link = item.querySelector(".conversation-row a");
+
+            if (!link) {
+                return;
+            }
+
+            const title = link.textContent.toLowerCase();
+
+            const conversationId = link.getAttribute("href")
+                .split("/")
+                .pop();
+
+            const matchesTitle = title.includes(query);
+            const matchesMessage = messageIds.has(conversationId);
+
+            const matches =
+                query === "" || matchesTitle || matchesMessage;
+
+            item.hidden = !matches;
+
+            if (matches) {
+                matchCount++;
+            }
+        });
+
+        if (!query || matchCount > 0) {
+            searchEmpty.hidden = true;
+            return;
+        }
+
+        searchEmpty.hidden = false;
+
+        if (searching) {
+            searchEmpty.textContent = "Searching messages...";
+        } else if (failed) {
+            searchEmpty.textContent = "Message search unavailable.";
+        } else if (query.length < 2) {
+            searchEmpty.textContent =
+                "Type at least 2 characters to search messages.";
+        } else {
+            searchEmpty.textContent = "No matching conversations.";
+        }
+    }
+
+    // Called whenever the search input changes
+    function updateConversationSearch() {
+
+        const query = conversationSearch.value
+            .trim()
+            .toLowerCase();
+
+        // Cancel the previous scheduled search
+        clearTimeout(searchTimer);
+
+        // Used to ignore outdated responses
+        const currentVersion = ++searchVersion;
+
+        // Search conversation titles immediately
+        displaySearchResults(
+            query,
+            new Set(),
+            query.length >= 2
+        );
+
+        if (query.length < 2) {
+            return;
+        }
+
+        // Wait until the user pauses typing
+        searchTimer = setTimeout(async function () {
+
+            try {
+                const response = await fetch(
+                    "/search-messages?q=" + encodeURIComponent(query)
+                );
+
+                if (!response.ok) {
+                    throw new Error("Search request failed");
+                }
+
+                const data = await response.json();
+
+                // Ignore older responses if the search has changed
+                if (currentVersion !== searchVersion) {
+                    return;
+                }
+
+                const matchingIds = new Set(
+                    data.conversation_ids.map(String)
+                );
+
+                // Combine title matches and message matches
+                displaySearchResults(query, matchingIds);
+
+            } catch (error) {
+
+                if (currentVersion !== searchVersion) {
+                    return;
+                }
+
+                console.error("Message search error:", error);
+
+                // Title search remains usable
+                displaySearchResults(query, new Set(), false, true);
+            }
+
+        }, 300);
+    }
+
+    // Search as the user types
+    conversationSearch.addEventListener(
+        "input",
+        updateConversationSearch
+    );
+
+    // Also detect the browser's built-in search clear action
+    conversationSearch.addEventListener(
+        "search",
+        updateConversationSearch
+    );
+
+    // Escape clears an active search before closing the sidebar
+    document.addEventListener("keydown", function (event) {
+
+        if (
+            event.key === "Escape" &&
+            document.activeElement === conversationSearch &&
+            conversationSearch.value !== ""
+        ) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            conversationSearch.value = "";
+            updateConversationSearch();
+        }
+
+    }, true);
+
     // -------------------------
     // Readable message timestamps
     // -------------------------
@@ -706,6 +886,7 @@
                 // Insert into the scrollable sidebar list
                 const conversationList = document.querySelector(".conversation-list");
                 conversationList.prepend(item);
+                updateConversationSearch();
             }
 
             if (!response.ok) {
@@ -889,6 +1070,11 @@
 
     function closeMobileSidebar() {
         document.body.classList.remove("sidebar-open");
+
+        // Clear any active search and restore all conversations
+        conversationSearch.value = "";
+        updateConversationSearch();
+
         updateSidebarState();
     }
 
@@ -947,18 +1133,87 @@
     updateSidebarState();
 
 
-    // -------------------------
-    // Rename conversation
-    // -------------------------
+// -------------------------
+// Rename conversation
+// -------------------------
 
-    function showRenameForm(conversationId) {
+function closeRenameForms() {
+    document.querySelectorAll(".rename-form").forEach(function (form) {
 
-        const renameForm = document.getElementById(
-            "rename-form-" + conversationId
-        );
+        if (form.style.display === "block") {
+            form.style.display = "none";
 
-        renameForm.style.display = "block";
+            // Discard unsaved edits
+            const input = form.querySelector('input[name="title"]');
+
+            if (input) {
+                input.value = input.defaultValue;
+            }
+        }
+    });
+}
+
+function showRenameForm(conversationId) {
+    const renameForm = document.getElementById(
+        "rename-form-" + conversationId
+    );
+
+    if (!renameForm) {
+        return;
     }
+
+    const wasOpen = renameForm.style.display === "block";
+
+    // Close any other open rename forms
+    closeRenameForms();
+
+    if (!wasOpen) {
+        renameForm.style.display = "block";
+
+        const input = renameForm.querySelector('input[name="title"]');
+        input?.focus();
+    }
+}
+
+// Close rename forms when clicking outside
+document.addEventListener("click", function (event) {
+
+    if (event.target.closest(".rename-form, .rename-button")) {
+        return;
+    }
+
+    closeRenameForms();
+});
+
+// Escape closes Rename before closing the mobile sidebar
+document.addEventListener("keydown", function (event) {
+
+    if (event.key !== "Escape") {
+        return;
+    }
+
+    const openForm = Array.from(
+        document.querySelectorAll(".rename-form")
+    ).find(function (form) {
+        return form.style.display === "block";
+    });
+
+    if (!openForm) {
+        return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    closeRenameForms();
+
+    const renameButton = openForm
+        .closest(".conversation-item")
+        ?.querySelector(".rename-button");
+
+    renameButton?.focus();
+
+}, true);
 
     // Enter = Send
     // Shift + Enter = New line

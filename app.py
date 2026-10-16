@@ -324,6 +324,69 @@ def home():
         error=error
     )
 
+@app.route("/search-messages", methods=["GET"])
+def search_messages():
+
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+
+    query = request.args.get("q", "").strip()
+
+    # Avoid unnecessary database searches
+    if len(query) < 2:
+        return jsonify({"conversation_ids": []})
+
+    if len(query) > 100:
+        return jsonify({"error": "Search is too long."}), 400
+
+    try:
+        # Find conversations owned by the logged-in user
+        owned = (
+            supabase.table("conversations")
+            .select("id")
+            .eq("user_id", session["user_id"])
+            .execute()
+        )
+
+        owned_ids = [row["id"] for row in owned.data]
+
+        if not owned_ids:
+            return jsonify({"conversation_ids": []})
+
+        # Treat SQL wildcard characters as literal search text
+        safe_query = (
+            query
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+
+        # Search only messages belonging to owned conversations
+        result = (
+            supabase.table("messages")
+            .select("conversation_id")
+            .in_("conversation_id", owned_ids)
+            .ilike("content", f"%{safe_query}%")
+            .limit(1000)
+            .execute()
+        )
+
+        matching_ids = sorted({
+            message["conversation_id"]
+            for message in result.data
+        })
+
+        return jsonify({
+            "conversation_ids": matching_ids
+        })
+
+    except Exception:
+        app.logger.exception("Message search failed")
+
+        return jsonify({
+            "error": "Message search is temporarily unavailable."
+        }), 503
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
 
