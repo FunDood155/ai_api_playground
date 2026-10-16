@@ -184,6 +184,30 @@
             </button>
 
             <h1>AI API Playground</h1>
+
+            <details
+                class="export-menu"
+                id="export-menu"
+                {% if conversation_id is none %}hidden{% endif %}
+            >
+                <summary>↓ Export</summary>
+
+                <div class="export-options">
+                    <a
+                        id="export-txt"
+                        href="/export-conversation/{{ conversation_id }}?format=txt"
+                    >
+                        Plain text (.txt)
+                    </a>
+
+                    <a
+                        id="export-md"
+                        href="/export-conversation/{{ conversation_id }}?format=md"
+                    >
+                        Markdown (.md)
+                    </a>
+                </div>
+            </details>
         </div>
 
         <!-- <h1>AI API Playground</h1> -->
@@ -306,6 +330,30 @@
     </div>
 
 <script>
+    // -------------------------
+    // Export conversation menu
+    // -------------------------
+
+    const exportMenu = document.getElementById("export-menu");
+
+    // Close when clicking outside
+    document.addEventListener("click", function (event) {
+        if (!exportMenu.contains(event.target)) {
+            exportMenu.open = false;
+        }
+    });
+
+    // Close with Escape
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && exportMenu.open) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            exportMenu.open = false;
+            exportMenu.querySelector("summary").focus();
+        }
+    }, true);
+
     // -------------------------
     // Title + message search
     // -------------------------
@@ -810,6 +858,15 @@
                     "",
                     "/?conversation_id=" + encodeURIComponent(conversationId)
                 );
+
+                // Enable exporting the newly created conversation
+                exportMenu.hidden = false;
+
+                document.getElementById("export-txt").href =
+                    "/export-conversation/" + conversationId + "?format=txt";
+
+                document.getElementById("export-md").href =
+                    "/export-conversation/" + conversationId + "?format=md";
 
                 // Main conversation container
                 const item = document.createElement("div");

@@ -1136,3 +1136,65 @@ body.sidebar-collapsed .conversation-menu {
 #search-empty[hidden] {
     display: none;
 }
+/* -------------------------
+   Export conversation menu
+------------------------- */
+
+.export-menu {
+    position: relative;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.export-menu[hidden] {
+    display: none;
+}
+
+.export-menu summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: #292929;
+    color: #eee;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.export-menu summary::-webkit-details-marker {
+    display: none;
+}
+
+.export-menu summary:hover {
+    background: #393939;
+}
+
+.export-menu summary:focus-visible {
+    outline: 2px solid #8ab4f8;
+}
+
+.export-options {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 50;
+    min-width: 175px;
+    padding: 6px;
+    border: 1px solid #444;
+    border-radius: 10px;
+    background: #292929;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.export-options a {
+    display: block;
+    padding: 10px;
+    border-radius: 6px;
+    text-decoration: none;
+    color: #eee;
+    font-size: 13px;
+}
+
+.export-options a:hover {
+    background: #404040;
+}

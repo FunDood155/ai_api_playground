@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 #Passwd hashing
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -23,7 +24,7 @@ supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
 #Flask app
-from flask import Flask, render_template, request, session, redirect, jsonify, url_for
+from flask import Flask, render_template, request, session, redirect, jsonify, url_for, send_file
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
@@ -386,6 +387,116 @@ def search_messages():
         return jsonify({
             "error": "Message search is temporarily unavailable."
         }), 503
+
+@app.route("/export-conversation/<int:conversation_id>")
+def export_conversation(conversation_id):
+
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    export_format = request.args.get("format", "txt").lower()
+
+    if export_format not in ("txt", "md"):
+        return "Unsupported export format.", 400
+
+    # Confirm conversation ownership
+    conversation_result = (
+        supabase.table("conversations")
+        .select("id, title")
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    if not conversation_result.data:
+        return "Conversation not found.", 404
+
+    conversation = conversation_result.data[0]
+
+    # Load all saved messages in chronological order
+    messages = []
+    page_size = 500
+    offset = 0
+
+    while True:
+        result = (
+            supabase.table("messages")
+            .select("role, content, created_at, status")
+            .eq("conversation_id", conversation_id)
+            .order("id")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+
+        batch = result.data
+        messages.extend(batch)
+
+        if len(batch) < page_size:
+            break
+
+        offset += page_size
+
+    # Construct the exported transcript
+    lines = []
+
+    if export_format == "md":
+        lines.append(f"# {conversation['title']}")
+        lines.append("")
+        lines.append("Exported from AI API Playground")
+        lines.append("")
+    else:
+        lines.append(conversation["title"])
+        lines.append("=" * 50)
+        lines.append("Exported from AI API Playground")
+        lines.append("")
+
+    for message in messages:
+        role = "You" if message["role"] == "user" else "AI"
+        timestamp = message.get("created_at", "")
+        status = message.get("status")
+
+        status_label = ""
+
+        if message["role"] == "user" and status in ("failed", "pending"):
+            status_label = f" [{status}]"
+
+        if export_format == "md":
+            lines.append(f"## {role}{status_label} — {timestamp}")
+            lines.append("")
+            lines.append(message["content"] or "")
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+        else:
+            lines.append(f"{role}{status_label} — {timestamp}")
+            lines.append(message["content"] or "")
+            lines.append("")
+            lines.append("-" * 50)
+            lines.append("")
+
+    export_text = "\n".join(lines)
+
+    # Create file in memory
+    file_data = BytesIO(export_text.encode("utf-8"))
+    file_data.seek(0)
+
+    mimetype = (
+        "text/markdown"
+        if export_format == "md"
+        else "text/plain"
+    )
+
+    response = send_file(
+        file_data,
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=f"conversation-{conversation_id}.{export_format}"
+    )
+
+    # Avoid caching private conversation downloads
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
