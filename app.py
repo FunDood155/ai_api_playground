@@ -1,5 +1,6 @@
 import os
 from io import BytesIO
+from pdf_export import create_conversation_pdf
 #Passwd hashing
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -29,6 +30,27 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+
+def filter_duplicate_failed_messages(messages):
+    """Keep only the latest consecutive identical failed prompt."""
+
+    filtered = []
+
+    for message in messages:
+        if (
+            filtered
+            and message["role"] == "user"
+            and message.get("status") == "failed"
+            and filtered[-1]["role"] == "user"
+            and filtered[-1].get("status") == "failed"
+            and message["content"] == filtered[-1]["content"]
+        ):
+            # Replace the previous failed attempt with the latest one
+            filtered[-1] = message
+        else:
+            filtered.append(message)
+
+    return filtered
 
 def create_conversation_chat(conversation_id, user_id):
     # Confirm that this conversation belongs to the logged-in user
@@ -297,23 +319,7 @@ def home():
             .order("created_at")
             .execute()
         )
-        # Hide consecutive identical failed prompts from the UI.
-        # Keep every original message in Supabase.
-        messages = []
-
-        for message in result.data:
-            if (
-                messages
-                and message["role"] == "user"
-                and message.get("status") == "failed"
-                and messages[-1]["role"] == "user"
-                and messages[-1].get("status") == "failed"
-                and message["content"] == messages[-1]["content"]
-            ):
-                # Display only the latest failed attempt
-                messages[-1] = message
-            else:
-                messages.append(message)
+        messages = filter_duplicate_failed_messages(result.data)
 
     error = session.pop("error", error)
 
@@ -396,7 +402,7 @@ def export_conversation(conversation_id):
 
     export_format = request.args.get("format", "txt").lower()
 
-    if export_format not in ("txt", "md"):
+    if export_format not in ("txt", "md", "pdf"):
         return "Unsupported export format.", 400
 
     # Confirm conversation ownership
@@ -435,6 +441,28 @@ def export_conversation(conversation_id):
             break
 
         offset += page_size
+        # Use the same clean history as the chat interface.
+        # The original Supabase messages remain unchanged.
+        messages = filter_duplicate_failed_messages(messages)
+
+    # Generate PDF using the same authenticated conversation data
+    if export_format == "pdf":
+
+        pdf_file = create_conversation_pdf(
+            conversation["title"],
+            messages
+        )
+
+        response = send_file(
+            pdf_file,
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=f"conversation-{conversation_id}.pdf"
+        )
+
+        response.headers["Cache-Control"] = "no-store"
+
+        return response
 
     # Construct the exported transcript
     lines = []

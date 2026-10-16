@@ -206,6 +206,13 @@
                     >
                         Markdown (.md)
                     </a>
+
+                    <a
+                        id="export-pdf"
+                        href="/export-conversation/{{ conversation_id }}?format=pdf"
+                    >
+                        PDF document (.pdf)
+                    </a>
                 </div>
             </details>
         </div>
@@ -867,6 +874,9 @@
 
                 document.getElementById("export-md").href =
                     "/export-conversation/" + conversationId + "?format=md";
+
+                document.getElementById("export-pdf").href =
+                    "/export-conversation/" + conversationId + "?format=pdf";
 
                 // Main conversation container
                 const item = document.createElement("div");
