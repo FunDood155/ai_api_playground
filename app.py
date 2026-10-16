@@ -119,6 +119,30 @@ def create_conversation_chat(conversation_id, user_id):
         history=history
     )
 
+def filter_successful_messages(messages):
+    """Keep completed user/AI pairs, including successful retries."""
+
+    filtered = []
+    index = 0
+
+    while index < len(messages) - 1:
+        current = messages[index]
+        following = messages[index + 1]
+
+        valid_pair = (
+            current["role"] == "user"
+            and current.get("status") in ("completed", None)
+            and following["role"] == "ai"
+        )
+
+        if valid_pair:
+            filtered.extend([current, following])
+            index += 2
+        else:
+            index += 1
+
+    return filtered
+
 @app.route("/", methods=["GET", "POST"])
 def home():
     if "user_id" not in session:
@@ -405,6 +429,11 @@ def export_conversation(conversation_id):
     if export_format not in ("txt", "md", "pdf"):
         return "Unsupported export format.", 400
 
+    export_mode = request.args.get("mode", "clean").lower()
+
+    if export_mode not in ("clean", "complete", "successful"):
+        return "Unsupported export mode.", 400
+
     # Confirm conversation ownership
     conversation_result = (
         supabase.table("conversations")
@@ -441,9 +470,15 @@ def export_conversation(conversation_id):
             break
 
         offset += page_size
-        # Use the same clean history as the chat interface.
-        # The original Supabase messages remain unchanged.
+
+    # Apply the selected export mode after loading all messages
+    if export_mode == "clean":
         messages = filter_duplicate_failed_messages(messages)
+
+    elif export_mode == "successful":
+        messages = filter_successful_messages(messages)
+
+    # Complete mode leaves the original message list unchanged    
 
     # Generate PDF using the same authenticated conversation data
     if export_format == "pdf":
@@ -457,7 +492,7 @@ def export_conversation(conversation_id):
             pdf_file,
             mimetype="application/pdf",
             as_attachment=True,
-            download_name=f"conversation-{conversation_id}.pdf"
+            download_name=f"conversation-{conversation_id}-{export_mode}.pdf"
         )
 
         response.headers["Cache-Control"] = "no-store"
@@ -518,7 +553,7 @@ def export_conversation(conversation_id):
         file_data,
         mimetype=mimetype,
         as_attachment=True,
-        download_name=f"conversation-{conversation_id}.{export_format}"
+        download_name=f"conversation-{conversation_id}-{export_mode}.{export_format}"
     )
 
     # Avoid caching private conversation downloads

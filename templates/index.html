@@ -193,6 +193,15 @@
                 <summary>↓ Export</summary>
 
                 <div class="export-options">
+                    <label class="export-mode-label" for="export-mode">
+                        Export mode
+                    </label>
+
+                    <select id="export-mode" class="export-mode-select">
+                        <option value="clean">Clean</option>
+                        <option value="complete">Complete history</option>
+                        <option value="successful">Successful only</option>
+                    </select>
                     <a
                         id="export-txt"
                         href="/export-conversation/{{ conversation_id }}?format=txt"
@@ -342,6 +351,52 @@
     // -------------------------
 
     const exportMenu = document.getElementById("export-menu");
+
+
+    const exportModeSelect = document.getElementById("export-mode");
+
+    function updateExportLinks(conversationId) {
+
+        if (!conversationId) {
+            return;
+        }
+
+        const mode = exportModeSelect.value;
+
+        ["txt", "md", "pdf"].forEach(function (format) {
+
+            const link = document.getElementById(
+                "export-" + format
+            );
+
+            const params = new URLSearchParams({
+                format: format,
+                mode: mode
+            });
+
+            link.href =
+                "/export-conversation/" +
+                encodeURIComponent(conversationId) +
+                "?" +
+                params.toString();
+        });
+    }
+
+    // Update downloads when the user changes export mode
+    exportModeSelect.addEventListener("change", function () {
+
+        const conversationId = document.getElementById(
+            "conversation-id"
+        ).value;
+
+        updateExportLinks(conversationId);
+    });
+
+    // Initialize links for an existing conversation
+    updateExportLinks(
+        document.getElementById("conversation-id").value
+    );
+
 
     // Close when clicking outside
     document.addEventListener("click", function (event) {
@@ -868,15 +923,7 @@
 
                 // Enable exporting the newly created conversation
                 exportMenu.hidden = false;
-
-                document.getElementById("export-txt").href =
-                    "/export-conversation/" + conversationId + "?format=txt";
-
-                document.getElementById("export-md").href =
-                    "/export-conversation/" + conversationId + "?format=md";
-
-                document.getElementById("export-pdf").href =
-                    "/export-conversation/" + conversationId + "?format=pdf";
+                updateExportLinks(conversationId);
 
                 // Main conversation container
                 const item = document.createElement("div");

@@ -1198,3 +1198,30 @@ body.sidebar-collapsed .conversation-menu {
 .export-options a:hover {
     background: #404040;
 }
+
+/* Export mode selector */
+
+.export-mode-label {
+    display: block;
+    padding: 7px 6px 5px;
+    color: #aaa;
+    font-size: 12px;
+}
+
+.export-mode-select {
+    width: 100%;
+    padding: 9px;
+    margin-bottom: 8px;
+
+    background: #202020;
+    color: #eee;
+
+    border: 1px solid #555;
+    border-radius: 7px;
+    font-size: 13px;
+}
+
+.export-mode-select:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 2px;
+}
