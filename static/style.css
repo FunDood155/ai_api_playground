@@ -1368,3 +1368,53 @@ body.sidebar-collapsed .conversation-menu {
     color: #aaa;
     font-size: 13px;
 }
+
+/* -------------------------
+   Search result previews
+------------------------- */
+
+.conversation-item[hidden] {
+    display: none;
+}
+
+.search-match-preview {
+    margin: 0 8px 10px;
+    padding: 9px 10px;
+
+    background: #252525;
+    border-left: 2px solid #668ac4;
+    border-radius: 5px;
+
+    overflow-wrap: anywhere;
+}
+
+.search-match-preview[hidden] {
+    display: none;
+}
+
+.search-match-role {
+    display: block;
+    margin-bottom: 5px;
+    color: #aaa;
+    font-size: 11px;
+}
+
+.search-match-excerpt {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+
+    overflow: hidden;
+    color: #ddd;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.search-match-preview mark,
+.conversation-row a mark {
+    background: #e0bb57;
+    color: #181818;
+    border-radius: 2px;
+    padding: 0 1px;
+}

@@ -392,24 +392,64 @@ def search_messages():
             .replace("_", "\\_")
         )
 
+
         # Search only messages belonging to owned conversations
         result = (
             supabase.table("messages")
-            .select("conversation_id")
+            .select("id, conversation_id, role, content")
             .in_("conversation_id", owned_ids)
             .ilike("content", f"%{safe_query}%")
+            .order("id", desc=True)
             .limit(1000)
             .execute()
         )
 
-        matching_ids = sorted({
-            message["conversation_id"]
-            for message in result.data
-        })
+        matching_ids = set()
+        previews = []
+
+        for message in result.data:
+            conversation_id = message["conversation_id"]
+
+            # Show only the latest matching message
+            # from each conversation.
+            if conversation_id in matching_ids:
+                continue
+
+            matching_ids.add(conversation_id)
+
+            content = " ".join(
+                (message.get("content") or "").split()
+            )
+
+            match_position = content.lower().find(query.lower())
+
+            # Include context before and after the keyword.
+            start = max(0, match_position - 50)
+            end = min(
+                len(content),
+                match_position + len(query) + 90
+            )
+
+            preview = content[start:end]
+
+            if start > 0:
+                preview = "..." + preview
+
+            if end < len(content):
+                preview += "..."
+
+            previews.append({
+                "conversation_id": conversation_id,
+                "message_id": message["id"],
+                "role": message["role"],
+                "preview": preview
+            })
 
         return jsonify({
-            "conversation_ids": matching_ids
+            "conversation_ids": sorted(matching_ids),
+            "matches": previews
         })
+
 
     except Exception:
         app.logger.exception("Message search failed")

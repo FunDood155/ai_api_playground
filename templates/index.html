@@ -878,10 +878,51 @@
     let searchTimer = null;
     let searchVersion = 0;
 
-    // Display matching conversation items
+    
+    // Highlight matching words without using innerHTML.
+    function highlightSearchText(container, text, query) {
+        container.replaceChildren();
+
+        if (!query) {
+            container.textContent = text;
+            return;
+        }
+
+        const source = text.toLowerCase();
+        const keyword = query.toLowerCase();
+
+        let cursor = 0;
+        let position = source.indexOf(keyword);
+
+        while (position !== -1) {
+            container.appendChild(
+                document.createTextNode(
+                    text.slice(cursor, position)
+                )
+            );
+
+            const mark = document.createElement("mark");
+            mark.textContent = text.slice(
+                position,
+                position + query.length
+            );
+
+            container.appendChild(mark);
+
+            cursor = position + query.length;
+            position = source.indexOf(keyword, cursor);
+        }
+
+        container.appendChild(
+            document.createTextNode(text.slice(cursor))
+        );
+    }
+
+    // Display matching conversations and message previews.
     function displaySearchResults(
         query,
         messageIds = new Set(),
+        previews = new Map(),
         searching = false,
         failed = false
     ) {
@@ -892,26 +933,90 @@
         let matchCount = 0;
 
         items.forEach(function (item) {
-
-            const link = item.querySelector(".conversation-row a");
+            const link = item.querySelector(
+                ".conversation-row a"
+            );
 
             if (!link) {
                 return;
             }
 
-            const title = link.textContent.toLowerCase();
+            // Preserve original title even when highlighted.
+            if (!link.dataset.searchOriginalTitle) {
+                link.dataset.searchOriginalTitle =
+                    link.textContent;
+            }
+
+            const originalTitle =
+                link.dataset.searchOriginalTitle;
 
             const conversationId = link.getAttribute("href")
                 .split("/")
                 .pop();
 
-            const matchesTitle = title.includes(query);
-            const matchesMessage = messageIds.has(conversationId);
+            const matchesTitle = originalTitle
+                .toLowerCase()
+                .includes(query);
+
+            const matchesMessage =
+                messageIds.has(conversationId);
 
             const matches =
-                query === "" || matchesTitle || matchesMessage;
+                query === "" ||
+                matchesTitle ||
+                matchesMessage;
 
             item.hidden = !matches;
+
+            // Highlight keywords in conversation titles too.
+            highlightSearchText(link, originalTitle, query);
+
+            // Create a preview container only when needed.
+            let preview = item.querySelector(
+                ".search-match-preview"
+            );
+
+            const match = previews.get(conversationId);
+
+            if (matches && match && query) {
+                if (!preview) {
+                    preview = document.createElement("div");
+                    preview.className = "search-match-preview";
+
+                    const renameForm = item.querySelector(
+                        ".rename-form"
+                    );
+
+                    item.insertBefore(preview, renameForm);
+                }
+
+                preview.hidden = false;
+                preview.replaceChildren();
+
+                const role = document.createElement("span");
+                role.className = "search-match-role";
+
+                role.textContent =
+                    match.role === "user"
+                        ? "You · Matching message"
+                        : "AI · Matching message";
+
+                const excerpt = document.createElement("span");
+                excerpt.className = "search-match-excerpt";
+
+                highlightSearchText(
+                    excerpt,
+                    match.preview || "",
+                    query
+                );
+
+                preview.append(role, excerpt);
+
+            } else if (preview) {
+                // Remove stale previews when search changes.
+                preview.hidden = true;
+                preview.replaceChildren();
+            }
 
             if (matches) {
                 matchCount++;
@@ -928,14 +1033,14 @@
         if (searching) {
             searchEmpty.textContent = "Searching messages...";
         } else if (failed) {
-            searchEmpty.textContent = "Message search unavailable.";
-        } else if (query.length < 2) {
             searchEmpty.textContent =
-                "Type at least 2 characters to search messages.";
+                "Message search unavailable.";
         } else {
-            searchEmpty.textContent = "No matching conversations.";
+            searchEmpty.textContent =
+                "No matching conversations.";
         }
     }
+
 
     // Called whenever the search input changes
     function updateConversationSearch() {
@@ -954,6 +1059,7 @@
         displaySearchResults(
             query,
             new Set(),
+            new Map(),
             query.length >= 2
         );
 
@@ -980,12 +1086,29 @@
                     return;
                 }
 
+                
                 const matchingIds = new Set(
                     data.conversation_ids.map(String)
                 );
 
-                // Combine title matches and message matches
-                displaySearchResults(query, matchingIds);
+                // Store the latest matching preview
+                // for each conversation.
+                const previews = new Map();
+
+                (data.matches || []).forEach(function (match) {
+                    previews.set(
+                        String(match.conversation_id),
+                        match
+                    );
+                });
+
+                // Display matching titles and previews.
+                displaySearchResults(
+                    query,
+                    matchingIds,
+                    previews
+                );
+
 
             } catch (error) {
 
@@ -996,7 +1119,13 @@
                 console.error("Message search error:", error);
 
                 // Title search remains usable
-                displaySearchResults(query, new Set(), false, true);
+                displaySearchResults(
+                    query,
+                    new Set(),
+                    new Map(),
+                    false,
+                    true
+                );
             }
 
         }, 300);
