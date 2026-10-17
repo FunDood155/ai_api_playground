@@ -49,14 +49,34 @@
             </a>
 
             <div class="sidebar-search">
-                <input
-                    type="search"
-                    id="conversation-search"
-                    placeholder="Search conversations..."
-                    aria-label="Search conversations"
-                    autocomplete="off"
-                >
-            </div>
+                    <input
+                        type="search"
+                        id="conversation-search"
+                        placeholder="Search conversations..."
+                        aria-label="Search conversations"
+                        autocomplete="off"
+                    >
+
+                    <div class="search-role-filters" role="group"
+                        aria-label="Search message sender" hidden>
+
+                        <button type="button" class="search-role-button"
+                                data-search-role="all" aria-pressed="true">
+                            All
+                        </button>
+
+                        <button type="button" class="search-role-button"
+                                data-search-role="user" aria-pressed="false">
+                            You
+                        </button>
+
+                        <button type="button" class="search-role-button"
+                                data-search-role="ai" aria-pressed="false">
+                            AI
+                        </button>
+
+                    </div>
+                </div>
 
             <div class="conversation-list">
 
@@ -897,6 +917,51 @@
     const searchResultsKey =
     "ai-playground-results-" + {{ session["user_id"] | tojson }};
 
+    // Remember the chosen sender filter for this browser tab.
+    const searchRoleKey =
+        "ai-playground-role-" + {{ session["user_id"] | tojson }};
+
+    const searchRoleButtons = document.querySelectorAll(
+        ".search-role-button"
+    );
+
+    let searchRole = sessionStorage.getItem(searchRoleKey) || "all";
+
+    if (!["all", "user", "ai"].includes(searchRole)) {
+        searchRole = "all";
+    }
+
+    // Show which filter is currently selected.
+    function updateSearchRoleButtons() {
+        searchRoleButtons.forEach(function (button) {
+            const active = button.dataset.searchRole === searchRole;
+
+            button.setAttribute("aria-pressed", String(active));
+        });
+    }
+
+    updateSearchRoleButtons();
+
+    // Change filter without changing the search keyword.
+    searchRoleButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+            const nextRole = button.dataset.searchRole;
+
+            if (nextRole === searchRole) {
+                return;
+            }
+
+            searchRole = nextRole;
+
+            sessionStorage.setItem(searchRoleKey, searchRole);
+
+            updateSearchRoleButtons();
+
+            // Update search immediately when a filter is selected.
+            updateConversationSearch(true);
+        });
+    });
+
     
     // Highlight matching words without using innerHTML.
     function highlightSearchText(container, text, query) {
@@ -1081,6 +1146,16 @@
         const query = conversationSearch.value
             .trim()
             .toLowerCase();
+        
+        // Show role filters only when a search is active.
+        const roleFilters = document.querySelector(
+            ".search-role-filters"
+        );
+
+        roleFilters.hidden = query.length < 2;
+
+        // Keep separate cached results for All, You, and AI.
+        const activeResultsKey = searchResultsKey + "-" + searchRole;
 
         // Keep the current search across conversation navigation.
         if (query) {
@@ -1090,6 +1165,18 @@
             );
         } else {
             sessionStorage.removeItem(searchStorageKey);
+
+            // Reset the sender filter when search is cleared.
+            searchRole = "all";
+            sessionStorage.removeItem(searchRoleKey);
+            updateSearchRoleButtons();
+
+            // Clear results for every role when search is cleared.
+            ["all", "user", "ai"].forEach(function (role) {
+                sessionStorage.removeItem(searchResultsKey + "-" + role);
+            });
+
+            // Remove any cache stored by the older implementation.
             sessionStorage.removeItem(searchResultsKey);
         }
 
@@ -1105,7 +1192,7 @@
 
     try {
         cached = JSON.parse(
-            sessionStorage.getItem(searchResultsKey) || "null"
+            sessionStorage.getItem(activeResultsKey) || "null"
         );
     } catch (error) {
         cached = null;
@@ -1150,7 +1237,10 @@
 
             try {
                 const response = await fetch(
-                    "/search-messages?q=" + encodeURIComponent(query)
+                    "/search-messages?q=" +
+                    encodeURIComponent(query) +
+                    "&role=" +
+                    encodeURIComponent(searchRole)
                 );
 
                 if (!response.ok) {
@@ -1182,7 +1272,7 @@
                 // Cache successful results for the next page navigation.
                 try {
                     sessionStorage.setItem(
-                        searchResultsKey,
+                        activeResultsKey,
                         JSON.stringify({
                             query: query,
                             conversation_ids: data.conversation_ids,

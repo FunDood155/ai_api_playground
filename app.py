@@ -362,6 +362,13 @@ def search_messages():
         return jsonify({"error": "Please log in again."}), 401
 
     query = request.args.get("q", "").strip()
+    # Filter search results by message sender.
+    search_role = request.args.get("role", "all").lower()
+
+    if search_role not in ("all", "user", "ai"):
+        return jsonify({
+            "error": "Unsupported search role."
+        }), 400
 
     # Avoid unnecessary database searches
     if len(query) < 2:
@@ -394,15 +401,26 @@ def search_messages():
 
 
         # Search only messages belonging to owned conversations
-        result = (
+
+        # Search only messages belonging to owned conversations.
+        search_query = (
             supabase.table("messages")
             .select("id, conversation_id, role, content")
             .in_("conversation_id", owned_ids)
             .ilike("content", f"%{safe_query}%")
+        )
+
+        # Apply sender filtering before retrieving results.
+        if search_role != "all":
+            search_query = search_query.eq("role", search_role)
+
+        result = (
+            search_query
             .order("id", desc=True)
             .limit(1000)
             .execute()
         )
+
 
         matching_ids = set()
         previews = []

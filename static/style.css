@@ -1470,3 +1470,52 @@ body.sidebar-collapsed .conversation-menu {
 .restoring-search .conversation-list {
     visibility: hidden;
 }
+/* -------------------------
+   Search role filters
+------------------------- */
+
+.search-role-filters {
+    display: flex;
+    gap: 5px;
+    margin-top: 9px;
+    padding: 4px;
+    background: #252525;
+    border: 1px solid #383838;
+    border-radius: 9px;
+}
+
+.search-role-button {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 7px 5px;
+
+    background: transparent;
+    color: #aaa;
+    border: none;
+    border-radius: 6px;
+
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.search-role-button:hover {
+    background: #343434;
+    color: #fff;
+}
+
+.search-role-button[aria-pressed="true"] {
+    background: #454545;
+    color: #fff;
+    font-weight: 600;
+}
+
+.search-role-button:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 2px;
+}
+/* Hide sender filters when search is inactive */
+.search-role-filters[hidden] {
+    display: none;
+}
