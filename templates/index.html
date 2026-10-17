@@ -202,6 +202,15 @@
                         <option value="complete">Complete history</option>
                         <option value="successful">Successful only</option>
                     </select>
+
+                    <button
+                        type="button"
+                        id="select-messages-button"
+                        class="select-messages-button"
+                    >
+                        ☑ Select messages...
+                    </button>
+
                     <a
                         id="export-txt"
                         href="/export-conversation/{{ conversation_id }}?format=txt"
@@ -226,7 +235,81 @@
             </details>
         </div>
 
-        <!-- <h1>AI API Playground</h1> -->
+        
+        <dialog
+            id="selected-export-dialog"
+            class="selected-export-dialog"
+            aria-labelledby="selected-export-title"
+        >
+            <div class="selected-export-header">
+                <h2 id="selected-export-title">
+                    Select messages to export
+                </h2>
+
+                <button
+                    type="button"
+                    id="selected-export-close"
+                    aria-label="Close selection"
+                >
+                    ×
+                </button>
+            </div>
+
+            <p class="selected-export-help">
+                Choose individual messages. Successful Only requires
+                both the user prompt and its matching AI response.
+            </p>
+
+            <label for="selected-export-mode">
+                Export mode
+            </label>
+
+            <select
+                id="selected-export-mode"
+                class="export-mode-select"
+            >
+                <option value="clean">Clean</option>
+                <option value="complete">Complete history</option>
+                <option value="successful">Successful only</option>
+            </select>
+
+            <div class="selected-export-actions">
+                <button type="button" id="selected-export-all">
+                    Select all
+                </button>
+
+                <button type="button" id="selected-export-clear">
+                    Clear
+                </button>
+            </div>
+
+            <div
+                id="selected-export-message-list"
+                class="selected-export-message-list"
+            ></div>
+
+            <p
+                id="selected-export-status"
+                class="selected-export-status"
+                role="status"
+                aria-live="polite"
+            ></p>
+
+            <div class="selected-export-downloads">
+                <button type="button" data-selected-format="pdf" disabled>
+                    Download PDF
+                </button>
+
+                <button type="button" data-selected-format="txt" disabled>
+                    Download TXT
+                </button>
+
+                <button type="button" data-selected-format="md" disabled>
+                    Download MD
+                </button>
+            </div>
+        </dialog>
+
 
         <div class="chat">
 
@@ -396,6 +479,271 @@
     updateExportLinks(
         document.getElementById("conversation-id").value
     );
+
+
+    // -------------------------
+    // Selected message export
+    // -------------------------
+
+    const selectedExportDialog = document.getElementById(
+        "selected-export-dialog"
+    );
+
+    const selectedExportList = document.getElementById(
+        "selected-export-message-list"
+    );
+
+    const selectedExportStatus = document.getElementById(
+        "selected-export-status"
+    );
+
+    const selectedExportMode = document.getElementById(
+        "selected-export-mode"
+    );
+
+    const selectedExportButtons = Array.from(
+        document.querySelectorAll("[data-selected-format]")
+    );
+
+    function getSelectedMessageIds() {
+        return Array.from(
+            selectedExportList.querySelectorAll(
+                'input[type="checkbox"]:checked'
+            )
+        ).map(checkbox => checkbox.value);
+    }
+
+    function updateSelectedCount() {
+        const total = selectedExportList.querySelectorAll(
+            'input[type="checkbox"]'
+        ).length;
+
+        const count = getSelectedMessageIds().length;
+
+        selectedExportStatus.textContent =
+            count + " of " + total + " messages selected";
+
+        selectedExportButtons.forEach(button => {
+            button.disabled = count === 0;
+        });
+    }
+
+    // Render the original message records returned by Flask.
+    function renderSelectableMessages(messages) {
+        selectedExportList.replaceChildren();
+
+        messages.forEach(function (message) {
+            const label = document.createElement("label");
+            label.className = "selected-export-item";
+
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.value = String(message.id);
+
+            const details = document.createElement("span");
+            details.className = "selected-export-item-details";
+
+            const title = document.createElement("strong");
+
+            const role = message.role === "user" ? "You" : "AI";
+            const status = message.status || "";
+
+            title.textContent =
+                role + " #" + message.id +
+                (status ? " — " + status : "");
+
+            const preview = document.createElement("span");
+            preview.textContent =
+                message.preview || "(Empty message)";
+
+            details.append(title, preview);
+            label.append(checkbox, details);
+
+            selectedExportList.appendChild(label);
+        });
+
+        updateSelectedCount();
+    }
+
+    // Open the selection window and load the conversation.
+    document.getElementById(
+        "select-messages-button"
+    ).addEventListener("click", async function () {
+        const conversationId = document.getElementById(
+            "conversation-id"
+        ).value;
+
+        if (!conversationId) {
+            return;
+        }
+
+        exportMenu.open = false;
+
+        selectedExportMode.value = exportModeSelect.value;
+
+        selectedExportList.replaceChildren();
+        selectedExportStatus.textContent = "Loading messages...";
+
+        selectedExportButtons.forEach(button => {
+            button.disabled = true;
+        });
+
+        selectedExportDialog.showModal();
+
+        try {
+            const response = await fetch(
+                "/export-conversation/" +
+                encodeURIComponent(conversationId) +
+                "/messages"
+            );
+
+            if (!response.ok) {
+                throw new Error("Unable to load messages.");
+            }
+
+            const data = await response.json();
+
+            renderSelectableMessages(data.messages);
+
+        } catch (error) {
+            selectedExportStatus.textContent = error.message;
+        }
+    });
+
+    document.getElementById(
+        "selected-export-close"
+    ).addEventListener("click", function () {
+        selectedExportDialog.close();
+    });
+
+    // Keep the dialog's mode and main export mode consistent.
+    selectedExportMode.addEventListener("change", function () {
+        exportModeSelect.value = selectedExportMode.value;
+
+        updateExportLinks(
+            document.getElementById("conversation-id").value
+        );
+    });
+
+    selectedExportList.addEventListener(
+        "change",
+        updateSelectedCount
+    );
+
+    document.getElementById(
+        "selected-export-all"
+    ).addEventListener("click", function () {
+        selectedExportList.querySelectorAll(
+            'input[type="checkbox"]'
+        ).forEach(checkbox => {
+            checkbox.checked = true;
+        });
+
+        updateSelectedCount();
+    });
+
+    document.getElementById(
+        "selected-export-clear"
+    ).addEventListener("click", function () {
+        selectedExportList.querySelectorAll(
+            'input[type="checkbox"]'
+        ).forEach(checkbox => {
+            checkbox.checked = false;
+        });
+
+        updateSelectedCount();
+    });
+
+    // Submit selected IDs securely through POST.
+    async function downloadSelectedMessages(format) {
+        const conversationId = document.getElementById(
+            "conversation-id"
+        ).value;
+
+        const ids = getSelectedMessageIds();
+        const mode = selectedExportMode.value;
+
+        if (!conversationId || ids.length === 0) {
+            return;
+        }
+
+        const formData = new URLSearchParams();
+        formData.append("selection", "selected");
+
+        ids.forEach(id => {
+            formData.append("message_ids", id);
+        });
+
+        selectedExportButtons.forEach(button => {
+            button.disabled = true;
+        });
+
+        selectedExportStatus.textContent = "Preparing download...";
+
+        try {
+            const params = new URLSearchParams({
+                format: format,
+                mode: mode
+            });
+
+            const response = await fetch(
+                "/export-conversation/" +
+                encodeURIComponent(conversationId) +
+                "?" +
+                params.toString(),
+                {
+                    method: "POST",
+                    body: formData
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error(await response.text());
+            }
+
+            const blob = await response.blob();
+            const downloadUrl = URL.createObjectURL(blob);
+
+            const link = document.createElement("a");
+            link.href = downloadUrl;
+
+            link.download =
+                "conversation-" +
+                conversationId + "-" +
+                mode + "-selected." + format;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            setTimeout(function () {
+                URL.revokeObjectURL(downloadUrl);
+            }, 30000);
+
+            selectedExportStatus.textContent =
+                "Download started.";
+
+        } catch (error) {
+            selectedExportStatus.textContent =
+                error.message || "Export failed.";
+        } finally {
+            const hasSelection =
+                getSelectedMessageIds().length > 0;
+
+            selectedExportButtons.forEach(button => {
+                button.disabled = !hasSelection;
+            });
+        }
+    }
+
+    selectedExportButtons.forEach(function (button) {
+        button.addEventListener("click", function () {
+            downloadSelectedMessages(
+                button.dataset.selectedFormat
+            );
+        });
+    });
+
 
 
     // Close when clicking outside

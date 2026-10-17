@@ -418,6 +418,71 @@ def search_messages():
             "error": "Message search is temporarily unavailable."
         }), 503
 
+@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])
+def get_export_messages(conversation_id):
+
+    if "user_id" not in session:
+        if request.method == "POST":
+            return "Please log in again.", 401
+
+        return redirect(url_for("login"))
+
+    # Verify conversation ownership
+    ownership = (
+        supabase.table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    if not ownership.data:
+        return jsonify({
+            "error": "Conversation not found."
+        }), 404
+
+    # Load all original messages in chronological order
+    messages = []
+    page_size = 500
+    offset = 0
+
+    while True:
+        result = (
+            supabase.table("messages")
+            .select("id, role, content, status, created_at")
+            .eq("conversation_id", conversation_id)
+            .order("id")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+
+        batch = result.data
+        messages.extend(batch)
+
+        if len(batch) < page_size:
+            break
+
+        offset += page_size
+
+    # Return message metadata and short previews
+    selectable_messages = []
+
+    for message in messages:
+        content = message.get("content") or ""
+
+        selectable_messages.append({
+            "id": message["id"],
+            "role": message["role"],
+            "status": message.get("status"),
+            "created_at": message["created_at"],
+            "preview": " ".join(content.split())[:150]
+        })
+
+    return jsonify({
+        "conversation_id": conversation_id,
+        "messages": selectable_messages
+    })
+
 @app.route("/export-conversation/<int:conversation_id>")
 def export_conversation(conversation_id):
 
@@ -456,7 +521,7 @@ def export_conversation(conversation_id):
     while True:
         result = (
             supabase.table("messages")
-            .select("role, content, created_at, status")
+            .select("id, role, content, created_at, status")
             .eq("conversation_id", conversation_id)
             .order("id")
             .range(offset, offset + page_size - 1)
@@ -471,14 +536,83 @@ def export_conversation(conversation_id):
 
         offset += page_size
 
-    # Apply the selected export mode after loading all messages
-    if export_mode == "clean":
-        messages = filter_duplicate_failed_messages(messages)
 
-    elif export_mode == "successful":
-        messages = filter_successful_messages(messages)
+    # GET exports the whole conversation.
+    # POST exports selected messages only.
+    selected_ids = None
 
-    # Complete mode leaves the original message list unchanged    
+    if request.method == "POST":
+        if request.form.get("selection") != "selected":
+            return "Invalid selection request.", 400
+
+        raw_ids = request.form.getlist("message_ids")
+
+        if not raw_ids or len(raw_ids) > 5000:
+            return "Select between 1 and 5000 messages.", 400
+
+        if any(
+            not value.isascii() or not value.isdigit()
+            for value in raw_ids
+        ):
+            return "Invalid message IDs.", 400
+
+        selected_ids = {int(value) for value in raw_ids}
+
+        if len(selected_ids) != len(raw_ids):
+            return "Duplicate message IDs are not allowed.", 400
+
+        # All selected IDs must belong to THIS conversation.
+        allowed_ids = {message["id"] for message in messages}
+
+        if not selected_ids.issubset(allowed_ids):
+            return "Invalid message selection.", 400
+
+    # Apply export mode without changing Supabase records.
+    if export_mode == "successful":
+        completed = filter_successful_messages(messages)
+
+        if selected_ids is None:
+            messages = completed
+        else:
+            # Check pairs against ORIGINAL history, not the
+            # shortened selection. Both messages must be selected.
+            messages = [
+                entry
+                for index in range(0, len(completed), 2)
+                if (
+                    completed[index]["id"] in selected_ids
+                    and completed[index + 1]["id"] in selected_ids
+                )
+                for entry in (
+                    completed[index],
+                    completed[index + 1]
+                )
+            ]
+
+    else:
+        if selected_ids is not None:
+            messages = [
+                message
+                for message in messages
+                if message["id"] in selected_ids
+            ]
+
+        if export_mode == "clean":
+            messages = filter_duplicate_failed_messages(messages)
+
+        # Complete mode keeps all selected records unchanged.
+
+    if selected_ids is not None and not messages:
+        return (
+            "No messages match this mode. Successful Only "
+            "requires both the user prompt and its AI response.",
+            400
+        )
+
+    selection_suffix = (
+        "-selected" if selected_ids is not None else ""
+    )
+   
 
     # Generate PDF using the same authenticated conversation data
     if export_format == "pdf":
@@ -492,8 +626,7 @@ def export_conversation(conversation_id):
             pdf_file,
             mimetype="application/pdf",
             as_attachment=True,
-            download_name=f"conversation-{conversation_id}-{export_mode}.pdf"
-        )
+            download_name=f"conversation-{conversation_id}-{export_mode}{selection_suffix}.pdf"        )
 
         response.headers["Cache-Control"] = "no-store"
 
@@ -553,7 +686,7 @@ def export_conversation(conversation_id):
         file_data,
         mimetype=mimetype,
         as_attachment=True,
-        download_name=f"conversation-{conversation_id}-{export_mode}.{export_format}"
+        download_name=f"conversation-{conversation_id}-{export_mode}{selection_suffix}.{export_format}"
     )
 
     # Avoid caching private conversation downloads

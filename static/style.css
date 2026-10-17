@@ -1225,3 +1225,146 @@ body.sidebar-collapsed .conversation-menu {
     outline: 2px solid #8ab4f8;
     outline-offset: 2px;
 }
+
+/* -------------------------
+   Selected message export
+------------------------- */
+
+.select-messages-button {
+    display: block;
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 7px;
+    text-align: left;
+    background: transparent;
+    color: #eee;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.select-messages-button:hover {
+    background: #404040;
+}
+
+.selected-export-dialog {
+    width: min(650px, calc(100vw - 30px));
+    max-height: 85vh;
+    box-sizing: border-box;
+    padding: 20px;
+    background: #202020;
+    color: #eee;
+    border: 1px solid #555;
+    border-radius: 12px;
+}
+
+.selected-export-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.75);
+}
+
+.selected-export-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.selected-export-header h2 {
+    margin: 0;
+    font-size: 19px;
+}
+
+#selected-export-close {
+    padding: 4px 10px;
+    background: #363636;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 24px;
+}
+
+.selected-export-help {
+    color: #aaa;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.selected-export-dialog > label {
+    display: block;
+    margin: 12px 0 6px;
+    font-size: 13px;
+}
+
+.selected-export-actions,
+.selected-export-downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.selected-export-actions button,
+.selected-export-downloads button {
+    padding: 9px 12px;
+    color: #eee;
+    background: #363636;
+    border: 1px solid #555;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.selected-export-downloads button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.selected-export-message-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-height: 40vh;
+    overflow-y: auto;
+    padding: 5px;
+}
+
+.selected-export-item {
+    display: flex;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid #404040;
+    border-radius: 8px;
+    background: #292929;
+    cursor: pointer;
+}
+
+.selected-export-item input {
+    flex-shrink: 0;
+    margin-top: 3px;
+    accent-color: #8ab4f8;
+}
+
+.selected-export-item-details {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.selected-export-item-details strong {
+    font-size: 13px;
+}
+
+.selected-export-item-details > span {
+    color: #bbb;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.selected-export-status {
+    min-height: 18px;
+    color: #aaa;
+    font-size: 13px;
+}
