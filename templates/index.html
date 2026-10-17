@@ -6,6 +6,20 @@
 
     <title>AI API Playground</title>
 
+    <script>
+    // Hide the unfiltered conversation list during search restoration.
+    try {
+        const key =
+            "ai-playground-search-" + {{ session.get("user_id") | tojson }};
+
+        if (sessionStorage.getItem(key)) {
+            document.documentElement.classList.add("restoring-search");
+        }
+    } catch (error) {
+        // Search continues normally if browser storage is unavailable.
+    }
+</script>
+
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -877,6 +891,11 @@
 
     let searchTimer = null;
     let searchVersion = 0;
+    // Remember this user's search within the current browser tab.
+    const searchStorageKey ="ai-playground-search-" + {{ session["user_id"] | tojson }};
+
+    const searchResultsKey =
+    "ai-playground-results-" + {{ session["user_id"] | tojson }};
 
     
     // Highlight matching words without using innerHTML.
@@ -1057,11 +1076,22 @@
 
 
     // Called whenever the search input changes
-    function updateConversationSearch() {
+    function updateConversationSearch(immediate = false) {
 
         const query = conversationSearch.value
             .trim()
             .toLowerCase();
+
+        // Keep the current search across conversation navigation.
+        if (query) {
+            sessionStorage.setItem(
+                searchStorageKey,
+                conversationSearch.value
+            );
+        } else {
+            sessionStorage.removeItem(searchStorageKey);
+            sessionStorage.removeItem(searchResultsKey);
+        }
 
         // Cancel the previous scheduled search
         clearTimeout(searchTimer);
@@ -1069,13 +1099,47 @@
         // Used to ignore outdated responses
         const currentVersion = ++searchVersion;
 
-        // Search conversation titles immediately
-        displaySearchResults(
-            query,
-            new Set(),
-            new Map(),
-            query.length >= 2
+        
+    // Restore cached results immediately when the query matches.
+    let cached = null;
+
+    try {
+        cached = JSON.parse(
+            sessionStorage.getItem(searchResultsKey) || "null"
         );
+    } catch (error) {
+        cached = null;
+    }
+
+    const hasCache = (
+        cached &&
+        cached.query === query &&
+        Array.isArray(cached.conversation_ids) &&
+        Array.isArray(cached.matches)
+    );
+
+    const cachedIds = new Set(
+        hasCache ? cached.conversation_ids.map(String) : []
+    );
+
+    const cachedPreviews = new Map();
+
+    if (hasCache) {
+        cached.matches.forEach(function (match) {
+            cachedPreviews.set(
+                String(match.conversation_id),
+                match
+            );
+        });
+    }
+
+    displaySearchResults(
+        query,
+        cachedIds,
+        cachedPreviews,
+        query.length >= 2 && !hasCache
+    );
+
 
         if (query.length < 2) {
             return;
@@ -1115,6 +1179,19 @@
                         match
                     );
                 });
+                // Cache successful results for the next page navigation.
+                try {
+                    sessionStorage.setItem(
+                        searchResultsKey,
+                        JSON.stringify({
+                            query: query,
+                            conversation_ids: data.conversation_ids,
+                            matches: data.matches || []
+                        })
+                    );
+                } catch (error) {
+                    // Search still works without caching.
+                }
 
                 // Display matching titles and previews.
                 displaySearchResults(
@@ -1142,7 +1219,7 @@
                 );
             }
 
-        }, 300);
+        }, immediate === true ? 0 : 300);
     }
 
     // Search as the user types
@@ -1173,6 +1250,20 @@
         }
 
     }, true);
+
+    // Restore the previous search after page navigation.
+    const savedConversationSearch =
+        sessionStorage.getItem(searchStorageKey);
+
+    if (savedConversationSearch) {
+        conversationSearch.value = savedConversationSearch;
+
+        // Display cached matches immediately, then refresh.
+        updateConversationSearch(true);
+    }
+
+    // Reveal the sidebar after its initial filtering is applied.
+    document.documentElement.classList.remove("restoring-search");
 
     // -------------------------
     // Readable message timestamps
@@ -1329,11 +1420,14 @@
 
 
     // Highlight the search keyword inside the target message.
+    
     function highlightJumpKeywords(target, keyword) {
-        const content = target.querySelector(".ai-response, p");
+        const content = target.classList.contains("ai-message")
+            ? target.querySelector(".ai-response")
+            : target.querySelector("p");
 
         if (!content || !keyword) {
-            return function () {};
+            return { firstMatch: null, cleanup: () => {} };
         }
 
         const search = keyword.toLowerCase();
@@ -1342,62 +1436,76 @@
             NodeFilter.SHOW_TEXT
         );
 
-        const matchingNodes = [];
+        const nodes = [];
         let node;
 
-        // Collect nodes first, before modifying the DOM.
         while ((node = walker.nextNode())) {
-            if (node.textContent.toLowerCase().includes(search)) {
-                matchingNodes.push(node);
+            if (
+                node.textContent.toLowerCase().includes(search) &&
+                !node.parentElement.closest("button, script, style")
+            ) {
+                nodes.push(node);
             }
         }
 
-        matchingNodes.forEach(function (textNode) {
-            const original = textNode.textContent;
-            const lower = original.toLowerCase();
+        const marks = [];
+
+        nodes.forEach(function (textNode) {
+            const text = textNode.textContent;
+            const lower = text.toLowerCase();
             const fragment = document.createDocumentFragment();
 
-            let start = 0;
-            let position = lower.indexOf(search);
+            let cursor = 0;
+            let index = lower.indexOf(search);
 
-            while (position !== -1) {
+            while (index !== -1) {
                 fragment.appendChild(
                     document.createTextNode(
-                        original.slice(start, position)
+                        text.slice(cursor, index)
                     )
                 );
 
                 const mark = document.createElement("mark");
                 mark.className = "search-jump-keyword";
-                mark.textContent = original.slice(
-                    position,
-                    position + keyword.length
+                mark.textContent = text.slice(
+                    index,
+                    index + keyword.length
                 );
 
                 fragment.appendChild(mark);
+                marks.push(mark);
 
-                start = position + keyword.length;
-                position = lower.indexOf(search, start);
+                cursor = index + keyword.length;
+                index = lower.indexOf(search, cursor);
             }
 
             fragment.appendChild(
-                document.createTextNode(original.slice(start))
+                document.createTextNode(text.slice(cursor))
             );
 
-            textNode.replaceWith(fragment);
+            textNode.parentNode.replaceChild(
+                fragment,
+                textNode
+            );
         });
 
-        // Return a cleanup function.
-        return function () {
-            content.querySelectorAll(
-                "mark.search-jump-keyword"
-            ).forEach(function (mark) {
-                mark.replaceWith(
-                    document.createTextNode(mark.textContent)
-                );
-            });
+        return {
+            firstMatch: marks[0] || null,
+
+            cleanup: function () {
+                marks.forEach(function (mark) {
+                    if (mark.isConnected) {
+                        mark.replaceWith(
+                            document.createTextNode(mark.textContent)
+                        );
+                    }
+                });
+
+                content.normalize();
+            }
         };
     }
+
 
 
     // -------------------------
@@ -1440,17 +1548,24 @@
                     inline: "nearest"
                 });
 
-                // Highlight the message and matching keywords.
+                // Highlight the matching message and its keywords.
                 target.classList.add("search-jump-target");
 
-                const removeKeywordHighlights =
-                    highlightJumpKeywords(target, keyword);
+                const highlight = highlightJumpKeywords(target, keyword);
+
+                // Scroll to the first matching word when available.
+                if (highlight.firstMatch) {
+                    highlight.firstMatch.scrollIntoView({
+                        behavior: "auto",
+                        block: "center",
+                        inline: "nearest"
+                    });
+                }
 
                 setTimeout(function () {
-                    removeKeywordHighlights();
-
+                    highlight.cleanup();
                     target.classList.remove("search-jump-target");
-                }, 3500);
+                }, 5000);
             });
         });
     }
@@ -1907,11 +2022,6 @@
 
     function closeMobileSidebar() {
         document.body.classList.remove("sidebar-open");
-
-        // Clear any active search and restore all conversations
-        conversationSearch.value = "";
-        updateConversationSearch();
-
         updateSidebarState();
     }
 

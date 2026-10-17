@@ -1462,3 +1462,11 @@ body.sidebar-collapsed .conversation-menu {
     border-radius: 3px;
     font-weight: 600;
 }
+/* Ensure cleared search previews disappear completely */
+.conversation-menu a.search-match-preview[hidden] {
+    display: none;
+}
+/* Prevent the normal conversation list from flashing during restoration */
+.restoring-search .conversation-list {
+    visibility: hidden;
+}
