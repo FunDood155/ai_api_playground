@@ -318,7 +318,7 @@
                 {% for message in messages %}
 
                     {% if message.role == "user" %}
-                        <div class="message user-message">
+                        <div class="message user-message" id="message-{{ message.id }}">
                             <strong>You</strong>
 
                             <time
@@ -346,7 +346,7 @@
                         </div>
 
                     {% elif message.role == "ai" %}
-                        <div class="message ai-message">
+                        <div class="message ai-message" id="message-{{ message.id }}">
                             <strong>AI</strong>
 
                             <time
@@ -980,7 +980,7 @@
 
             if (matches && match && query) {
                 if (!preview) {
-                    preview = document.createElement("div");
+                    preview = document.createElement("a");
                     preview.className = "search-match-preview";
 
                     const renameForm = item.querySelector(
@@ -990,8 +990,22 @@
                     item.insertBefore(preview, renameForm);
                 }
 
-                preview.hidden = false;
-                preview.replaceChildren();
+                    preview.hidden = false;
+
+                    preview.href =
+                        "/?conversation_id=" +
+                        encodeURIComponent(conversationId) +
+                        "&jump_message_id=" +
+                        encodeURIComponent(match.message_id) +
+                        "&jump_query=" +
+                        encodeURIComponent(query);
+
+                    preview.setAttribute(
+                        "aria-label",
+                        "Jump to matching message"
+                    );
+
+                    preview.replaceChildren();
 
                 const role = document.createElement("span");
                 role.className = "search-match-role";
@@ -1312,6 +1326,137 @@
     responses.forEach(function (response) {
         renderAiMarkdown(response, response.textContent);
     });
+
+
+    // Highlight the search keyword inside the target message.
+    function highlightJumpKeywords(target, keyword) {
+        const content = target.querySelector(".ai-response, p");
+
+        if (!content || !keyword) {
+            return function () {};
+        }
+
+        const search = keyword.toLowerCase();
+        const walker = document.createTreeWalker(
+            content,
+            NodeFilter.SHOW_TEXT
+        );
+
+        const matchingNodes = [];
+        let node;
+
+        // Collect nodes first, before modifying the DOM.
+        while ((node = walker.nextNode())) {
+            if (node.textContent.toLowerCase().includes(search)) {
+                matchingNodes.push(node);
+            }
+        }
+
+        matchingNodes.forEach(function (textNode) {
+            const original = textNode.textContent;
+            const lower = original.toLowerCase();
+            const fragment = document.createDocumentFragment();
+
+            let start = 0;
+            let position = lower.indexOf(search);
+
+            while (position !== -1) {
+                fragment.appendChild(
+                    document.createTextNode(
+                        original.slice(start, position)
+                    )
+                );
+
+                const mark = document.createElement("mark");
+                mark.className = "search-jump-keyword";
+                mark.textContent = original.slice(
+                    position,
+                    position + keyword.length
+                );
+
+                fragment.appendChild(mark);
+
+                start = position + keyword.length;
+                position = lower.indexOf(search, start);
+            }
+
+            fragment.appendChild(
+                document.createTextNode(original.slice(start))
+            );
+
+            textNode.replaceWith(fragment);
+        });
+
+        // Return a cleanup function.
+        return function () {
+            content.querySelectorAll(
+                "mark.search-jump-keyword"
+            ).forEach(function (mark) {
+                mark.replaceWith(
+                    document.createTextNode(mark.textContent)
+                );
+            });
+        };
+    }
+
+
+    // -------------------------
+    // Jump to a searched message
+    // -------------------------
+
+    function jumpToSearchedMessage() {
+        const params = new URLSearchParams(
+            window.location.search
+        );
+
+        const messageId = params.get("jump_message_id");
+        const keyword = (params.get("jump_query") || "").trim();
+
+        // Only accept numeric message IDs.
+        if (!messageId || !/^\d+$/.test(messageId)) {
+            return;
+        }
+
+        const target = document.getElementById(
+            "message-" + messageId
+        );
+
+        if (!target) {
+            console.warn(
+                "Search target is not visible:",
+                messageId
+            );
+            return;
+        }
+
+        // Wait until the browser has completed initial
+        // layout after rendering the saved AI messages.
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+
+                target.scrollIntoView({
+                    behavior: "auto",
+                    block: "center",
+                    inline: "nearest"
+                });
+
+                // Highlight the message and matching keywords.
+                target.classList.add("search-jump-target");
+
+                const removeKeywordHighlights =
+                    highlightJumpKeywords(target, keyword);
+
+                setTimeout(function () {
+                    removeKeywordHighlights();
+
+                    target.classList.remove("search-jump-target");
+                }, 3500);
+            });
+        });
+    }
+
+    jumpToSearchedMessage();
+
 
 
     // -------------------------
