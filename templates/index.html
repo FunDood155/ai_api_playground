@@ -256,8 +256,8 @@
             </div>
 
             <p class="selected-export-help">
-                Choose individual messages. Successful Only requires
-                both the user prompt and its matching AI response.
+                Choose the conversation entries to include in your export.
+                Completed exchanges are selected together automatically.
             </p>
 
             <label for="selected-export-mode">
@@ -481,8 +481,9 @@
     );
 
 
+
     // -------------------------
-    // Selected message export
+    // Mode-first selected export
     // -------------------------
 
     const selectedExportDialog = document.getElementById(
@@ -505,7 +506,18 @@
         document.querySelectorAll("[data-selected-format]")
     );
 
-    function getSelectedMessageIds() {
+    const selectAllButton = document.getElementById(
+        "selected-export-all"
+    );
+
+    const clearButton = document.getElementById(
+        "selected-export-clear"
+    );
+
+    let selectionRequestVersion = 0;
+    let selectionBusy = false;
+
+    function getSelectedGroupIds() {
         return Array.from(
             selectedExportList.querySelectorAll(
                 'input[type="checkbox"]:checked'
@@ -518,68 +530,91 @@
             'input[type="checkbox"]'
         ).length;
 
-        const count = getSelectedMessageIds().length;
+        const count = getSelectedGroupIds().length;
 
         selectedExportStatus.textContent =
-            count + " of " + total + " messages selected";
+            count + " of " + total + " entries selected";
 
         selectedExportButtons.forEach(button => {
-            button.disabled = count === 0;
+            button.disabled = selectionBusy || count === 0;
         });
     }
 
-    // Render the original message records returned by Flask.
-    function renderSelectableMessages(messages) {
+    function renderSelectableGroups(groups) {
         selectedExportList.replaceChildren();
 
-        messages.forEach(function (message) {
+        groups.forEach(function (group) {
             const label = document.createElement("label");
             label.className = "selected-export-item";
 
             const checkbox = document.createElement("input");
             checkbox.type = "checkbox";
-            checkbox.value = String(message.id);
+            checkbox.value = String(group.id);
 
             const details = document.createElement("span");
             details.className = "selected-export-item-details";
 
-            const title = document.createElement("strong");
+            const heading = document.createElement("strong");
 
-            const role = message.role === "user" ? "You" : "AI";
-            const status = message.status || "";
+            if (group.kind === "exchange") {
+                heading.textContent =
+                    "Completed exchange #" + group.id;
+            } else {
+                const first = group.messages[0];
+                const role = first.role === "user" ? "You" : "AI";
 
-            title.textContent =
-                role + " #" + message.id +
-                (status ? " — " + status : "");
+                heading.textContent =
+                    role + " #" + group.id +
+                    (first.status ? " — " + first.status : "");
+            }
 
-            const preview = document.createElement("span");
-            preview.textContent =
-                message.preview || "(Empty message)";
+            details.appendChild(heading);
 
-            details.append(title, preview);
+            // One checkbox can represent both sides of an exchange.
+            group.messages.forEach(function (message) {
+                const preview = document.createElement("span");
+
+                const role = message.role === "user"
+                    ? "You"
+                    : "AI";
+
+                preview.textContent =
+                    role + ": " +
+                    (message.preview || "(Empty message)");
+
+                details.appendChild(preview);
+            });
+
             label.append(checkbox, details);
-
             selectedExportList.appendChild(label);
         });
 
-        updateSelectedCount();
+        if (groups.length === 0) {
+            selectedExportStatus.textContent =
+                "No entries available in this export mode.";
+
+            selectedExportButtons.forEach(button => {
+                button.disabled = true;
+            });
+        } else {
+            updateSelectedCount();
+        }
     }
 
-    // Open the selection window and load the conversation.
-    document.getElementById(
-        "select-messages-button"
-    ).addEventListener("click", async function () {
+    async function loadSelectableGroups() {
         const conversationId = document.getElementById(
             "conversation-id"
         ).value;
 
         if (!conversationId) {
+            selectedExportStatus.textContent =
+                "No conversation selected.";
             return;
         }
 
-        exportMenu.open = false;
-
-        selectedExportMode.value = exportModeSelect.value;
+        // Ignore responses from older requests if the user
+        // changes export mode before loading finishes.
+        const requestVersion = ++selectionRequestVersion;
 
         selectedExportList.replaceChildren();
         selectedExportStatus.textContent = "Loading messages...";
@@ -588,26 +623,76 @@
             button.disabled = true;
         });
 
-        selectedExportDialog.showModal();
+        selectAllButton.disabled = true;
+        clearButton.disabled = true;
+
+        const params = new URLSearchParams({
+            mode: selectedExportMode.value
+        });
 
         try {
             const response = await fetch(
                 "/export-conversation/" +
                 encodeURIComponent(conversationId) +
-                "/messages"
+                "/messages?" +
+                params.toString()
             );
 
             if (!response.ok) {
-                throw new Error("Unable to load messages.");
+                let errorMessage =
+                    "Unable to load messages (HTTP " +
+                    response.status + ").";
+
+                if (response.headers.get("content-type")?.includes(
+                    "application/json"
+                )) {
+                    const data = await response.json();
+                    errorMessage = data.error || errorMessage;
+                }
+
+                throw new Error(errorMessage);
             }
 
             const data = await response.json();
 
-            renderSelectableMessages(data.messages);
+            if (!Array.isArray(data.items)) {
+                throw new Error(
+                    "The server returned an invalid message list."
+                );
+            }
+
+            if (
+                requestVersion !== selectionRequestVersion ||
+                !selectedExportDialog.open
+            ) {
+                return;
+            }
+
+            renderSelectableGroups(data.items);
+
+            selectAllButton.disabled = false;
+            clearButton.disabled = false;
 
         } catch (error) {
-            selectedExportStatus.textContent = error.message;
+            if (requestVersion !== selectionRequestVersion) {
+                return;
+            }
+
+            selectedExportStatus.textContent =
+                error.message || "Unable to load messages.";
         }
+    }
+
+    // Open the selection window using the already-chosen mode.
+    document.getElementById(
+        "select-messages-button"
+    ).addEventListener("click", function () {
+        exportMenu.open = false;
+
+        selectedExportMode.value = exportModeSelect.value;
+
+        selectedExportDialog.showModal();
+        loadSelectableGroups();
     });
 
     document.getElementById(
@@ -616,13 +701,19 @@
         selectedExportDialog.close();
     });
 
-    // Keep the dialog's mode and main export mode consistent.
+    selectedExportDialog.addEventListener("close", function () {
+        selectionRequestVersion++;
+    });
+
+    // Switching modes reloads the filtered entries.
     selectedExportMode.addEventListener("change", function () {
         exportModeSelect.value = selectedExportMode.value;
 
         updateExportLinks(
             document.getElementById("conversation-id").value
         );
+
+        loadSelectableGroups();
     });
 
     selectedExportList.addEventListener(
@@ -630,9 +721,7 @@
         updateSelectedCount
     );
 
-    document.getElementById(
-        "selected-export-all"
-    ).addEventListener("click", function () {
+    selectAllButton.addEventListener("click", function () {
         selectedExportList.querySelectorAll(
             'input[type="checkbox"]'
         ).forEach(checkbox => {
@@ -642,9 +731,7 @@
         updateSelectedCount();
     });
 
-    document.getElementById(
-        "selected-export-clear"
-    ).addEventListener("click", function () {
+    clearButton.addEventListener("click", function () {
         selectedExportList.querySelectorAll(
             'input[type="checkbox"]'
         ).forEach(checkbox => {
@@ -654,25 +741,19 @@
         updateSelectedCount();
     });
 
-    // Submit selected IDs securely through POST.
     async function downloadSelectedMessages(format) {
         const conversationId = document.getElementById(
             "conversation-id"
         ).value;
 
-        const ids = getSelectedMessageIds();
+        const groupIds = getSelectedGroupIds();
         const mode = selectedExportMode.value;
 
-        if (!conversationId || ids.length === 0) {
+        if (!conversationId || groupIds.length === 0 || selectionBusy) {
             return;
         }
 
-        const formData = new URLSearchParams();
-        formData.append("selection", "selected");
-
-        ids.forEach(id => {
-            formData.append("message_ids", id);
-        });
+        selectionBusy = true;
 
         selectedExportButtons.forEach(button => {
             button.disabled = true;
@@ -680,12 +761,19 @@
 
         selectedExportStatus.textContent = "Preparing download...";
 
-        try {
-            const params = new URLSearchParams({
-                format: format,
-                mode: mode
-            });
+        const body = new URLSearchParams();
+        body.append("selection", "selected");
 
+        groupIds.forEach(id => {
+            body.append("group_ids", id);
+        });
+
+        const params = new URLSearchParams({
+            format: format,
+            mode: mode
+        });
+
+        try {
             const response = await fetch(
                 "/export-conversation/" +
                 encodeURIComponent(conversationId) +
@@ -693,31 +781,45 @@
                 params.toString(),
                 {
                     method: "POST",
-                    body: formData
+                    body: body
                 }
             );
 
             if (!response.ok) {
-                throw new Error(await response.text());
+                const message = await response.text();
+
+                throw new Error(
+                    message || "Export failed (HTTP " +
+                    response.status + ")."
+                );
+            }
+
+            const type = response.headers.get("content-type") || "";
+
+            if (
+                (format === "pdf" && !type.includes("application/pdf")) ||
+                (format !== "pdf" && !type.startsWith("text/"))
+            ) {
+                throw new Error(
+                    "Unexpected server response. Please log in again."
+                );
             }
 
             const blob = await response.blob();
-            const downloadUrl = URL.createObjectURL(blob);
+            const url = URL.createObjectURL(blob);
 
             const link = document.createElement("a");
-            link.href = downloadUrl;
-
+            link.href = url;
             link.download =
-                "conversation-" +
-                conversationId + "-" +
-                mode + "-selected." + format;
+                "conversation-" + conversationId +
+                "-" + mode + "-selected." + format;
 
             document.body.appendChild(link);
             link.click();
             link.remove();
 
             setTimeout(function () {
-                URL.revokeObjectURL(downloadUrl);
+                URL.revokeObjectURL(url);
             }, 30000);
 
             selectedExportStatus.textContent =
@@ -725,10 +827,11 @@
 
         } catch (error) {
             selectedExportStatus.textContent =
-                error.message || "Export failed.";
+                error.message || "Download failed.";
         } finally {
-            const hasSelection =
-                getSelectedMessageIds().length > 0;
+            selectionBusy = false;
+
+            const hasSelection = getSelectedGroupIds().length > 0;
 
             selectedExportButtons.forEach(button => {
                 button.disabled = !hasSelection;
@@ -743,8 +846,6 @@
             );
         });
     });
-
-
 
     // Close when clicking outside
     document.addEventListener("click", function (event) {

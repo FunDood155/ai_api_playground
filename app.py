@@ -418,75 +418,135 @@ def search_messages():
             "error": "Message search is temporarily unavailable."
         }), 503
 
-@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])
+def build_export_groups(messages, mode):
+    """Filter first, then group matching user/AI exchanges."""
+
+    if mode == "clean":
+        visible = filter_duplicate_failed_messages(messages)
+    elif mode == "successful":
+        visible = filter_successful_messages(messages)
+    else:
+        visible = messages
+
+    groups = []
+    index = 0
+
+    while index < len(visible):
+        current = visible[index]
+
+        is_pair = (
+            current["role"] == "user"
+            and current.get("status") in ("completed", None)
+            and index + 1 < len(visible)
+            and visible[index + 1]["role"] == "ai"
+        )
+
+        size = 2 if is_pair else 1
+
+        groups.append({
+            "id": current["id"],
+            "kind": "exchange" if is_pair else "message",
+            "messages": visible[index:index + size]
+        })
+
+        index += size
+
+    return groups
+
+@app.route("/export-conversation/<int:conversation_id>/messages",methods=["GET"])
 def get_export_messages(conversation_id):
+
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+
+    export_mode = request.args.get("mode", "clean").lower()
+
+    if export_mode not in ("clean", "complete", "successful"):
+        return jsonify({"error": "Unsupported export mode."}), 400
+
+    try:
+        ownership = (
+            supabase.table("conversations")
+            .select("id")
+            .eq("id", conversation_id)
+            .eq("user_id", session["user_id"])
+            .execute()
+        )
+
+        if not ownership.data:
+            return jsonify({
+                "error": "Conversation not found."
+            }), 404
+
+        messages = []
+        page_size = 500
+        offset = 0
+
+        while True:
+            result = (
+                supabase.table("messages")
+                .select("id, role, content, status, created_at")
+                .eq("conversation_id", conversation_id)
+                .order("id")
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+
+            batch = result.data
+            messages.extend(batch)
+
+            if len(batch) < page_size:
+                break
+
+            offset += page_size
+
+        groups = build_export_groups(messages, export_mode)
+
+        items = []
+
+        for group in groups:
+            previews = []
+
+            for message in group["messages"]:
+                content = message.get("content") or ""
+
+                previews.append({
+                    "id": message["id"],
+                    "role": message["role"],
+                    "status": message.get("status"),
+                    "created_at": message.get("created_at"),
+                    "preview": " ".join(content.split())[:150]
+                })
+
+            items.append({
+                "id": group["id"],
+                "kind": group["kind"],
+                "messages": previews
+            })
+
+        response = jsonify({
+            "conversation_id": conversation_id,
+            "mode": export_mode,
+            "items": items
+        })
+
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    except Exception:
+        app.logger.exception("Unable to load selectable messages")
+
+        return jsonify({
+            "error": "Unable to load messages right now."
+        }), 503
+
+@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])
+def export_conversation(conversation_id):
 
     if "user_id" not in session:
         if request.method == "POST":
             return "Please log in again.", 401
 
-        return redirect(url_for("login"))
-
-    # Verify conversation ownership
-    ownership = (
-        supabase.table("conversations")
-        .select("id")
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
-
-    if not ownership.data:
-        return jsonify({
-            "error": "Conversation not found."
-        }), 404
-
-    # Load all original messages in chronological order
-    messages = []
-    page_size = 500
-    offset = 0
-
-    while True:
-        result = (
-            supabase.table("messages")
-            .select("id, role, content, status, created_at")
-            .eq("conversation_id", conversation_id)
-            .order("id")
-            .range(offset, offset + page_size - 1)
-            .execute()
-        )
-
-        batch = result.data
-        messages.extend(batch)
-
-        if len(batch) < page_size:
-            break
-
-        offset += page_size
-
-    # Return message metadata and short previews
-    selectable_messages = []
-
-    for message in messages:
-        content = message.get("content") or ""
-
-        selectable_messages.append({
-            "id": message["id"],
-            "role": message["role"],
-            "status": message.get("status"),
-            "created_at": message["created_at"],
-            "preview": " ".join(content.split())[:150]
-        })
-
-    return jsonify({
-        "conversation_id": conversation_id,
-        "messages": selectable_messages
-    })
-
-@app.route("/export-conversation/<int:conversation_id>")
-def export_conversation(conversation_id):
-
-    if "user_id" not in session:
         return redirect(url_for("login"))
 
     export_format = request.args.get("format", "txt").lower()
@@ -537,82 +597,61 @@ def export_conversation(conversation_id):
         offset += page_size
 
 
-    # GET exports the whole conversation.
-    # POST exports selected messages only.
+
+    # Filter the conversation before applying a selection.
+    # Completed exchanges are grouped automatically.
+    groups = build_export_groups(messages, export_mode)
+
     selected_ids = None
 
     if request.method == "POST":
         if request.form.get("selection") != "selected":
             return "Invalid selection request.", 400
 
-        raw_ids = request.form.getlist("message_ids")
+        raw_ids = request.form.getlist("group_ids")
 
         if not raw_ids or len(raw_ids) > 5000:
-            return "Select between 1 and 5000 messages.", 400
+            return "Invalid number of selected entries.", 400
 
         if any(
-            not value.isascii() or not value.isdigit()
+            not value.isascii()
+            or not value.isdigit()
+            or len(value) > 18
             for value in raw_ids
         ):
-            return "Invalid message IDs.", 400
+            return "Invalid selection IDs.", 400
 
         selected_ids = {int(value) for value in raw_ids}
 
         if len(selected_ids) != len(raw_ids):
-            return "Duplicate message IDs are not allowed.", 400
+            return "Duplicate selection IDs.", 400
 
-        # All selected IDs must belong to THIS conversation.
-        allowed_ids = {message["id"] for message in messages}
+        # Only IDs from the filtered, authorized conversation
+        # are permitted.
+        allowed_ids = {group["id"] for group in groups}
 
         if not selected_ids.issubset(allowed_ids):
             return "Invalid message selection.", 400
 
-    # Apply export mode without changing Supabase records.
-    if export_mode == "successful":
-        completed = filter_successful_messages(messages)
+        groups = [
+            group
+            for group in groups
+            if group["id"] in selected_ids
+        ]
 
-        if selected_ids is None:
-            messages = completed
-        else:
-            # Check pairs against ORIGINAL history, not the
-            # shortened selection. Both messages must be selected.
-            messages = [
-                entry
-                for index in range(0, len(completed), 2)
-                if (
-                    completed[index]["id"] in selected_ids
-                    and completed[index + 1]["id"] in selected_ids
-                )
-                for entry in (
-                    completed[index],
-                    completed[index + 1]
-                )
-            ]
-
-    else:
-        if selected_ids is not None:
-            messages = [
-                message
-                for message in messages
-                if message["id"] in selected_ids
-            ]
-
-        if export_mode == "clean":
-            messages = filter_duplicate_failed_messages(messages)
-
-        # Complete mode keeps all selected records unchanged.
+    # Convert selected groups back into chronological messages.
+    messages = [
+        message
+        for group in groups
+        for message in group["messages"]
+    ]
 
     if selected_ids is not None and not messages:
-        return (
-            "No messages match this mode. Successful Only "
-            "requires both the user prompt and its AI response.",
-            400
-        )
+        return "No messages selected.", 400
 
     selection_suffix = (
         "-selected" if selected_ids is not None else ""
     )
-   
 
     # Generate PDF using the same authenticated conversation data
     if export_format == "pdf":

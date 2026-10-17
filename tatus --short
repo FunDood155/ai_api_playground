@@ -1,0 +1,722 @@
+[1mdiff --git a/app.py b/app.py[m
+[1mindex 25e0e6c..dc22280 100644[m
+[1m--- a/app.py[m
+[1m+++ b/app.py[m
+[36m@@ -418,75 +418,135 @@[m [mdef search_messages():[m
+             "error": "Message search is temporarily unavailable."[m
+         }), 503[m
+ [m
+[31m-@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])[m
+[31m-def get_export_messages(conversation_id):[m
+[32m+[m[32mdef build_export_groups(messages, mode):[m
+[32m+[m[32m    """Filter first, then group matching user/AI exchanges."""[m
+ [m
+[31m-    if "user_id" not in session:[m
+[31m-        if request.method == "POST":[m
+[31m-            return "Please log in again.", 401[m
+[32m+[m[32m    if mode == "clean":[m
+[32m+[m[32m        visible = filter_duplicate_failed_messages(messages)[m
+[32m+[m[32m    elif mode == "successful":[m
+[32m+[m[32m        visible = filter_successful_messages(messages)[m
+[32m+[m[32m    else:[m
+[32m+[m[32m        visible = messages[m
+ [m
+[31m-        return redirect(url_for("login"))[m
+[32m+[m[32m    groups = [][m
+[32m+[m[32m    index = 0[m
+ [m
+[31m-    # Verify conversation ownership[m
+[31m-    ownership = ([m
+[31m-        supabase.table("conversations")[m
+[31m-        .select("id")[m
+[31m-        .eq("id", conversation_id)[m
+[31m-        .eq("user_id", session["user_id"])[m
+[31m-        .execute()[m
+[31m-    )[m
+[32m+[m[32m    while index < len(visible):[m
+[32m+[m[32m        current = visible[index][m
+ [m
+[31m-    if not ownership.data:[m
+[31m-        return jsonify({[m
+[31m-            "error": "Conversation not found."[m
+[31m-        }), 404[m
+[32m+[m[32m        is_pair = ([m
+[32m+[m[32m            current["role"] == "user"[m
+[32m+[m[32m            and current.get("status") in ("completed", None)[m
+[32m+[m[32m            and index + 1 < len(visible)[m
+[32m+[m[32m            and visible[index + 1]["role"] == "ai"[m
+[32m+[m[32m        )[m
+ [m
+[31m-    # Load all original messages in chronological order[m
+[31m-    messages = [][m
+[31m-    page_size = 500[m
+[31m-    offset = 0[m
+[32m+[m[32m        size = 2 if is_pair else 1[m
+ [m
+[31m-    while True:[m
+[31m-        result = ([m
+[31m-            supabase.table("messages")[m
+[31m-            .select("id, role, content, status, created_at")[m
+[31m-            .eq("conversation_id", conversation_id)[m
+[31m-            .order("id")[m
+[31m-            .range(offset, offset + page_size - 1)[m
+[32m+[m[32m        groups.append({[m
+[32m+[m[32m            "id": current["id"],[m
+[32m+[m[32m            "kind": "exchange" if is_pair else "message",[m
+[32m+[m[32m            "messages": visible[index:index + size][m
+[32m+[m[32m        })[m
+[32m+[m
+[32m+[m[32m        index += size[m
+[32m+[m
+[32m+[m[32m    return groups[m
+[32m+[m
+[32m+[m[32m@app.route("/export-conversation/<int:conversation_id>/messages",methods=["GET"])[m
+[32m+[m[32mdef get_export_messages(conversation_id):[m
+[32m+[m
+[32m+[m[32m    if "user_id" not in session:[m
+[32m+[m[32m        return jsonify({"error": "Please log in again."}), 401[m
+[32m+[m
+[32m+[m[32m    export_mode = request.args.get("mode", "clean").lower()[m
+[32m+[m
+[32m+[m[32m    if export_mode not in ("clean", "complete", "successful"):[m
+[32m+[m[32m        return jsonify({"error": "Unsupported export mode."}), 400[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        ownership = ([m
+[32m+[m[32m            supabase.table("conversations")[m
+[32m+[m[32m            .select("id")[m
+[32m+[m[32m            .eq("id", conversation_id)[m
+[32m+[m[32m            .eq("user_id", session["user_id"])[m
+             .execute()[m
+         )[m
+ [m
+[31m-        batch = result.data[m
+[31m-        messages.extend(batch)[m
+[32m+[m[32m        if not ownership.data:[m
+[32m+[m[32m            return jsonify({[m
+[32m+[m[32m                "error": "Conversation not found."[m
+[32m+[m[32m            }), 404[m
+ [m
+[31m-        if len(batch) < page_size:[m
+[31m-            break[m
+[32m+[m[32m        messages = [][m
+[32m+[m[32m        page_size = 500[m
+[32m+[m[32m        offset = 0[m
+[32m+[m
+[32m+[m[32m        while True:[m
+[32m+[m[32m            result = ([m
+[32m+[m[32m                supabase.table("messages")[m
+[32m+[m[32m                .select("id, role, content, status, created_at")[m
+[32m+[m[32m                .eq("conversation_id", conversation_id)[m
+[32m+[m[32m                .order("id")[m
+[32m+[m[32m                .range(offset, offset + page_size - 1)[m
+[32m+[m[32m                .execute()[m
+[32m+[m[32m            )[m
+ [m
+[31m-        offset += page_size[m
+[32m+[m[32m            batch = result.data[m
+[32m+[m[32m            messages.extend(batch)[m
+ [m
+[31m-    # Return message metadata and short previews[m
+[31m-    selectable_messages = [][m
+[32m+[m[32m            if len(batch) < page_size:[m
+[32m+[m[32m                break[m
+ [m
+[31m-    for message in messages:[m
+[31m-        content = message.get("content") or ""[m
+[31m-[m
+[31m-        selectable_messages.append({[m
+[31m-            "id": message["id"],[m
+[31m-            "role": message["role"],[m
+[31m-            "status": message.get("status"),[m
+[31m-            "created_at": message["created_at"],[m
+[31m-            "preview": " ".join(content.split())[:150][m
+[32m+[m[32m            offset += page_size[m
+[32m+[m
+[32m+[m[32m        groups = build_export_groups(messages, export_mode)[m
+[32m+[m
+[32m+[m[32m        items = [][m
+[32m+[m
+[32m+[m[32m        for group in groups:[m
+[32m+[m[32m            previews = [][m
+[32m+[m
+[32m+[m[32m            for message in group["messages"]:[m
+[32m+[m[32m                content = message.get("content") or ""[m
+[32m+[m
+[32m+[m[32m                previews.append({[m
+[32m+[m[32m                    "id": message["id"],[m
+[32m+[m[32m                    "role": message["role"],[m
+[32m+[m[32m                    "status": message.get("status"),[m
+[32m+[m[32m                    "created_at": message.get("created_at"),[m
+[32m+[m[32m                    "preview": " ".join(content.split())[:150][m
+[32m+[m[32m                })[m
+[32m+[m
+[32m+[m[32m            items.append({[m
+[32m+[m[32m                "id": group["id"],[m
+[32m+[m[32m                "kind": group["kind"],[m
+[32m+[m[32m                "messages": previews[m
+[32m+[m[32m            })[m
+[32m+[m
+[32m+[m[32m        response = jsonify({[m
+[32m+[m[32m            "conversation_id": conversation_id,[m
+[32m+[m[32m            "mode": export_mode,[m
+[32m+[m[32m            "items": items[m
+         })[m
+ [m
+[31m-    return jsonify({[m
+[31m-        "conversation_id": conversation_id,[m
+[31m-        "messages": selectable_messages[m
+[31m-    })[m
+[32m+[m[32m        response.headers["Cache-Control"] = "no-store"[m
+[32m+[m[32m        return response[m
+[32m+[m
+[32m+[m[32m    except Exception:[m
+[32m+[m[32m        app.logger.exception("Unable to load selectable messages")[m
+ [m
+[31m-@app.route("/export-conversation/<int:conversation_id>")[m
+[32m+[m[32m        return jsonify({[m
+[32m+[m[32m            "error": "Unable to load messages right now."[m
+[32m+[m[32m        }), 503[m
+[32m+[m
+[32m+[m[32m@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])[m
+ def export_conversation(conversation_id):[m
+ [m
+     if "user_id" not in session:[m
+[32m+[m[32m        if request.method == "POST":[m
+[32m+[m[32m            return "Please log in again.", 401[m
+[32m+[m
+         return redirect(url_for("login"))[m
+ [m
+     export_format = request.args.get("format", "txt").lower()[m
+[36m@@ -537,82 +597,61 @@[m [mdef export_conversation(conversation_id):[m
+         offset += page_size[m
+ [m
+ [m
+[31m-    # GET exports the whole conversation.[m
+[31m-    # POST exports selected messages only.[m
+[32m+[m
+[32m+[m[32m    # Filter the conversation before applying a selection.[m
+[32m+[m[32m    # Completed exchanges are grouped automatically.[m
+[32m+[m[32m    groups = build_export_groups(messages, export_mode)[m
+[32m+[m
+     selected_ids = None[m
+ [m
+     if request.method == "POST":[m
+         if request.form.get("selection") != "selected":[m
+             return "Invalid selection request.", 400[m
+ [m
+[31m-        raw_ids = request.form.getlist("message_ids")[m
+[32m+[m[32m        raw_ids = request.form.getlist("group_ids")[m
+ [m
+         if not raw_ids or len(raw_ids) > 5000:[m
+[31m-            return "Select between 1 and 5000 messages.", 400[m
+[32m+[m[32m            return "Invalid number of selected entries.", 400[m
+ [m
+         if any([m
+[31m-            not value.isascii() or not value.isdigit()[m
+[32m+[m[32m            not value.isascii()[m
+[32m+[m[32m            or not value.isdigit()[m
+[32m+[m[32m            or len(value) > 18[m
+             for value in raw_ids[m
+         ):[m
+[31m-            return "Invalid message IDs.", 400[m
+[32m+[m[32m            return "Invalid selection IDs.", 400[m
+ [m
+         selected_ids = {int(value) for value in raw_ids}[m
+ [m
+         if len(selected_ids) != len(raw_ids):[m
+[31m-            return "Duplicate message IDs are not allowed.", 400[m
+[32m+[m[32m            return "Duplicate selection IDs.", 400[m
+ [m
+[31m-        # All selected IDs must belong to THIS conversation.[m
+[31m-        allowed_ids = {message["id"] for message in messages}[m
+[32m+[m[32m        # Only IDs from the filtered, authorized conversation[m
+[32m+[m[32m        # are permitted.[m
+[32m+[m[32m        allowed_ids = {group["id"] for group in groups}[m
+ [m
+         if not selected_ids.issubset(allowed_ids):[m
+             return "Invalid message selection.", 400[m
+ [m
+[31m-    # Apply export mode without changing Supabase records.[m
+[31m-    if export_mode == "successful":[m
+[31m-        completed = filter_successful_messages(messages)[m
+[31m-[m
+[31m-        if selected_ids is None:[m
+[31m-            messages = completed[m
+[31m-        else:[m
+[31m-            # Check pairs against ORIGINAL history, not the[m
+[31m-            # shortened selection. Both messages must be selected.[m
+[31m-            messages = [[m
+[31m-                entry[m
+[31m-                for index in range(0, len(completed), 2)[m
+[31m-                if ([m
+[31m-                    completed[index]["id"] in selected_ids[m
+[31m-                    and completed[index + 1]["id"] in selected_ids[m
+[31m-                )[m
+[31m-                for entry in ([m
+[31m-                    completed[index],[m
+[31m-                    completed[index + 1][m
+[31m-                )[m
+[31m-            ][m
+[31m-[m
+[31m-    else:[m
+[31m-        if selected_ids is not None:[m
+[31m-            messages = [[m
+[31m-                message[m
+[31m-                for message in messages[m
+[31m-                if message["id"] in selected_ids[m
+[31m-            ][m
+[32m+[m[32m        groups = [[m
+[32m+[m[32m            group[m
+[32m+[m[32m            for group in groups[m
+[32m+[m[32m            if group["id"] in selected_ids[m
+[32m+[m[32m        ][m
+ [m
+[31m-        if export_mode == "clean":[m
+[31m-            messages = filter_duplicate_failed_messages(messages)[m
+[31m-[m
+[31m-        # Complete mode keeps all selected records unchanged.[m
+[32m+[m[32m    # Convert selected groups back into chronological messages.[m
+[32m+[m[32m    messages = [[m
+[32m+[m[32m        message[m
+[32m+[m[32m        for group in groups[m
+[32m+[m[32m        for message in group["messages"][m
+[32m+[m[32m    ][m
+ [m
+     if selected_ids is not None and not messages:[m
+[31m-        return ([m
+[31m-            "No messages match this mode. Successful Only "[m
+[31m-            "requires both the user prompt and its AI response.",[m
+[31m-            400[m
+[31m-        )[m
+[32m+[m[32m        return "No messages selected.", 400[m
+ [m
+     selection_suffix = ([m
+         "-selected" if selected_ids is not None else ""[m
+     )[m
+[31m-   [m
+ [m
+     # Generate PDF using the same authenticated conversation data[m
+     if export_format == "pdf":[m
+[1mdiff --git a/templates/index.html b/templates/index.html[m
+[1mindex 0dae6ee..06e1c74 100644[m
+[1m--- a/templates/index.html[m
+[1m+++ b/templates/index.html[m
+[36m@@ -256,8 +256,8 @@[m
+             </div>[m
+ [m
+             <p class="selected-export-help">[m
+[31m-                Choose individual messages. Successful Only requires[m
+[31m-                both the user prompt and its matching AI response.[m
+[32m+[m[32m                Choose the conversation entries to include in your export.[m
+[32m+[m[32m                Completed exchanges are selected together automatically.[m
+             </p>[m
+ [m
+             <label for="selected-export-mode">[m
+[36m@@ -481,8 +481,9 @@[m
+     );[m
+ [m
+ [m
+[32m+[m
+     // -------------------------[m
+[31m-    // Selected message export[m
+[32m+[m[32m    // Mode-first selected export[m
+     // -------------------------[m
+ [m
+     const selectedExportDialog = document.getElementById([m
+[36m@@ -505,7 +506,18 @@[m
+         document.querySelectorAll("[data-selected-format]")[m
+     );[m
+ [m
+[31m-    function getSelectedMessageIds() {[m
+[32m+[m[32m    const selectAllButton = document.getElementById([m
+[32m+[m[32m        "selected-export-all"[m
+[32m+[m[32m    );[m
+[32m+[m
+[32m+[m[32m    const clearButton = document.getElementById([m
+[32m+[m[32m        "selected-export-clear"[m
+[32m+[m[32m    );[m
+[32m+[m
+[32m+[m[32m    let selectionRequestVersion = 0;[m
+[32m+[m[32m    let selectionBusy = false;[m
+[32m+[m
+[32m+[m[32m    function getSelectedGroupIds() {[m
+         return Array.from([m
+             selectedExportList.querySelectorAll([m
+                 'input[type="checkbox"]:checked'[m
+[36m@@ -518,68 +530,91 @@[m
+             'input[type="checkbox"]'[m
+         ).length;[m
+ [m
+[31m-        const count = getSelectedMessageIds().length;[m
+[32m+[m[32m        const count = getSelectedGroupIds().length;[m
+ [m
+         selectedExportStatus.textContent =[m
+[31m-            count + " of " + total + " messages selected";[m
+[32m+[m[32m            count + " of " + total + " entries selected";[m
+ [m
+         selectedExportButtons.forEach(button => {[m
+[31m-            button.disabled = count === 0;[m
+[32m+[m[32m            button.disabled = selectionBusy || count === 0;[m
+         });[m
+     }[m
+ [m
+[31m-    // Render the original message records returned by Flask.[m
+[31m-    function renderSelectableMessages(messages) {[m
+[32m+[m[32m    function renderSelectableGroups(groups) {[m
+         selectedExportList.replaceChildren();[m
+ [m
+[31m-        messages.forEach(function (message) {[m
+[32m+[m[32m        groups.forEach(function (group) {[m
+             const label = document.createElement("label");[m
+             label.className = "selected-export-item";[m
+ [m
+             const checkbox = document.createElement("input");[m
+             checkbox.type = "checkbox";[m
+[31m-            checkbox.value = String(message.id);[m
+[32m+[m[32m            checkbox.value = String(group.id);[m
+ [m
+             const details = document.createElement("span");[m
+             details.className = "selected-export-item-details";[m
+ [m
+[31m-            const title = document.createElement("strong");[m
+[32m+[m[32m            const heading = document.createElement("strong");[m
+[32m+[m
+[32m+[m[32m            if (group.kind === "exchange") {[m
+[32m+[m[32m                heading.textContent =[m
+[32m+[m[32m                    "Completed exchange #" + group.id;[m
+[32m+[m[32m            } else {[m
+[32m+[m[32m                const first = group.messages[0];[m
+[32m+[m[32m                const role = first.role === "user" ? "You" : "AI";[m
+ [m
+[31m-            const role = message.role === "user" ? "You" : "AI";[m
+[31m-            const status = message.status || "";[m
+[32m+[m[32m                heading.textContent =[m
+[32m+[m[32m                    role + " #" + group.id +[m
+[32m+[m[32m                    (first.status ? " — " + first.status : "");[m
+[32m+[m[32m            }[m
+ [m
+[31m-            title.textContent =[m
+[31m-                role + " #" + message.id +[m
+[31m-                (status ? " — " + status : "");[m
+[32m+[m[32m            details.appendChild(heading);[m
+ [m
+[31m-            const preview = document.createElement("span");[m
+[31m-            preview.textContent =[m
+[31m-                message.preview || "(Empty message)";[m
+[32m+[m[32m            // One checkbox can represent both sides of an exchange.[m
+[32m+[m[32m            group.messages.forEach(function (message) {[m
+[32m+[m[32m                const preview = document.createElement("span");[m
+ [m
+[31m-            details.append(title, preview);[m
+[31m-            label.append(checkbox, details);[m
+[32m+[m[32m                const role = message.role === "user"[m
+[32m+[m[32m                    ? "You"[m
+[32m+[m[32m                    : "AI";[m
+[32m+[m
+[32m+[m[32m                preview.textContent =[m
+[32m+[m[32m                    role + ": " +[m
+[32m+[m[32m                    (message.preview || "(Empty message)");[m
+ [m
+[32m+[m[32m                details.appendChild(preview);[m
+[32m+[m[32m            });[m
+[32m+[m
+[32m+[m[32m            label.append(checkbox, details);[m
+             selectedExportList.appendChild(label);[m
+         });[m
+ [m
+[31m-        updateSelectedCount();[m
+[32m+[m[32m        if (groups.length === 0) {[m
+[32m+[m[32m            selectedExportStatus.textContent =[m
+[32m+[m[32m                "No entries available in this export mode.";[m
+[32m+[m
+[32m+[m[32m            selectedExportButtons.forEach(button => {[m
+[32m+[m[32m                button.disabled = true;[m
+[32m+[m[32m            });[m
+[32m+[m[32m        } else {[m
+[32m+[m[32m            updateSelectedCount();[m
+[32m+[m[32m        }[m
+     }[m
+ [m
+[31m-    // Open the selection window and load the conversation.[m
+[31m-    document.getElementById([m
+[31m-        "select-messages-button"[m
+[31m-    ).addEventListener("click", async function () {[m
+[32m+[m[32m    async function loadSelectableGroups() {[m
+         const conversationId = document.getElementById([m
+             "conversation-id"[m
+         ).value;[m
+ [m
+         if (!conversationId) {[m
+[32m+[m[32m            selectedExportStatus.textContent =[m
+[32m+[m[32m                "No conversation selected.";[m
+             return;[m
+         }[m
+ [m
+[31m-        exportMenu.open = false;[m
+[31m-[m
+[31m-        selectedExportMode.value = exportModeSelect.value;[m
+[32m+[m[32m        // Ignore responses from older requests if the user[m
+[32m+[m[32m        // changes export mode before loading finishes.[m
+[32m+[m[32m        const requestVersion = ++selectionRequestVersion;[m
+ [m
+         selectedExportList.replaceChildren();[m
+         selectedExportStatus.textContent = "Loading messages...";[m
+[36m@@ -588,26 +623,76 @@[m
+             button.disabled = true;[m
+         });[m
+ [m
+[31m-        selectedExportDialog.showModal();[m
+[32m+[m[32m        selectAllButton.disabled = true;[m
+[32m+[m[32m        clearButton.disabled = true;[m
+[32m+[m
+[32m+[m[32m        const params = new URLSearchParams({[m
+[32m+[m[32m            mode: selectedExportMode.value[m
+[32m+[m[32m        });[m
+ [m
+         try {[m
+             const response = await fetch([m
+                 "/export-conversation/" +[m
+                 encodeURIComponent(conversationId) +[m
+[31m-                "/messages"[m
+[32m+[m[32m                "/messages?" +[m
+[32m+[m[32m                params.toString()[m
+             );[m
+ [m
+             if (!response.ok) {[m
+[31m-                throw new Error("Unable to load messages.");[m
+[32m+[m[32m                let errorMessage =[m
+[32m+[m[32m                    "Unable to load messages (HTTP " +[m
+[32m+[m[32m                    response.status + ").";[m
+[32m+[m
+[32m+[m[32m                if (response.headers.get("content-type")?.includes([m
+[32m+[m[32m                    "application/json"[m
+[32m+[m[32m                )) {[m
+[32m+[m[32m                    const data = await response.json();[m
+[32m+[m[32m                    errorMessage = data.error || errorMessage;[m
+[32m+[m[32m                }[m
+[32m+[m
+[32m+[m[32m                throw new Error(errorMessage);[m
+             }[m
+ [m
+             const data = await response.json();[m
+ [m
+[31m-            renderSelectableMessages(data.messages);[m
+[32m+[m[32m            if (!Array.isArray(data.items)) {[m
+[32m+[m[32m                throw new Error([m
+[32m+[m[32m                    "The server returned an invalid message list."[m
+[32m+[m[32m                );[m
+[32m+[m[32m            }[m
+[32m+[m
+[32m+[m[32m            if ([m
+[32m+[m[32m                requestVersion !== selectionRequestVersion ||[m
+[32m+[m[32m                !selectedExportDialog.open[m
+[32m+[m[32m            ) {[m
+[32m+[m[32m                return;[m
+[32m+[m[32m            }[m
+[32m+[m
+[32m+[m[32m            renderSelectableGroups(data.items);[m
+[32m+[m
+[32m+[m[32m            selectAllButton.disabled = false;[m
+[32m+[m[32m            clearButton.disabled = false;[m
+ [m
+         } catch (error) {[m
+[31m-            selectedExportStatus.textContent = error.message;[m
+[32m+[m[32m            if (requestVersion !== selectionRequestVersion) {[m
+[32m+[m[32m                return;[m
+[32m+[m[32m            }[m
+[32m+[m
+[32m+[m[32m            selectedExportStatus.textContent =[m
+[32m+[m[32m                error.message || "Unable to load messages.";[m
+         }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // Open the selection window using the already-chosen mode.[m
+[32m+[m[32m    document.getElementById([m
+[32m+[m[32m        "select-messages-button"[m
+[32m+[m[32m    ).addEventListener("click", function () {[m
+[32m+[m[32m        exportMenu.open = false;[m
+[32m+[m
+[32m+[m[32m        selectedExportMode.value = exportModeSelect.value;[m
+[32m+[m
+[32m+[m[32m        selectedExportDialog.showModal();[m
+[32m+[m[32m        loadSelectableGroups();[m
+     });[m
+ [m
+     document.getElementById([m
+[36m@@ -616,13 +701,19 @@[m
+         selectedExportDialog.close();[m
+     });[m
+ [m
+[31m-    // Keep the dialog's mode and main export mode consistent.[m
+[32m+[m[32m    selectedExportDialog.addEventListener("close", function () {[m
+[32m+[m[32m        selectionRequestVersion++;[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    // Switching modes reloads the filtered entries.[m
+     selectedExportMode.addEventListener("change", function () {[m
+         exportModeSelect.value = selectedExportMode.value;[m
+ [m
+         updateExportLinks([m
+             document.getElementById("conversation-id").value[m
+         );[m
+[32m+[m
+[32m+[m[32m        loadSelectableGroups();[m
+     });[m
+ [m
+     selectedExportList.addEventListener([m
+[36m@@ -630,9 +721,7 @@[m
+         updateSelectedCount[m
+     );[m
+ [m
+[31m-    document.getElementById([m
+[31m-        "selected-export-all"[m
+[31m-    ).addEventListener("click", function () {[m
+[32m+[m[32m    selectAllButton.addEventListener("click", function () {[m
+         selectedExportList.querySelectorAll([m
+             'input[type="checkbox"]'[m
+         ).forEach(checkbox => {[m
+[36m@@ -642,9 +731,7 @@[m
+         updateSelectedCount();[m
+     });[m
+ [m
+[31m-    document.getElementById([m
+[31m-        "selected-export-clear"[m
+[31m-    ).addEventListener("click", function () {[m
+[32m+[m[32m    clearButton.addEventListener("click", function () {[m
+         selectedExportList.querySelectorAll([m
+             'input[type="checkbox"]'[m
+         ).forEach(checkbox => {[m
+[36m@@ -654,25 +741,19 @@[m
+         updateSelectedCount();[m
+     });[m
+ [m
+[31m-    // Submit selected IDs securely through POST.[m
+     async function downloadSelectedMessages(format) {[m
+         const conversationId = document.getElementById([m
+             "conversation-id"[m
+         ).value;[m
+ [m
+[31m-        const ids = getSelectedMessageIds();[m
+[32m+[m[32m        const groupIds = getSelectedGroupIds();[m
+         const mode = selectedExportMode.value;[m
+ [m
+[31m-        if (!conversationId || ids.length === 0) {[m
+[32m+[m[32m        if (!conversationId || groupIds.length === 0 || selectionBusy) {[m
+             return;[m
+         }[m
+ [m
+[31m-        const formData = new URLSearchParams();[m
+[31m-        formData.append("selection", "selected");[m
+[31m-[m
+[31m-        ids.forEach(id => {[m
+[31m-            formData.append("message_ids", id);[m
+[31m-        });[m
+[32m+[m[32m        selectionBusy = true;[m
+ [m
+         selectedExportButtons.forEach(button => {[m
+             button.disabled = true;[m
+[36m@@ -680,12 +761,19 @@[m
+ [m
+         selectedExportStatus.textContent = "Preparing download...";[m
+ [m
+[31m-        try {[m
+[31m-            const params = new URLSearchParams({[m
+[31m-                format: format,[m
+[31m-                mode: mode[m
+[31m-            });[m
+[32m+[m[32m        const body = new URLSearchParams();[m
+[32m+[m[32m        body.append("selection", "selected");[m
+ [m
+[32m+[m[32m        groupIds.forEach(id => {[m
+[32m+[m[32m            body.append("group_ids", id);[m
+[32m+[m[32m        });[m
+[32m+[m
+[32m+[m[32m        const params = new URLSearchParams({[m
+[32m+[m[32m            format: format,[m
+[32m+[m[32m            mode: mode[m
+[32m+[m[32m        });[m
+[32m+[m
+[32m+[m[32m        try {[m
+             const response = await fetch([m
+                 "/export-conversation/" +[m
+                 encodeURIComponent(conversationId) +[m
+[36m@@ -693,31 +781,45 @@[m
+                 params.toString(),[m
+                 {[m
+                     method: "POST",[m
+[31m-                    body: formData[m
+[32m+[m[32m                    body: body[m
+                 }[m
+             );[m
+ [m
+             if (!response.ok) {[m
+[31m-                throw new Error(await response.text());[m
+[32m+[m[32m                const message = await response.text();[m
+[32m+[m
+[32m+[m[32m                throw new Error([m
+[32m+[m[32m                    message || "Export failed (HTTP " +[m
+[32m+[m[32m                    response.status + ")."[m
+[32m+[m[32m                );[m
+[32m+[m[32m            }[m
+[32m+[m
+[32m+[m[32m            const type = response.headers.get("content-type") || "";[m
+[32m+[m
+[32m+[m[32m            if ([m
+[32m+[m[32m                (format === "pdf" && !type.includes("application/pdf")) ||[m
+[32m+[m[32m                (format !== "pdf" && !type.startsWith("text/"))[m
+[32m+[m[32m            ) {[m
+[32m+[m[32m                throw new Error([m
+[32m+[m[32m                    "Unexpected server response. Please log in again."[m
+[32m+[m[32m                );[m
+             }[m
+ [m
+             const blob = await response.blob();[m
+[31m-            const downloadUrl = URL.createObjectURL(blob);[m
+[32m+[m[32m            const url = URL.createObjectURL(blob);[m
+ [m
+             const link = document.createElement("a");[m
+[31m-            link.href = downloadUrl;[m
+[31m-[m
+[32m+[m[32m            link.href = url;[m
+             link.download =[m
+[31m-                "conversation-" +[m
+[31m-                conversationId + "-" +[m
+[31m-                mode + "-selected." + format;[m
+[32m+[m[32m                "conversation-" + conversationId +[m
+[32m+[m[32m                "-" + mode + "-selected." + format;[m
+ [m
+             document.body.appendChild(link);[m
+             link.click();[m
+             link.remove();[m
+ [m
+             setTimeout(function () {[m
+[31m-                URL.revokeObjectURL(downloadUrl);[m
+[32m+[m[32m                URL.revokeObjectURL(url);[m
+             }, 30000);[m
+ [m
+             selectedExportStatus.textContent =[m
+[36m@@ -725,10 +827,11 @@[m
+ [m
+         } catch (error) {[m
+             selectedExportStatus.textContent =[m
+[31m-                error.message || "Export failed.";[m
+[32m+[m[32m                error.message || "Download failed.";[m
+         } finally {[m
+[31m-            const hasSelection =[m
+[31m-                getSelectedMessageIds().length > 0;[m
+[32m+[m[32m            selectionBusy = false;[m
+[32m+[m
+[32m+[m[32m            const hasSelection = getSelectedGroupIds().length > 0;[m
+ [m
+             selectedExportButtons.forEach(button => {[m
+                 button.disabled = !hasSelection;[m
+[36m@@ -744,8 +847,6 @@[m
+         });[m
+     });[m
+ [m
+[31m-[m
+[31m-[m
+     // Close when clicking outside[m
+     document.addEventListener("click", function (event) {[m
+         if (!exportMenu.contains(event.target)) {[m
