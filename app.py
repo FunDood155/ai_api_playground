@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -685,7 +686,7 @@ def export_conversation(conversation_id):
 
     export_format = request.args.get("format", "txt").lower()
 
-    if export_format not in ("txt", "md", "pdf"):
+    if export_format not in ("txt", "md", "pdf", "json"):
         return "Unsupported export format.", 400
 
     export_mode = request.args.get("mode", "clean").lower()
@@ -792,6 +793,43 @@ def export_conversation(conversation_id):
         export_mode,
         selected=selected_ids is not None
     )
+
+    # Structured export uses the same authorized, filtered messages.
+    if export_format == "json":
+        export_data = {
+            "conversation_id": conversation_id,
+            "title": conversation["title"],
+            "export_mode": export_mode,
+            "selected_messages_only": selected_ids is not None,
+            "date_range_utc": {
+                "start": start.isoformat() if start else None,
+                "end_exclusive": end.isoformat() if end else None
+            },
+            "messages": [
+                {
+                    "id": message["id"],
+                    "role": message["role"],
+                    "content": message.get("content") or "",
+                    "status": message.get("status"),
+                    "created_at": message.get("created_at")
+                }
+                for message in messages
+            ]
+        }
+
+        file_data = BytesIO(
+            (json.dumps(export_data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        )
+        file_data.seek(0)
+
+        response = send_file(
+            file_data,
+            mimetype="application/json",
+            as_attachment=True,
+            download_name=f"{filename_base}.json"
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     # Generate PDF using the same authenticated conversation data
     if export_format == "pdf":
