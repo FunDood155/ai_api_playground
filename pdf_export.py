@@ -1,12 +1,14 @@
 
 import os
 import re
-from html import escape
+from html import escape, unescape
+from urllib.parse import urlsplit
 from io import BytesIO
 
 import reportlab
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
+from reportlab.platypus import CondPageBreak
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -15,7 +17,9 @@ from reportlab.platypus import (
     Paragraph,
     Preformatted,
     Spacer,
-    HRFlowable
+    HRFlowable,
+    Table,
+    TableStyle
 )
 
 
@@ -76,8 +80,65 @@ def inline_markdown(value):
         text
     )
 
+
+    # Convert Markdown links into clickable PDF hyperlinks.
+    # Only allow ordinary HTTP and HTTPS destinations.
+    def render_link(match):
+        label = match.group(1)
+        url = unescape(match.group(2))
+
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return match.group(0)
+
+        if parsed.scheme.lower() not in ("http", "https"):
+            return match.group(0)
+
+        if not parsed.netloc:
+            return match.group(0)
+
+        safe_url = escape(url, quote=True)
+
+        return (
+            f'<link href="{safe_url}" color="#245a85">'
+            f'<u>{label}</u>'
+            f'</link>'
+        )
+
+    text = re.sub(
+        r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)",
+        render_link,
+        text,
+        flags=re.IGNORECASE
+    )
+
+
     return text
 
+def split_markdown_table_row(line):
+    """Split a simple Markdown table row into cells."""
+
+    text = line.strip()
+
+    if "|" not in text:
+        return None
+
+    if text.startswith("|"):
+        text = text[1:]
+
+    if text.endswith("|") and not text.endswith(r"\|"):
+        text = text[:-1]
+
+    cells = re.split(r"(?<!\\)\|", text)
+
+    if len(cells) < 2:
+        return None
+
+    return [
+        cell.strip().replace(r"\|", "|")
+        for cell in cells
+    ]
 
 def create_conversation_pdf(title, messages):
 
@@ -110,6 +171,7 @@ def create_conversation_pdf(title, messages):
         ),
         "role": ParagraphStyle(
             "PDFRole",
+            keepWithNext=1,
             fontName="ChatVera-Bold",
             fontSize=11,
             leading=16,
@@ -118,10 +180,12 @@ def create_conversation_pdf(title, messages):
         ),
         "time": ParagraphStyle(
             "PDFTime",
-            **regular,
+            fontName="ChatVera",
+            textColor=colors.HexColor("#6b7280"),
             fontSize=8,
             leading=12,
-            spaceAfter=7
+            spaceAfter=7,
+            keepWithNext=1
         ),
         "body": ParagraphStyle(
             "PDFBody",
@@ -133,6 +197,7 @@ def create_conversation_pdf(title, messages):
         ),
         "heading": ParagraphStyle(
             "PDFHeading",
+            keepWithNext=1,
             fontName="ChatVera-Bold",
             fontSize=11,
             leading=16,
@@ -151,6 +216,26 @@ def create_conversation_pdf(title, messages):
         )
     }
 
+
+    styles["table_header"] = ParagraphStyle(
+        "PDFTableHeader",
+        fontName="ChatVera-Bold",
+        fontSize=8,
+        leading=12,
+        textColor=colors.HexColor("#243746"),
+        splitLongWords=1
+    )
+
+    styles["table_cell"] = ParagraphStyle(
+        "PDFTableCell",
+        fontName="ChatVera",
+        fontSize=8,
+        leading=12,
+        textColor=colors.HexColor("#252525"),
+        splitLongWords=1
+    )
+
+
     story = [
         Paragraph(
             escape(safe_text(title)),
@@ -168,7 +253,92 @@ def create_conversation_pdf(title, messages):
         Spacer(1, 12)
     ]
 
-    for message in messages:
+
+    def add_markdown_table(rows):
+        """Create a formatted PDF table."""
+
+        column_count = len(rows[0])
+        column_width = document.width / column_count
+
+        table_data = []
+
+        for row_index, row in enumerate(rows):
+            cell_style = (
+                styles["table_header"]
+                if row_index == 0
+                else styles["table_cell"]
+            )
+
+            table_data.append([
+                Paragraph(
+                    inline_markdown(cell),
+                    cell_style
+                )
+                for cell in row
+            ])
+
+        table = Table(
+            table_data,
+            colWidths=[column_width] * column_count,
+            repeatRows=1,
+            hAlign="LEFT"
+        )
+
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#dce8ef")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
+                colors.white,
+                colors.HexColor("#f5f7f9")
+            ]),
+            ("GRID", (0, 0), (-1, -1), 0.4,
+             colors.HexColor("#cbd3d9")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ]))
+
+        story.append(Spacer(1, 7))
+        story.append(table)
+        story.append(Spacer(1, 9))
+
+
+    for message_index, message in enumerate(messages):
+
+        if message_index > 0:
+            # Reserve room for the separator and next message header.
+            story.append(CondPageBreak(95))
+
+            story.append(
+                HRFlowable(
+                    width="100%",
+                    thickness=0.5,
+                    color=colors.HexColor("#dddddd")
+                )
+            )
+
+            story.append(Spacer(1, 12))
+
+        else:
+            story.append(CondPageBreak(75))
+
+        def add_code_block(code_lines):
+            """Add one formatted code block to the PDF."""
+
+            code_text = "\n".join(code_lines) or " "
+
+            story.append(
+                Preformatted(
+                    code_text,
+                    styles["code"],
+                    maxLineLength=78,
+                    splitChars=" /\\_-",
+                    newLineChars="    "
+                )
+            )
+
+            story.append(Spacer(1, 6))        
 
         role = (
             "You"
@@ -193,29 +363,71 @@ def create_conversation_pdf(title, messages):
         )
 
         in_code = False
+        code_lines = []
 
-        for line in safe_text(message.get("content")).splitlines():
+        lines = safe_text(message.get("content")).splitlines()
+        skip_until = 0
+
+        for line_index, line in enumerate(lines):
+
+            if line_index < skip_until:
+                continue
 
             # Detect Markdown code fences
             if line.strip().startswith("```"):
+
+                if in_code:
+                    add_code_block(code_lines)
+                    code_lines = []
+
                 in_code = not in_code
-
-                if not in_code:
-                    story.append(Spacer(1, 6))
-
                 continue
 
-            # Preserve code indentation
+            # Collect code lines without losing indentation
             if in_code:
-                story.append(
-                    Preformatted(
-                        line.expandtabs(4) or " ",
-                        styles["code"],
-                        maxLineLength=78,
-                        splitChars=" /\\_-"
+                code_lines.append(line.expandtabs(4))
+                continue
+
+
+            # Detect Markdown tables outside code blocks.
+            if line_index + 1 < len(lines):
+
+                header = split_markdown_table_row(line)
+                separator = split_markdown_table_row(
+                    lines[line_index + 1]
+                )
+
+                is_table = (
+                    header is not None
+                    and separator is not None
+                    and len(header) == len(separator)
+                    and all(
+                        re.fullmatch(r":?-{3,}:?", cell)
+                        for cell in separator
                     )
                 )
-                continue
+
+                if is_table:
+                    table_rows = [header]
+                    next_index = line_index + 2
+
+                    while next_index < len(lines):
+                        row = split_markdown_table_row(
+                            lines[next_index]
+                        )
+
+                        if row is None or len(row) != len(header):
+                            break
+
+                        table_rows.append(row)
+                        next_index += 1
+
+                    add_markdown_table(table_rows)
+
+                    # Skip the Markdown table lines already rendered.
+                    skip_until = next_index
+                    continue
+
 
             # Blank line
             if not line.strip():
@@ -268,19 +480,9 @@ def create_conversation_pdf(title, messages):
                         styles["body"]
                     )
                 )
-
-        # Separator between messages
-        story.append(Spacer(1, 10))
-
-        story.append(
-            HRFlowable(
-                width="100%",
-                thickness=0.5,
-                color=colors.HexColor("#dddddd")
-            )
-        )
-
-        story.append(Spacer(1, 12))
+        # Handle a code block with no closing fence
+        if in_code:
+            add_code_block(code_lines)
 
     # Footer with page numbers
     def add_footer(canvas, doc):
