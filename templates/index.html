@@ -650,24 +650,43 @@
         return match ? match[1] : fallback;
     }
 
+    
     function updateExportLinks(conversationId) {
-
         if (!conversationId) {
             return;
         }
 
         const mode = exportModeSelect.value;
+        const dateParams = new URLSearchParams();
+
+        let dateError = null;
+
+        try {
+            appendExportDateParams(dateParams);
+        } catch (error) {
+            dateError = error.message;
+        }
+
+        exportDateError.textContent = dateError || "";
+        exportDateError.hidden = !dateError;
 
         ["txt", "md", "pdf"].forEach(function (format) {
-
             const link = document.getElementById(
                 "export-" + format
             );
 
-            const params = new URLSearchParams({
-                format: format,
-                mode: mode
-            });
+            if (dateError) {
+                link.removeAttribute("href");
+                link.setAttribute("aria-disabled", "true");
+                return;
+            }
+
+            link.removeAttribute("aria-disabled");
+
+            const params = new URLSearchParams(dateParams);
+
+            params.set("format", format);
+            params.set("mode", mode);
 
             link.href =
                 "/export-conversation/" +
@@ -675,7 +694,12 @@
                 "?" +
                 params.toString();
         });
+
+        document.getElementById(
+            "preview-full-export"
+        ).disabled = Boolean(dateError);
     }
+
 
     // Update downloads when the user changes export mode
     exportModeSelect.addEventListener("change", function () {
@@ -1046,11 +1070,6 @@
             body.append("group_ids", id);
         });
 
-        const params = new URLSearchParams({
-            format: format,
-            mode: mode
-        });
-
         try {
             const response = await fetch(
                 "/export-conversation/" +
@@ -1189,6 +1208,11 @@
         clearPreviewFile();
 
         previewStatus.textContent = "Preparing preview...";
+
+        const params = new URLSearchParams({
+            format: format,
+            mode: previewMode
+        });
 
         try {
             appendExportDateParams(params);
