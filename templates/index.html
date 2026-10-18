@@ -602,6 +602,8 @@
                         </select>
                     </div>
 
+                    <p id="fallback-order-preview" class="fallback-order-preview"></p>
+
                     <p class="fallback-explanation">
                         The preferred model always goes first. Up to two free-tier
                         backups may be tried for eligible API errors. Your chosen
@@ -2374,18 +2376,244 @@
     let savedModel = modelSelector.value;
     let modelSaving = false;
 
+    const modelCatalog = {{ model_catalog | tojson }};
+    const modelDescription = document.getElementById("model-description");
+    const fallbackToggle = document.getElementById("fallback-settings-toggle");
+    const fallbackPanel = document.getElementById("fallback-settings");
+    const fallbackModeSelect = document.getElementById("fallback-mode");
+    const fallbackFirst = document.getElementById("fallback-first");
+    const fallbackSecond = document.getElementById("fallback-second");
+    const fallbackCustomList = document.getElementById("custom-fallback-list");
+    const fallbackStatus = document.getElementById("fallback-status");
+    const fallbackSaveButton = document.getElementById("fallback-save");
+    const fallbackOrderPreview = document.getElementById("fallback-order-preview");
+    const modelAvailabilityButton = document.getElementById("model-availability-check");
+    const modelAvailabilityResults = document.getElementById("model-availability-results");
+    const loadingModelStatus = document.getElementById("loading-model-status");
+
+    const automaticBackupOrder = [
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash"
+    ];
+
+    let savedFallbackMode = {{ fallback_mode | tojson }};
+    let savedBackups = {{ fallback_models | tojson }};
+    let fallbackSaving = false;
+    let fallbackDirty = false;
+
+    function modelName(modelId) {
+        return modelCatalog[modelId]?.label || modelId;
+    }
+
+    function showModelDescription() {
+        const info = modelCatalog[modelSelector.value];
+        modelDescription.textContent = info
+            ? info.description + " · " + info.speed +
+              " · " + info.strength + " · " + info.cost
+            : "";
+    }
+
+    function displayedBackups() {
+        return [fallbackFirst.value, fallbackSecond.value].filter(Boolean);
+    }
+
+    function currentFallbackConfig() {
+        const mode = fallbackModeSelect.value;
+        const backups = mode === "custom" ? displayedBackups() : [];
+        if (mode === "custom" && backups.length === 0) {
+            throw new Error("Choose at least one backup model.");
+        }
+        if (new Set(backups).size !== backups.length) {
+            throw new Error("Choose two different backup models.");
+        }
+        if (backups.includes(modelSelector.value)) {
+            throw new Error("Your preferred model cannot be a backup.");
+        }
+        return { mode, backups };
+    }
+
+    function setFallbackControls() {
+        fallbackCustomList.hidden = fallbackModeSelect.value !== "custom";
+        [fallbackFirst, fallbackSecond].forEach(function (select) {
+            Array.from(select.options).forEach(function (option) {
+                option.disabled = Boolean(
+                    option.value && option.value === modelSelector.value
+                );
+            });
+        });
+
+        let models = [modelSelector.value];
+        if (fallbackModeSelect.value === "auto") {
+            models.push(...automaticBackupOrder.filter(
+                id => id !== modelSelector.value
+            ).slice(0, 2));
+        } else if (fallbackModeSelect.value === "custom") {
+            models.push(...displayedBackups().filter(
+                id => id !== modelSelector.value
+            ));
+        }
+
+        fallbackOrderPreview.textContent =
+            "Attempt order: " + models.map(modelName).join(" → ") +
+            " (maximum 3)";
+    }
+
+    function updateFallbackDirty() {
+        setFallbackControls();
+        if (!conversationIdInput.value) {
+            fallbackDirty = false;
+            fallbackStatus.textContent =
+                "Settings will be saved when you send your first prompt.";
+        } else {
+            const chosen = displayedBackups();
+            fallbackDirty =
+                fallbackModeSelect.value !== savedFallbackMode ||
+                (fallbackModeSelect.value === "custom" &&
+                 JSON.stringify(chosen) !== JSON.stringify(savedBackups));
+            fallbackStatus.textContent = fallbackDirty
+                ? "Unsaved fallback changes — save before sending."
+                : "Fallback settings saved.";
+        }
+
+        sendButton.disabled =
+            isRequestInProgress || modelSaving || fallbackSaving ||
+            fallbackDirty || !promptInput.value.trim();
+    }
+
+    function applySavedFallback(mode, backups) {
+        savedFallbackMode = mode;
+        savedBackups = Array.isArray(backups) ? [...backups] : [];
+        fallbackModeSelect.value = mode;
+        fallbackFirst.value = savedBackups[0] || "";
+        fallbackSecond.value = savedBackups[1] || "";
+        fallbackDirty = false;
+        updateFallbackDirty();
+    }
+
+    function correctBackupAfterPrimarySwitch() {
+        let list = displayedBackups().filter(id => id !== modelSelector.value);
+        if (fallbackModeSelect.value === "custom" && list.length === 0) {
+            fallbackModeSelect.value = "auto";
+        }
+        fallbackFirst.value = list[0] || "";
+        fallbackSecond.value = list[1] || "";
+        updateFallbackDirty();
+    }
+
+    fallbackToggle.addEventListener("click", function () {
+        fallbackPanel.hidden = !fallbackPanel.hidden;
+        fallbackToggle.setAttribute(
+            "aria-expanded", String(!fallbackPanel.hidden)
+        );
+    });
+
+    [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
+        control.addEventListener("change", updateFallbackDirty);
+    });
+
+    fallbackSaveButton.addEventListener("click", async function () {
+        let config;
+        try {
+            config = currentFallbackConfig();
+        } catch (error) {
+            fallbackStatus.textContent = error.message;
+            return;
+        }
+
+        if (!conversationIdInput.value) {
+            applySavedFallback(config.mode, config.backups);
+            fallbackStatus.textContent =
+                "These settings will be saved with your first prompt.";
+            return;
+        }
+
+        fallbackSaving = true;
+        fallbackSaveButton.disabled = true;
+        modelSelector.disabled = true;
+        sendButton.disabled = true;
+        fallbackStatus.textContent = "Saving fallback settings...";
+
+        const body = new URLSearchParams();
+        body.set("fallback_mode", config.mode);
+        config.backups.forEach(id => body.append("backup_models", id));
+
+        try {
+            const response = await fetch(
+                "/conversation/" +
+                encodeURIComponent(conversationIdInput.value) +
+                "/fallback",
+                { method: "POST", body: body }
+            );
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "Could not save fallback.");
+            }
+
+            applySavedFallback(data.fallback_mode, data.fallback_models);
+            fallbackStatus.textContent = "Fallback settings saved.";
+        } catch (error) {
+            fallbackStatus.textContent =
+                error.message || "Could not save fallback.";
+        } finally {
+            fallbackSaving = false;
+            fallbackSaveButton.disabled = false;
+            modelSelector.disabled = isRequestInProgress || modelSaving;
+            sendButton.disabled =
+                isRequestInProgress || modelSaving || fallbackDirty ||
+                !promptInput.value.trim();
+        }
+    });
+
+    modelAvailabilityButton.addEventListener("click", async function () {
+        modelAvailabilityButton.disabled = true;
+        modelAvailabilityResults.textContent =
+            "Checking model metadata (not making test prompts)...";
+        try {
+            const response = await fetch("/models/availability", {
+                cache: "no-store"
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "Availability check failed.");
+            }
+            const rows = data.models.map(item =>
+                item.label + ": " + (
+                    item.status === "listed"
+                    ? "Listed by Gemini (quota unverified)"
+                    : item.status === "unavailable"
+                    ? "Unavailable for this API key"
+                    : "Could not verify"
+                )
+            );
+            modelAvailabilityResults.textContent =
+                rows.join("\n") + "\n" + data.notice;
+        } catch (error) {
+            modelAvailabilityResults.textContent =
+                error.message || "Unable to check models.";
+        } finally {
+            modelAvailabilityButton.disabled = false;
+        }
+    });
+
+    applySavedFallback(savedFallbackMode, savedBackups);
+    showModelDescription();
+
     modelSelector.addEventListener("change", async function () {
         const selected = modelSelector.value;
         const conversationId = conversationIdInput.value;
 
-        if (isRequestInProgress) {
+        if (isRequestInProgress || fallbackSaving || modelSaving) {
             modelSelector.value = savedModel;
             return;
         }
 
+        showModelDescription();
+
         if (!conversationId) {
-            // First prompt will save the selected model with the new chat.
+            // The first prompt persists both preferred model and fallback.
             savedModel = selected;
+            correctBackupAfterPrimarySwitch();
             modelStatus.textContent = "Model set for new chat.";
             return;
         }
@@ -2410,16 +2638,20 @@
             }
 
             savedModel = data.model_id;
-            modelStatus.textContent = "Model saved.";
+            applySavedFallback(data.fallback_mode, data.fallback_models);
+            showModelDescription();
+            modelStatus.textContent = "Preferred model saved.";
         } catch (error) {
             modelSelector.value = savedModel;
+            showModelDescription();
             modelStatus.textContent =
                 error.message || "Could not save model.";
         } finally {
             modelSaving = false;
-            modelSelector.disabled = false;
+            modelSelector.disabled = fallbackSaving || isRequestInProgress;
             sendButton.disabled =
-                isRequestInProgress || !promptInput.value.trim();
+                isRequestInProgress || fallbackSaving || fallbackDirty ||
+                !promptInput.value.trim();
         }
     });
 
