@@ -1160,18 +1160,149 @@ def set_conversation_model(conversation_id):
     if model_id not in GEMINI_MODELS:
         return jsonify({"error": "Unsupported AI model."}), 400
 
-    result = (
+    existing = (
         supabase.table("conversations")
-        .update({"model_id": model_id})
+        .select("id, fallback_mode, fallback_models")
         .eq("id", conversation_id)
         .eq("user_id", session["user_id"])
         .execute()
     )
+    if not existing.data:
+        return jsonify({"error": "Conversation not found."}), 404
 
+    config = existing.data[0]
+    mode = config.get("fallback_mode") or "auto"
+    backups = config.get("fallback_models")
+    if not isinstance(backups, list):
+        backups = []
+
+    if mode == "custom":
+        # Remove any backup that is now the preferred model.
+        backups = [mid for mid in backups if mid != model_id]
+        if not backups:
+            mode = "auto"
+
+    result = (
+        supabase.table("conversations")
+        .update({
+            "model_id": model_id,
+            "fallback_mode": mode,
+            "fallback_models": backups
+        })
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
     if not result.data:
         return jsonify({"error": "Conversation not found."}), 404
 
-    return jsonify({"model_id": model_id})
+    return jsonify({
+        "model_id": model_id,
+        "fallback_mode": mode,
+        "fallback_models": backups,
+    })
+
+
+@app.route("/conversation/<int:conversation_id>/fallback", methods=["POST"])
+def set_conversation_fallback(conversation_id):
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+
+    mode = request.form.get("fallback_mode", "")
+    raw_backups = request.form.getlist("backup_models")
+
+    if mode not in FALLBACK_MODES:
+        return jsonify({"error": "Unsupported fallback mode."}), 400
+
+    existing = (
+        supabase.table("conversations")
+        .select("id, model_id")
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+    if not existing.data:
+        return jsonify({"error": "Conversation not found."}), 404
+
+    if mode == "custom":
+        try:
+            backups = normalize_backup_models(
+                existing.data[0]["model_id"], raw_backups
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        if not backups:
+            return jsonify({
+                "error": "Choose at least one custom backup, or use Automatic."
+            }), 400
+    else:
+        if raw_backups:
+            return jsonify({"error": "Remove backups for this mode."}), 400
+        backups = []
+
+    result = (
+        supabase.table("conversations")
+        .update({
+            "fallback_mode": mode,
+            "fallback_models": backups
+        })
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+    if not result.data:
+        return jsonify({"error": "Conversation not found."}), 404
+
+    return jsonify({
+        "fallback_mode": mode,
+        "fallback_models": backups,
+        "attempt_order": resolve_model_attempts(
+            existing.data[0]["model_id"], mode, backups
+        )
+    })
+
+
+@app.route("/models/availability", methods=["GET"])
+def model_availability():
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+
+    # Read-only metadata checks. A listed model is NOT proof of free quota
+    # or permission to complete generation for this particular API key.
+    statuses = []
+    for model_id, info in MODEL_CATALOG.items():
+        status = "unknown"
+        try:
+            client.models.get(
+                model=model_id,
+                config=types.GetModelConfig(
+                    http_options=types.HttpOptions(
+                        timeout=8000,
+                        retry_options=types.HttpRetryOptions(attempts=1)
+                    )
+                )
+            )
+            status = "listed"
+        except errors.APIError as exc:
+            if exc.code in (403, 404):
+                status = "unavailable"
+        except Exception:
+            app.logger.exception("Unable to check model metadata")
+
+        statuses.append({
+            "model_id": model_id,
+            "label": info["label"],
+            "status": status,
+        })
+
+    response = jsonify({
+        "models": statuses,
+        "notice": "Listed means the API exposes this model; it does not "
+                  "guarantee free quota or a successful generation."
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
