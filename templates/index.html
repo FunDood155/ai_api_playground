@@ -497,6 +497,18 @@
                                 {{ message.created_at }}
                             </time>
 
+                            {% if message.ai_model_id %}
+                            <div class="ai-model-line">
+                                <span class="ai-model-label"
+                                      title="API model version: {{ message.ai_model_version or 'Not reported' }}">
+                                    {{ gemini_models.get(message.ai_model_id, message.ai_model_id) }}
+                                </span>
+                                {% if message.ai_preferred_model_id != message.ai_model_id %}
+                                <span class="fallback-label">Backup response</span>
+                                {% endif %}
+                            </div>
+                            {% endif %}
+
                             <div class="ai-response">{{ message.content }}</div>
                         </div>
                     {% endif %}
@@ -525,6 +537,7 @@
             aria-live="polite">
                 <span class="loading-spinner" aria-hidden="true"></span>
                 AI is thinking...
+                <span id="loading-model-status"></span>
             </p>        
 
         </div>
@@ -551,9 +564,61 @@
                         </option>
                         {% endfor %}
                     </select>
+                    <button type="button" id="fallback-settings-toggle"
+                            aria-controls="fallback-settings"
+                            aria-expanded="false">
+                        Fallback settings
+                    </button>
                     <span id="model-status" role="status"
                           aria-live="polite"></span>
                 </div>
+
+                <p id="model-description" class="model-description"></p>
+
+                <section id="fallback-settings" class="fallback-settings" hidden
+                         aria-label="Model fallback settings">
+                    <label for="fallback-mode">If the preferred model fails</label>
+                    <select id="fallback-mode">
+                        <option value="auto">Automatic backups (default)</option>
+                        <option value="custom">Custom backup order</option>
+                        <option value="off">No fallback</option>
+                    </select>
+
+                    <div id="custom-fallback-list" hidden>
+                        <label for="fallback-first">First backup</label>
+                        <select id="fallback-first">
+                            <option value="">Choose a model</option>
+                            {% for model_id, info in model_catalog.items() %}
+                            <option value="{{ model_id }}">{{ info.label }}</option>
+                            {% endfor %}
+                        </select>
+
+                        <label for="fallback-second">Second backup (optional)</label>
+                        <select id="fallback-second">
+                            <option value="">No second backup</option>
+                            {% for model_id, info in model_catalog.items() %}
+                            <option value="{{ model_id }}">{{ info.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <p class="fallback-explanation">
+                        The preferred model always goes first. Up to two free-tier
+                        backups may be tried for eligible API errors. Your chosen
+                        model never changes automatically. Free quotas depend on
+                        your API key.
+                    </p>
+
+                    <div class="fallback-controls">
+                        <button type="button" id="fallback-save">Save fallback settings</button>
+                        <button type="button" id="model-availability-check">
+                            Check model availability
+                        </button>
+                    </div>
+
+                    <p id="fallback-status" role="status" aria-live="polite"></p>
+                    <div id="model-availability-results" aria-live="polite"></div>
+                </section>
 
                 <textarea
                     id="prompt-input"
