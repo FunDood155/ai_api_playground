@@ -5,6 +5,12 @@ import unicodedata
 from datetime import datetime, timezone
 from io import BytesIO
 from pdf_export import create_conversation_pdf
+from model_fallback import (
+    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES,
+    normalize_backup_models, resolve_model_attempts,
+    run_model_fallback, ModelAttemptsFailed,
+    safe_usage_metadata, friendly_model_error,
+)
 #Passwd hashing
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -18,7 +24,11 @@ from google.genai import errors, types
 api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(
     api_key=api_key,
-    http_options=types.HttpOptions(timeout=120000)
+    # Exactly one SDK request per model: fallback has its own 3-attempt cap.
+    http_options=types.HttpOptions(
+        timeout=90000,
+        retry_options=types.HttpRetryOptions(attempts=1)
+    )
 )
 
 #Supabase Postgre SQL database
@@ -35,11 +45,8 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 
-DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
 GEMINI_MODELS = {
-    "gemini-3.6-flash": "Gemini 3.6 Flash",
-    "gemini-3.8-flash": "Gemini 3.8 Flash",
-    "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+    model_id: info["label"] for model_id, info in MODEL_CATALOG.items()
 }
 
 def filter_duplicate_failed_messages(messages):
@@ -189,10 +196,12 @@ def home():
 
     # Check ownership for both GET and POST requests.
     conversation_model = DEFAULT_GEMINI_MODEL
+    fallback_mode = "auto"
+    fallback_models = []
     if conversation_id is not None:
         ownership = (
             supabase.table("conversations")
-            .select("id, model_id")
+            .select("id, model_id, fallback_mode, fallback_models")
             .eq("id", conversation_id)
             .eq("user_id", session["user_id"])
             .execute()
@@ -206,9 +215,16 @@ def home():
 
             return "Conversation not found.", 404
 
-        saved_model = ownership.data[0].get("model_id")
+        saved_settings = ownership.data[0]
+        saved_model = saved_settings.get("model_id")
         if saved_model in GEMINI_MODELS:
             conversation_model = saved_model
+        saved_mode = saved_settings.get("fallback_mode")
+        if saved_mode in FALLBACK_MODES:
+            fallback_mode = saved_mode
+        saved_backups = saved_settings.get("fallback_models")
+        if isinstance(saved_backups, list):
+            fallback_models = saved_backups
 
     error = None
 
@@ -234,10 +250,17 @@ def home():
             conversation_id = result.data[0]["id"]
 
         elif selected_model != conversation_model:
-            # Form submissions also persist the selection if the browser
-            # did not complete an earlier model-change request.
+            # Keep the submitted primary model and stored backup list compatible.
+            if fallback_mode == "custom":
+                fallback_models = [
+                    mid for mid in fallback_models if mid != selected_model
+                ]
+                if not fallback_models:
+                    fallback_mode = "auto"
             supabase.table("conversations").update({
-                "model_id": selected_model
+                "model_id": selected_model,
+                "fallback_mode": fallback_mode,
+                "fallback_models": fallback_models,
             }).eq("id", conversation_id).eq(
                 "user_id", session["user_id"]
             ).execute()
@@ -266,18 +289,36 @@ def home():
         message_id = result.data[0]["id"]
 
         try:
-            chat = create_conversation_chat(
-                conversation_id,
-                session["user_id"],
-                selected_model
+            model_order = resolve_model_attempts(
+                selected_model, fallback_mode, fallback_models
             )
-            response = chat.send_message(prompt)
 
-            # Atomically save the AI reply and complete the prompt
-            completion = supabase.rpc("complete_ai_prompt", {
+            def invoke_model(model_id):
+                # Every attempt gets a fresh chat reconstructed from only
+                # this authenticated conversation's completed exchanges.
+                chat = create_conversation_chat(
+                    conversation_id, session["user_id"], model_id
+                )
+                return chat.send_message(prompt)
+
+            response, used_model, attempts = run_model_fallback(
+                model_order, invoke_model
+            )
+            model_version = getattr(response, "model_version", None)
+
+            # Save response + model attribution in the SAME transaction.
+            # The earlier complete_ai_prompt RPC remains untouched.
+            completion = supabase.rpc("complete_ai_prompt_with_model", {
                 "p_message_id": message_id,
                 "p_conversation_id": conversation_id,
-                "p_reply": response.text
+                "p_reply": response.text,
+                "p_model_id": used_model,
+                "p_preferred_model_id": selected_model,
+                "p_model_version": (
+                    str(model_version) if model_version is not None else None
+                ),
+                "p_model_attempts": attempts,
+                "p_model_usage": safe_usage_metadata(response),
             }).execute()
 
             if completion.data is not True:
@@ -296,7 +337,16 @@ def home():
                 "conversation_title": prompt,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
-                "ai_message": response.text
+                "ai_message": response.text,
+                "model_used": used_model,
+                "model_used_label": GEMINI_MODELS[used_model],
+                "model_version": (
+                    str(model_version) if model_version is not None else None
+                ),
+                "preferred_model": selected_model,
+                "fallback_used": used_model != selected_model,
+                "attempt_count": len(attempts),
+                "attempted_models": [a["model_id"] for a in attempts],
             })
 
         except PermissionError:
@@ -307,6 +357,22 @@ def home():
             return jsonify({
                 "error": "Conversation not found."
             }), 404
+
+        except ModelAttemptsFailed as e:
+            supabase.table("messages").update({
+                "status": "failed"
+            }).eq("id", message_id).eq("status", "pending").execute()
+
+            error_message, http_status = friendly_model_error(e)
+            return jsonify({
+                "conversation_id": conversation_id,
+                "conversation_title": prompt,
+                "is_new_conversation": is_new_conversation,
+                "user_message": prompt,
+                "error_code": "models_exhausted",
+                "error": error_message,
+                "attempted_models": [a["model_id"] for a in e.attempts],
+            }), http_status
 
         except errors.APIError as e:
             print("Gemini API Error:", e)
@@ -385,6 +451,9 @@ def home():
         conversation_id=conversation_id,
         selected_model=conversation_model,
         gemini_models=GEMINI_MODELS,
+        model_catalog=MODEL_CATALOG,
+        fallback_mode=fallback_mode,
+        fallback_models=fallback_models,
         error=error
     )
 
@@ -750,7 +819,7 @@ def export_conversation(conversation_id):
     while True:
         result = (
             supabase.table("messages")
-            .select("id, role, content, created_at, status")
+            .select("id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, ai_model_version")
             .eq("conversation_id", conversation_id)
             .order("id")
             .range(offset, offset + page_size - 1)
@@ -840,7 +909,10 @@ def export_conversation(conversation_id):
                     "role": message["role"],
                     "content": message.get("content") or "",
                     "status": message.get("status"),
-                    "created_at": message.get("created_at")
+                    "created_at": message.get("created_at"),
+                    "ai_model_id": message.get("ai_model_id"),
+                    "ai_preferred_model_id": message.get("ai_preferred_model_id"),
+                    "ai_model_version": message.get("ai_model_version"),
                 }
                 for message in messages
             ]
