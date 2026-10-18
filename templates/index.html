@@ -2479,6 +2479,9 @@
         sendButton.disabled =
             isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
+        modelSelector.disabled =
+            isRequestInProgress || modelSaving || fallbackSaving ||
+            fallbackDirty;
     }
 
     function applySavedFallback(mode, backups) {
@@ -2704,10 +2707,25 @@
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
 
-        if (isRequestInProgress || modelSaving) {
+        if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
+            if (fallbackDirty) {
+                fallbackStatus.textContent =
+                    "Save your fallback settings before sending.";
+            }
             return;
         }
 
+        let newChatFallback = null;
+        if (!conversationIdInput.value) {
+            try {
+                newChatFallback = currentFallbackConfig();
+            } catch (error) {
+                fallbackPanel.hidden = false;
+                fallbackToggle.setAttribute("aria-expanded", "true");
+                fallbackStatus.textContent = error.message;
+                return;
+            }
+        }
 
         const prompt = promptInput.value.trim();
 
@@ -2724,6 +2742,8 @@
         });
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
+        loadingModelStatus.textContent =
+            " Preferred model first; compatible backups if needed.";
 
         // Remove the empty-state message, if present
         const emptyState = chat.querySelector(".empty-state");
@@ -2764,9 +2784,17 @@
         scrollToLatest();
 
         try {
+            const requestBody = new FormData(form);
+            if (newChatFallback) {
+                requestBody.set("fallback_mode", newChatFallback.mode);
+                newChatFallback.backups.forEach(function (id) {
+                    requestBody.append("backup_models", id);
+                });
+            }
+
             const response = await fetch("/", {
                 method: "POST",
-                body: new FormData(form)
+                body: requestBody
             });
 
             const data = await response.json();
@@ -2791,6 +2819,13 @@
                 // Enable exporting the newly created conversation
                 exportMenu.hidden = false;
                 updateExportLinks(conversationId);
+
+                // New-chat fallback settings were saved with this first prompt.
+                if (newChatFallback) {
+                    applySavedFallback(
+                        newChatFallback.mode, newChatFallback.backups
+                    );
+                }
 
                 // Main conversation container
                 const item = document.createElement("div");
@@ -2871,6 +2906,12 @@
             }
 
             if (!response.ok) {
+                if (data.error_code === "models_exhausted") {
+                    const tried = (data.attempted_models || []).map(modelName);
+                    modelStatus.textContent =
+                        "Models attempted: " + tried.join(" → ") +
+                        ". All failed.";
+                }
                 const errorMessage = document.createElement("div");
                 errorMessage.className = "error-message";
                 errorMessage.textContent =
@@ -2945,7 +2986,35 @@
 
             renderAiMarkdown(aiResponse, data.ai_message || "");
 
-            aiMessage.append(aiName, aiTime, aiResponse);
+            aiMessage.append(aiName, aiTime);
+
+            if (data.model_used) {
+                const modelLine = document.createElement("div");
+                modelLine.className = "ai-model-line";
+
+                const usedLabel = document.createElement("span");
+                usedLabel.className = "ai-model-label";
+                usedLabel.textContent =
+                    data.model_used_label || modelName(data.model_used);
+                usedLabel.title = data.model_version
+                    ? "Gemini reported model version: " + data.model_version
+                    : "Gemini did not report a model version";
+                modelLine.appendChild(usedLabel);
+
+                if (data.fallback_used) {
+                    const backupLabel = document.createElement("span");
+                    backupLabel.className = "fallback-label";
+                    backupLabel.textContent = "Backup response";
+                    modelLine.appendChild(backupLabel);
+                }
+                aiMessage.appendChild(modelLine);
+                modelStatus.textContent = data.fallback_used
+                    ? "Answered by backup " + modelName(data.model_used) +
+                      " after " + data.attempt_count + " attempts."
+                    : "Answered by " + modelName(data.model_used) + ".";
+            }
+
+            aiMessage.appendChild(aiResponse);
             chat.appendChild(aiMessage);
 
             // Clear the input after a successful response
@@ -2965,15 +3034,18 @@
 
         } finally {
             isRequestInProgress = false;
-            modelSelector.disabled = modelSaving;
+            modelSelector.disabled =
+                modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
-                modelSaving || !promptInput.value.trim();
+                modelSaving || fallbackSaving || fallbackDirty ||
+                !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
                 button.disabled = false;
             });
             sendButton.textContent = "Send";
             loading.style.display = "none";
+            loadingModelStatus.textContent = "";
             promptInput.focus();
         }
     });
@@ -3222,7 +3294,8 @@ document.addEventListener("keydown", function (event) {
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
-            isRequestInProgress || !this.value.trim();
+            isRequestInProgress || modelSaving || fallbackSaving ||
+            fallbackDirty || !this.value.trim();
 
     });
 
