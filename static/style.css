@@ -1636,3 +1636,69 @@ body.sidebar-collapsed .conversation-menu {
         height: 50vh;
     }
 }
+
+/* -------------------------
+   Date-range export
+------------------------- */
+
+.export-options {
+    width: min(310px, calc(100vw - 32px));
+    box-sizing: border-box;
+}
+
+.export-date-range {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    margin: 8px 0 12px;
+}
+
+.export-date-range label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    color: #bbb;
+    font-size: 12px;
+}
+
+.export-date-range input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 8px 5px;
+
+    background: #202020;
+    color: #eee;
+    color-scheme: dark;
+
+    border: 1px solid #555;
+    border-radius: 7px;
+    font: inherit;
+}
+
+.export-date-range input:focus-visible {
+    outline: 2px solid #8ab4f8;
+    outline-offset: 1px;
+}
+
+.export-date-error {
+    color: #ff9898;
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 4px 0 8px;
+}
+
+.export-date-error[hidden] {
+    display: none;
+}
+
+.export-options a[aria-disabled="true"] {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.select-messages-button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}

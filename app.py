@@ -1,6 +1,7 @@
 import os
 import re
 import unicodedata
+from datetime import datetime, timezone
 from io import BytesIO
 from pdf_export import create_conversation_pdf
 #Passwd hashing
@@ -513,6 +514,72 @@ def build_export_groups(messages, mode):
 
     return groups
 
+
+def parse_export_date_range():
+    """Read optional UTC date boundaries from the request."""
+
+    def parse_boundary(value):
+        if not value:
+            return None
+
+        if len(value) > 40:
+            raise ValueError("Invalid date range.")
+
+        try:
+            parsed = datetime.fromisoformat(
+                value.replace("Z", "+00:00")
+            )
+        except ValueError:
+            raise ValueError("Invalid date range.")
+
+        if parsed.tzinfo is None:
+            raise ValueError("Date range must include a timezone.")
+
+        return parsed.astimezone(timezone.utc)
+
+    start = parse_boundary(request.args.get("start_utc"))
+    end = parse_boundary(request.args.get("end_utc"))
+
+    if start and end and start >= end:
+        raise ValueError("Start date must be before end date.")
+
+    return start, end
+
+
+def build_dated_export_groups(messages, mode, start, end):
+    """Filter by exchange start time, then apply export mode."""
+
+    if start is None and end is None:
+        return build_export_groups(messages, mode)
+
+    # Group full history first so completed exchanges stay together.
+    original_groups = build_export_groups(messages, "complete")
+
+    dated_messages = []
+
+    for group in original_groups:
+        first_message = group["messages"][0]
+        timestamp = first_message.get("created_at")
+
+        if not timestamp:
+            continue
+
+        created_at = datetime.fromisoformat(
+            timestamp.replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+
+        if start and created_at < start:
+            continue
+
+        if end and created_at >= end:
+            continue
+
+        dated_messages.extend(group["messages"])
+
+    # Apply Clean / Complete / Successful Only after date filtering.
+    return build_export_groups(dated_messages, mode)
+
+
 @app.route("/export-conversation/<int:conversation_id>/messages",methods=["GET"])
 def get_export_messages(conversation_id):
 
@@ -523,6 +590,11 @@ def get_export_messages(conversation_id):
 
     if export_mode not in ("clean", "complete", "successful"):
         return jsonify({"error": "Unsupported export mode."}), 400
+
+    try:
+        start, end = parse_export_date_range()
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400    
 
     try:
         ownership = (
@@ -560,7 +632,9 @@ def get_export_messages(conversation_id):
 
             offset += page_size
 
-        groups = build_export_groups(messages, export_mode)
+        groups = build_dated_export_groups(
+            messages, export_mode, start, end
+        )
 
         items = []
 
@@ -619,6 +693,11 @@ def export_conversation(conversation_id):
     if export_mode not in ("clean", "complete", "successful"):
         return "Unsupported export mode.", 400
 
+    try:
+        start, end = parse_export_date_range()
+    except ValueError as error:
+        return str(error), 400    
+
     # Confirm conversation ownership
     conversation_result = (
         supabase.table("conversations")
@@ -656,11 +735,9 @@ def export_conversation(conversation_id):
 
         offset += page_size
 
-
-
-    # Filter the conversation before applying a selection.
-    # Completed exchanges are grouped automatically.
-    groups = build_export_groups(messages, export_mode)
+    groups = build_dated_export_groups(
+        messages, export_mode, start, end
+    )
 
     selected_ids = None
 

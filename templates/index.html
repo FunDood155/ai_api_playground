@@ -237,6 +237,24 @@
                         <option value="successful">Successful only</option>
                     </select>
 
+                    <div class="export-date-range">
+                        <label for="export-date-from">
+                            From
+                            <input type="date" id="export-date-from">
+                        </label>
+
+                        <label for="export-date-to">
+                            To
+                            <input type="date" id="export-date-to">
+                        </label>
+                    </div>
+
+                    <p id="export-date-error"
+                        class="export-date-error"
+                        role="alert"
+                        hidden>
+                    </p>
+
                     <button
                         type="button"
                         id="select-messages-button"
@@ -313,6 +331,18 @@
                 <option value="complete">Complete history</option>
                 <option value="successful">Successful only</option>
             </select>
+
+            <div class="export-date-range">
+                <label for="selected-export-from">
+                    From
+                    <input type="date" id="selected-export-from">
+                </label>
+
+                <label for="selected-export-to">
+                    To
+                    <input type="date" id="selected-export-to">
+                </label>
+            </div>
 
             <div class="selected-export-actions">
                 <button type="button" id="selected-export-all">
@@ -539,6 +569,76 @@
 
     const exportModeSelect = document.getElementById("export-mode");
 
+
+    // -------------------------
+    // Date-range export
+    // -------------------------
+
+    const exportDateFrom = document.getElementById(
+        "export-date-from"
+    );
+
+    const exportDateTo = document.getElementById(
+        "export-date-to"
+    );
+
+    const selectedExportDateFrom = document.getElementById(
+        "selected-export-from"
+    );
+
+    const selectedExportDateTo = document.getElementById(
+        "selected-export-to"
+    );
+
+    const exportDateError = document.getElementById(
+        "export-date-error"
+    );
+
+    function appendExportDateParams(params) {
+        const from = exportDateFrom.value;
+        const to = exportDateTo.value;
+
+        if (
+            !exportDateFrom.validity.valid ||
+            !exportDateTo.validity.valid
+        ) {
+            throw new Error("Please enter valid dates.");
+        }
+
+        if (from && to && from > to) {
+            throw new Error(
+                "From date must be on or before To date."
+            );
+        }
+
+        if (from) {
+            const start = new Date(from + "T00:00:00");
+
+            if (Number.isNaN(start.getTime())) {
+                throw new Error("Invalid From date.");
+            }
+
+            params.set("start_utc", start.toISOString());
+        }
+
+        if (to) {
+            const end = new Date(to + "T00:00:00");
+
+            if (Number.isNaN(end.getTime())) {
+                throw new Error("Invalid To date.");
+            }
+
+            // End date is inclusive for the user.
+            // Backend end boundary is exclusive.
+            end.setDate(end.getDate() + 1);
+
+            params.set("end_utc", end.toISOString());
+        }
+
+        return params;
+    }
+
+
     function getExportFilename(response, fallback) {
         const disposition =
             response.headers.get("Content-Disposition") || "";
@@ -751,6 +851,13 @@
         });
 
         try {
+            appendExportDateParams(params);
+        } catch (error) {
+            selectedExportStatus.textContent = error.message;
+            return;
+        }
+
+        try {
             const response = await fetch(
                 "/export-conversation/" +
                 encodeURIComponent(conversationId) +
@@ -804,12 +911,51 @@
     }
 
     // Open the selection window using the already-chosen mode.
+
+    // Keep both date-picker pairs synchronized.
+    function synchronizeExportDates(changedInSelection) {
+        if (changedInSelection) {
+            exportDateFrom.value = selectedExportDateFrom.value;
+            exportDateTo.value = selectedExportDateTo.value;
+        } else {
+            selectedExportDateFrom.value = exportDateFrom.value;
+            selectedExportDateTo.value = exportDateTo.value;
+        }
+
+        updateExportLinks(
+            document.getElementById("conversation-id").value
+        );
+
+        // Changing the date invalidates the old selection list.
+        if (selectedExportDialog.open) {
+            loadSelectableGroups();
+        }
+    }
+
+    [exportDateFrom, exportDateTo].forEach(function (input) {
+        input.addEventListener("change", function () {
+            synchronizeExportDates(false);
+        });
+    });
+
+    [
+        selectedExportDateFrom,
+        selectedExportDateTo
+    ].forEach(function (input) {
+        input.addEventListener("change", function () {
+            synchronizeExportDates(true);
+        });
+    });
+
     document.getElementById(
         "select-messages-button"
     ).addEventListener("click", function () {
         exportMenu.open = false;
 
         selectedExportMode.value = exportModeSelect.value;
+
+        selectedExportDateFrom.value = exportDateFrom.value;
+        selectedExportDateTo.value = exportDateTo.value;
 
         selectedExportDialog.showModal();
         loadSelectableGroups();
@@ -870,6 +1016,18 @@
         const mode = selectedExportMode.value;
 
         if (!conversationId || groupIds.length === 0 || selectionBusy) {
+            return;
+        }
+
+        const params = new URLSearchParams({
+            format: format,
+            mode: mode
+        });
+
+        try {
+            appendExportDateParams(params);
+        } catch (error) {
+            selectedExportStatus.textContent = error.message;
             return;
         }
 
@@ -1036,6 +1194,13 @@
             format: format,
             mode: previewMode
         });
+
+        try {
+            appendExportDateParams(params);
+        } catch (error) {
+            previewStatus.textContent = error.message;
+            return;
+        }        
 
         const url =
             "/export-conversation/" +
