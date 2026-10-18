@@ -241,10 +241,33 @@ def home():
         is_new_conversation = conversation_id is None
 
         if is_new_conversation:
+            # New chats can choose a custom fallback order before the first prompt.
+            fallback_mode = request.form.get("fallback_mode", "auto")
+            submitted_backups = request.form.getlist("backup_models")
+            if fallback_mode not in FALLBACK_MODES:
+                return jsonify({"error": "Unsupported fallback mode."}), 400
+            if fallback_mode == "custom":
+                try:
+                    fallback_models = normalize_backup_models(
+                        selected_model, submitted_backups
+                    )
+                except ValueError as error:
+                    return jsonify({"error": str(error)}), 400
+                if not fallback_models:
+                    return jsonify({
+                        "error": "Choose a backup or use Automatic."
+                    }), 400
+            else:
+                if submitted_backups:
+                    return jsonify({"error": "Unexpected backup models."}), 400
+                fallback_models = []
+
             result = supabase.table("conversations").insert({
                 "title": prompt,
                 "user_id": session["user_id"],
-                "model_id": selected_model
+                "model_id": selected_model,
+                "fallback_mode": fallback_mode,
+                "fallback_models": fallback_models
             }).execute()
 
             conversation_id = result.data[0]["id"]
