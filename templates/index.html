@@ -540,6 +540,21 @@
 
             <div class="prompt-composer">
 
+                <div class="model-picker">
+                    <label for="model-selector">AI model</label>
+                    <select id="model-selector" name="model_id"
+                            aria-label="Select Gemini model">
+                        {% for model_id, model_name in gemini_models.items() %}
+                        <option value="{{ model_id }}"
+                                {% if model_id == selected_model %}selected{% endif %}>
+                            {{ model_name }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <span id="model-status" role="status"
+                          aria-live="polite"></span>
+                </div>
+
                 <textarea
                     id="prompt-input"
                     name="prompt"
@@ -2286,6 +2301,64 @@
     let isRequestInProgress = false;
 
     // -------------------------
+    // Model selection (per conversation)
+    // -------------------------
+
+    const modelSelector = document.getElementById("model-selector");
+    const modelStatus = document.getElementById("model-status");
+    let savedModel = modelSelector.value;
+    let modelSaving = false;
+
+    modelSelector.addEventListener("change", async function () {
+        const selected = modelSelector.value;
+        const conversationId = conversationIdInput.value;
+
+        if (isRequestInProgress) {
+            modelSelector.value = savedModel;
+            return;
+        }
+
+        if (!conversationId) {
+            // First prompt will save the selected model with the new chat.
+            savedModel = selected;
+            modelStatus.textContent = "Model set for new chat.";
+            return;
+        }
+
+        modelSaving = true;
+        modelSelector.disabled = true;
+        sendButton.disabled = true;
+        modelStatus.textContent = "Saving model...";
+
+        try {
+            const body = new URLSearchParams({ model_id: selected });
+            const response = await fetch(
+                "/conversation/" +
+                encodeURIComponent(conversationId) +
+                "/model",
+                { method: "POST", body: body }
+            );
+
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "Could not save model.");
+            }
+
+            savedModel = data.model_id;
+            modelStatus.textContent = "Model saved.";
+        } catch (error) {
+            modelSelector.value = savedModel;
+            modelStatus.textContent =
+                error.message || "Could not save model.";
+        } finally {
+            modelSaving = false;
+            modelSelector.disabled = false;
+            sendButton.disabled =
+                isRequestInProgress || !promptInput.value.trim();
+        }
+    });
+
+    // -------------------------
     // Retry failed prompts
     // -------------------------
 
@@ -2334,7 +2407,7 @@
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
 
-        if (isRequestInProgress) {
+        if (isRequestInProgress || modelSaving) {
             return;
         }
 
@@ -2347,6 +2420,7 @@
 
         isRequestInProgress = true;
         sendButton.disabled = true;
+        modelSelector.disabled = true;
 
         chat.querySelectorAll(".retry-button").forEach(function (button) {
             button.disabled = true;
@@ -2594,7 +2668,9 @@
 
         } finally {
             isRequestInProgress = false;
-            sendButton.disabled = !promptInput.value.trim();
+            modelSelector.disabled = modelSaving;
+            sendButton.disabled =
+                modelSaving || !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
                 button.disabled = false;
