@@ -1,0 +1,193 @@
+"""Model catalog and bounded fallback policy for AI API Playground.
+
+No network or database dependencies: functions can be unit-tested locally.
+Only text-chat models with an explicitly documented standard free tier belong
+in this allowlist. Their presence here does NOT prove a particular key has quota.
+"""
+
+from time import perf_counter
+
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+MAX_MODEL_ATTEMPTS = 3
+
+MODEL_CATALOG = {
+    "gemini-3.6-flash": {
+        "label": "Gemini 3.6 Flash",
+        "description": "Balanced everyday chat and coding; previous-generation Flash.",
+        "speed": "Fast",
+        "strength": "Balanced",
+        "cost": "Free-tier option; subject to your account's quota",
+        "free_tier": True,
+    },
+    "gemini-3.8-flash": {
+        "label": "Gemini 3.8 Flash",
+        "description": "Higher capability for challenging coding and reasoning tasks.",
+        "speed": "Fast",
+        "strength": "Advanced",
+        "cost": "Free-tier option; subject to your account's quota",
+        "free_tier": True,
+    },
+    "gemini-3.5-flash-lite": {
+        "label": "Gemini 3.5 Flash-Lite",
+        "description": "Lightweight and efficient for quick general tasks.",
+        "speed": "Fastest",
+        "strength": "Lightweight",
+        "cost": "Free-tier option; subject to your account's quota",
+        "free_tier": True,
+    },
+}
+
+# Reviewed, stable preference list: compatible free-tier text models only.
+# Excluding the primary automatically gives a deterministic backup sequence.
+AUTO_BACKUP_ORDER = (
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+)
+
+FALLBACK_MODES = ("auto", "custom", "off")
+FALLBACK_API_CODES = frozenset((404, 429, 500, 502, 503, 504))
+
+
+def normalize_backup_models(primary, raw_models):
+    """Validate a complete submitted custom order; never silently accept bad IDs."""
+    if not isinstance(raw_models, list):
+        raise ValueError("Backup models must be a list.")
+    if len(raw_models) > MAX_MODEL_ATTEMPTS - 1:
+        raise ValueError("Choose no more than two backup models.")
+    if any(model not in MODEL_CATALOG for model in raw_models):
+        raise ValueError("Unsupported backup model.")
+    if len(set(raw_models)) != len(raw_models):
+        raise ValueError("Each backup model can appear only once.")
+    if primary in raw_models:
+        raise ValueError("Your preferred model cannot also be a backup.")
+    return list(raw_models)
+
+
+def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
+    """Return primary + at most 2 backups; explicit custom order overrides auto."""
+    if primary not in MODEL_CATALOG:
+        raise ValueError("Unsupported AI model.")
+    if fallback_mode not in FALLBACK_MODES:
+        raise ValueError("Unsupported fallback mode.")
+
+    if fallback_mode == "off":
+        return [primary]
+
+    if fallback_mode == "custom":
+        # A user's previously saved custom order may include a newly selected
+        # primary model. Exclude it rather than retrying the same model twice.
+        raw = custom_models if isinstance(custom_models, list) else []
+        backups = [
+            model for model in raw
+            if model in MODEL_CATALOG and model != primary
+        ]
+        backups = list(dict.fromkeys(backups))
+        return [primary] + backups[:MAX_MODEL_ATTEMPTS - 1]
+
+    backups = [
+        model for model in AUTO_BACKUP_ORDER
+        if model in MODEL_CATALOG
+        and MODEL_CATALOG[model]["free_tier"]
+        and model != primary
+    ]
+    return [primary] + backups[:MAX_MODEL_ATTEMPTS - 1]
+
+
+class ModelAttemptsFailed(Exception):
+    def __init__(self, status_code, attempts, reason="api_error"):
+        self.status_code = status_code
+        self.attempts = attempts
+        self.reason = reason
+        super().__init__("The configured model attempts did not complete.")
+
+
+def _api_code(exc):
+    """Return an HTTP code only for errors carrying an API status code."""
+    try:
+        return int(getattr(exc, "code"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def run_model_fallback(model_ids, invoke):
+    """Try distinct models until one returns text, or stop on an unsafe error.
+
+    invoke(model_id) returns an SDK GenerateContentResponse. Unexpected Python
+    exceptions are intentionally *not* treated as a reason to repeat a prompt.
+    The SDK's internal HTTP retries must be disabled separately.
+    """
+    attempts = []
+    for index, model_id in enumerate(model_ids):
+        start = perf_counter()
+        try:
+            response = invoke(model_id)
+        except Exception as exc:
+            code = _api_code(exc)
+            if code is None:
+                raise
+            attempts.append({
+                "model_id": model_id,
+                "result": "error",
+                "status_code": code,
+                "elapsed_ms": round((perf_counter() - start) * 1000),
+            })
+            if code not in FALLBACK_API_CODES or index == len(model_ids) - 1:
+                raise ModelAttemptsFailed(code, attempts) from exc
+            continue
+
+        # A blocked/no-text response is *not* rerouted around safety filters.
+        response_text = getattr(response, "text", None)
+        if not isinstance(response_text, str) or not response_text.strip():
+            attempts.append({
+                "model_id": model_id,
+                "result": "no_text",
+                "status_code": None,
+                "elapsed_ms": round((perf_counter() - start) * 1000),
+            })
+            raise ModelAttemptsFailed(502, attempts, "no_text")
+
+        attempts.append({
+            "model_id": model_id,
+            "result": "success",
+            "status_code": None,
+            "elapsed_ms": round((perf_counter() - start) * 1000),
+        })
+        return response, model_id, attempts
+
+    raise ModelAttemptsFailed(503, attempts)
+
+
+def safe_usage_metadata(response):
+    """Extract scalar token usage without storing prompts or full responses."""
+    meta = getattr(response, "usage_metadata", None)
+    if meta is None:
+        return {}
+    usage = {}
+    fields = (
+        "prompt_token_count",
+        "candidates_token_count",
+        "thoughts_token_count",
+        "total_token_count",
+    )
+    for field in fields:
+        value = getattr(meta, field, None)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            usage[field] = value
+    return usage
+
+
+def friendly_model_error(error):
+    """Return a public error message and status; avoid reflecting API internals."""
+    code = error.status_code
+    if error.reason == "no_text":
+        return "The AI returned no usable text. Please rephrase your prompt.", 502
+    if code in (400, 422):
+        return "The request was rejected by the AI service. Check your prompt.", 400
+    if code in (401, 403):
+        return "Your Gemini API key cannot access this model. Check its permissions.", 403
+    if code == 429:
+        return "All attempted models were rate-limited or unavailable. Try later.", 429
+    if code == 404:
+        return "The selected models are unavailable for this API key.", 503
+    return "The AI service is temporarily unavailable across the attempted models.", 503
