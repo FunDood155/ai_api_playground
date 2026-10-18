@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pdf_export import create_conversation_pdf
 from model_fallback import (
-    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES,
+    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES,
     normalize_backup_models, resolve_model_attempts,
     run_model_fallback, ModelAttemptsFailed,
     safe_usage_metadata, friendly_model_error,
@@ -475,6 +475,7 @@ def home():
         selected_model=conversation_model,
         gemini_models=GEMINI_MODELS,
         model_catalog=MODEL_CATALOG,
+        auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
         error=error
@@ -842,7 +843,7 @@ def export_conversation(conversation_id):
     while True:
         result = (
             supabase.table("messages")
-            .select("id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, ai_model_version")
+            .select("id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, ai_model_version, ai_model_attempts, ai_model_usage")
             .eq("conversation_id", conversation_id)
             .order("id")
             .range(offset, offset + page_size - 1)
@@ -936,6 +937,8 @@ def export_conversation(conversation_id):
                     "ai_model_id": message.get("ai_model_id"),
                     "ai_preferred_model_id": message.get("ai_preferred_model_id"),
                     "ai_model_version": message.get("ai_model_version"),
+                    "ai_model_attempts": message.get("ai_model_attempts"),
+                    "ai_model_usage": message.get("ai_model_usage"),
                 }
                 for message in messages
             ]
