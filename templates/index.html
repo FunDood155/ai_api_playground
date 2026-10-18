@@ -2391,11 +2391,7 @@
     const modelAvailabilityResults = document.getElementById("model-availability-results");
     const loadingModelStatus = document.getElementById("loading-model-status");
 
-    const automaticBackupOrder = [
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.8-flash"
-    ];
+    const automaticBackupOrder = {{ auto_backup_order | tojson }};
 
     let savedFallbackMode = {{ fallback_mode | tojson }};
     let savedBackups = {{ fallback_models | tojson }};
@@ -2516,6 +2512,9 @@
     });
 
     fallbackSaveButton.addEventListener("click", async function () {
+        if (isRequestInProgress || modelSaving || fallbackSaving) {
+            return;
+        }
         let config;
         try {
             config = currentFallbackConfig();
@@ -2736,6 +2735,8 @@
         isRequestInProgress = true;
         sendButton.disabled = true;
         modelSelector.disabled = true;
+        [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
+            .forEach(control => { control.disabled = true; });
 
         chat.querySelectorAll(".retry-button").forEach(function (button) {
             button.disabled = true;
@@ -3034,6 +3035,8 @@
 
         } finally {
             isRequestInProgress = false;
+            [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
+                .forEach(control => { control.disabled = false; });
             modelSelector.disabled =
                 modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
