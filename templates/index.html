@@ -1190,11 +1190,6 @@
 
         previewStatus.textContent = "Preparing preview...";
 
-        const params = new URLSearchParams({
-            format: format,
-            mode: previewMode
-        });
-
         try {
             appendExportDateParams(params);
         } catch (error) {
