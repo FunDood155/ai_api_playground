@@ -1519,3 +1519,120 @@ body.sidebar-collapsed .conversation-menu {
 .search-role-filters[hidden] {
     display: none;
 }
+
+/* -------------------------
+   Export preview dialog
+------------------------- */
+
+.export-preview-dialog {
+    width: min(900px, calc(100vw - 24px));
+    height: min(85vh, 850px);
+    box-sizing: border-box;
+    padding: 20px;
+
+    background: #202020;
+    color: #eee;
+
+    border: 1px solid #555;
+    border-radius: 12px;
+}
+
+.export-preview-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.8);
+}
+
+.export-preview-dialog .selected-export-header {
+    margin-bottom: 15px;
+}
+
+#export-preview-close {
+    padding: 4px 10px;
+    margin: 0;
+    background: #363636;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 24px;
+    cursor: pointer;
+}
+
+.export-preview-dialog > label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+#export-preview-status {
+    color: #bbb;
+    font-size: 13px;
+    min-height: 18px;
+    overflow-wrap: anywhere;
+}
+
+.export-preview-content {
+    height: min(56vh, 600px);
+    overflow: auto;
+    background: #151515;
+    border: 1px solid #444;
+    border-radius: 8px;
+}
+
+#export-preview-pdf {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+    background: white;
+}
+
+#export-preview-text {
+    margin: 0;
+    padding: 16px;
+    color: #eee;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 13px/1.6 Consolas, monospace;
+}
+
+#export-preview-pdf[hidden],
+#export-preview-text[hidden] {
+    display: none;
+}
+
+.export-preview-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.export-preview-actions button {
+    margin: 0;
+    padding: 10px 14px;
+    color: #eee;
+    background: #363636;
+    border: 1px solid #555;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+#export-preview-download:not(:disabled) {
+    background: #42638a;
+    border-color: #6385ae;
+}
+
+.export-preview-actions button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+@media (max-width: 700px) {
+    .export-preview-dialog {
+        padding: 12px;
+    }
+
+    .export-preview-content {
+        height: 50vh;
+    }
+}

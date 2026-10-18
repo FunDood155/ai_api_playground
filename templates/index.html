@@ -244,6 +244,13 @@
                     >
                         ☑ Select messages...
                     </button>
+                    <button
+                        type="button"
+                        id="preview-full-export"
+                        class="select-messages-button"
+                    >
+                        ◉ Preview export...
+                    </button>
 
                     <a
                         id="export-txt"
@@ -330,6 +337,9 @@
             ></p>
 
             <div class="selected-export-downloads">
+                <button type="button" id="preview-selected-export" disabled>
+                    Preview selection
+                </button>
                 <button type="button" data-selected-format="pdf" disabled>
                     Download PDF
                 </button>
@@ -340,6 +350,63 @@
 
                 <button type="button" data-selected-format="md" disabled>
                     Download MD
+                </button>
+            </div>
+        </dialog>
+
+
+        <dialog
+            id="export-preview-dialog"
+            class="export-preview-dialog"
+            aria-labelledby="export-preview-title"
+        >
+            <div class="selected-export-header">
+                <h2 id="export-preview-title">Export preview</h2>
+
+                <button
+                    type="button"
+                    id="export-preview-close"
+                    aria-label="Close preview"
+                >
+                    ×
+                </button>
+            </div>
+
+            <label for="export-preview-format">File format</label>
+
+            <select id="export-preview-format" class="export-mode-select">
+                <option value="pdf">PDF document</option>
+                <option value="txt">Plain text</option>
+                <option value="md">Markdown</option>
+            </select>
+
+            <p
+                id="export-preview-status"
+                role="status"
+                aria-live="polite"
+            ></p>
+
+            <div class="export-preview-content">
+                <iframe
+                    id="export-preview-pdf"
+                    title="PDF conversation preview"
+                    hidden
+                ></iframe>
+
+                <pre id="export-preview-text" hidden></pre>
+            </div>
+
+            <div class="export-preview-actions">
+                <button
+                    type="button"
+                    id="export-preview-download"
+                    disabled
+                >
+                    Download this file
+                </button>
+
+                <button type="button" id="export-preview-back">
+                    Close
                 </button>
             </div>
         </dialog>
@@ -539,6 +606,9 @@
     const selectedExportButtons = Array.from(
         document.querySelectorAll("[data-selected-format]")
     );
+    const previewSelectedButton = document.getElementById(
+        "preview-selected-export"
+    );
 
     const selectAllButton = document.getElementById(
         "selected-export-all"
@@ -572,6 +642,8 @@
         selectedExportButtons.forEach(button => {
             button.disabled = selectionBusy || count === 0;
         });
+        previewSelectedButton.disabled =
+        selectionBusy || count === 0;
     }
 
     function renderSelectableGroups(groups) {
@@ -624,6 +696,7 @@
         });
 
         if (groups.length === 0) {
+            previewSelectedButton.disabled = true;
             selectedExportStatus.textContent =
                 "No entries available in this export mode.";
 
@@ -656,6 +729,8 @@
         selectedExportButtons.forEach(button => {
             button.disabled = true;
         });
+
+        previewSelectedButton.disabled = true;
 
         selectAllButton.disabled = true;
         clearButton.disabled = true;
@@ -880,6 +955,281 @@
             );
         });
     });
+
+
+    // -------------------------
+    // Export preview
+    // -------------------------
+
+    const previewDialog = document.getElementById(
+        "export-preview-dialog"
+    );
+
+    const previewFormat = document.getElementById(
+        "export-preview-format"
+    );
+
+    const previewStatus = document.getElementById(
+        "export-preview-status"
+    );
+
+    const previewPdf = document.getElementById(
+        "export-preview-pdf"
+    );
+
+    const previewText = document.getElementById(
+        "export-preview-text"
+    );
+
+    const previewDownload = document.getElementById(
+        "export-preview-download"
+    );
+
+    let previewConversationId = null;
+    let previewMode = "clean";
+    let previewGroupIds = null;
+    let previewReturnToSelection = false;
+
+    let previewVersion = 0;
+    let previewBlobUrl = null;
+    let previewFilename = "";
+
+    function clearPreviewFile() {
+        previewPdf.hidden = true;
+        previewPdf.removeAttribute("src");
+
+        previewText.hidden = true;
+        previewText.textContent = "";
+
+        previewDownload.disabled = true;
+        previewFilename = "";
+
+        if (previewBlobUrl) {
+            URL.revokeObjectURL(previewBlobUrl);
+            previewBlobUrl = null;
+        }
+    }
+
+    async function loadExportPreview() {
+        const version = ++previewVersion;
+        const format = previewFormat.value;
+        const selected = previewGroupIds !== null;
+
+        clearPreviewFile();
+
+        previewStatus.textContent = "Preparing preview...";
+
+        const params = new URLSearchParams({
+            format: format,
+            mode: previewMode
+        });
+
+        const url =
+            "/export-conversation/" +
+            encodeURIComponent(previewConversationId) +
+            "?" +
+            params.toString();
+
+        const options = {
+            method: selected ? "POST" : "GET",
+            cache: "no-store"
+        };
+
+        if (selected) {
+            const body = new URLSearchParams();
+            body.append("selection", "selected");
+
+            previewGroupIds.forEach(function (id) {
+                body.append("group_ids", id);
+            });
+
+            options.body = body;
+        }
+
+        try {
+            const response = await fetch(url, options);
+
+            if (!response.ok) {
+                const errorText = await response.text();
+
+                throw new Error(
+                    errorText.slice(0, 200) ||
+                    "Preview failed (HTTP " + response.status + ")."
+                );
+            }
+
+            const type = response.headers.get(
+                "content-type"
+            ) || "";
+
+            const validType = format === "pdf"
+                ? type.includes("application/pdf")
+                : type.startsWith("text/");
+
+            if (!validType) {
+                throw new Error(
+                    "Unexpected response. Please check your login."
+                );
+            }
+
+            const blob = await response.blob();
+
+            if (
+                version !== previewVersion ||
+                !previewDialog.open
+            ) {
+                return;
+            }
+
+            // Preview the exact bytes returned by the export route.
+            const blobUrl = URL.createObjectURL(blob);
+            previewBlobUrl = blobUrl;
+
+            previewFilename =
+                "conversation-" +
+                previewConversationId +
+                "-" +
+                previewMode +
+                (selected ? "-selected" : "") +
+                "." +
+                format;
+
+            if (format === "pdf") {
+                previewPdf.src = blobUrl;
+                previewPdf.hidden = false;
+            } else {
+                const text = await blob.text();
+
+                if (version !== previewVersion) {
+                    return;
+                }
+
+                // Display TXT/Markdown safely as plain text.
+                previewText.textContent = text;
+                previewText.hidden = false;
+            }
+
+            const modeNames = {
+                clean: "Clean",
+                complete: "Complete history",
+                successful: "Successful only"
+            };
+
+            previewStatus.textContent =
+                modeNames[previewMode] +
+                " · " +
+                (selected ? "Selected messages" : "Full conversation") +
+                " · " +
+                format.toUpperCase();
+
+            previewDownload.disabled = false;
+
+        } catch (error) {
+            if (version !== previewVersion) {
+                return;
+            }
+
+            clearPreviewFile();
+
+            previewStatus.textContent =
+                error.message || "Unable to generate preview.";
+        }
+    }
+
+    // Preview the complete conversation.
+    document.getElementById(
+        "preview-full-export"
+    ).addEventListener("click", function () {
+        const conversationId = document.getElementById(
+            "conversation-id"
+        ).value;
+
+        if (!conversationId) {
+            return;
+        }
+
+        previewConversationId = conversationId;
+        previewMode = exportModeSelect.value;
+        previewGroupIds = null;
+        previewReturnToSelection = false;
+
+        previewFormat.value = "pdf";
+        exportMenu.open = false;
+
+        previewDialog.showModal();
+        loadExportPreview();
+    });
+
+    // Preview the selected conversation entries.
+    previewSelectedButton.addEventListener("click", function () {
+        const ids = getSelectedGroupIds();
+
+        if (ids.length === 0 || selectionBusy) {
+            return;
+        }
+
+        previewConversationId = document.getElementById(
+            "conversation-id"
+        ).value;
+
+        previewMode = selectedExportMode.value;
+
+        // Snapshot the selected IDs before opening the preview.
+        previewGroupIds = [...ids];
+        previewReturnToSelection = true;
+
+        previewFormat.value = "pdf";
+
+        selectedExportDialog.close();
+        previewDialog.showModal();
+
+        loadExportPreview();
+    });
+
+    // Changing the format regenerates the preview.
+    previewFormat.addEventListener("change", function () {
+        loadExportPreview();
+    });
+
+    // Download the same file already being previewed.
+    previewDownload.addEventListener("click", function () {
+        if (!previewBlobUrl || !previewFilename) {
+            return;
+        }
+
+        const link = document.createElement("a");
+
+        link.href = previewBlobUrl;
+        link.download = previewFilename;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    });
+
+    function closeExportPreview() {
+        previewDialog.close();
+    }
+
+    document.getElementById(
+        "export-preview-close"
+    ).addEventListener("click", closeExportPreview);
+
+    document.getElementById(
+        "export-preview-back"
+    ).addEventListener("click", closeExportPreview);
+
+    previewDialog.addEventListener("close", function () {
+        ++previewVersion;
+        clearPreviewFile();
+
+        // Return to the selection with checkboxes intact.
+        if (previewReturnToSelection) {
+            previewReturnToSelection = false;
+            selectedExportDialog.showModal();
+        }
+    });
+
 
     // Close when clicking outside
     document.addEventListener("click", function (event) {
