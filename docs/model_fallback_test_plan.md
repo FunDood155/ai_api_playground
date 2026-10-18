@@ -1,0 +1,70 @@
+# Model fallback and per-message model tracking — local review
+
+Status: feature branch implementation; local Flask, Supabase and Gemini testing required.
+Scope: First six model enhancements only. No usage dashboard.
+
+## 1. Apply database migration manually
+
+Review and execute the contents of:
+
+    migrations/20261019_model_fallback_tracking.sql
+
+in the Supabase SQL Editor for the "ai api playground" project.
+
+It adds columns on conversations and messages, and adds a new RPC named
+complete_ai_prompt_with_model. It does NOT replace the old complete_ai_prompt
+function or delete any data. Earlier AI replies have no model attribution.
+The feature branch requires this migration before loading an existing chat.
+
+## 2. Offline tests (no API calls)
+
+    python -m py_compile app.py model_fallback.py
+    python -m unittest discover -s tests -v
+
+The tests simulate model API errors, fallback policy, and model usage
+without contacting Gemini or Supabase.
+
+## 3. In-app tests (live Gemini API requests)
+
+1. Confirm existing chats restore their preferred model.
+2. Open Fallback settings: default should be Automatic.
+3. In a new chat choose a model, send a prompt, and reopen that chat.
+4. In an existing chat select Custom and set one or two ordered backups.
+5. Save the custom fallback list; revisit the chat. Confirm persistence.
+6. Switch to another conversation: its own model and fallback list must remain.
+7. Turn fallback Off and confirm only one model is in the previewed attempt order.
+8. Check model availability. Listed means visible in Gemini metadata, NOT
+   guaranteed generation quota or free access for your account.
+9. Switch the preferred model to one already in the custom backups and confirm
+   the custom list is reconciled rather than retrying the same model.
+10. Send a real prompt using each model to check actual response handling.
+11. When an AI response arrives, confirm the model label and hover title
+    (Gemini-reported model version when available).
+12. Use the offline tests to simulate a 503 and 429 fallback: live errors
+    cannot be safely forced on your production API key.
+13. Confirm chat isolation, retry button, timestamps, Markdown/code blocks,
+    search, and export formats still work.
+14. Export JSON. New AI messages include model ID, preferred model ID,
+    version, attempt history and token metadata. Legacy entries may be null.
+15. Confirm that the old main-branch app still works with the additive SQL.
+
+## Fallback policy
+
+- User's preferred model is attempted first and never changed by fallback.
+- Automatic mode uses a deterministic reviewed list of standard free-tier
+  text-chat models, omitting the preferred model.
+- Custom mode uses the user's order with no auto extension.
+- Off means only one model.
+- Three application-level attempts maximum per prompt, including primary.
+  SDK internal HTTP retries are disabled to make this cap meaningful.
+- Eligible errors: 404, 429, 500, 502, 503, 504.
+- No fallback for invalid input, auth, network ambiguity, or blocked/no-text
+  output. A request may still fail if all allowed models are unavailable.
+- Each successful AI message and its model attribution are saved atomically.
+- Token counts are stored if available, but the dashboard is deferred.
+
+Billing caveat: model availability metadata and a documented free-tier option
+do not prove your specific API key has free quota or is in a free-billing
+project. Attempts could consume quota or incur charges on paid projects.
+
+Do not merge before review and local tests pass.
