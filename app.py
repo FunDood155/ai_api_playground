@@ -35,6 +35,13 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+GEMINI_MODELS = {
+    "gemini-3.6-flash": "Gemini 3.6 Flash",
+    "gemini-3.8-flash": "Gemini 3.8 Flash",
+    "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+}
+
 def filter_duplicate_failed_messages(messages):
     """Keep only the latest consecutive identical failed prompt."""
 
@@ -56,7 +63,7 @@ def filter_duplicate_failed_messages(messages):
 
     return filtered
 
-def create_conversation_chat(conversation_id, user_id):
+def create_conversation_chat(conversation_id, user_id, model_id):
     # Confirm that this conversation belongs to the logged-in user
     conversation = (
         supabase
@@ -119,7 +126,7 @@ def create_conversation_chat(conversation_id, user_id):
                 pending_user_message = None
 
     return client.chats.create(
-        model="gemini-3.6-flash",
+        model=model_id,
         history=history
     )
 
@@ -181,10 +188,11 @@ def home():
         return "Conversation not found.", 404
 
     # Check ownership for both GET and POST requests.
+    conversation_model = DEFAULT_GEMINI_MODEL
     if conversation_id is not None:
         ownership = (
             supabase.table("conversations")
-            .select("id")
+            .select("id, model_id")
             .eq("id", conversation_id)
             .eq("user_id", session["user_id"])
             .execute()
@@ -198,6 +206,10 @@ def home():
 
             return "Conversation not found.", 404
 
+        saved_model = ownership.data[0].get("model_id")
+        if saved_model in GEMINI_MODELS:
+            conversation_model = saved_model
+
     error = None
 
     if request.method == "POST":
@@ -206,15 +218,29 @@ def home():
         if not prompt:
             return jsonify({"error": "Please enter a prompt."}), 400
 
+        selected_model = request.form.get("model_id", conversation_model)
+        if selected_model not in GEMINI_MODELS:
+            return jsonify({"error": "Unsupported AI model."}), 400
+
         is_new_conversation = conversation_id is None
 
         if is_new_conversation:
             result = supabase.table("conversations").insert({
                 "title": prompt,
-                "user_id": session["user_id"]
+                "user_id": session["user_id"],
+                "model_id": selected_model
             }).execute()
 
             conversation_id = result.data[0]["id"]
+
+        elif selected_model != conversation_model:
+            # Form submissions also persist the selection if the browser
+            # did not complete an earlier model-change request.
+            supabase.table("conversations").update({
+                "model_id": selected_model
+            }).eq("id", conversation_id).eq(
+                "user_id", session["user_id"]
+            ).execute()
 
         # Save the user's prompt
         try:
@@ -242,7 +268,8 @@ def home():
         try:
             chat = create_conversation_chat(
                 conversation_id,
-                session["user_id"]
+                session["user_id"],
+                selected_model
             )
             response = chat.send_message(prompt)
 
@@ -356,6 +383,8 @@ def home():
         messages=messages,
         conversations=conversations,
         conversation_id=conversation_id,
+        selected_model=conversation_model,
+        gemini_models=GEMINI_MODELS,
         error=error
     )
 
@@ -1048,6 +1077,30 @@ def new_chat():
         return redirect("/login")
 
     return redirect(url_for("home"))
+
+
+@app.route("/conversation/<int:conversation_id>/model", methods=["POST"])
+def set_conversation_model(conversation_id):
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+
+    model_id = request.form.get("model_id", "")
+    if model_id not in GEMINI_MODELS:
+        return jsonify({"error": "Unsupported AI model."}), 400
+
+    result = (
+        supabase.table("conversations")
+        .update({"model_id": model_id})
+        .eq("id", conversation_id)
+        .eq("user_id", session["user_id"])
+        .execute()
+    )
+
+    if not result.data:
+        return jsonify({"error": "Conversation not found."}), 404
+
+    return jsonify({"model_id": model_id})
+
 
 @app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
 def rename_conversation(conversation_id):
