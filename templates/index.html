@@ -539,6 +539,17 @@
 
     const exportModeSelect = document.getElementById("export-mode");
 
+    function getExportFilename(response, fallback) {
+        const disposition =
+            response.headers.get("Content-Disposition") || "";
+
+        const match = disposition.match(
+            /(?:^|;)\s*filename="?([^";]+)"?/i
+        );
+
+        return match ? match[1] : fallback;
+    }
+
     function updateExportLinks(conversationId) {
 
         if (!conversationId) {
@@ -919,9 +930,11 @@
 
             const link = document.createElement("a");
             link.href = url;
-            link.download =
+            link.download = getExportFilename(
+                response,
                 "conversation-" + conversationId +
-                "-" + mode + "-selected." + format;
+                "-" + mode + "-selected." + format
+            );
 
             document.body.appendChild(link);
             link.click();
@@ -1085,14 +1098,16 @@
             const blobUrl = URL.createObjectURL(blob);
             previewBlobUrl = blobUrl;
 
-            previewFilename =
+            previewFilename = getExportFilename(
+                response,
                 "conversation-" +
                 previewConversationId +
                 "-" +
                 previewMode +
                 (selected ? "-selected" : "") +
                 "." +
-                format;
+                format
+            );
 
             if (format === "pdf") {
                 previewPdf.src = blobUrl;

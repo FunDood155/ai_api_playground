@@ -1,4 +1,6 @@
 import os
+import re
+import unicodedata
 from io import BytesIO
 from pdf_export import create_conversation_pdf
 #Passwd hashing
@@ -707,8 +709,11 @@ def export_conversation(conversation_id):
     if selected_ids is not None and not messages:
         return "No messages selected.", 400
 
-    selection_suffix = (
-        "-selected" if selected_ids is not None else ""
+    filename_base = build_export_filename(
+        conversation["title"],
+        conversation_id,
+        export_mode,
+        selected=selected_ids is not None
     )
 
     # Generate PDF using the same authenticated conversation data
@@ -723,7 +728,8 @@ def export_conversation(conversation_id):
             pdf_file,
             mimetype="application/pdf",
             as_attachment=True,
-            download_name=f"conversation-{conversation_id}-{export_mode}{selection_suffix}.pdf"        )
+            download_name=f"{filename_base}.pdf"
+        )
 
         response.headers["Cache-Control"] = "no-store"
 
@@ -783,13 +789,34 @@ def export_conversation(conversation_id):
         file_data,
         mimetype=mimetype,
         as_attachment=True,
-        download_name=f"conversation-{conversation_id}-{export_mode}{selection_suffix}.{export_format}"
+        download_name=f"{filename_base}.{export_format}"
     )
 
     # Avoid caching private conversation downloads
     response.headers["Cache-Control"] = "no-store"
 
     return response
+
+def build_export_filename(title, conversation_id, mode, selected=False):
+    """Create a safe and readable filename for conversation exports."""
+
+    # Normalize accented characters, e.g. café -> cafe
+    slug = unicodedata.normalize("NFKD", title or "")
+    slug = slug.encode("ascii", "ignore").decode("ascii")
+    slug = slug.lower()
+
+    # Replace spaces and punctuation with hyphens
+    slug = re.sub(r"[^a-z0-9]+", "-", slug).strip("-")
+
+    # Keep filenames reasonably short
+    slug = slug[:55].rstrip("-") or "conversation"
+
+    filename = f"{slug}-{conversation_id}-{mode}"
+
+    if selected:
+        filename += "-selected"
+
+    return filename
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
