@@ -569,11 +569,11 @@
                             aria-expanded="false">
                         Fallback settings
                     </button>
-                    <span id="model-status" role="status"
-                          aria-live="polite"></span>
                 </div>
 
                 <p id="model-description" class="model-description"></p>
+                <p id="model-status" class="model-feedback"
+                   role="status" aria-live="polite"></p>
 
                 <section id="fallback-settings" class="fallback-settings" hidden
                          aria-label="Model fallback settings">
@@ -2500,38 +2500,39 @@
         updateFallbackDirty();
     }
 
-    fallbackToggle.addEventListener("click", function () {
-        fallbackPanel.hidden = !fallbackPanel.hidden;
-        fallbackToggle.setAttribute(
-            "aria-expanded", String(!fallbackPanel.hidden)
-        );
-    });
+    function setFallbackPanelOpen(isOpen) {
+        fallbackPanel.hidden = !isOpen;
+        fallbackToggle.setAttribute("aria-expanded", String(isOpen));
+    }
 
-    [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
-        control.addEventListener("change", updateFallbackDirty);
-    });
-
-    fallbackSaveButton.addEventListener("click", async function () {
+    // Share this save routine between the Save button and closing the panel.
+    // The panel remains open if the settings are invalid or saving fails.
+    async function saveFallbackSettings() {
         if (isRequestInProgress || modelSaving || fallbackSaving) {
-            return;
+            return false;
         }
+
         let config;
         try {
             config = currentFallbackConfig();
         } catch (error) {
             fallbackStatus.textContent = error.message;
-            return;
+            modelStatus.textContent = "Fallback settings not saved.";
+            return false;
         }
 
         if (!conversationIdInput.value) {
+            // New chats have no database row until their first prompt.
             applySavedFallback(config.mode, config.backups);
             fallbackStatus.textContent =
-                "These settings will be saved with your first prompt.";
-            return;
+                "Settings ready — they will be saved with your first prompt.";
+            modelStatus.textContent = "Fallback settings ready.";
+            return true;
         }
 
         fallbackSaving = true;
-        fallbackSaveButton.disabled = true;
+        [fallbackSaveButton, fallbackModeSelect, fallbackFirst, fallbackSecond]
+            .forEach(control => { control.disabled = true; });
         modelSelector.disabled = true;
         sendButton.disabled = true;
         fallbackStatus.textContent = "Saving fallback settings...";
@@ -2545,7 +2546,7 @@
                 "/conversation/" +
                 encodeURIComponent(conversationIdInput.value) +
                 "/fallback",
-                { method: "POST", body: body }
+                { method: "POST", body }
             );
             const data = await response.json();
             if (!response.ok) {
@@ -2554,23 +2555,56 @@
 
             applySavedFallback(data.fallback_mode, data.fallback_models);
             fallbackStatus.textContent = "Fallback settings saved.";
+            modelStatus.textContent = "Fallback settings saved.";
+            return true;
         } catch (error) {
             fallbackStatus.textContent =
-                error.message || "Could not save fallback.";
+                error.message || "Could not save fallback settings.";
+            modelStatus.textContent =
+                "Fallback settings not saved — check the open panel.";
+            return false;
         } finally {
             fallbackSaving = false;
-            fallbackSaveButton.disabled = false;
-            modelSelector.disabled = isRequestInProgress || modelSaving;
+            [fallbackSaveButton, fallbackModeSelect, fallbackFirst, fallbackSecond]
+                .forEach(control => { control.disabled = isRequestInProgress; });
+            modelSelector.disabled =
+                isRequestInProgress || modelSaving || fallbackDirty;
             sendButton.disabled =
                 isRequestInProgress || modelSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
+    }
+
+    fallbackToggle.addEventListener("click", async function () {
+        if (isRequestInProgress || modelSaving || fallbackSaving) {
+            return;
+        }
+        if (fallbackPanel.hidden) {
+            setFallbackPanelOpen(true);
+            return;
+        }
+
+        // Closing with pending edits performs one save, not one request per
+        // dropdown change. Invalid choices or API failures keep the panel open.
+        if (fallbackDirty || !conversationIdInput.value) {
+            const saved = await saveFallbackSettings();
+            if (!saved) {
+                return;
+            }
+        }
+        setFallbackPanelOpen(false);
     });
+
+    [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
+        control.addEventListener("change", updateFallbackDirty);
+    });
+
+    fallbackSaveButton.addEventListener("click", saveFallbackSettings);
 
     modelAvailabilityButton.addEventListener("click", async function () {
         modelAvailabilityButton.disabled = true;
         modelAvailabilityResults.textContent =
-            "Checking model metadata (not making test prompts)...";
+            "Checking which models Gemini recognizes...";
         try {
             const response = await fetch("/models/availability", {
                 cache: "no-store"
@@ -2582,10 +2616,10 @@
             const rows = data.models.map(item =>
                 item.label + ": " + (
                     item.status === "listed"
-                    ? "Listed by Gemini (quota unverified)"
+                    ? "Model found — quota not checked"
                     : item.status === "unavailable"
-                    ? "Unavailable for this API key"
-                    : "Could not verify"
+                    ? "Model not available for this API key"
+                    : "Could not check model"
                 )
             );
             modelAvailabilityResults.textContent =
@@ -3010,9 +3044,8 @@
                 }
                 aiMessage.appendChild(modelLine);
                 modelStatus.textContent = data.fallback_used
-                    ? "Answered by backup " + modelName(data.model_used) +
-                      " after " + data.attempt_count + " attempts."
-                    : "Answered by " + modelName(data.model_used) + ".";
+                    ? "Backup used for this reply: " + modelName(data.model_used)
+                    : "";
             }
 
             aiMessage.appendChild(aiResponse);
