@@ -1068,6 +1068,25 @@ def build_export_filename(title, conversation_id, mode, selected=False):
 
     return filename
 
+@app.route("/dashboard", methods=["GET"])
+def dashboard():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    tabs = ("Overview", "Analytics", "Activity", "Profile", "Admin")
+    requested_tab = request.args.get("tab", "overview").lower()
+    active_tab = next(
+        (tab for tab in tabs if tab.lower() == requested_tab),
+        "Overview"
+    )
+
+    return render_template(
+        "dashboard.html",
+        tabs=tabs,
+        active_tab=active_tab
+    )
+
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
 
