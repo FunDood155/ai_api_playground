@@ -2505,29 +2505,28 @@
         fallbackToggle.setAttribute("aria-expanded", String(isOpen));
     }
 
-    // Move only as far as needed to reveal an expanded panel or composer.
-    // A very tall panel cannot fit on one screen, so show its top first.
-    function revealInViewport(element, oversizedAlign = "top") {
-        if (!element || !element.isConnected) {
+    // Position the WHOLE composer, not just the settings panel, so the
+    // textarea and Send button remain visible with some space underneath.
+    function alignComposer({ instant = false, tallAlign = "bottom" } = {}) {
+        if (!form.isConnected) {
             return;
         }
 
-        const viewportHeight = window.innerHeight;
-        const topGap = 65; // Keep clear of the sticky chat toolbar.
-        const bottomGap = 20;
-        const availableHeight = viewportHeight - topGap - bottomGap;
-        const bounds = element.getBoundingClientRect();
-        let distance = 0;
+        const bounds = form.getBoundingClientRect();
+        const toolbar = document.querySelector(".chat-toolbar");
+        const topGap = Math.max(
+            16,
+            (toolbar ? toolbar.getBoundingClientRect().bottom : 0) + 12
+        );
+        const bottomGap = 24;
+        const visibleBottom = window.innerHeight - bottomGap;
+        const fitsScreen = bounds.height <= visibleBottom - topGap;
 
-        if (bounds.height > availableHeight) {
-            distance = oversizedAlign === "bottom"
-                ? bounds.bottom - (viewportHeight - bottomGap)
-                : bounds.top - topGap;
-        } else if (bounds.bottom > viewportHeight - bottomGap) {
-            distance = bounds.bottom - (viewportHeight - bottomGap);
-        } else if (bounds.top < topGap) {
-            distance = bounds.top - topGap;
-        }
+        // If a very tall custom panel cannot fit, prefer its top while
+        // opening it; otherwise keep the prompt and Send button visible.
+        const distance = !fitsScreen && tallAlign === "top"
+            ? bounds.top - topGap
+            : bounds.bottom - visibleBottom;
 
         if (Math.abs(distance) > 2) {
             const reducedMotion = window.matchMedia(
@@ -2535,20 +2534,22 @@
             ).matches;
             window.scrollBy({
                 top: distance,
-                behavior: reducedMotion ? "auto" : "smooth"
+                behavior: instant || reducedMotion ? "auto" : "smooth"
             });
         }
     }
 
-    function revealOpenFallbackPanel() {
-        // Wait for the height change to be laid out before measuring it.
+    function scheduleComposerAlignment(options = {}) {
+        // Measure only AFTER the expanded panel/results have affected layout.
         requestAnimationFrame(function () {
             requestAnimationFrame(function () {
-                if (!fallbackPanel.hidden) {
-                    revealInViewport(fallbackPanel);
-                }
+                alignComposer(options);
             });
         });
+    }
+
+    function revealOpenFallbackPanel() {
+        scheduleComposerAlignment({ tallAlign: "top" });
     }
 
     // Share this save routine between the Save button and closing the panel.
@@ -2636,16 +2637,12 @@
         if (fallbackDirty || !conversationIdInput.value) {
             const saved = await saveFallbackSettings();
             if (!saved) {
-                requestAnimationFrame(function () {
-                    revealInViewport(fallbackStatus, "bottom");
-                });
+                scheduleComposerAlignment();
                 return;
             }
         }
         setFallbackPanelOpen(false);
-        requestAnimationFrame(function () {
-            revealInViewport(form, "bottom");
-        });
+        scheduleComposerAlignment();
     });
 
     [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
@@ -2677,9 +2674,7 @@
             );
             modelAvailabilityResults.textContent =
                 rows.join("\n") + "\n" + data.notice;
-            requestAnimationFrame(function () {
-                revealInViewport(modelAvailabilityResults, "bottom");
-            });
+            scheduleComposerAlignment();
         } catch (error) {
             modelAvailabilityResults.textContent =
                 error.message || "Unable to check models.";
@@ -3408,19 +3403,8 @@ window.addEventListener("load", function () {
     }
 
     // Saved Markdown/code blocks can change page height during rendering.
-    // Wait for layout, then expose the actual input instead of a user message.
-    requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
-            const composer = document.getElementById("prompt-form");
-            if (composer) {
-                composer.scrollIntoView({
-                    behavior: "auto",
-                    block: "end",
-                    inline: "nearest"
-                });
-            }
-        });
-    });
+    // Wait for layout, then show the composer with a 24px bottom gap.
+    scheduleComposerAlignment({ instant: true });
 });
 </script>
 
