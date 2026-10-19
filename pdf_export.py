@@ -140,7 +140,9 @@ def split_markdown_table_row(line):
         for cell in cells
     ]
 
-def create_conversation_pdf(title, messages):
+def create_conversation_pdf(title, messages, model_labels=None):
+    """Build a readable PDF transcript with optional AI model attribution."""
+    model_labels = model_labels or {}
 
     output = BytesIO()
     page_width, _ = A4
@@ -186,6 +188,20 @@ def create_conversation_pdf(title, messages):
             leading=12,
             spaceAfter=7,
             keepWithNext=1
+        ),
+        "model_badge": ParagraphStyle(
+            "PDFModelBadge",
+            fontName="ChatVera-Bold",
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#254860")
+        ),
+        "fallback_badge": ParagraphStyle(
+            "PDFFallbackBadge",
+            fontName="ChatVera",
+            fontSize=8,
+            leading=11,
+            textColor=colors.HexColor("#805516")
         ),
         "body": ParagraphStyle(
             "PDFBody",
@@ -361,6 +377,56 @@ def create_conversation_pdf(title, messages):
                 styles["time"]
             )
         )
+
+        # A subtle printable badge, like the web app. Historical AI messages
+        # without model metadata stay unlabeled; user messages never get it.
+        model_id = message.get("ai_model_id") if role == "AI" else None
+        if model_id:
+            model_label = safe_text(model_labels.get(model_id, model_id))
+            badge_cells = [
+                Paragraph(escape(model_label), styles["model_badge"])
+            ]
+            badge_widths = [
+                min(
+                    240,
+                    max(
+                        70,
+                        pdfmetrics.stringWidth(
+                            model_label, "ChatVera-Bold", 8
+                        ) + 18
+                    )
+                )
+            ]
+            is_fallback = (
+                message.get("ai_preferred_model_id") is not None
+                and message["ai_preferred_model_id"] != model_id
+            )
+            if is_fallback:
+                badge_cells.append(
+                    Paragraph("Backup response", styles["fallback_badge"])
+                )
+                badge_widths.append(103)
+
+            badges = Table(
+                [badge_cells], colWidths=badge_widths, hAlign="LEFT"
+            )
+            badge_style = [
+                ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#eaf2f8")),
+                ("BOX", (0, 0), (0, 0), 0.5, colors.HexColor("#cbdde9")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]
+            if is_fallback:
+                badge_style.extend([
+                    ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#fff5e5")),
+                    ("BOX", (1, 0), (1, 0), 0.5, colors.HexColor("#ecd8b3")),
+                ])
+            badges.setStyle(TableStyle(badge_style))
+            story.append(badges)
+            story.append(Spacer(1, 8))
 
         in_code = False
         code_lines = []
