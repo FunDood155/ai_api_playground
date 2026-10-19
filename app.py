@@ -970,7 +970,8 @@ def export_conversation(conversation_id):
 
         pdf_file = create_conversation_pdf(
             conversation["title"],
-            messages
+            messages,
+            model_labels=GEMINI_MODELS
         )
 
         response = send_file(
