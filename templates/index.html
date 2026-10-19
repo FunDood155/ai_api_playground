@@ -2505,6 +2505,52 @@
         fallbackToggle.setAttribute("aria-expanded", String(isOpen));
     }
 
+    // Move only as far as needed to reveal an expanded panel or composer.
+    // A very tall panel cannot fit on one screen, so show its top first.
+    function revealInViewport(element, oversizedAlign = "top") {
+        if (!element || !element.isConnected) {
+            return;
+        }
+
+        const viewportHeight = window.innerHeight;
+        const topGap = 65; // Keep clear of the sticky chat toolbar.
+        const bottomGap = 20;
+        const availableHeight = viewportHeight - topGap - bottomGap;
+        const bounds = element.getBoundingClientRect();
+        let distance = 0;
+
+        if (bounds.height > availableHeight) {
+            distance = oversizedAlign === "bottom"
+                ? bounds.bottom - (viewportHeight - bottomGap)
+                : bounds.top - topGap;
+        } else if (bounds.bottom > viewportHeight - bottomGap) {
+            distance = bounds.bottom - (viewportHeight - bottomGap);
+        } else if (bounds.top < topGap) {
+            distance = bounds.top - topGap;
+        }
+
+        if (Math.abs(distance) > 2) {
+            const reducedMotion = window.matchMedia(
+                "(prefers-reduced-motion: reduce)"
+            ).matches;
+            window.scrollBy({
+                top: distance,
+                behavior: reducedMotion ? "auto" : "smooth"
+            });
+        }
+    }
+
+    function revealOpenFallbackPanel() {
+        // Wait for the height change to be laid out before measuring it.
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+                if (!fallbackPanel.hidden) {
+                    revealInViewport(fallbackPanel);
+                }
+            });
+        });
+    }
+
     // Share this save routine between the Save button and closing the panel.
     // The panel remains open if the settings are invalid or saving fails.
     async function saveFallbackSettings() {
@@ -2581,6 +2627,7 @@
         }
         if (fallbackPanel.hidden) {
             setFallbackPanelOpen(true);
+            revealOpenFallbackPanel();
             return;
         }
 
@@ -2589,10 +2636,16 @@
         if (fallbackDirty || !conversationIdInput.value) {
             const saved = await saveFallbackSettings();
             if (!saved) {
+                requestAnimationFrame(function () {
+                    revealInViewport(fallbackStatus, "bottom");
+                });
                 return;
             }
         }
         setFallbackPanelOpen(false);
+        requestAnimationFrame(function () {
+            revealInViewport(form, "bottom");
+        });
     });
 
     [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
@@ -2624,6 +2677,9 @@
             );
             modelAvailabilityResults.textContent =
                 rows.join("\n") + "\n" + data.notice;
+            requestAnimationFrame(function () {
+                revealInViewport(modelAvailabilityResults, "bottom");
+            });
         } catch (error) {
             modelAvailabilityResults.textContent =
                 error.message || "Unable to check models.";
@@ -2753,9 +2809,9 @@
             try {
                 newChatFallback = currentFallbackConfig();
             } catch (error) {
-                fallbackPanel.hidden = false;
-                fallbackToggle.setAttribute("aria-expanded", "true");
+                setFallbackPanelOpen(true);
                 fallbackStatus.textContent = error.message;
+                revealOpenFallbackPanel();
                 return;
             }
         }
@@ -3337,43 +3393,34 @@ document.addEventListener("keydown", function (event) {
 
 
 // -------------------------
-// Scroll to latest user message
+// Show the composer when a conversation or new chat first opens.
+// Search-result navigation has its own targeted scroll/highlight logic.
 // -------------------------
 
 window.history.scrollRestoration = "manual";
 
 window.addEventListener("load", function () {
+    const params = new URLSearchParams(window.location.search);
 
-    if (sessionStorage.getItem("scrollToLastUser") !== "true") {
+    // Never override a search-result jump, even on a long conversation.
+    if (params.has("jump_message_id")) {
         return;
     }
 
-    const userMessages =
-        document.querySelectorAll(".user-message");
-
-    if (userMessages.length === 0) {
-        return;
-    }
-
-    const lastUserMessage =
-        userMessages[userMessages.length - 1];
-
-    setTimeout(function () {
-
-        const position =
-            lastUserMessage.getBoundingClientRect().top +
-            window.scrollY -
-            30;
-
-        window.scrollTo({
-            top: position,
-            behavior: "auto"
+    // Saved Markdown/code blocks can change page height during rendering.
+    // Wait for layout, then expose the actual input instead of a user message.
+    requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+            const composer = document.getElementById("prompt-form");
+            if (composer) {
+                composer.scrollIntoView({
+                    behavior: "auto",
+                    block: "end",
+                    inline: "nearest"
+                });
+            }
         });
-
-        sessionStorage.removeItem("scrollToLastUser");
-
-    }, 100);
-
+    });
 });
 </script>
 
