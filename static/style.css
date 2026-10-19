@@ -797,7 +797,7 @@ body.sidebar-collapsed .conversation-menu {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 5px;
 }
 
 .model-picker label {
@@ -806,6 +806,8 @@ body.sidebar-collapsed .conversation-menu {
 }
 
 #model-selector {
+    flex: 0 1 215px;
+    min-width: 0;
     max-width: 100%;
     padding: 7px 9px;
     color: #eee;
@@ -827,14 +829,23 @@ body.sidebar-collapsed .conversation-menu {
 }
 
 #model-status {
-    color: #aaa;
+    display: block;
+    color: #b8c8d6;
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.45;
+    margin: 0 0 9px;
+    overflow-wrap: anywhere;
+}
+
+#model-status:empty {
+    display: none;
 }
 
 /* Model fallback configuration and message attribution */
 
 #fallback-settings-toggle {
+    margin: 0 0 0 auto;
+    flex-shrink: 0;
     border: 1px solid #555;
     background: #303030;
     border-radius: 7px;
@@ -842,6 +853,7 @@ body.sidebar-collapsed .conversation-menu {
     padding: 7px 9px;
     cursor: pointer;
     font-size: 12px;
+    white-space: nowrap;
 }
 
 #fallback-settings-toggle:hover {
@@ -851,8 +863,19 @@ body.sidebar-collapsed .conversation-menu {
 .model-description {
     color: #aaa;
     font-size: 11px;
-    margin: 0 0 10px;
+    margin: 0 0 8px;
     line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+    #fallback-settings-toggle {
+        margin-left: 0;
+    }
+
+    #model-selector {
+        flex: 1 1 165px;
+    }
 }
 
 .fallback-settings {
