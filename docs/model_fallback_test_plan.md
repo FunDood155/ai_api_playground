@@ -79,6 +79,16 @@ These were agreed after the initial 15 checks.
     model IDs get no artificial badge; no model badges on user prompts.
     TXT and Markdown export formats remain unchanged.
 
+21. Scrolling regression: open a long existing conversation and a new chat.
+    Each page should show the prompt composer without manual scrolling.
+    Open Fallback settings near the bottom of a long conversation; the page
+    should scroll just enough to reveal the expanded panel. Close settings:
+    the composer should remain accessible. Confirm that changing dropdowns
+    does not repeatedly jump the page. Repeat on a narrow screen.
+    Finally, click a sidebar keyword search result and verify that its
+    specific message is still centered and highlighted, not scrolled away
+    to the composer.
+
 Manual visual review remains important: automated PDF tests check that a
 PDF can be built, not whether every badge aligns perfectly on a page.
 
