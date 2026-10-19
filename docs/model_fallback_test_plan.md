@@ -22,7 +22,9 @@ The feature branch requires this migration before loading an existing chat.
     python -m unittest discover -s tests -v
 
 The tests simulate model API errors, fallback policy, and model usage
-without contacting Gemini or Supabase.
+without contacting Gemini or Supabase. PDF smoke tests also verify that
+ReportLab can build exports with a backup-model badge and with older
+unattributed messages.
 
 ## 3. In-app tests (live Gemini API requests)
 
@@ -47,6 +49,38 @@ without contacting Gemini or Supabase.
 14. Export JSON. New AI messages include model ID, preferred model ID,
     version, attempt history and token metadata. Legacy entries may be null.
 15. Confirm that the old main-branch app still works with the additive SQL.
+
+## 4. Five follow-up acceptance checks
+
+These were agreed after the initial 15 checks.
+
+16. Check desktop and narrow-window layout: the model selector and fallback
+    button align cleanly; saving or fallback feedback appears below the row,
+    not beside the controls.
+17. Change fallback settings in an existing conversation and close the
+    panel without clicking Save. Confirm one save occurs, the panel closes,
+    Send becomes available, and the choice remains after reopening.
+    Try invalid custom settings or a simulated save failure: the panel must
+    remain open, with a visible explanation. The manual Save button still works.
+    In a new chat, closing the panel stores valid settings in the browser,
+    to be persisted together with the first prompt.
+18. Click Check model availability. The result should say "Model found —
+    quota not checked" when the Gemini metadata endpoint finds the model.
+    That does not mean a generation will succeed or free quota remains.
+19. In an offline simulated all-models-failed case, confirm the FAILED
+    USER prompt keeps its nonempty content and has an ai_model_attempts
+    array (one entry if fallback is Off, up to three otherwise). No empty
+    AI message is inserted. In Complete History JSON export, attempts
+    appear on that failed user message. Clean and Successful Only behavior
+    should remain unchanged.
+20. Export PDF with fresh responses: each AI reply with tracked model
+    metadata should have a small model label below its date. Fallback
+    replies should also say "Backup response". Older replies lacking
+    model IDs get no artificial badge; no model badges on user prompts.
+    TXT and Markdown export formats remain unchanged.
+
+Manual visual review remains important: automated PDF tests check that a
+PDF can be built, not whether every badge aligns perfectly on a page.
 
 ## Fallback policy
 
