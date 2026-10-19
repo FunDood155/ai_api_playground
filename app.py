@@ -382,9 +382,16 @@ def home():
             }), 404
 
         except ModelAttemptsFailed as e:
+            # No AI message was generated. Save the actual failed attempts
+            # on the pending user prompt instead, in the same row update.
+            # Keep the user prompt's content intact for retries and exports.
             supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+                "status": "failed",
+                "ai_preferred_model_id": selected_model,
+                "ai_model_attempts": e.attempts,
+            }).eq("id", message_id).eq(
+                "conversation_id", conversation_id
+            ).eq("role", "user").eq("status", "pending").execute()
 
             error_message, http_status = friendly_model_error(e)
             return jsonify({
@@ -1324,8 +1331,9 @@ def model_availability():
 
     response = jsonify({
         "models": statuses,
-        "notice": "Listed means the API exposes this model; it does not "
-                  "guarantee free quota or a successful generation."
+        "notice": "Model found means Gemini recognizes the model. "
+                  "We have not checked your remaining quota or whether "
+                  "a new prompt will succeed."
     })
     response.headers["Cache-Control"] = "no-store"
     return response
