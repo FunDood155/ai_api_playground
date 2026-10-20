@@ -149,16 +149,27 @@
         </section>
     </div>
     <section class="panel">
+        <h3>Weekly token usage</h3>
+        <p class="panel-intro">Known total tokens per week · up to the last 12 weeks of the selected UTC period.</p>
+        <svg class="line-chart" id="chart-weekly-tokens"></svg>
+        <div class="chart-bottom">
+            <span>{{ stats.weekly_chart[0].date if stats.weekly_chart else '' }}</span>
+            <span>{{ stats.weekly_chart[-1].date if stats.weekly_chart else '' }}</span>
+        </div>
+    </section>
+    <section class="panel">
         <h3>Actual model performance</h3>
         <p class="panel-intro">Actual response models, completed replies, known total tokens, and average successful attempt time. Historic messages may have unknown models.</p>
         <div class="table-scroll">
             <table class="detail-table">
-                <thead><tr><th>Model</th><th>Replies</th><th>Share</th><th>Avg. successful attempt</th><th>Known tokens</th></tr></thead>
+                <thead><tr><th>Model</th><th>Replies</th><th>Share</th><th>Avg. successful attempt</th><th>Input tokens</th><th>Output tokens</th><th>Total tokens</th></tr></thead>
                 <tbody>
                 {% for model in stats.models %}
                     <tr><td>{{ model.label }}</td><td>{{ model.count }}</td><td>{{ model.percentage }}%</td><td>{{ "%.2f"|format(model.avg_ms / 1000) ~ "s" if model.avg_ms is not none else "Unavailable" }}</td>
+                    <td>{{ "{:,}".format(model.input_tokens) if model.input_tokens is not none else "Unavailable" }}</td>
+                    <td>{{ "{:,}".format(model.output_tokens) if model.output_tokens is not none else "Unavailable" }}</td>
                     <td>{{ "{:,}".format(model.tokens) if model.tokens is not none else "Unavailable" }}</td></tr>
-                {% else %}<tr><td colspan="5">No completed AI responses for this period.</td></tr>{% endfor %}
+                {% else %}<tr><td colspan="7">No completed AI responses for this period.</td></tr>{% endfor %}
                 </tbody>
             </table>
         </div>
@@ -194,7 +205,9 @@
             Older messages without tracking are marked unavailable. Remaining API quota: <strong>Not tracked</strong>.</p>
         <p class="footer-note">Fastest recorded reply: {{ "%.2f"|format(stats.summary.fastest_ms / 1000) ~ "s" if stats.summary.fastest_ms is not none else "Unavailable" }}.
             Slowest recorded reply: {{ "%.2f"|format(stats.summary.slowest_ms / 1000) ~ "s" if stats.summary.slowest_ms is not none else "Unavailable" }}.
-            Request trend versus previous equivalent period: {{ stats.summary.request_change|string ~ "%" if stats.summary.request_change is not none else "Unavailable" }}.</p>
+            Request trend versus previous equivalent period: {{ stats.summary.request_change|string ~ "%" if stats.summary.request_change is not none else "Unavailable" }}.
+            Response trend: {{ stats.summary.response_change|string ~ "%" if stats.summary.response_change is not none else "Unavailable" }}.
+            Token trend: {{ stats.summary.token_change|string ~ "%" if stats.summary.token_change is not none else "Unavailable" }}.</p>
         <p class="footer-note">Charts show at most the last 90 days of the selected period; totals include the entire selected period. All dates use UTC.</p>
     </section>
 
@@ -361,6 +374,7 @@
     {% if stats %}
     <p class="footer-note">Statistics are based on stored records. Missing historical tokens, durations and model IDs are never treated as zero. All reporting dates are UTC.</p>
     <script id="dashboard-chart-data" type="application/json">{{ stats.chart|tojson }}</script>
+    <script id="dashboard-weekly-data" type="application/json">{{ stats.weekly_chart|tojson }}</script>
     {% endif %}
 </main>
 </body>
