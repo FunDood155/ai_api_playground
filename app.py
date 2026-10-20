@@ -2,6 +2,13 @@ import os
 import json
 import re
 import unicodedata
+import csv
+import secrets
+from dashboard_metrics import load_user_history, window_from_args, build_dashboard
+from dashboard_profile import (
+    PRESET_AVATARS, get_account, profile_ready, safe_preferences,
+    validate_preferences, process_avatar,
+)
 from datetime import datetime, timezone
 from io import BytesIO
 from pdf_export import create_conversation_pdf
@@ -39,7 +46,7 @@ supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
 #Flask app
-from flask import Flask, render_template, request, session, redirect, jsonify, url_for, send_file
+from flask import Flask, render_template, request, session, redirect, jsonify, url_for, send_file, make_response, flash
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
@@ -194,10 +201,16 @@ def home():
 
         return "Conversation not found.", 404
 
-    # Check ownership for both GET and POST requests.
-    conversation_model = DEFAULT_GEMINI_MODEL
-    fallback_mode = "auto"
-    fallback_models = []
+    # Load profile for chat avatar and new-conversation default preferences.
+    user_account = None
+    if request.method == "GET" or conversation_id is None:
+        user_account = get_account(supabase, session["user_id"])
+
+    # Conversation-specific settings always take precedence over profile defaults.
+    preferences = safe_preferences(user_account)
+    conversation_model = preferences["model"] if conversation_id is None else DEFAULT_GEMINI_MODEL
+    fallback_mode = preferences["mode"] if conversation_id is None else "auto"
+    fallback_models = preferences["backups"][:] if conversation_id is None else []
     if conversation_id is not None:
         ownership = (
             supabase.table("conversations")
@@ -242,7 +255,7 @@ def home():
 
         if is_new_conversation:
             # New chats can choose a custom fallback order before the first prompt.
-            fallback_mode = request.form.get("fallback_mode", "auto")
+            fallback_mode = request.form.get("fallback_mode", fallback_mode)
             submitted_backups = request.form.getlist("backup_models")
             if fallback_mode not in FALLBACK_MODES:
                 return jsonify({"error": "Unsupported fallback mode."}), 400
@@ -485,6 +498,9 @@ def home():
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
+        profile_avatar_image=(user_account or {}).get("avatar_image"),
+        profile_avatar_preset=(user_account or {}).get("avatar_preset", "initial"),
+        profile_display_name=(user_account or {}).get("display_name"),
         error=error
     )
 
@@ -1075,27 +1091,157 @@ def dashboard():
 
     tabs = ("Overview", "Analytics", "Activity", "Profile", "Admin")
     requested_tab = request.args.get("tab", "overview").lower()
-    active_tab = next(
-        (tab for tab in tabs if tab.lower() == requested_tab),
-        "Overview"
-    )
+    active_tab = next((tab for tab in tabs if tab.lower() == requested_tab), "Overview")
+    account = get_account(supabase, session["user_id"])
+    if account is None:
+        session.clear()
+        return redirect(url_for("login"))
 
-    total_conversations = None
-    if active_tab == "Overview":
-        result = (
-            supabase.table("conversations")
-            .select("id", count="exact", head=True)
-            .eq("user_id", session["user_id"])
-            .execute()
+    try:
+        window = window_from_args(request.args)
+    except ValueError as exc:
+        return str(exc), 400
+
+    stats = None
+    if active_tab in ("Overview", "Analytics", "Activity"):
+        conversations, messages = load_user_history(supabase, session["user_id"])
+        stats = build_dashboard(conversations, messages, window, GEMINI_MODELS)
+
+    # Session-bound token protects profile POSTs independently of SameSite cookies.
+    if "dashboard_csrf" not in session:
+        session["dashboard_csrf"] = secrets.token_urlsafe(32)
+
+    public_account = {
+        key: account.get(key) for key in
+        ("id", "username", "created_at", "display_name", "avatar_preset", "avatar_image")
+    }
+    response = make_response(render_template(
+        "dashboard.html", tabs=tabs, active_tab=active_tab,
+        stats=stats, window=window, account=public_account,
+        preferences=safe_preferences(account),
+        profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
+        presets=PRESET_AVATARS, csrf_token=session["dashboard_csrf"]
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.route("/dashboard/export", methods=["GET"])
+def dashboard_export():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    export_format = request.args.get("format", "csv")
+    if export_format not in ("csv", "json"):
+        return "Unsupported export format.", 400
+    try:
+        window = window_from_args(request.args)
+    except ValueError as exc:
+        return str(exc), 400
+
+    conversations, messages = load_user_history(supabase, session["user_id"])
+    data = build_dashboard(conversations, messages, window, GEMINI_MODELS)
+    filename = "ai-playground-usage-" + window["key"] + "." + export_format
+
+    if export_format == "json":
+        response = make_response(jsonify({
+            "period": window["label"], "summary": data["summary"],
+            "models": data["models"], "fallback": data["fallback"],
+            "requests": data["report_rows"],
+        }))
+    else:
+        from io import StringIO
+        output = StringIO()
+        columns = (
+            "date_utc", "conversation_id", "message_id", "outcome",
+            "preferred_model", "actual_model", "attempt_count", "model_attempt_ms",
+            "input_tokens", "output_tokens", "thinking_tokens", "total_tokens"
         )
-        total_conversations = result.count
+        writer = csv.DictWriter(output, fieldnames=columns)
+        writer.writeheader()
+        for row in data["report_rows"]:
+            # Guard against spreadsheet formula execution in downloaded CSVs.
+            safe_row = {
+                key: ("'" + value if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value)
+                for key, value in row.items()
+            }
+            writer.writerow(safe_row)
+        response = make_response(output.getvalue())
+        response.mimetype = "text/csv"
+        response.headers["Content-Type"] = "text/csv; charset=utf-8"
 
-    return render_template(
-        "dashboard.html",
-        tabs=tabs,
-        active_tab=active_tab,
-        total_conversations=total_conversations
-    )
+    response.headers["Content-Disposition"] = 'attachment; filename="' + filename + '"'
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.route("/dashboard/profile", methods=["POST"])
+def dashboard_profile_update():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if not secrets.compare_digest(
+        session.get("dashboard_csrf", ""),
+        request.form.get("csrf_token", "")
+    ) or not session.get("dashboard_csrf"):
+        return "Invalid security token. Refresh the Profile page and try again.", 403
+
+    if request.content_length and request.content_length > 2 * 1024 * 1024:
+        return "Profile upload exceeds the 2 MB request limit.", 413
+
+    account = get_account(supabase, session["user_id"])
+    if not account:
+        session.clear()
+        return redirect(url_for("login"))
+    if not profile_ready(account):
+        flash("Run the dashboard profile SQL migration before saving settings.", "error")
+        return redirect(url_for("dashboard", tab="profile"))
+
+    action = request.form.get("action")
+    updates = {}
+    try:
+        if action == "display_name":
+            display_name = request.form.get("display_name", "").strip()
+            if not 1 <= len(display_name) <= 60:
+                raise ValueError("Display name must be between 1 and 60 characters.")
+            updates["display_name"] = display_name
+
+        elif action == "password":
+            old = request.form.get("current_password", "")
+            new = request.form.get("new_password", "")
+            confirm = request.form.get("confirm_password", "")
+            if not check_password_hash(account["password_hash"], old):
+                raise ValueError("Current password is incorrect.")
+            if new != confirm:
+                raise ValueError("New passwords do not match.")
+            if not 8 <= len(new) <= 128:
+                raise ValueError("New password must be between 8 and 128 characters.")
+            updates["password_hash"] = generate_password_hash(new)
+
+        elif action == "avatar":
+            selected = request.form.get("avatar_preset", "initial")
+            if selected not in PRESET_AVATARS:
+                raise ValueError("Choose a valid preset avatar.")
+            upload = request.files.get("avatar_image")
+            updates["avatar_preset"] = selected
+            updates["avatar_image"] = process_avatar(upload) if upload and upload.filename else None
+
+        elif action == "preferences":
+            updates = validate_preferences(request.form)
+
+        else:
+            raise ValueError("Unsupported profile action.")
+
+        result = supabase.table("users").update(updates).eq(
+            "id", session["user_id"]
+        ).execute()
+        if not result.data:
+            raise ValueError("Profile could not be saved.")
+        flash("Changes saved successfully.", "success")
+    except ValueError as exc:
+        flash(str(exc), "error")
+
+    return redirect(url_for("dashboard", tab="profile"))
 
 
 @app.route("/register", methods=["GET", "POST"])
