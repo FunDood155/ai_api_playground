@@ -1080,10 +1080,21 @@ def dashboard():
         "Overview"
     )
 
+    total_conversations = None
+    if active_tab == "Overview":
+        result = (
+            supabase.table("conversations")
+            .select("id", count="exact", head=True)
+            .eq("user_id", session["user_id"])
+            .execute()
+        )
+        total_conversations = result.count
+
     return render_template(
         "dashboard.html",
         tabs=tabs,
-        active_tab=active_tab
+        active_tab=active_tab,
+        total_conversations=total_conversations
     )
 
 
