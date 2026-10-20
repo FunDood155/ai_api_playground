@@ -150,7 +150,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
     model_elapsed = defaultdict(list)
     request_durations, all_attempt_durations = [], []
     backup_counts = Counter()
-    total_attempts = failed_attempts = multi_attempt = rescued = 0
+    total_attempts = failed_attempts = multi_attempt = rescued = fallback_switches = 0
     token_totals = defaultdict(int)
     token_coverage = Counter()
     model_tokens = defaultdict(lambda: defaultdict(int))
@@ -187,7 +187,14 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             total_attempts += len(attempts)
             multi_attempt += int(len(attempts) > 1)
             rescued += int(succeeded and len(attempts) > 1)
-            for attempt in attempts:
+            for index, attempt in enumerate(attempts):
+                # Count real model switches; repeated attempts on one model are not fallback.
+                if index:
+                    previous_model = attempts[index - 1].get("model_id")
+                    attempt_model = attempt.get("model_id")
+                    if previous_model and attempt_model and previous_model != attempt_model:
+                        fallback_switches += 1
+                        backup_counts[attempt_model] += 1
                 attempt_rows.append({
                     "date_utc": m.get("created_at"),
                     "conversation_id": m.get("conversation_id"),
@@ -203,9 +210,6 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
                         model_elapsed[attempt["model_id"]].append(duration)
                 if attempt.get("result") != "success":
                     failed_attempts += 1
-            if succeeded and len(attempts) > 1 and model_id:
-                backup_counts[model_id] += 1
-
         usage = usage_for(m) if succeeded else {}
         if succeeded:
             for category, value in usage.items():
@@ -294,12 +298,18 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
     # Heatmap deliberately shows the most recent 365 days, regardless of date filter.
     history_users = [m for m in messages if m.get("role") == "user"]
     year_requests = Counter(iso_date(m.get("created_at")) for m in history_users)
-    year_conversations = Counter(iso_date(c.get("created_at")) for c in conversations)
+    # An active conversation is one with any stored message that UTC day.
+    year_conversations = defaultdict(set)
+    for message in messages:
+        day = iso_date(message.get("created_at"))
+        conversation_id = message.get("conversation_id")
+        if day and conversation_id is not None:
+            year_conversations[day].add(conversation_id)
     heatmap = []
     for age in range(364, -1, -1):
         day = (now.date() - timedelta(days=age)).isoformat()
         heatmap.append({"date": day, "count": year_requests[day],
-                        "conversations": year_conversations[day]})
+                        "conversations": len(year_conversations[day])})
     busiest = max((v for v in year_requests.items() if v[0]), key=lambda p: (p[1], p[0]), default=None)
     weekly = Counter()
     for day, count in year_requests.items():
@@ -374,7 +384,8 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             for mid, count in preferred_counts.most_common()
         ],
         "fallback": {
-            "attempts": total_attempts, "failed_attempts": failed_attempts,
+            "attempts": total_attempts, "events": fallback_switches,
+            "failed_attempts": failed_attempts,
             "multi_attempt_requests": multi_attempt, "rescued": rescued,
             "success_rate": round(100 * rescued / multi_attempt, 1) if multi_attempt else None,
             "backups": [{"id": mid, "label": model_labels.get(mid, mid), "count": count}
@@ -390,6 +401,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
         "weekly_chart": weeks,
         "heatmap": heatmap,
         "records": {
+            "active_days": sum(day["count"] > 0 for day in heatmap),
             "busiest_day": {"date": busiest[0], "requests": busiest[1]} if busiest else None,
             "busiest_week": {"week": busy_week[0], "requests": busy_week[1]} if busy_week else None,
             "longest_conversation": max(recent, key=lambda x: x["messages"], default=None),
