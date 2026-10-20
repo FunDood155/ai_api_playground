@@ -92,7 +92,29 @@ class DashboardMetricsTests(unittest.TestCase):
         self.assertEqual(data["fallback"]["rescued"], 1)
         self.assertEqual(data["fallback"]["failed_attempts"], 2)
         self.assertEqual(data["fallback"]["multi_attempt_requests"], 1)
+        self.assertEqual(data["fallback"]["events"], 1)
+        self.assertEqual([(model["id"], model["count"]) for model in data["fallback"]["backups"]],
+                         [("backup", 1)])
         self.assertEqual(data["fallback"]["success_rate"], 100.0)
+
+    def test_failed_backup_attempts_are_counted_without_success(self):
+        # Two switches on a fully failed request; neither is a new AI reply.
+        self.messages.append(message(
+            6, 1, "user", status="failed", ai_preferred_model_id="primary",
+            ai_model_attempts=[
+                {"model_id": "primary", "result": "error", "status_code": 429, "elapsed_ms": 10},
+                {"model_id": "backup", "result": "error", "status_code": 503, "elapsed_ms": 20},
+                {"model_id": "third", "result": "error", "status_code": 503, "elapsed_ms": 30},
+            ],
+        ))
+        data = self.dashboard()
+        self.assertEqual(data["fallback"]["events"], 3)
+        self.assertEqual(data["fallback"]["multi_attempt_requests"], 2)
+        self.assertEqual(data["fallback"]["rescued"], 1)
+        self.assertEqual(data["fallback"]["failed_attempts"], 5)
+        self.assertEqual(data["summary"]["responses"], 2)
+        self.assertEqual({model["id"]: model["count"] for model in data["fallback"]["backups"]},
+                         {"backup": 2, "third": 1})
 
     def test_tokens_and_attempt_duration(self):
         data = self.dashboard()
@@ -160,6 +182,32 @@ class DashboardMetricsTests(unittest.TestCase):
         self.assertEqual(len(data["heatmap"]), 365)
         self.assertTrue(data["weekly_chart"])
         self.assertGreater(sum(d["count"] for d in data["heatmap"]), 0)
+        self.assertEqual(data["records"]["active_days"], 2)
+
+    def test_heatmap_distinct_conversations_and_active_days(self):
+        # Existing chats count as active when used, regardless of creation date.
+        self.conversations = [
+            conversation(1, date="2025-10-01T01:00:00Z"),
+            conversation(2, date="2025-10-01T01:00:00Z"),
+        ]
+        self.messages = [
+            message(10, 1, "user", stamp="2026-10-20T09:00:00Z"),
+            message(11, 1, "ai", stamp="2026-10-20T09:01:00Z"),
+            message(12, 1, "user", stamp="2026-10-20T09:02:00Z"),
+            message(13, 2, "user", stamp="2026-10-20T09:03:00Z"),
+            message(14, 1, "user", stamp="2026-10-19T09:00:00Z"),
+            message(15, 2, "ai", stamp="2026-10-18T09:00:00Z"),
+            message(16, 1, "user", stamp="2025-10-01T09:00:00Z"),
+        ]
+        data = self.dashboard()
+        daily = {day["date"]: day for day in data["heatmap"]}
+        self.assertEqual(daily["2026-10-20"]["count"], 3)
+        self.assertEqual(daily["2026-10-20"]["conversations"], 2)
+        self.assertEqual(daily["2026-10-19"]["conversations"], 1)
+        self.assertEqual(daily["2026-10-18"]["count"], 0)
+        self.assertEqual(daily["2026-10-18"]["conversations"], 1)
+        self.assertEqual(data["records"]["active_days"], 2)
+        self.assertEqual(len(data["heatmap"]), 365)
 
 
 class DashboardProfileTests(unittest.TestCase):
