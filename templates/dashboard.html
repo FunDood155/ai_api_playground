@@ -186,12 +186,14 @@
         </section>
         <section class="panel">
             <h3>Fallback effectiveness</h3>
-            <p class="panel-intro">{{ stats.fallback.multi_attempt_requests }} requests tried multiple models; {{ stats.fallback.attempts }} total recorded attempts.
+            <p class="panel-intro"><strong>{{ stats.fallback.events }} total fallback events (model switches)</strong> across
+                {{ stats.fallback.multi_attempt_requests }} requests with multiple attempts; {{ stats.fallback.attempts }} total recorded attempts.
                 {{ stats.fallback.rescued }} successfully recovered through fallback.</p>
             <h3>Most-used backup models</h3>
+            <p class="panel-intro">All recorded backup attempts are counted, including unsuccessful ones.</p>
             {% for model in stats.fallback.backups %}
-                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} rescues</strong></div>
-            {% else %}<p class="empty">No successful fallback responses recorded.</p>{% endfor %}
+                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} attempt{{ '' if model.count == 1 else 's' }}</strong></div>
+            {% else %}<p class="empty">No backup-model attempts recorded.</p>{% endfor %}
         </section>
     </div>
     <section class="panel">
@@ -233,12 +235,12 @@
     {% elif active_tab == "Activity" %}
     <section class="panel">
         <div class="panel-header"><h3>Daily activity heatmap</h3><span class="pill">Last 365 days · UTC</span></div>
-        <p class="panel-intro">Every square represents a day. Hover or focus to see the prompt count. The heatmap is all-time recent history, regardless of the filter.</p>
+        <p class="panel-intro">Every square represents a day. Hover to see prompts and distinct conversations active that day (with any stored message). The heatmap covers the last 365 UTC days, regardless of the filter.</p>
         <div class="heatmap-scroller">
             <div class="heatmap" aria-label="Daily AI prompt activity">
                 {% for day in stats.heatmap %}
                 {% set level = 0 if day.count == 0 else 1 if day.count == 1 else 2 if day.count <= 4 else 3 if day.count <= 9 else 4 %}
-                <span class="day level-{{ level }}" title="{{ day.date }} · {{ day.count }} prompts · {{ day.conversations }} new conversations"
+                <span class="day level-{{ level }}" title="{{ day.date }} · {{ day.count }} prompts · {{ day.conversations }} active conversations"
                     aria-label="{{ day.date }}: {{ day.count }} prompts"></span>
                 {% endfor %}
             </div>
@@ -251,6 +253,7 @@
                 stats.records.busiest_day.requests|string ~ " prompts" if stats.records.busiest_day else "Not recorded"),
             ("Most active week", stats.records.busiest_week.week if stats.records.busiest_week else "Unavailable",
                 stats.records.busiest_week.requests|string ~ " prompts" if stats.records.busiest_week else "Not recorded"),
+            ("Active days", stats.records.active_days, "Days with at least one prompt · last 365 UTC days"),
             ("Longest conversation", stats.records.longest_conversation.messages if stats.records.longest_conversation else "Unavailable", "Messages in one chat"),
             ("Most-used model", stats.records.all_time_most_used or "Unavailable", "All-time recorded replies"),
             ("Highest daily tokens", stats.records.highest_token_day.tokens if stats.records.highest_token_day else "Unavailable",
