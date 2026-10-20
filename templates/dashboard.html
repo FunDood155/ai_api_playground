@@ -1,70 +1,367 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ preferences.appearance }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard - AI API Playground</title>
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; background: #111; color: #f8f7f7; font-family: Arial, sans-serif; }
-        .dashboard { max-width: 1100px; margin: 0 auto; padding: 36px 24px; }
-        .dashboard-header { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
-        .dashboard-header h1 { margin: 0 0 8px; font-size: 28px; }
-        .dashboard-header p { margin: 0; color: #aaa; }
-        .back-link { color: #ddd; text-decoration: none; border: 1px solid #444; border-radius: 8px; padding: 10px 14px; }
-        .back-link:hover, .back-link:focus-visible { border-color: #bbb; }
-        .dashboard-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 30px 0 24px; border-bottom: 1px solid #333; padding-bottom: 12px; }
-        .dashboard-tab { color: #aaa; text-decoration: none; padding: 10px 15px; border-radius: 8px; }
-        .dashboard-tab:hover, .dashboard-tab:focus-visible { background: #292929; color: #fff; }
-        .dashboard-tab.active { background: #303b35; color: #d5f5dd; }
-        .dashboard-panel { background: #1d1d1d; border: 1px solid #333; border-radius: 12px; padding: 28px; }
-        .dashboard-panel h2 { margin: 0 0 12px; }
-        .dashboard-panel p { color: #aaa; line-height: 1.5; }
-        .stat-card { display: inline-block; min-width: 220px; padding: 20px; margin-top: 8px; border-radius: 10px; border: 1px solid #3b3b3b; background: #252525; }
-        .stat-card .stat-label { margin: 0 0 10px; font-size: 14px; }
-        .stat-card .stat-value { margin: 0; color: #f8f7f7; font-size: 30px; font-weight: 700; }
-        @media (max-width: 600px) {
-            .dashboard { padding: 22px 14px; }
-            .dashboard-header { align-items: flex-start; flex-direction: column; }
-            .dashboard-header h1 { font-size: 24px; }
-            .dashboard-tab { padding: 9px 11px; }
-        }
-    </style>
+    <title>{{ active_tab }} · AI API Playground Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
 <body>
-    <main class="dashboard">
-        <header class="dashboard-header">
-            <div>
-                <h1>Your Dashboard</h1>
-                <p>Welcome, {{ session.get("username", "User") }}.</p>
-            </div>
-            <a class="back-link" href="{{ url_for('home') }}">← Back to chat</a>
-        </header>
+<main class="dashboard">
+    <header class="header">
+        <div>
+            <div class="eyebrow">AI API Playground / Your space</div>
+            <h1>Dashboard</h1>
+            <p>Welcome back, {{ account.display_name or account.username }}. Explore your AI activity and preferences.</p>
+        </div>
+        <div class="header-actions">
+            <a class="button" href="{{ url_for('home') }}">← Back to chat</a>
+        </div>
+    </header>
 
-        <nav class="dashboard-tabs" aria-label="Dashboard sections">
-            {% for tab in tabs %}
-                <a class="dashboard-tab{% if tab == active_tab %} active{% endif %}"
-                   href="{{ url_for('dashboard', tab=tab.lower()) }}"
-                   {% if tab == active_tab %}aria-current="page"{% endif %}>{{ tab }}</a>
-            {% endfor %}
-        </nav>
+    <nav class="tabs" aria-label="Dashboard sections">
+        {% for tab in tabs %}
+        <a class="tab" href="{{ url_for('dashboard', tab=tab|lower, range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}"
+            {% if active_tab == tab %}aria-current="page"{% endif %}>{{ tab }}</a>
+        {% endfor %}
+    </nav>
 
-        <section class="dashboard-panel" aria-labelledby="panel-title">
-            {% if active_tab == "Admin" %}
-                <h2 id="panel-title">Wrong door! 🚪</h2>
-                <p>The admin panel is not available yet.</p>
-            {% elif active_tab == "Overview" %}
-                <h2 id="panel-title">Overview</h2>
-                <div class="stat-card">
-                    <p class="stat-label">Total Conversations</p>
-                    <p class="stat-value">{{ total_conversations if total_conversations is not none else "Unavailable" }}</p>
-                </div>
-                <p>More usage statistics will be added step by step.</p>
-            {% else %}
-                <h2 id="panel-title">{{ active_tab }}</h2>
-                <p>This section is ready for the next dashboard development step. No usage statistics are connected yet.</p>
-            {% endif %}
+    {% with notices = get_flashed_messages(with_categories=true) %}
+        {% for category, message in notices %}
+            <div class="notice {% if category == 'error' %}error{% endif %}" role="status">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
+
+    {% if active_tab in ("Overview", "Analytics", "Activity") %}
+    <div class="tab-heading">
+        <div>
+            <h2>{{ active_tab }}</h2>
+            <p>{% if active_tab == "Overview" %}Your AI activity at a glance.{% elif active_tab == "Analytics" %}Models, tokens, latency and fallback effectiveness.{% else %}Your conversation history, records and daily activity.{% endif %}</p>
+        </div>
+        <form class="period-form" method="GET" action="{{ url_for('dashboard') }}">
+            <input type="hidden" name="tab" value="{{ active_tab|lower }}">
+            <label for="range">Period</label>
+            <select name="range" id="range" aria-label="Usage date range">
+                {% for value, label in [("7","7 days"),("30","30 days"),("90","90 days"),("all","All time"),("custom","Custom")] %}
+                <option value="{{ value }}" {% if window.key == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <label for="date-from">From</label><input id="date-from" name="from" type="date" value="{{ window['from'] }}" aria-label="Start date">
+            <label for="date-to">To</label><input id="date-to" name="to" type="date" value="{{ window['to'] }}" aria-label="End date">
+            <button class="button" type="submit">Apply</button>
+        </form>
+    </div>
+    {% endif %}
+
+    {% if active_tab == "Overview" %}
+    <div class="metrics">
+        {% for label, value, sub in [
+            ("Total conversations", stats.summary.conversations, "Lifetime · all your chats"),
+            ("Messages", stats.summary.messages, window.label),
+            ("AI requests", stats.summary.requests, window.label),
+            ("Successful replies", stats.summary.responses, window.label),
+            ("Failed requests", stats.summary.failed_requests, "Excludes pending prompts"),
+            ("Tokens used", stats.summary.tokens, "Known total tokens only"),
+            ("Avg. AI time", none, "Sum of model-attempt durations"),
+            ("Most-used model", stats.summary.most_used, "Actual response model")
+        ] %}
+        <div class="metric">
+            <p class="label">{{ label }}</p>
+            <p class="value">
+                {% if label == "Avg. AI time" %}
+                    {{ "%.2f"|format(stats.summary.avg_ms / 1000) ~ "s" if stats.summary.avg_ms is not none else "Unavailable" }}
+                {% elif value is none %}Unavailable
+                {% elif value is number %}{{ "{:,}".format(value) }}
+                {% else %}{{ value }}{% endif %}
+            </p>
+            <div class="sub">{{ sub }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="content-grid">
+        <section class="panel">
+            <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}">Explore analytics →</a></div>
+            <p class="panel-intro">Daily user prompts · {{ window.label }} · dates in UTC</p>
+            <svg class="line-chart" id="chart-requests"></svg>
+            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
         </section>
-    </main>
+        <section class="panel">
+            <div class="panel-header"><h3>Model usage</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics') }}">See model details →</a></div>
+            <p class="panel-intro">Based on completed responses with model attribution.</p>
+            {% for model in stats.models[:4] %}
+            <div class="model-row">
+                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} ({{ model.percentage }}%)</strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width:{{ model.percentage }}%"></div></div>
+            </div>
+            {% else %}<p class="empty">No recorded responses in this period.</p>{% endfor %}
+            <p class="footer-note">Remaining API quota: <strong>Not tracked</strong>.</p>
+        </section>
+    </div>
+    <section class="panel">
+        <div class="panel-header"><h3>Recent conversations</h3><a class="small-link" href="{{ url_for('dashboard', tab='activity') }}">Full activity →</a></div>
+        <ul class="activity-list">
+            {% for conversation in stats.recent[:5] %}
+            <li class="activity-item">
+                <div><a href="{{ url_for('select_conversation', conversation_id=conversation.id) }}">{{ conversation.title }}</a>
+                    <div class="activity-meta">{{ conversation.messages }} messages · Created {{ conversation.created_at[:10] if conversation.created_at else "Unavailable" }}</div></div>
+                <span class="activity-meta">{{ conversation.last_active[:10] if conversation.last_active else "Unknown" }}</span>
+            </li>
+            {% else %}<li class="empty">Your conversations will appear here.</li>{% endfor %}
+        </ul>
+    </section>
+
+    {% elif active_tab == "Analytics" %}
+    <div class="metrics">
+        {% for label, value, description in [
+            ("Input tokens", stats.summary.input_tokens, "Known prompt tokens"),
+            ("Output tokens", stats.summary.output_tokens, "Known candidate tokens"),
+            ("Thinking tokens", stats.summary.thinking_tokens, "When reported by Gemini"),
+            ("Total tokens", stats.summary.tokens, "Known total tokens"),
+            ("Avg. AI time", none, "Model-attempt time"),
+            ("Failed model attempts", stats.fallback.failed_attempts, "Attempts with unsuccessful outcomes"),
+            ("Fallback rescues", stats.fallback.rescued, "Requests completed after switching"),
+            ("Fallback success", stats.fallback.success_rate, "Of multi-attempt requests")
+        ] %}
+        <div class="metric">
+            <p class="label">{{ label }}</p>
+            <p class="value">
+                {% if label == "Avg. AI time" %}{{ "%.2f"|format(stats.summary.avg_ms / 1000) ~ "s" if stats.summary.avg_ms is not none else "Unavailable" }}
+                {% elif label == "Fallback success" %}{{ value|string ~ "%" if value is not none else "Unavailable" }}
+                {% elif value is none %}Unavailable
+                {% elif value is number %}{{ "{:,}".format(value) }}
+                {% else %}{{ value }}{% endif %}
+            </p>
+            <div class="sub">{{ description }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="content-grid">
+        <section class="panel">
+            <h3>Token usage trend</h3><p class="panel-intro">Total recorded tokens per UTC day.</p>
+            <svg class="line-chart" id="chart-tokens"></svg>
+            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
+        </section>
+        <section class="panel">
+            <h3>Generation time trend</h3><p class="panel-intro">Average sum of recorded model attempts per successful AI response, in seconds.</p>
+            <svg class="line-chart" id="chart-latency"></svg>
+            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
+        </section>
+    </div>
+    <section class="panel">
+        <h3>Actual model performance</h3>
+        <p class="panel-intro">Actual response models, completed replies, known total tokens, and average successful attempt time. Historic messages may have unknown models.</p>
+        <div class="table-scroll">
+            <table class="detail-table">
+                <thead><tr><th>Model</th><th>Replies</th><th>Share</th><th>Avg. successful attempt</th><th>Known tokens</th></tr></thead>
+                <tbody>
+                {% for model in stats.models %}
+                    <tr><td>{{ model.label }}</td><td>{{ model.count }}</td><td>{{ model.percentage }}%</td><td>{{ "%.2f"|format(model.avg_ms / 1000) ~ "s" if model.avg_ms is not none else "Unavailable" }}</td>
+                    <td>{{ "{:,}".format(model.tokens) if model.tokens is not none else "Unavailable" }}</td></tr>
+                {% else %}<tr><td colspan="5">No completed AI responses for this period.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <div class="content-grid">
+        <section class="panel">
+            <h3>Preferred model selection</h3>
+            <p class="panel-intro">Model preferred for recorded requests; compare with actual model distribution above.</p>
+            {% for model in stats.preferred_models %}
+            <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} requests</strong></div>
+            {% else %}<p class="empty">No preferred model metadata available.</p>{% endfor %}
+        </section>
+        <section class="panel">
+            <h3>Fallback effectiveness</h3>
+            <p class="panel-intro">{{ stats.fallback.multi_attempt_requests }} requests tried multiple models; {{ stats.fallback.attempts }} total recorded attempts.
+                {{ stats.fallback.rescued }} successfully recovered through fallback.</p>
+            <h3>Most-used backup models</h3>
+            {% for model in stats.fallback.backups %}
+                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} rescues</strong></div>
+            {% else %}<p class="empty">No successful fallback responses recorded.</p>{% endfor %}
+        </section>
+    </div>
+    <section class="panel">
+        <div class="panel-header"><h3>Reports and tracking coverage</h3><span class="pill">{{ window.label }}</span></div>
+        <p class="panel-intro">Export only your own request metadata. Conversation prompts and AI reply content are never included.</p>
+        <div class="header-actions">
+            <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ CSV report</a>
+            <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ JSON report</a>
+        </div>
+        <p class="footer-note">Metadata available for {{ stats.coverage.model }} / {{ stats.coverage.responses }} actual AI models,
+            {{ stats.coverage.tokens }} / {{ stats.coverage.responses }} total-token counts, and
+            {{ stats.coverage.latency }} / {{ stats.coverage.responses }} generation times.
+            Older messages without tracking are marked unavailable. Remaining API quota: <strong>Not tracked</strong>.</p>
+        <p class="footer-note">Fastest recorded reply: {{ "%.2f"|format(stats.summary.fastest_ms / 1000) ~ "s" if stats.summary.fastest_ms is not none else "Unavailable" }}.
+            Slowest recorded reply: {{ "%.2f"|format(stats.summary.slowest_ms / 1000) ~ "s" if stats.summary.slowest_ms is not none else "Unavailable" }}.
+            Request trend versus previous equivalent period: {{ stats.summary.request_change|string ~ "%" if stats.summary.request_change is not none else "Unavailable" }}.</p>
+        <p class="footer-note">Charts show at most the last 90 days of the selected period; totals include the entire selected period. All dates use UTC.</p>
+    </section>
+
+    {% elif active_tab == "Activity" %}
+    <section class="panel">
+        <div class="panel-header"><h3>Daily activity heatmap</h3><span class="pill">Last 365 days · UTC</span></div>
+        <p class="panel-intro">Every square represents a day. Hover or focus to see the prompt count. The heatmap is all-time recent history, regardless of the filter.</p>
+        <div class="heatmap-scroller">
+            <div class="heatmap" aria-label="Daily AI prompt activity">
+                {% for day in stats.heatmap %}
+                {% set level = 0 if day.count == 0 else 1 if day.count == 1 else 2 if day.count <= 4 else 3 if day.count <= 9 else 4 %}
+                <span class="day level-{{ level }}" title="{{ day.date }} · {{ day.count }} prompts · {{ day.conversations }} new conversations"
+                    aria-label="{{ day.date }}: {{ day.count }} prompts"></span>
+                {% endfor %}
+            </div>
+        </div>
+        <div class="heatmap-key">Less <span class="day"></span><span class="day level-1"></span><span class="day level-2"></span><span class="day level-3"></span><span class="day level-4"></span> More</div>
+    </section>
+    <div class="tile-grid">
+        {% for title, main, subtitle in [
+            ("Most active day", stats.records.busiest_day.date if stats.records.busiest_day else "Unavailable",
+                stats.records.busiest_day.requests|string ~ " prompts" if stats.records.busiest_day else "Not recorded"),
+            ("Most active week", stats.records.busiest_week.week if stats.records.busiest_week else "Unavailable",
+                stats.records.busiest_week.requests|string ~ " prompts" if stats.records.busiest_week else "Not recorded"),
+            ("Longest conversation", stats.records.longest_conversation.messages if stats.records.longest_conversation else "Unavailable", "Messages in one chat"),
+            ("Most-used model", stats.summary.most_used or "Unavailable", "For selected period"),
+            ("Highest daily tokens", stats.records.highest_token_day.tokens if stats.records.highest_token_day else "Unavailable",
+                stats.records.highest_token_day.date if stats.records.highest_token_day else "No token metadata"),
+            ("Successful generations", stats.records.all_time_responses, "All-time AI responses")
+        ] %}
+        <div class="record">
+            <div class="label">{{ title }}</div>
+            <strong>{{ "{:,}".format(main) if main is number else main }}</strong>
+            <small>{{ subtitle }}</small>
+        </div>
+        {% endfor %}
+    </div>
+    <section class="panel">
+        <h3>Recent conversations</h3>
+        <p class="panel-intro">Chronological activity, total message counts, creation dates, and direct links to the chat. Account created: {{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}.</p>
+        <ul class="activity-list">
+            {% for conversation in stats.recent %}
+            <li class="activity-item">
+                <div><a href="{{ url_for('select_conversation', conversation_id=conversation.id) }}">{{ conversation.title }}</a>
+                    <div class="activity-meta">Created {{ conversation.created_at[:10] if conversation.created_at else "Unavailable" }} · {{ conversation.messages }} messages</div></div>
+                <span class="activity-meta">Last active {{ conversation.last_active[:10] if conversation.last_active else "Unavailable" }}</span>
+            </li>
+            {% else %}<li class="empty">No conversations to display yet.</li>{% endfor %}
+        </ul>
+    </section>
+
+    {% elif active_tab == "Profile" %}
+    <div class="tab-heading">
+        <div><h2>Profile & Preferences</h2><p>Customize your account and how new chats start.</p></div>
+    </div>
+    {% if not profile_ready %}
+    <div class="notice error" role="alert">Profile editing requires the new SQL migration. Run <code>migrations/20261020_dashboard_profile.sql</code> in the Supabase SQL Editor, then refresh this page. Existing chat features are unaffected.</div>
+    {% endif %}
+    <section class="panel">
+        <div class="avatar-head">
+            <span class="avatar-large">
+                {% if account.avatar_image %}<img src="{{ account.avatar_image }}" alt="Your custom avatar">
+                {% elif account.avatar_preset and account.avatar_preset != "initial" %}{{ presets.get(account.avatar_preset, "👤") }}
+                {% else %}{{ (account.display_name or account.username or "U")[0]|upper }}{% endif %}
+            </span>
+            <div><h3>{{ account.display_name or account.username }}</h3>
+                <p class="panel-intro">Username: {{ account.username }} · User ID: {{ account.id }}<br>
+                    Account created: {{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}</p></div>
+        </div>
+        <div class="grid-split">
+            <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
+                <h3>Display name</h3><p class="panel-intro">Your username stays unchanged for login.</p>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="display_name">
+                <div class="form-field"><label for="display-name">Visible name</label>
+                    <input id="display-name" name="display_name" maxlength="60" required value="{{ account.display_name or account.username }}"></div>
+                <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Save name</button></div>
+            </form>
+            <form method="POST" action="{{ url_for('dashboard_profile_update') }}" enctype="multipart/form-data">
+                <h3>Avatar</h3><p class="panel-intro">Use a preset, or upload a JPG/PNG/WebP under 1 MB. Uploaded images are resized to 256px and stripped of metadata.</p>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="avatar">
+                <div class="form-field"><label for="avatar-preset">Preset</label>
+                    <select id="avatar-preset" name="avatar_preset">
+                        {% for code, label in presets.items() %}
+                        <option value="{{ code }}" {% if (account.avatar_preset or "initial") == code %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-field" style="margin-top:12px"><label for="avatar-image">Optional image upload</label>
+                    <input id="avatar-image" name="avatar_image" type="file" accept="image/jpeg,image/png,image/webp"></div>
+                <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Save avatar</button></div>
+                <p class="footer-note">Saving without an upload selects the preset and removes a previously uploaded avatar.</p>
+            </form>
+        </div>
+    </section>
+    <section class="panel">
+        <h3>Change password</h3><p class="panel-intro">Confirm your current password before setting a new one (8–128 characters).</p>
+        <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="password">
+            <div class="form-grid">
+                <div class="form-field"><label for="current-password">Current password</label><input id="current-password" type="password" name="current_password" autocomplete="current-password" required></div>
+                <div class="form-field"><label for="new-password">New password</label><input id="new-password" type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="128" required></div>
+                <div class="form-field"><label for="confirm-password">Confirm new password</label><input id="confirm-password" type="password" name="confirm_password" autocomplete="new-password" minlength="8" required></div>
+            </div>
+            <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Update password</button></div>
+        </form>
+    </section>
+    <section class="panel">
+        <h3>Playground preferences</h3>
+        <p class="panel-intro">These defaults apply only to newly created chats. Each existing conversation retains its own model and fallback settings.</p>
+        <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="preferences">
+            <div class="form-grid">
+                <div class="form-field"><label for="default-model">Default Gemini model</label>
+                    <select id="default-model" name="default_model_id">
+                        {% for model_id, label in model_labels.items() %}
+                        <option value="{{ model_id }}" {% if preferences.model == model_id %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-field"><label for="default-fallback-mode">Default fallback mode</label>
+                    <select id="default-fallback-mode" name="default_fallback_mode">
+                        {% for mode, label in [("auto","Automatic"),("custom","Custom"),("off","Off")] %}
+                        <option value="{{ mode }}" {% if preferences.mode == mode %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-field"><label for="appearance">Dashboard appearance</label>
+                    <select id="appearance" name="appearance">
+                        <option value="dark" {% if preferences.appearance == "dark" %}selected{% endif %}>Dark</option>
+                        <option value="light" {% if preferences.appearance == "light" %}selected{% endif %}>Light</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-grid" id="backup-fields" style="margin-top:15px" {% if preferences.mode != "custom" %}hidden{% endif %}>
+                {% for i in range(2) %}
+                <div class="form-field"><label for="backup-{{ i + 1 }}">Backup {{ i + 1 }}{% if i == 1 %} (optional){% endif %}</label>
+                    <select id="backup-{{ i + 1 }}" name="backup_models">
+                        <option value="">No backup selected</option>
+                        {% for model_id, label in model_labels.items() %}
+                        <option value="{{ model_id }}" {% if preferences.backups|length > i and preferences.backups[i] == model_id %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Save preferences</button></div>
+            <p class="footer-note">You can select one or two distinct backup models in Custom mode. A backup cannot match the primary model. The Appearance setting currently applies to the dashboard; the chat interface keeps its existing theme.</p>
+        </form>
+    </section>
+
+    {% else %}
+    <section class="panel admin-door">
+        <div class="emoji" aria-hidden="true">🚪</div>
+        <h2>Wrong door!</h2>
+        <p class="muted">The Admin Control Panel is coming in a future update.</p>
+        <a class="button" href="{{ url_for('dashboard') }}">← Back to Overview</a>
+    </section>
+    {% endif %}
+
+    {% if stats %}
+    <p class="footer-note">Statistics are based on stored records. Missing historical tokens, durations and model IDs are never treated as zero. All reporting dates are UTC.</p>
+    <script id="dashboard-chart-data" type="application/json">{{ stats.chart|tojson }}</script>
+    {% endif %}
+</main>
 </body>
 </html>
