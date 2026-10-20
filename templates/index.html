@@ -181,12 +181,18 @@
                 aria-controls="account-menu"
                 aria-label="Open account menu">
                 <span class="user-avatar">
-                    {{ session.get("username", "U")[0] | upper }}
+                    {% if profile_avatar_image %}
+                        <img src="{{ profile_avatar_image }}" alt="">
+                    {% elif profile_avatar_preset and profile_avatar_preset != "initial" %}
+                        {{ {"robot":"🤖","sparkle":"✨","rocket":"🚀","cat":"🐱","planet":"🪐"}.get(profile_avatar_preset, "👤") }}
+                    {% else %}
+                        {{ (profile_display_name or session.get("username", "U"))[0] | upper }}
+                    {% endif %}
                 </span>
 
                 <span class="account-info">
                     <span class="account-username">
-                        {{ session.get("username", "User") }}
+                        {{ profile_display_name or session.get("username", "User") }}
                     </span>
 
                     <span class="account-id">
