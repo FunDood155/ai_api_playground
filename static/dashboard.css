@@ -105,7 +105,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .admin-door { text-align:center; padding:95px 20px; }
 .admin-door .emoji { font-size:60px; }
 .admin-door h2 { font-size:30px; margin:20px 0 8px; }
-.hidden { display:none !important; }
+.hidden, [hidden] { display:none !important; }
 @media (max-width:950px) { .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .content-grid,.grid-split { grid-template-columns:1fr; } }
 @media (max-width:640px) {
     .dashboard { padding:20px 14px 60px; }
