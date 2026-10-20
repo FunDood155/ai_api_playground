@@ -6,6 +6,7 @@ document.querySelectorAll(".period-form").forEach(function (form) {
     function sync() {
         dates.forEach(function (input) {
             input.disabled = selector.value !== "custom";
+            input.required = selector.value === "custom";
         });
     }
     selector.addEventListener("change", sync);
