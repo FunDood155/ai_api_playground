@@ -238,8 +238,8 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
     daily_chart = []
     # A readable, bounded chart; all-time uses the last 90 UTC days.
     if window["start"]:
-        chart_start = max(window["start"].date(), now.date() - timedelta(days=89))
         chart_end = min((window["end"] - timedelta(days=1)).date(), now.date())
+        chart_start = max(window["start"].date(), chart_end - timedelta(days=89))
     else:
         chart_start, chart_end = now.date() - timedelta(days=89), now.date()
     if chart_end >= chart_start:
@@ -267,11 +267,12 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             weekly_token_totals[week] += total
             weekly_token_known[week] += 1
     weeks = []
+    last_date = min((window["end"] - timedelta(days=1)).date(), now.date()) if window["end"] else now.date()
+    last_week = last_date - timedelta(days=last_date.weekday())
     if window["start"]:
         first_week = window["start"].date() - timedelta(days=window["start"].weekday())
     else:
-        first_week = now.date() - timedelta(days=now.weekday() + 77)
-    last_week = now.date() - timedelta(days=now.weekday())
+        first_week = last_week - timedelta(weeks=11)
     first_week = max(first_week, last_week - timedelta(weeks=11))
     for offset in range(0, (last_week - first_week).days + 1, 7):
         week = (first_week + timedelta(days=offset)).isoformat()
