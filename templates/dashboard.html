@@ -20,6 +20,9 @@
         .dashboard-panel { background: #1d1d1d; border: 1px solid #333; border-radius: 12px; padding: 28px; }
         .dashboard-panel h2 { margin: 0 0 12px; }
         .dashboard-panel p { color: #aaa; line-height: 1.5; }
+        .stat-card { display: inline-block; min-width: 220px; padding: 20px; margin-top: 8px; border-radius: 10px; border: 1px solid #3b3b3b; background: #252525; }
+        .stat-card .stat-label { margin: 0 0 10px; font-size: 14px; }
+        .stat-card .stat-value { margin: 0; color: #f8f7f7; font-size: 30px; font-weight: 700; }
         @media (max-width: 600px) {
             .dashboard { padding: 22px 14px; }
             .dashboard-header { align-items: flex-start; flex-direction: column; }
@@ -50,6 +53,13 @@
             {% if active_tab == "Admin" %}
                 <h2 id="panel-title">Wrong door! 🚪</h2>
                 <p>The admin panel is not available yet.</p>
+            {% elif active_tab == "Overview" %}
+                <h2 id="panel-title">Overview</h2>
+                <div class="stat-card">
+                    <p class="stat-label">Total Conversations</p>
+                    <p class="stat-value">{{ total_conversations if total_conversations is not none else "Unavailable" }}</p>
+                </div>
+                <p>More usage statistics will be added step by step.</p>
             {% else %}
                 <h2 id="panel-title">{{ active_tab }}</h2>
                 <p>This section is ready for the next dashboard development step. No usage statistics are connected yet.</p>
