@@ -1147,7 +1147,7 @@ def dashboard_export():
         response = make_response(jsonify({
             "period": window["label"], "summary": data["summary"],
             "models": data["models"], "fallback": data["fallback"],
-            "requests": data["report_rows"],
+            "requests": data["report_rows"], "attempts": data["attempt_rows"],
         }))
     else:
         from io import StringIO
