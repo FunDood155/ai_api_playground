@@ -1,0 +1,99 @@
+"""Dashboard account preferences and safe profile-image processing."""
+import base64
+from io import BytesIO
+
+from model_fallback import DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES, normalize_backup_models
+
+PRESET_AVATARS = {
+    "initial": "Letter",
+    "robot": "🤖",
+    "sparkle": "✨",
+    "rocket": "🚀",
+    "cat": "🐱",
+    "planet": "🪐",
+}
+APPEARANCES = ("dark", "light")
+MAX_UPLOAD = 1024 * 1024
+SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_model_id",
+                  "default_fallback_mode", "default_fallback_models", "appearance", "created_at")
+
+
+def get_account(db, user_id):
+    # 'select(*)' deliberately tolerates the not-yet-applied additive migration.
+    rows = db.table("users").select("*").eq("id", user_id).limit(1).execute().data
+    return rows[0] if rows else None
+
+
+def profile_ready(account):
+    return bool(account) and all(field in account for field in SCHEMA_COLUMNS)
+
+
+def safe_preferences(account):
+    account = account or {}
+    model = account.get("default_model_id")
+    if model not in MODEL_CATALOG:
+        model = DEFAULT_GEMINI_MODEL
+    mode = account.get("default_fallback_mode")
+    if mode not in FALLBACK_MODES:
+        mode = "auto"
+    raw = account.get("default_fallback_models")
+    raw = raw if isinstance(raw, list) else []
+    try:
+        backups = normalize_backup_models(model, raw)
+    except ValueError:
+        backups = []
+    if mode == "custom" and not backups:
+        mode = "auto"
+    return {"model": model, "mode": mode, "backups": backups,
+            "appearance": account.get("appearance") if account.get("appearance") in APPEARANCES else "dark"}
+
+
+def validate_preferences(form):
+    model = form.get("default_model_id", "")
+    mode = form.get("default_fallback_mode", "")
+    appearance = form.get("appearance", "dark")
+    if model not in MODEL_CATALOG:
+        raise ValueError("Choose a supported default model.")
+    if mode not in FALLBACK_MODES:
+        raise ValueError("Choose a supported fallback mode.")
+    if appearance not in APPEARANCES:
+        raise ValueError("Choose a valid appearance.")
+    raw = [model_id for model_id in form.getlist("backup_models") if model_id]
+    if mode == "custom":
+        backups = normalize_backup_models(model, raw)
+        if not backups:
+            raise ValueError("Custom fallback requires at least one backup model.")
+    else:
+        if raw:
+            raise ValueError("Remove custom backups when using Automatic or Off.")
+        backups = []
+    return {"default_model_id": model,
+            "default_fallback_mode": mode,
+            "default_fallback_models": backups,
+            "appearance": appearance}
+
+
+def process_avatar(upload):
+    """Validate and resize a local image; never store executable SVG or EXIF."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    raw = upload.read(MAX_UPLOAD + 1)
+    if not raw or len(raw) > MAX_UPLOAD:
+        raise ValueError("Choose an image smaller than 1 MB.")
+    try:
+        with Image.open(BytesIO(raw)) as opened:
+            if opened.format not in ("JPEG", "PNG", "WEBP"):
+                raise ValueError("Use a JPG, PNG, or WebP image.")
+            if opened.width * opened.height > 9_000_000:
+                raise ValueError("Image dimensions are too large.")
+            opened.load()
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+            image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            image.save(output, format="JPEG", quality=80, optimize=True)
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        if isinstance(exc, ValueError):
+            raise
+        raise ValueError("The uploaded image could not be processed.") from exc
+    encoded = base64.b64encode(output.getvalue()).decode("ascii")
+    return "data:image/jpeg;base64," + encoded
