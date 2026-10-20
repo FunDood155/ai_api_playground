@@ -39,6 +39,7 @@
             <h2>{{ active_tab }}</h2>
             <p>{% if active_tab == "Overview" %}Your AI activity at a glance.{% elif active_tab == "Analytics" %}Models, tokens, latency and fallback effectiveness.{% else %}Your conversation history, records and daily activity.{% endif %}</p>
         </div>
+        {% if active_tab in ("Overview", "Analytics") %}
         <form class="period-form" method="GET" action="{{ url_for('dashboard') }}">
             <input type="hidden" name="tab" value="{{ active_tab|lower }}">
             <label for="range">Period</label>
@@ -51,6 +52,7 @@
             <label for="date-to">To</label><input id="date-to" name="to" type="date" value="{{ window['to'] }}" aria-label="End date">
             <button class="button" type="submit">Apply</button>
         </form>
+        {% endif %}
     </div>
     {% endif %}
 
@@ -81,7 +83,7 @@
     </div>
     <div class="content-grid">
         <section class="panel">
-            <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}">Explore analytics →</a></div>
+            <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">Explore analytics →</a></div>
             <p class="panel-intro">Daily user prompts · {{ window.label }} · dates in UTC</p>
             <svg class="line-chart" id="chart-requests"></svg>
             <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
