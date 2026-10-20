@@ -4,3 +4,4 @@ supabase
 python-dotenv
 livereload
 reportlab>=4.2,<5
+Pillow>=10,<13
