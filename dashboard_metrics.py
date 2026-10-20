@@ -162,6 +162,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
     daily_response = defaultdict(list)
     day_conversations = Counter(iso_date(c["created_at"]) for c in selected_conversations if iso_date(c.get("created_at")))
     report_rows = []
+    attempt_rows = []
 
     # AI replies have attempt/usage metadata; failed user prompts can have attempts.
     tracked = [(m, True) for m in ai] + [(m, False) for m in failed]
@@ -187,6 +188,14 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             multi_attempt += int(len(attempts) > 1)
             rescued += int(succeeded and len(attempts) > 1)
             for attempt in attempts:
+                attempt_rows.append({
+                    "date_utc": m.get("created_at"),
+                    "conversation_id": m.get("conversation_id"),
+                    "model": model_labels.get(attempt.get("model_id"), attempt.get("model_id") or "Unknown"),
+                    "outcome": attempt.get("result") or "Unknown",
+                    "status_code": attempt.get("status_code"),
+                    "elapsed_ms": number(attempt.get("elapsed_ms")),
+                })
                 duration = number(attempt.get("elapsed_ms"))
                 if duration is not None:
                     all_attempt_durations.append(duration)
@@ -313,6 +322,13 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
         for c in conversations
     ), key=lambda c: c["last_active"] or "", reverse=True)
 
+    lifetime_model_counts = Counter(
+        m.get("ai_model_id") for m in messages
+        if m.get("role") == "ai" and m.get("ai_model_id")
+    )
+    lifetime_most_model = (model_labels.get(lifetime_model_counts.most_common(1)[0][0],
+                          lifetime_model_counts.most_common(1)[0][0])
+                          if lifetime_model_counts else None)
     lifetime_tokens = Counter()
     for m in messages:
         if m.get("role") == "ai":
@@ -346,7 +362,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             "avg_ms": avg(request_durations),
             "fastest_ms": min(request_durations) if request_durations else None,
             "slowest_ms": max(request_durations) if request_durations else None,
-            "most_used": model_summary[0]["label"] if model_summary else None,
+            "most_used": next((m["label"] for m in model_summary if m["id"] != "unknown"), None),
             "request_change": period_comparison(len(users), previous_count) if previous_count is not None else None,
             "response_change": period_comparison(len(ai), previous_responses) if previous_responses is not None else None,
             "token_change": period_comparison(token_totals["total"], previous_tokens)
@@ -378,8 +394,10 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             "busiest_week": {"week": busy_week[0], "requests": busy_week[1]} if busy_week else None,
             "longest_conversation": max(recent, key=lambda x: x["messages"], default=None),
             "highest_token_day": {"date": peak_tokens[0], "tokens": peak_tokens[1]} if peak_tokens else None,
+            "all_time_most_used": lifetime_most_model,
             "all_time_responses": sum(m.get("role") == "ai" for m in messages),
         },
         "recent": recent[:12],
+        "attempt_rows": sorted(attempt_rows, key=lambda r: r["date_utc"] or "", reverse=True)[:50],
         "report_rows": sorted(report_rows, key=lambda r: (r["date_utc"] or "", r["message_id"] or 0)),
     }
