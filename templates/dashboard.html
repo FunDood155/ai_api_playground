@@ -193,6 +193,23 @@
         </section>
     </div>
     <section class="panel">
+        <h3>Recent model attempts</h3>
+        <p class="panel-intro">Up to 50 most recent recorded model attempts for the selected period. Times are shown in seconds; HTTP status is displayed only for recorded API errors.</p>
+        <div class="table-scroll">
+            <table class="detail-table">
+                <thead><tr><th>Date (UTC)</th><th>Model</th><th>Result</th><th>HTTP</th><th>Time</th></tr></thead>
+                <tbody>
+                {% for attempt in stats.attempt_rows %}
+                    <tr><td>{{ attempt.date_utc[:19]|replace("T"," ") if attempt.date_utc else "Unknown" }}</td>
+                        <td>{{ attempt.model }}</td><td>{{ attempt.outcome }}</td>
+                        <td>{{ attempt.status_code if attempt.status_code is not none else "—" }}</td>
+                        <td>{{ "%.2f"|format(attempt.elapsed_ms / 1000) ~ "s" if attempt.elapsed_ms is not none else "Unavailable" }}</td></tr>
+                {% else %}<tr><td colspan="5">No model attempt metadata for this period.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <section class="panel">
         <div class="panel-header"><h3>Reports and tracking coverage</h3><span class="pill">{{ window.label }}</span></div>
         <p class="panel-intro">Export only your own request metadata. Conversation prompts and AI reply content are never included.</p>
         <div class="header-actions">
@@ -233,7 +250,7 @@
             ("Most active week", stats.records.busiest_week.week if stats.records.busiest_week else "Unavailable",
                 stats.records.busiest_week.requests|string ~ " prompts" if stats.records.busiest_week else "Not recorded"),
             ("Longest conversation", stats.records.longest_conversation.messages if stats.records.longest_conversation else "Unavailable", "Messages in one chat"),
-            ("Most-used model", stats.summary.most_used or "Unavailable", "For selected period"),
+            ("Most-used model", stats.records.all_time_most_used or "Unavailable", "All-time recorded replies"),
             ("Highest daily tokens", stats.records.highest_token_day.tokens if stats.records.highest_token_day else "Unavailable",
                 stats.records.highest_token_day.date if stats.records.highest_token_day else "No token metadata"),
             ("Successful generations", stats.records.all_time_responses, "All-time AI responses")
