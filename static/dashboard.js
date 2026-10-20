@@ -1,0 +1,110 @@
+"use strict";
+
+document.querySelectorAll(".period-form").forEach(function (form) {
+    const selector = form.querySelector('select[name="range"]');
+    const dates = form.querySelectorAll('input[type="date"]');
+    function sync() {
+        dates.forEach(function (input) {
+            input.disabled = selector.value !== "custom";
+        });
+    }
+    selector.addEventListener("change", sync);
+    sync();
+});
+
+const modeSelect = document.getElementById("default-fallback-mode");
+if (modeSelect) {
+    const backups = document.getElementById("backup-fields");
+    const selects = backups ? backups.querySelectorAll("select") : [];
+    function syncBackups() {
+        const custom = modeSelect.value === "custom";
+        if (backups) backups.hidden = !custom;
+        selects.forEach(function (select) {
+            select.disabled = !custom;
+        });
+    }
+    modeSelect.addEventListener("change", syncBackups);
+    syncBackups();
+}
+
+function svgElement(name, attrs) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", name);
+    Object.entries(attrs || {}).forEach(function (entry) {
+        el.setAttribute(entry[0], String(entry[1]));
+    });
+    return el;
+}
+
+function plotSeries(svg, rows, key, label, asSeconds) {
+    if (!svg) return;
+    svg.textContent = "";
+    svg.setAttribute("viewBox", "0 0 700 190");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", label + " over time (UTC)");
+
+    const points = rows.map(function (row, index) {
+        const number = Number(row[key]);
+        return {
+            index: index, date: row.date,
+            value: row[key] === null || row[key] === undefined || !Number.isFinite(number) ? null : number
+        };
+    }).filter(function (p) { return p.value !== null; });
+
+    if (!points.length) {
+        const labelNode = svgElement("text", {x: 350, y: 95, "text-anchor": "middle", fill: "currentColor", opacity: ".6", "font-size": 15});
+        labelNode.textContent = "No tracked data for this period";
+        svg.appendChild(labelNode);
+        return;
+    }
+
+    const left = 14, right = 686, top = 12, bottom = 167;
+    const max = Math.max(1, ...points.map(function (p) { return p.value; }));
+    const x = function (i) { return left + ((right - left) * i / Math.max(1, rows.length - 1)); };
+    const y = function (n) { return bottom - ((bottom - top) * n / max); };
+
+    for (let i = 0; i <= 4; i += 1) {
+        svg.appendChild(svgElement("line", {
+            x1: left, x2: right, y1: top + i * (bottom - top) / 4,
+            y2: top + i * (bottom - top) / 4, class: "chart-grid-line"
+        }));
+    }
+    // Unknown dates are gaps, not invented zeros.
+    const groups = [];
+    let group = [];
+    rows.forEach(function (row, index) {
+        const n = Number(row[key]);
+        if (row[key] !== null && row[key] !== undefined && Number.isFinite(n)) {
+            group.push({index: index, date: row.date, value: n});
+        } else if (group.length) {
+            groups.push(group); group = [];
+        }
+    });
+    if (group.length) groups.push(group);
+    groups.forEach(function (part) {
+        let d = "";
+        part.forEach(function (p, index) {
+            d += (index ? " L" : "M") + x(p.index).toFixed(1) + " " + y(p.value).toFixed(1);
+        });
+        svg.appendChild(svgElement("path", {d: d, class: "chart-line"}));
+    });
+    points.forEach(function (p) {
+        const dot = svgElement("circle", {cx: x(p.index), cy: y(p.value), r: 3.1, fill: "var(--accent)"});
+        const tooltip = svgElement("title");
+        tooltip.textContent = p.date + ": " + (asSeconds ? (p.value / 1000).toFixed(2) + "s" : p.value.toLocaleString());
+        dot.appendChild(tooltip);
+        svg.appendChild(dot);
+    });
+}
+const chartPayload = document.getElementById("dashboard-chart-data");
+if (chartPayload) {
+    try {
+        const rows = JSON.parse(chartPayload.textContent);
+        plotSeries(document.getElementById("chart-requests"), rows, "requests", "Requests", false);
+        plotSeries(document.getElementById("chart-tokens"), rows, "tokens", "Total tokens", false);
+        plotSeries(document.getElementById("chart-latency"), rows, "avg_ms", "Average model-attempt time", true);
+    } catch (error) {
+        document.querySelectorAll(".line-chart").forEach(function (svg) {
+            svg.textContent = "Charts unavailable.";
+        });
+    }
+}
