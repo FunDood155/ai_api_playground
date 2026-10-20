@@ -102,6 +102,11 @@ if (chartPayload) {
         plotSeries(document.getElementById("chart-requests"), rows, "requests", "Requests", false);
         plotSeries(document.getElementById("chart-tokens"), rows, "tokens", "Total tokens", false);
         plotSeries(document.getElementById("chart-latency"), rows, "avg_ms", "Average model-attempt time", true);
+        const weeklyNode = document.getElementById("dashboard-weekly-data");
+        if (weeklyNode) {
+            const weeks = JSON.parse(weeklyNode.textContent);
+            plotSeries(document.getElementById("chart-weekly-tokens"), weeks, "tokens", "Weekly total tokens", false);
+        }
     } catch (error) {
         document.querySelectorAll(".line-chart").forEach(function (svg) {
             svg.textContent = "Charts unavailable.";
