@@ -157,6 +157,8 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
     model_token_coverage = Counter()
     daily_requests = Counter(iso_date(m["created_at"]) for m in users if iso_date(m.get("created_at")))
     daily_tokens = Counter()
+    daily_token_known = Counter()
+    daily_ai_count = Counter(iso_date(m.get("created_at")) for m in ai)
     daily_response = defaultdict(list)
     day_conversations = Counter(iso_date(c["created_at"]) for c in selected_conversations if iso_date(c.get("created_at")))
     report_rows = []
@@ -208,6 +210,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
                         day = iso_date(m.get("created_at"))
                         if day:
                             daily_tokens[day] += value
+                            daily_token_known[day] += 1
         report_rows.append({
             "date_utc": m.get("created_at"), "conversation_id": m.get("conversation_id"),
             "message_id": m.get("id"), "outcome": "success" if succeeded else "failed",
@@ -223,8 +226,13 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
         model_summary.append({
             "id": model_id, "label": model_labels.get(model_id, "Unknown / historic"),
             "count": count, "percentage": round(count * 100 / len(ai), 1) if ai else 0,
-            "avg_ms": avg(model_elapsed[model_id]), "tokens": model_tokens[model_id].get("total")
+            "avg_ms": avg(model_elapsed[model_id]),
+            "tokens": model_tokens[model_id].get("total")
             if model_token_coverage[(model_id, "total")] else None,
+            "input_tokens": model_tokens[model_id].get("input")
+            if model_token_coverage[(model_id, "input")] else None,
+            "output_tokens": model_tokens[model_id].get("output")
+            if model_token_coverage[(model_id, "output")] else None,
         })
 
     daily_chart = []
@@ -239,9 +247,39 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             day = (chart_start + timedelta(days=offset)).isoformat()
             daily_chart.append({
                 "date": day, "requests": daily_requests[day],
-                "tokens": daily_tokens[day] if token_coverage["total"] else None,
+                "tokens": (daily_tokens[day] if daily_token_known[day] else
+                           None if daily_ai_count[day] else 0),
                 "avg_ms": avg(daily_response[day]),
             })
+
+    # Weekly token trend uses the last twelve weeks within the selected period.
+    weekly_token_totals = Counter()
+    weekly_token_known = Counter()
+    weekly_ai_counts = Counter()
+    for message in ai:
+        dt = utc_datetime(message.get("created_at"))
+        if dt is None:
+            continue
+        week = (dt.date() - timedelta(days=dt.weekday())).isoformat()
+        weekly_ai_counts[week] += 1
+        total = usage_for(message)["total"]
+        if total is not None:
+            weekly_token_totals[week] += total
+            weekly_token_known[week] += 1
+    weeks = []
+    if window["start"]:
+        first_week = window["start"].date() - timedelta(days=window["start"].weekday())
+    else:
+        first_week = now.date() - timedelta(days=now.weekday() + 77)
+    last_week = now.date() - timedelta(days=now.weekday())
+    first_week = max(first_week, last_week - timedelta(weeks=11))
+    for offset in range(0, (last_week - first_week).days + 1, 7):
+        week = (first_week + timedelta(days=offset)).isoformat()
+        weeks.append({
+            "date": week,
+            "tokens": (weekly_token_totals[week] if weekly_token_known[week] else
+                       None if weekly_ai_counts[week] else 0),
+        })
 
     # Heatmap deliberately shows the most recent 365 days, regardless of date filter.
     history_users = [m for m in messages if m.get("role") == "user"]
@@ -284,12 +322,16 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
                     lifetime_tokens[day] += val
     peak_tokens = max(lifetime_tokens.items(), key=lambda x: x[1], default=None)
 
-    previous_count = None
+    previous_count = previous_responses = previous_tokens = None
     if window["start"]:
-        prior = [m for m in messages if m.get("role") == "user" and
-                 (d := utc_datetime(m.get("created_at"))) is not None and
+        prior = [m for m in messages
+                 if (d := utc_datetime(m.get("created_at"))) is not None and
                  window["previous_start"] <= d < window["start"]]
-        previous_count = len(prior)
+        previous_count = sum(m.get("role") == "user" for m in prior)
+        previous_responses = sum(m.get("role") == "ai" for m in prior)
+        token_values = [usage_for(m)["total"] for m in prior if m.get("role") == "ai"]
+        known_values = [v for v in token_values if v is not None]
+        previous_tokens = sum(known_values) if known_values else None
 
     return {
         "summary": {
@@ -305,6 +347,9 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             "slowest_ms": max(request_durations) if request_durations else None,
             "most_used": model_summary[0]["label"] if model_summary else None,
             "request_change": period_comparison(len(users), previous_count) if previous_count is not None else None,
+            "response_change": period_comparison(len(ai), previous_responses) if previous_responses is not None else None,
+            "token_change": period_comparison(token_totals["total"], previous_tokens)
+            if token_coverage["total"] and previous_tokens is not None else None,
         },
         "models": model_summary,
         "preferred_models": [
@@ -325,6 +370,7 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
             "responses": len(ai),
         },
         "chart": daily_chart,
+        "weekly_chart": weeks,
         "heatmap": heatmap,
         "records": {
             "busiest_day": {"date": busiest[0], "requests": busiest[1]} if busiest else None,
