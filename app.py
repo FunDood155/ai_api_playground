@@ -1179,15 +1179,14 @@ def dashboard_export():
 def dashboard_profile_update():
     if "user_id" not in session:
         return redirect(url_for("login"))
+    if request.content_length and request.content_length > 2 * 1024 * 1024:
+        return "Profile upload exceeds the 2 MB request limit.", 413
 
     if not secrets.compare_digest(
         session.get("dashboard_csrf", ""),
         request.form.get("csrf_token", "")
     ) or not session.get("dashboard_csrf"):
         return "Invalid security token. Refresh the Profile page and try again.", 403
-
-    if request.content_length and request.content_length > 2 * 1024 * 1024:
-        return "Profile upload exceeds the 2 MB request limit.", 413
 
     account = get_account(supabase, session["user_id"])
     if not account:
