@@ -36,7 +36,7 @@
     {% endwith %}
 
     {% if active_tab in ("Overview", "Analytics", "Activity") %}
-    <div class="tab-heading">
+    <div class="tab-heading{% if active_tab == 'Overview' %} overview-heading{% endif %}">
         <div>
             <h2>{{ active_tab }}</h2>
             <p>{% if active_tab == "Overview" %}Your AI activity at a glance.{% elif active_tab == "Analytics" %}Models, tokens, latency and fallback effectiveness.{% else %}Your conversation history, records and daily activity.{% endif %}</p>
@@ -59,7 +59,17 @@
     {% endif %}
 
     {% if active_tab == "Overview" %}
-    <div class="metrics">
+    <svg class="overview-icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <symbol id="overview-icon-0" viewBox="0 0 24 24"><path d="M7 19 4 22v-5a8 8 0 1 1 6 2Z"/></symbol>
+        <symbol id="overview-icon-1" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+        <symbol id="overview-icon-2" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></symbol>
+        <symbol id="overview-icon-3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m7.5 12 3 3 6-6"/></symbol>
+        <symbol id="overview-icon-4" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5M12 18h.01"/></symbol>
+        <symbol id="overview-icon-5" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></symbol>
+        <symbol id="overview-icon-6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+        <symbol id="overview-icon-7" viewBox="0 0 24 24"><rect x="4" y="12" width="3" height="8" rx="1"/><rect x="10.5" y="5" width="3" height="15" rx="1"/><rect x="17" y="9" width="3" height="11" rx="1"/></symbol>
+    </svg>
+    <div class="metrics overview-metrics">
         {% for label, value, sub in [
             ("Total conversations", stats.summary.conversations, "Lifetime · all your chats"),
             ("Messages", stats.summary.messages, window.label),
@@ -70,36 +80,40 @@
             ("Avg. AI time", none, "Sum of model-attempt durations"),
             ("Most-used model", stats.summary.most_used, "Actual response model")
         ] %}
-        <div class="metric">
-            <p class="label">{{ label }}</p>
-            <p class="value">
+        <div class="metric{% if label == 'Most-used model' %} metric--model{% endif %}">
+            <span class="metric-icon-wrap" aria-hidden="true"><svg class="metric-icon" viewBox="0 0 24 24"><use href="#overview-icon-{{ loop.index0 }}"></use></svg></span>
+            <div class="metric-body">
+                <p class="label">{{ label }}</p>
+                <p class="value">
                 {% if label == "Avg. AI time" %}
                     {{ "%.2f"|format(stats.summary.avg_ms / 1000) ~ "s" if stats.summary.avg_ms is not none else "Unavailable" }}
                 {% elif value is none %}Unavailable
                 {% elif value is number %}{{ "{:,}".format(value) }}
                 {% else %}{{ value }}{% endif %}
-            </p>
-            <div class="sub">{{ sub }}</div>
+                </p>
+                <div class="sub">{{ sub }}</div>
+            </div>
         </div>
         {% endfor %}
     </div>
-    <div class="content-grid">
-        <section class="panel">
+    <div class="content-grid overview-content-grid">
+        <section class="panel overview-chart-panel">
             <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">Explore analytics →</a></div>
             <p class="panel-intro">Daily user prompts · {{ window.label }} · dates in UTC</p>
-            <svg class="line-chart" id="chart-requests"></svg>
-            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
+            <svg class="line-chart overview-line-chart" id="chart-requests"></svg>
         </section>
-        <section class="panel">
+        <section class="panel overview-model-panel">
             <div class="panel-header"><h3>Model usage</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics') }}">See model details →</a></div>
             <p class="panel-intro">Based on completed responses with model attribution.</p>
-            {% for model in stats.models[:4] %}
-            <div class="model-row">
-                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} ({{ model.percentage }}%)</strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width:{{ model.percentage }}%"></div></div>
+            <div class="overview-model-list">
+                {% for model in stats.models[:4] %}
+                <div class="model-row">
+                    <div class="model-head"><span class="overview-model-name"><span class="overview-model-dot" aria-hidden="true"></span>{{ model.label }}</span><strong>{{ model.count }} ({{ model.percentage }}%)</strong></div>
+                    <div class="bar-track"><div class="bar-fill" style="width:{{ model.percentage }}%"></div></div>
+                </div>
+                {% else %}<p class="empty">No recorded responses in this period.</p>{% endfor %}
             </div>
-            {% else %}<p class="empty">No recorded responses in this period.</p>{% endfor %}
-            <p class="footer-note">Remaining API quota: <strong>Not tracked</strong>.</p>
+            <p class="footer-note overview-model-footer">Remaining API quota: <strong>Not tracked</strong>.</p>
         </section>
     </div>
     <section class="panel">

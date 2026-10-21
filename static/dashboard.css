@@ -103,6 +103,47 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     .period-form { width:100%; }
 }
 
+
+/* Overview-specific polish; reuse the existing six theme palettes. */
+.overview-icon-defs { display:none; }
+.overview-metrics { grid-auto-rows:minmax(142px,auto); }
+.overview-metrics .metric { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:14px; padding:17px; }
+.metric-icon-wrap { display:flex; align-items:center; justify-content:center; width:42px; height:42px; border-radius:10px; background:var(--accent-soft); color:var(--accent); }
+.metric-icon { width:22px; height:22px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.overview-metrics .metric-body { display:flex; flex-direction:column; min-width:0; height:100%; }
+.overview-metrics .metric .label { margin:2px 0 9px; min-height:15px; }
+.overview-metrics .metric .value { margin:0; line-height:1.17; font-size:clamp(21px,2vw,28px); }
+.overview-metrics .metric--model .value { font-size:clamp(16px,1.4vw,19px); line-height:1.25; }
+.overview-metrics .metric .sub { margin-top:auto; padding-top:12px; }
+.overview-heading { column-gap:22px; }
+.overview-heading .period-form { gap:9px; }
+.overview-heading .period-form :is(select,input,.button) { height:38px; }
+.overview-heading .period-form input[type="date"] { width:147px; max-width:147px; }
+.overview-heading .period-form .button { padding:8px 14px; }
+.overview-chart-panel .panel-intro, .overview-model-panel .panel-intro { margin-bottom:17px; }
+.overview-line-chart { height:225px; }
+.overview-line-chart .chart-grid-line { stroke-dasharray:3 4; }
+.overview-line-chart .chart-axis-label { fill:var(--muted); font-size:10.5px; }
+.overview-line-chart .chart-dot { fill:var(--accent); pointer-events:none; }
+.overview-line-chart .chart-hit { fill:transparent; cursor:crosshair; }
+.overview-line-chart .chart-hit:focus { stroke:var(--accent); stroke-opacity:.65; stroke-width:1.5; outline:none; }
+.overview-line-chart .chart-tooltip { pointer-events:none; }
+.overview-line-chart .chart-tooltip-bg { fill:var(--panel-raised); stroke:var(--border); stroke-width:1; }
+.overview-line-chart .chart-tooltip-date { fill:var(--muted); font-size:11px; }
+.overview-line-chart .chart-tooltip-value { fill:var(--text); font-size:13px; font-weight:700; }
+.overview-model-panel { display:flex; flex-direction:column; }
+.overview-model-list { flex:1 1 auto; }
+.overview-model-panel .model-row { margin:17px 0; }
+.overview-model-panel .bar-track { margin-left:18px; width:calc(100% - 18px); height:10px; }
+.overview-model-name { display:inline-flex; align-items:center; gap:8px; min-width:0; overflow-wrap:anywhere; }
+.overview-model-dot { width:10px; height:10px; border-radius:50%; background:var(--accent); flex-shrink:0; }
+.overview-model-footer { margin-top:auto; border-top:1px solid var(--border); padding-top:15px; }
+@media (max-width:640px) {
+    .overview-heading .period-form { justify-content:flex-start; }
+    .overview-metrics .metric { min-height:118px; }
+    .overview-line-chart { height:auto; min-height:175px; }
+}
+
 /* Native radio controls retain keyboard selection and no-JavaScript saving. */
 .theme-gallery { border:0; padding:0; margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .theme-legend { padding:0; margin-bottom:12px; font-size:13px; color:var(--muted); }
