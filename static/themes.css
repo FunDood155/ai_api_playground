@@ -140,3 +140,14 @@ html[data-theme] :is(.rename-form input, .rename-form button, #prompt-form > but
 html[data-theme] #send-button, html[data-theme] #export-preview-download:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 html[data-theme] #send-button:hover:not(:disabled) { background: var(--accent); filter: brightness(.92); }
 html[data-theme] .user-avatar { background: var(--accent-soft); color: var(--accent); }
+
+/* Keep the chat composer clearly separated from these darker page surfaces. */
+html[data-theme="espresso"] .prompt-composer {
+    background: #554237;
+    border-color: #98775F;
+}
+
+html[data-theme="forest"] .prompt-composer {
+    background: #38594A;
+    border-color: #739681;
+}
