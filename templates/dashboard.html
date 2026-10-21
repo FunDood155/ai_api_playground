@@ -36,7 +36,7 @@
     {% endwith %}
 
     {% if active_tab in ("Overview", "Analytics", "Activity") %}
-    <div class="tab-heading{% if active_tab == 'Overview' %} overview-heading{% endif %}">
+    <div class="tab-heading{% if active_tab == 'Overview' %} overview-heading{% elif active_tab == 'Analytics' %} analytics-heading{% endif %}">
         <div>
             <h2>{{ active_tab }}</h2>
             <p>{% if active_tab == "Overview" %}Your AI activity at a glance.{% elif active_tab == "Analytics" %}Models, tokens, latency and fallback effectiveness.{% else %}Your conversation history, records and daily activity.{% endif %}</p>
@@ -130,50 +130,57 @@
     </section>
 
     {% elif active_tab == "Analytics" %}
-    <div class="metrics">
-        {% for label, value, description in [
-            ("Input tokens", stats.summary.input_tokens, "Known prompt tokens"),
-            ("Output tokens", stats.summary.output_tokens, "Known candidate tokens"),
-            ("Thinking tokens", stats.summary.thinking_tokens, "When reported by Gemini"),
-            ("Total tokens", stats.summary.tokens, "Known total tokens"),
-            ("Avg. AI time", none, "Model-attempt time"),
-            ("Failed model attempts", stats.fallback.failed_attempts, "Attempts with unsuccessful outcomes"),
-            ("Fallback rescues", stats.fallback.rescued, "Requests completed after switching"),
-            ("Fallback success", stats.fallback.success_rate, "Of multi-attempt requests")
+    <div class="analytics-metric-groups">
+        {% for group_title, cards in [
+            ("Token tracking", [
+                ("Input tokens", stats.summary.input_tokens, "Known prompt tokens"),
+                ("Output tokens", stats.summary.output_tokens, "Known candidate tokens"),
+                ("Thinking tokens", stats.summary.thinking_tokens, "When reported by Gemini"),
+                ("Total tokens", stats.summary.tokens, "Known total tokens")
+            ]),
+            ("Generation & fallback", [
+                ("Avg. AI time", none, "Model-attempt time"),
+                ("Failed model attempts", stats.fallback.failed_attempts, "Attempts with unsuccessful outcomes"),
+                ("Fallback rescues", stats.fallback.rescued, "Requests completed after switching"),
+                ("Fallback success", stats.fallback.success_rate, "Of multi-attempt requests")
+            ])
         ] %}
-        <div class="metric">
-            <p class="label">{{ label }}</p>
-            <p class="value">
-                {% if label == "Avg. AI time" %}{{ "%.2f"|format(stats.summary.avg_ms / 1000) ~ "s" if stats.summary.avg_ms is not none else "Unavailable" }}
-                {% elif label == "Fallback success" %}{{ value|string ~ "%" if value is not none else "Unavailable" }}
-                {% elif value is none %}Unavailable
-                {% elif value is number %}{{ "{:,}".format(value) }}
-                {% else %}{{ value }}{% endif %}
-            </p>
-            <div class="sub">{{ description }}</div>
-        </div>
+        <section class="analytics-stat-group" aria-label="{{ group_title }}">
+            <h3 class="analytics-section-label">{{ group_title }}</h3>
+            <div class="metrics analytics-metrics">
+                {% for label, value, description in cards %}
+                <div class="metric">
+                    <p class="label">{{ label }}</p>
+                    <p class="value{% if value is none and label != 'Avg. AI time' %} metric-unavailable{% endif %}">
+                        {% if label == "Avg. AI time" %}{{ "%.2f"|format(stats.summary.avg_ms / 1000) ~ "s" if stats.summary.avg_ms is not none else "Unavailable" }}
+                        {% elif label == "Fallback success" %}{{ value|string ~ "%" if value is not none else "Unavailable" }}
+                        {% elif value is none %}Unavailable
+                        {% elif value is number %}{{ "{:,}".format(value) }}
+                        {% else %}{{ value }}{% endif %}
+                    </p>
+                    <div class="sub">{{ description }}</div>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
         {% endfor %}
     </div>
-    <div class="content-grid">
-        <section class="panel">
-            <h3>Token usage trend</h3><p class="panel-intro">Total recorded tokens per UTC day.</p>
-            <svg class="line-chart" id="chart-tokens"></svg>
-            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
+    <div class="content-grid analytics-chart-grid">
+        <section class="panel analytics-chart-panel">
+            <h3>Token usage trend</h3>
+            <p class="panel-intro">Recorded tokens per UTC day.</p>
+            <svg class="line-chart analytics-line-chart" id="chart-tokens"></svg>
         </section>
-        <section class="panel">
-            <h3>Generation time trend</h3><p class="panel-intro">Average sum of recorded model attempts per successful AI response, in seconds.</p>
-            <svg class="line-chart" id="chart-latency"></svg>
-            <div class="chart-bottom"><span>{{ stats.chart[0].date if stats.chart else '' }}</span><span>{{ stats.chart[-1].date if stats.chart else '' }}</span></div>
+        <section class="panel analytics-chart-panel">
+            <h3>Generation time trend</h3>
+            <p class="panel-intro">Average recorded model-attempt time per successful reply · seconds.</p>
+            <svg class="line-chart analytics-line-chart" id="chart-latency"></svg>
         </section>
     </div>
-    <section class="panel">
+    <section class="panel analytics-chart-panel analytics-weekly-panel">
         <h3>Weekly token usage</h3>
-        <p class="panel-intro">Known total tokens per week · up to the last 12 weeks of the selected UTC period.</p>
-        <svg class="line-chart" id="chart-weekly-tokens"></svg>
-        <div class="chart-bottom">
-            <span>{{ stats.weekly_chart[0].date if stats.weekly_chart else '' }}</span>
-            <span>{{ stats.weekly_chart[-1].date if stats.weekly_chart else '' }}</span>
-        </div>
+        <p class="panel-intro">Known total tokens per week · last 12 weeks of the selected UTC period.</p>
+        <svg class="line-chart analytics-line-chart" id="chart-weekly-tokens"></svg>
     </section>
     <section class="panel">
         <h3>Actual model performance</h3>
@@ -229,23 +236,51 @@
             </table>
         </div>
     </section>
-    <section class="panel">
+    <section class="panel analytics-reports">
         <div class="panel-header"><h3>Reports and tracking coverage</h3><span class="pill">{{ window.label }}</span></div>
-        <p class="panel-intro">Export only your own request metadata. Conversation prompts and AI reply content are never included.</p>
-        <div class="header-actions">
-            <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ CSV report</a>
-            <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ JSON report</a>
+        <div class="analytics-report-intro">
+            <p class="panel-intro">Export your request metadata · prompts and replies are excluded.</p>
+            <div class="header-actions analytics-export-actions">
+                <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ CSV report</a>
+                <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ JSON report</a>
+            </div>
         </div>
-        <p class="footer-note">Metadata available for {{ stats.coverage.model }} / {{ stats.coverage.responses }} actual AI models,
-            {{ stats.coverage.tokens }} / {{ stats.coverage.responses }} total-token counts, and
-            {{ stats.coverage.latency }} / {{ stats.coverage.responses }} generation times.
-            Older messages without tracking are marked unavailable. Remaining API quota: <strong>Not tracked</strong>.</p>
-        <p class="footer-note">Fastest recorded reply: {{ "%.2f"|format(stats.summary.fastest_ms / 1000) ~ "s" if stats.summary.fastest_ms is not none else "Unavailable" }}.
-            Slowest recorded reply: {{ "%.2f"|format(stats.summary.slowest_ms / 1000) ~ "s" if stats.summary.slowest_ms is not none else "Unavailable" }}.
-            Request trend versus previous equivalent period: {{ stats.summary.request_change|string ~ "%" if stats.summary.request_change is not none else "Unavailable" }}.
-            Response trend: {{ stats.summary.response_change|string ~ "%" if stats.summary.response_change is not none else "Unavailable" }}.
-            Token trend: {{ stats.summary.token_change|string ~ "%" if stats.summary.token_change is not none else "Unavailable" }}.</p>
-        <p class="footer-note">Charts show at most the last 90 days of the selected period; totals include the entire selected period. All dates use UTC.</p>
+        <div class="analytics-coverage-area">
+            <h4>Metadata coverage</h4>
+            <div class="analytics-coverage-grid">
+                {% for label, count in [
+                    ("Actual AI models", stats.coverage.model),
+                    ("Token counts", stats.coverage.tokens),
+                    ("Generation times", stats.coverage.latency)
+                ] %}
+                <div class="analytics-coverage-item">
+                    <span>{{ label }}</span>
+                    <strong>{{ count }} / {{ stats.coverage.responses }}</strong>
+                    <div class="analytics-coverage-track" role="progressbar"
+                         aria-label="{{ label }} coverage" aria-valuemin="0"
+                         aria-valuemax="{{ stats.coverage.responses }}" aria-valuenow="{{ count }}">
+                        <span style="width:{{ ((count / stats.coverage.responses) * 100)|round(1) if stats.coverage.responses else 0 }}%"></span>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            <p class="footer-note analytics-coverage-note">Older untracked records remain unavailable · Remaining API quota: <strong>Not tracked</strong>.</p>
+        </div>
+        <details class="analytics-report-details">
+            <summary>Performance trends and reporting notes</summary>
+            <div class="analytics-report-facts">
+                {% for label, value in [
+                    ("Fastest recorded reply", "%.2f"|format(stats.summary.fastest_ms / 1000) ~ "s" if stats.summary.fastest_ms is not none else "Unavailable"),
+                    ("Slowest recorded reply", "%.2f"|format(stats.summary.slowest_ms / 1000) ~ "s" if stats.summary.slowest_ms is not none else "Unavailable"),
+                    ("Request trend", stats.summary.request_change|string ~ "%" if stats.summary.request_change is not none else "Unavailable"),
+                    ("Response trend", stats.summary.response_change|string ~ "%" if stats.summary.response_change is not none else "Unavailable"),
+                    ("Token trend", stats.summary.token_change|string ~ "%" if stats.summary.token_change is not none else "Unavailable")
+                ] %}
+                <div class="analytics-report-fact"><span>{{ label }}</span><strong>{{ value }}</strong></div>
+                {% endfor %}
+            </div>
+            <p class="footer-note">Trends compare with the previous equivalent period. Charts show at most the last 90 days of the selected period; totals cover the entire selected period. All reporting dates are UTC.</p>
+        </details>
     </section>
 
     {% elif active_tab == "Activity" %}

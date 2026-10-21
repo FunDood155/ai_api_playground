@@ -39,46 +39,62 @@ function svgElement(name, attrs) {
 function plotSeries(svg, rows, key, label, asSeconds) {
     if (!svg) return;
     svg.textContent = "";
-    svg.setAttribute("viewBox", "0 0 700 190");
+    svg.setAttribute("viewBox", "0 0 700 218");
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", label + " over time (UTC)");
 
+    const left = 53, right = 679, top = 16, bottom = 172;
     const points = rows.map(function (row, index) {
-        const number = Number(row[key]);
-        return {
-            index: index, date: row.date,
-            value: row[key] === null || row[key] === undefined || !Number.isFinite(number) ? null : number
-        };
-    }).filter(function (p) { return p.value !== null; });
+        const raw = row[key];
+        const number = raw === null || raw === undefined ? NaN : Number(raw);
+        return {index: index, date: row.date, value: Number.isFinite(number) ? (asSeconds ? number / 1000 : number) : null};
+    }).filter(function (point) { return point.value !== null; });
 
     if (!points.length) {
-        const labelNode = svgElement("text", {x: 350, y: 95, "text-anchor": "middle", fill: "currentColor", opacity: ".6", "font-size": 15});
-        labelNode.textContent = "No tracked data for this period";
-        svg.appendChild(labelNode);
+        const empty = svgElement("text", {x: 350, y: 104, "text-anchor": "middle", fill: "currentColor", opacity: ".65", "font-size": 15});
+        empty.textContent = "No tracked data for this period";
+        svg.appendChild(empty);
         return;
     }
-
-    const left = 14, right = 686, top = 12, bottom = 167;
-    const max = Math.max(1, ...points.map(function (p) { return p.value; }));
-    const x = function (i) { return left + ((right - left) * i / Math.max(1, rows.length - 1)); };
-    const y = function (n) { return bottom - ((bottom - top) * n / max); };
+    const max = Math.max(0, ...points.map(function (p) { return p.value; }));
+    const rough = Math.max(max / 4, asSeconds ? 0.05 : 1);
+    const magnitude = Math.pow(10, Math.floor(Math.log10(rough)));
+    const step = [1, 2, 5, 10].find(function (n) { return n * magnitude >= rough; }) * magnitude;
+    const limit = step * 4;
+    const x = function (index) { return left + (right - left) * index / Math.max(1, rows.length - 1); };
+    const y = function (value) { return bottom - (bottom - top) * value / limit; };
+    function axisValue(v) {
+        if (asSeconds) return Number(v.toFixed(2)) + "s";
+        if (v >= 1000000) return Number((v / 1000000).toFixed(1)) + "m";
+        if (v >= 1000) return Number((v / 1000).toFixed(1)) + "k";
+        return Number(v.toPrecision(8)).toLocaleString();
+    }
+    function tooltipValue(v) { return asSeconds ? v.toFixed(2) + "s" : v.toLocaleString() + " tokens"; }
 
     for (let i = 0; i <= 4; i += 1) {
-        svg.appendChild(svgElement("line", {
-            x1: left, x2: right, y1: top + i * (bottom - top) / 4,
-            y2: top + i * (bottom - top) / 4, class: "chart-grid-line"
-        }));
+        const yy = top + (bottom - top) * i / 4;
+        svg.appendChild(svgElement("line", {x1: left, x2: right, y1: yy, y2: yy, class: "chart-grid-line"}));
+        const tick = svgElement("text", {x: 45, y: yy + 4, "text-anchor": "end", class: "chart-axis-label"});
+        tick.textContent = axisValue(limit - i * step);
+        svg.appendChild(tick);
     }
-    // Unknown dates are gaps, not invented zeros.
+    const labels = Math.min(5, rows.length);
+    for (let i = 0; i < labels; i += 1) {
+        const index = Math.round(i * (rows.length - 1) / Math.max(1, labels - 1));
+        const tick = svgElement("text", {x: x(index), y: 205,
+            "text-anchor": i === 0 ? "start" : i === labels - 1 ? "end" : "middle", class: "chart-axis-label"});
+        tick.textContent = rows[index].date || "";
+        svg.appendChild(tick);
+    }
+
+    // Missing values form gaps, not invented zeros; isolated points remain visible.
     const groups = [];
     let group = [];
     rows.forEach(function (row, index) {
-        const n = Number(row[key]);
-        if (row[key] !== null && row[key] !== undefined && Number.isFinite(n)) {
-            group.push({index: index, date: row.date, value: n});
-        } else if (group.length) {
-            groups.push(group); group = [];
-        }
+        const raw = row[key];
+        const number = raw === null || raw === undefined ? NaN : Number(raw);
+        if (Number.isFinite(number)) group.push({index: index, value: asSeconds ? number / 1000 : number});
+        else if (group.length) { groups.push(group); group = []; }
     });
     if (group.length) groups.push(group);
     groups.forEach(function (part) {
@@ -86,15 +102,43 @@ function plotSeries(svg, rows, key, label, asSeconds) {
         part.forEach(function (p, index) {
             d += (index ? " L" : "M") + x(p.index).toFixed(1) + " " + y(p.value).toFixed(1);
         });
+        if (part.length > 1) {
+            const first = part[0], last = part[part.length - 1];
+            svg.appendChild(svgElement("path", {
+                d: d + " L" + x(last.index).toFixed(1) + " " + bottom +
+                    " L" + x(first.index).toFixed(1) + " " + bottom + " Z", class: "chart-fill"
+            }));
+        }
         svg.appendChild(svgElement("path", {d: d, class: "chart-line"}));
     });
+
+    const tooltip = svgElement("g", {class: "chart-tooltip", visibility: "hidden"});
+    tooltip.appendChild(svgElement("rect", {x: 0, y: 0, width: 150, height: 48, rx: 8, class: "chart-tooltip-bg"}));
+    const dateText = svgElement("text", {x: 11, y: 18, class: "chart-tooltip-date"});
+    const valueText = svgElement("text", {x: 11, y: 37, class: "chart-tooltip-value"});
+    tooltip.appendChild(dateText);
+    tooltip.appendChild(valueText);
+    function show(p) {
+        const tx = Math.max(0, Math.min(550, x(p.index) - 75));
+        const ty = Math.max(0, y(p.value) - 58);
+        tooltip.setAttribute("transform", "translate(" + tx.toFixed(1) + " " + ty.toFixed(1) + ")");
+        dateText.textContent = p.date;
+        valueText.textContent = tooltipValue(p.value);
+        tooltip.setAttribute("visibility", "visible");
+    }
+    function hide() { tooltip.setAttribute("visibility", "hidden"); }
+
     points.forEach(function (p) {
-        const dot = svgElement("circle", {cx: x(p.index), cy: y(p.value), r: 3.1, fill: "var(--accent)"});
-        const tooltip = svgElement("title");
-        tooltip.textContent = p.date + ": " + (asSeconds ? (p.value / 1000).toFixed(2) + "s" : p.value.toLocaleString());
-        dot.appendChild(tooltip);
-        svg.appendChild(dot);
+        svg.appendChild(svgElement("circle", {cx: x(p.index), cy: y(p.value), r: 3.5, class: "chart-dot"}));
+        const hit = svgElement("circle", {cx: x(p.index), cy: y(p.value), r: 11, class: "chart-hit", tabindex: 0, role: "img"});
+        hit.setAttribute("aria-label", p.date + ": " + tooltipValue(p.value));
+        hit.addEventListener("mouseenter", function () { show(p); });
+        hit.addEventListener("mouseleave", hide);
+        hit.addEventListener("focus", function () { show(p); });
+        hit.addEventListener("blur", hide);
+        svg.appendChild(hit);
     });
+    svg.appendChild(tooltip);
 }
 
 /* Expanded axes and hover details only for Overview; Analytics charts are unchanged. */
