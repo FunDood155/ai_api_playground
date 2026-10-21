@@ -7,7 +7,7 @@ import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
-    validate_preferences, process_avatar,
+    validate_preferences, process_avatar, THEMES, validate_appearance,
 )
 from datetime import datetime, timezone
 from io import BytesIO
@@ -51,6 +51,13 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+
+@app.after_request
+def private_authenticated_pages(response):
+    if "user_id" in session and request.endpoint in ("home", "dashboard"):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
 
 GEMINI_MODELS = {
     model_id: info["label"] for model_id, info in MODEL_CATALOG.items()
@@ -498,6 +505,7 @@ def home():
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
+        appearance=preferences["appearance"],
         profile_avatar_image=(user_account or {}).get("avatar_image"),
         profile_avatar_preset=(user_account or {}).get("avatar_preset", "initial"),
         profile_display_name=(user_account or {}).get("display_name"),
@@ -1120,6 +1128,7 @@ def dashboard():
         stats=stats, window=window, account=public_account,
         preferences=safe_preferences(account),
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
+        themes=THEMES, appearance_ready="appearance" in account,
         presets=PRESET_AVATARS, csrf_token=session["dashboard_csrf"]
     ))
     response.headers["Cache-Control"] = "private, no-store"
@@ -1192,11 +1201,12 @@ def dashboard_profile_update():
     if not account:
         session.clear()
         return redirect(url_for("login"))
-    if not profile_ready(account):
+    action = request.form.get("action")
+    ready = "appearance" in account if action == "appearance" else profile_ready(account)
+    if not ready:
         flash("Run the dashboard profile SQL migration before saving settings.", "error")
         return redirect(url_for("dashboard", tab="profile"))
 
-    action = request.form.get("action")
     updates = {}
     try:
         if action == "display_name":
@@ -1225,6 +1235,9 @@ def dashboard_profile_update():
             updates["avatar_preset"] = selected
             updates["avatar_image"] = process_avatar(upload) if upload and upload.filename else None
 
+        elif action == "appearance":
+            updates = validate_appearance(request.form.get("appearance"))
+
         elif action == "preferences":
             updates = validate_preferences(request.form)
 
@@ -1236,9 +1249,14 @@ def dashboard_profile_update():
         ).execute()
         if not result.data:
             raise ValueError("Profile could not be saved.")
-        flash("Changes saved successfully.", "success")
+        flash("Theme saved successfully." if action == "appearance" else "Changes saved successfully.", "success")
     except ValueError as exc:
         flash(str(exc), "error")
+    except Exception:
+        if action != "appearance":
+            raise
+        # Do not expose database details or credentials in user-facing feedback.
+        flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
 
     return redirect(url_for("dashboard", tab="profile"))
 

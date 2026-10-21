@@ -1,0 +1,142 @@
+/* Shared authenticated themes. Auth pages do not load this stylesheet. */
+[data-theme="dark"] {
+    --bg: #101214;
+    --panel: #1A1D20;
+    --accent: #80C9A0;
+    --text: #F3F5F7;
+    --muted: #AAB1B9;
+    --border: #48515B;
+    --panel-raised: #22262B;
+    --accent-soft: #20382B;
+    --danger: #F7AAAA;
+    --danger-soft: #3B2020;
+    --warning: #E9C46A;
+    --warning-soft: #392F19;
+    --on-accent: #101214;
+    --grid: #48515B;
+    --highlight: #80C9A0;
+    --highlight-text: #101214;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme="light"] {
+    --bg: #F4F6F8;
+    --panel: #FFFFFF;
+    --accent: #176B43;
+    --text: #18212A;
+    --muted: #576575;
+    --border: #B6C1CB;
+    --panel-raised: #E9EEF2;
+    --accent-soft: #E4F3E9;
+    --danger: #9D2525;
+    --danger-soft: #FCEAEA;
+    --warning: #785000;
+    --warning-soft: #FFF2CC;
+    --on-accent: #F4F6F8;
+    --grid: #B6C1CB;
+    --highlight: #176B43;
+    --highlight-text: #F4F6F8;
+    --scheme: light;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme="espresso"] {
+    --bg: #241C19;
+    --panel: #392D26;
+    --accent: #D9B98F;
+    --text: #F5EADF;
+    --muted: #C9B5A4;
+    --border: #796251;
+    --panel-raised: #49392F;
+    --accent-soft: #4B3C2D;
+    --danger: #FFC0B4;
+    --danger-soft: #512B29;
+    --warning: #EAC68A;
+    --warning-soft: #4B3922;
+    --on-accent: #241C19;
+    --grid: #796251;
+    --highlight: #D9B98F;
+    --highlight-text: #241C19;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme="aqua"] {
+    --bg: #EAF8FA;
+    --panel: #FFFFFF;
+    --accent: #087E8B;
+    --text: #12323D;
+    --muted: #416773;
+    --border: #96BFC7;
+    --panel-raised: #DDF0F3;
+    --accent-soft: #D5EFF1;
+    --danger: #A02738;
+    --danger-soft: #FCE8EC;
+    --warning: #795100;
+    --warning-soft: #FFF1CB;
+    --on-accent: #FFFFFF;
+    --grid: #96BFC7;
+    --highlight: #087E8B;
+    --highlight-text: #FFFFFF;
+    --scheme: light;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme="forest"] {
+    --bg: #14241F;
+    --panel: #21382F;
+    --accent: #ABCAB3;
+    --text: #F0F7F1;
+    --muted: #ADC3B6;
+    --border: #567562;
+    --panel-raised: #2D483C;
+    --accent-soft: #324F3D;
+    --danger: #FFB9B9;
+    --danger-soft: #472B2E;
+    --warning: #E2CA94;
+    --warning-soft: #423C27;
+    --on-accent: #14241F;
+    --grid: #567562;
+    --highlight: #ABCAB3;
+    --highlight-text: #14241F;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme="plum"] {
+    --bg: #211928;
+    --panel: #34283B;
+    --accent: #D9BDEB;
+    --text: #F6EDF9;
+    --muted: #C4B0D0;
+    --border: #786186;
+    --panel-raised: #44334E;
+    --accent-soft: #4B365A;
+    --danger: #FFB6C7;
+    --danger-soft: #502938;
+    --warning: #EAC995;
+    --warning-soft: #493923;
+    --on-accent: #211928;
+    --grid: #786186;
+    --highlight: #D9BDEB;
+    --highlight-text: #211928;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .25);
+}
+[data-theme] {
+    --hover: color-mix(in srgb, var(--accent) 14%, var(--panel-raised));
+    --heat-1: color-mix(in srgb, var(--accent) 25%, var(--panel-raised));
+    --heat-2: color-mix(in srgb, var(--accent) 50%, var(--panel-raised));
+    --heat-3: color-mix(in srgb, var(--accent) 75%, var(--panel-raised));
+    --heat-4: var(--accent);
+}
+html[data-theme] { color-scheme: var(--scheme); }
+html[data-theme] body { accent-color: var(--accent); }
+html[data-theme] :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+html[data-theme] .chat-main a { color: var(--accent); }
+html[data-theme] :is(.rename-form input, .rename-form button, #prompt-form > button) { color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); }
+html[data-theme] #send-button, html[data-theme] #export-preview-download:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+html[data-theme] #send-button:hover:not(:disabled) { background: var(--accent); filter: brightness(.92); }
+html[data-theme] .user-avatar { background: var(--accent-soft); color: var(--accent); }

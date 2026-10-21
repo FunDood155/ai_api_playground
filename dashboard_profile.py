@@ -12,11 +12,24 @@ PRESET_AVATARS = {
     "cat": "🐱",
     "planet": "🪐",
 }
-APPEARANCES = ("dark", "light")
+THEMES = {
+    "dark": "Midnight Dark",
+    "light": "Classic Light",
+    "espresso": "Espresso & Sandal",
+    "aqua": "Arctic Aqua",
+    "forest": "Forest & Sage",
+    "plum": "Velvet Plum",
+}
+APPEARANCES = tuple(THEMES)
 MAX_UPLOAD = 1024 * 1024
 SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_model_id",
                   "default_fallback_mode", "default_fallback_models", "appearance", "created_at")
 
+
+def validate_appearance(value):
+    if value not in APPEARANCES:
+        raise ValueError("Choose one of the six supported themes.")
+    return {"appearance": value}
 
 def get_account(db, user_id):
     # 'select(*)' deliberately tolerates the not-yet-applied additive migration.
@@ -51,13 +64,10 @@ def safe_preferences(account):
 def validate_preferences(form):
     model = form.get("default_model_id", "")
     mode = form.get("default_fallback_mode", "")
-    appearance = form.get("appearance", "dark")
     if model not in MODEL_CATALOG:
         raise ValueError("Choose a supported default model.")
     if mode not in FALLBACK_MODES:
         raise ValueError("Choose a supported fallback mode.")
-    if appearance not in APPEARANCES:
-        raise ValueError("Choose a valid appearance.")
     raw = [model_id for model_id in form.getlist("backup_models") if model_id]
     if mode == "custom":
         backups = normalize_backup_models(model, raw)
@@ -69,8 +79,7 @@ def validate_preferences(form):
         backups = []
     return {"default_model_id": model,
             "default_fallback_mode": mode,
-            "default_fallback_models": backups,
-            "appearance": appearance}
+            "default_fallback_models": backups}
 
 
 def process_avatar(upload):

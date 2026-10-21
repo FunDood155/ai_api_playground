@@ -4,7 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ active_tab }} · AI API Playground Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
 <body>
@@ -339,6 +341,32 @@
             <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Update password</button></div>
         </form>
     </section>
+    <section class="panel" aria-labelledby="appearance-heading">
+        <h3 id="appearance-heading">Appearance</h3>
+        <p class="panel-intro">Choose a theme for your chat and dashboard. Preview here, then save it to your account.</p>
+        <form id="theme-form" method="POST" action="{{ url_for('dashboard_profile_update') }}" data-saved-theme="{{ preferences.appearance }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="appearance">
+            <fieldset class="theme-gallery">
+                <legend class="theme-legend">Choose your theme</legend>
+                {% for code, name in themes.items() %}
+                <label class="theme-card" data-theme="{{ code }}">
+                    <input type="radio" name="appearance" value="{{ code }}" {% if preferences.appearance == code %}checked{% endif %} required>
+                    <span class="theme-name">{{ name }}</span>
+                    <span class="theme-selected" aria-hidden="true">✓</span>
+                    <span class="theme-swatches" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                </label>
+                {% endfor %}
+            </fieldset>
+            <p id="theme-preview-status" class="panel-intro" role="status" aria-live="polite">Your saved theme is selected.</p>
+            <div class="form-actions theme-actions">
+                <button class="button primary" type="submit" {% if not appearance_ready %}disabled{% endif %}>Save Theme</button>
+                <button class="button" id="restore-theme" type="button">Restore Default</button>
+            </div>
+            <p class="footer-note">Restore Default previews Midnight Dark. Click Save Theme to keep it. Unsaved previews are discarded when you leave or refresh.</p>
+        </form>
+    </section>
+
     <section class="panel">
         <h3>Playground preferences</h3>
         <p class="panel-intro">These defaults apply only to newly created chats. Each existing conversation retains its own model and fallback settings.</p>
@@ -360,12 +388,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="form-field"><label for="appearance">Dashboard appearance</label>
-                    <select id="appearance" name="appearance">
-                        <option value="dark" {% if preferences.appearance == "dark" %}selected{% endif %}>Dark</option>
-                        <option value="light" {% if preferences.appearance == "light" %}selected{% endif %}>Light</option>
-                    </select>
-                </div>
+
             </div>
             <div class="form-grid" id="backup-fields" style="margin-top:15px" {% if preferences.mode != "custom" %}hidden{% endif %}>
                 {% for i in range(2) %}
@@ -380,7 +403,7 @@
                 {% endfor %}
             </div>
             <div class="form-actions"><button class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}>Save preferences</button></div>
-            <p class="footer-note">You can select one or two distinct backup models in Custom mode. A backup cannot match the primary model. The Appearance setting currently applies to the dashboard; the chat interface keeps its existing theme.</p>
+            <p class="footer-note">You can select one or two distinct backup models in Custom mode. A backup cannot match the primary model.</p>
         </form>
     </section>
 
