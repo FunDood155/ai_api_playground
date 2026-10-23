@@ -7,7 +7,7 @@ import unittest
 from dashboard_metrics import (
     build_dashboard, window_from_args, load_user_history, utc_datetime,
 )
-from dashboard_profile import safe_preferences, validate_preferences, process_avatar
+from dashboard_profile import safe_preferences, validate_preferences, process_avatar, avatar_updates
 
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
@@ -239,6 +239,40 @@ class DashboardProfileTests(unittest.TestCase):
         jpg = base64.b64decode(uri.split(",", 1)[1])
         with Image.open(BytesIO(jpg)) as image:
             self.assertLessEqual(max(image.size), 256)
+
+
+    def test_avatar_changes_require_explicit_operation(self):
+        with self.assertRaisesRegex(ValueError, "Select an avatar"):
+            avatar_updates(None, preset="cat")
+        with self.assertRaisesRegex(ValueError, "Choose a photo"):
+            avatar_updates("upload", preset="cat", upload=None)
+        with self.assertRaisesRegex(ValueError, "Choose a photo"):
+            avatar_updates("upload", preset="cat", upload=type("File", (), {"filename": ""})())
+
+    def test_avatar_presets_and_remove_are_explicit(self):
+        self.assertEqual(
+            avatar_updates("preset", preset="cat"),
+            {"avatar_preset": "cat", "avatar_image": None},
+        )
+        self.assertEqual(
+            avatar_updates("remove"),
+            {"avatar_preset": "initial", "avatar_image": None},
+        )
+        with self.assertRaisesRegex(ValueError, "valid preset"):
+            avatar_updates("preset", preset="invalid")
+
+    def test_avatar_upload_does_not_override_saved_preset(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
+        data = BytesIO()
+        Image.new("RGB", (40, 40), "blue").save(data, format="PNG")
+        image_upload = BytesIO(data.getvalue())
+        image_upload.filename = "avatar.png"
+        changes = avatar_updates("upload", preset="cat", upload=image_upload)
+        self.assertEqual(set(changes), {"avatar_image"})
+        self.assertTrue(changes["avatar_image"].startswith("data:image/jpeg;base64,"))
 
 
 if __name__ == "__main__":

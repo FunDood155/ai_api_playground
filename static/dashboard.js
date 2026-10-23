@@ -342,3 +342,56 @@ if (chartPayload) {
         });
     }
 }
+
+
+/* Profile only: explicit avatar auto-save, password reveal and nearby feedback. */
+const avatarForm = document.getElementById("profile-avatar-form");
+if (avatarForm) {
+    const operation = document.getElementById("profile-avatar-action");
+    const upload = document.getElementById("avatar-image");
+    const preset = document.getElementById("avatar-preset");
+    const remove = document.getElementById("profile-avatar-remove");
+    const status = document.getElementById("profile-avatar-status");
+    let sending = false;
+
+    function saveAvatar(choice) {
+        if (sending) return;
+        sending = true;
+        operation.value = choice;
+        if (status) status.textContent = "Saving avatar…";
+        if (avatarForm.requestSubmit) avatarForm.requestSubmit();
+        else avatarForm.submit();
+    }
+
+    upload.addEventListener("change", function () {
+        if (!upload.files || !upload.files.length) return;
+        if (upload.files[0].size > 1024 * 1024) {
+            status.textContent = "Please choose a photo smaller than 1 MB.";
+            upload.value = "";
+            return;
+        }
+        saveAvatar("upload");
+    });
+    preset.addEventListener("change", function () {
+        if (preset.value) saveAvatar("preset");
+    });
+    if (remove) remove.addEventListener("click", function () {
+        if (window.confirm("Remove your current avatar and return to your initial?")) {
+            saveAvatar("remove");
+        }
+    });
+}
+
+const passwordDetails = document.querySelector(".profile-password-details");
+if (passwordDetails) {
+    passwordDetails.addEventListener("toggle", function () {
+        if (!passwordDetails.open || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        passwordDetails.scrollIntoView({behavior:"smooth",block:"nearest"});
+    });
+}
+
+document.querySelectorAll(".profile-feedback-dismiss").forEach(function (button) {
+    button.addEventListener("click", function () {
+        button.closest(".profile-feedback").hidden = true;
+    });
+});

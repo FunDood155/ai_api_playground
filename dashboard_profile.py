@@ -82,6 +82,21 @@ def validate_preferences(form):
             "default_fallback_models": backups}
 
 
+def avatar_updates(operation, preset=None, upload=None):
+    """Apply only an explicit avatar action; an empty upload never deletes a photo."""
+    if operation == "upload":
+        if upload is None or not getattr(upload, "filename", ""):
+            raise ValueError("Choose a photo to upload.")
+        return {"avatar_image": process_avatar(upload)}
+    if operation == "preset":
+        if preset not in PRESET_AVATARS:
+            raise ValueError("Choose a valid preset avatar.")
+        return {"avatar_preset": preset, "avatar_image": None}
+    if operation == "remove":
+        return {"avatar_preset": "initial", "avatar_image": None}
+    raise ValueError("Select an avatar option before saving.")
+
+
 def process_avatar(upload):
     """Validate and resize a local image; never store executable SVG or EXIF."""
     from PIL import Image, ImageOps, UnidentifiedImageError

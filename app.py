@@ -8,7 +8,7 @@ from dashboard_metrics import load_user_history, window_from_args, build_dashboa
 from dashboard_activity import activity_months
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
-    validate_preferences, process_avatar, THEMES, validate_appearance,
+    validate_preferences, process_avatar, avatar_updates, THEMES, validate_appearance,
 )
 from datetime import datetime, timezone
 from io import BytesIO
@@ -1204,12 +1204,21 @@ def dashboard_profile_update():
         session.clear()
         return redirect(url_for("login"))
     action = request.form.get("action")
+    sections = {
+        "display_name": "profile-account",
+        "avatar": "profile-avatar",
+        "password": "profile-security",
+        "appearance": "profile-appearance",
+        "preferences": "profile-preferences",
+    }
+    section = sections.get(action, "profile-account")
     ready = "appearance" in account if action == "appearance" else profile_ready(account)
     if not ready:
         flash("Run the dashboard profile SQL migration before saving settings.", "error")
-        return redirect(url_for("dashboard", tab="profile"))
+        return redirect(url_for("dashboard", tab="profile", _anchor=section))
 
     updates = {}
+    saved = False
     try:
         if action == "display_name":
             display_name = request.form.get("display_name", "").strip()
@@ -1230,12 +1239,11 @@ def dashboard_profile_update():
             updates["password_hash"] = generate_password_hash(new)
 
         elif action == "avatar":
-            selected = request.form.get("avatar_preset", "initial")
-            if selected not in PRESET_AVATARS:
-                raise ValueError("Choose a valid preset avatar.")
-            upload = request.files.get("avatar_image")
-            updates["avatar_preset"] = selected
-            updates["avatar_image"] = process_avatar(upload) if upload and upload.filename else None
+            updates = avatar_updates(
+                request.form.get("avatar_action"),
+                preset=request.form.get("avatar_preset"),
+                upload=request.files.get("avatar_image"),
+            )
 
         elif action == "appearance":
             updates = validate_appearance(request.form.get("appearance"))
@@ -1252,6 +1260,7 @@ def dashboard_profile_update():
         if not result.data:
             raise ValueError("Profile could not be saved.")
         flash("Theme saved successfully." if action == "appearance" else "Changes saved successfully.", "success")
+        saved = True
     except ValueError as exc:
         flash(str(exc), "error")
     except Exception:
@@ -1260,7 +1269,8 @@ def dashboard_profile_update():
         # Do not expose database details or credentials in user-facing feedback.
         flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
 
-    return redirect(url_for("dashboard", tab="profile"))
+    edit = "avatar" if action == "avatar" else "password" if action == "password" and not saved else None
+    return redirect(url_for("dashboard", tab="profile", edit=edit, _anchor=section))
 
 
 @app.route("/register", methods=["GET", "POST"])
