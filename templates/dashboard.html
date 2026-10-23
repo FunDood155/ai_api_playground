@@ -284,49 +284,84 @@
     </section>
 
     {% elif active_tab == "Activity" %}
-    <section class="panel">
-        <div class="panel-header"><h3>Daily activity heatmap</h3><span class="pill">Last 365 days · UTC</span></div>
-        <p class="panel-intro">Every square represents a day. Hover to see prompts and distinct conversations active that day (with any stored message). The heatmap covers the last 365 UTC days, regardless of the filter.</p>
-        <div class="heatmap-scroller">
-            <div class="heatmap" aria-label="Daily AI prompt activity">
-                {% for day in stats.heatmap %}
-                {% set level = 0 if day.count == 0 else 1 if day.count == 1 else 2 if day.count <= 4 else 3 if day.count <= 9 else 4 %}
-                <span class="day level-{{ level }}" title="{{ day.date }} · {{ day.count }} prompts · {{ day.conversations }} active conversations"
-                    aria-label="{{ day.date }}: {{ day.count }} prompts"></span>
-                {% endfor %}
+    <section class="panel activity-calendar" aria-labelledby="activity-calendar-heading">
+        <div class="panel-header"><h3 id="activity-calendar-heading">Daily activity heatmap</h3><span class="pill">Last 365 days · UTC</span></div>
+        <p class="panel-intro" id="heatmap-description">Last 365 UTC days, independent of filters. Hover or focus for prompts and distinct active conversations (any stored message).</p>
+        <div class="heatmap-layout">
+            <div class="heatmap-weekdays" aria-hidden="true"><span>Mon</span><span>Wed</span><span>Fri</span></div>
+            <div class="heatmap-scroller">
+                <div class="heatmap" role="group" aria-label="Daily AI prompt activity, Monday to Sunday" aria-describedby="heatmap-description">
+                    {% for month in activity_calendar %}
+                    <div class="heatmap-month" role="group" aria-label="{{ month.name }}">
+                        <h4 class="heatmap-month-label" aria-hidden="true">{{ month.label }}<small>{{ month.year }}</small></h4>
+                        <div class="heatmap-month-days" style="grid-template-columns:repeat({{ month.weeks }},var(--day-size))">
+                            {% for cell in month.days %}
+                            {% set day = cell.day %}
+                            {% set level = 0 if day.count == 0 else 1 if day.count == 1 else 2 if day.count <= 4 else 3 if day.count <= 9 else 4 %}
+                            {% set detail = day.count|string ~ (' prompt' if day.count == 1 else ' prompts') ~ ' · ' ~ day.conversations|string ~ (' active conversation' if day.conversations == 1 else ' active conversations') %}
+                            <span class="day level-{{ level }}" role="img" tabindex="0"
+                                style="grid-row:{{ cell.row }};grid-column:{{ cell.column }}"
+                                data-date="{{ day.date }}" data-date-label="{{ cell.label }}" data-detail="{{ detail }}"
+                                title="{{ cell.label }} · {{ detail }}"
+                                aria-label="{{ cell.label }} · {{ detail }}"></span>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
             </div>
         </div>
-        <div class="heatmap-key">Less <span class="day"></span><span class="day level-1"></span><span class="day level-2"></span><span class="day level-3"></span><span class="day level-4"></span> More</div>
+        <div class="heatmap-footer">
+            <p id="heatmap-keyboard-help" hidden>Arrow keys explore days · Home / End jump · Esc dismisses</p>
+            <div class="heatmap-key" role="img" aria-label="Prompt intensity: 0, 1, 2–4, 5–9, 10 or more">Less <span class="day" aria-hidden="true"></span><span class="day level-1" aria-hidden="true"></span><span class="day level-2" aria-hidden="true"></span><span class="day level-3" aria-hidden="true"></span><span class="day level-4" aria-hidden="true"></span> More</div>
+        </div>
+        <div class="heatmap-tooltip" id="heatmap-tooltip" role="tooltip" hidden><strong></strong><span></span></div>
     </section>
-    <div class="tile-grid">
-        {% for title, main, subtitle in [
+    <section class="activity-records" aria-labelledby="activity-records-heading">
+        <h3 id="activity-records-heading">Personal records</h3>
+        {% for heading, group, records in [
+            ("Activity highlights", "highlights", [
             ("Most active day", stats.records.busiest_day.date if stats.records.busiest_day else "Unavailable",
                 stats.records.busiest_day.requests|string ~ " prompts" if stats.records.busiest_day else "Not recorded"),
             ("Most active week", stats.records.busiest_week.week if stats.records.busiest_week else "Unavailable",
                 stats.records.busiest_week.requests|string ~ " prompts" if stats.records.busiest_week else "Not recorded"),
-            ("Active days", stats.records.active_days, "Days with at least one prompt · last 365 UTC days"),
+            ("Active days", stats.records.active_days, "Days with at least one prompt · last 365 UTC days")
+            ]),
+            ("Conversation & usage records", "usage", [
             ("Longest conversation", stats.records.longest_conversation.messages if stats.records.longest_conversation else "Unavailable", "Messages in one chat"),
             ("Most-used model", stats.records.all_time_most_used or "Unavailable", "All-time recorded replies"),
             ("Highest daily tokens", stats.records.highest_token_day.tokens if stats.records.highest_token_day else "Unavailable",
                 stats.records.highest_token_day.date if stats.records.highest_token_day else "No token metadata"),
             ("Successful generations", stats.records.all_time_responses, "All-time AI responses")
+            ])
         ] %}
-        <div class="record">
-            <div class="label">{{ title }}</div>
-            <strong>{{ "{:,}".format(main) if main is number else main }}</strong>
-            <small>{{ subtitle }}</small>
-        </div>
+        <section class="activity-record-group" aria-labelledby="activity-{{ group }}-heading">
+            <h4 id="activity-{{ group }}-heading">{{ heading }}</h4>
+            <div class="tile-grid activity-{{ group }}">
+                {% for title, main, subtitle in records %}
+                <div class="record{% if title == 'Most-used model' %} record-model{% endif %}">
+                    <div class="label">{{ title }}</div>
+                    <strong>{{ "{:,}".format(main) if main is number else main }}</strong>
+                    <small>{{ subtitle }}</small>
+                </div>
+                {% endfor %}
+            </div>
+        </section>
         {% endfor %}
-    </div>
-    <section class="panel">
-        <h3>Recent conversations</h3>
-        <p class="panel-intro">Chronological activity, total message counts, creation dates, and direct links to the chat. Account created: {{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}.</p>
+    </section>
+    <section class="panel activity-history" aria-labelledby="activity-history-heading">
+        <div class="panel-header"><h3 id="activity-history-heading">Recent conversations</h3></div>
+        <p class="panel-intro">Account created: {{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}</p>
         <ul class="activity-list">
             {% for conversation in stats.recent %}
             <li class="activity-item">
-                <div><a href="{{ url_for('select_conversation', conversation_id=conversation.id) }}">{{ conversation.title }}</a>
-                    <div class="activity-meta">Created {{ conversation.created_at[:10] if conversation.created_at else "Unavailable" }} · {{ conversation.messages }} messages</div></div>
-                <span class="activity-meta">Last active {{ conversation.last_active[:10] if conversation.last_active else "Unavailable" }}</span>
+                <a class="activity-conversation" href="{{ url_for('select_conversation', conversation_id=conversation.id) }}">
+                    <span class="activity-conversation-title">{{ conversation.title }}</span>
+                    <span class="activity-conversation-detail"><span>Messages</span><strong>{{ conversation.messages }}</strong></span>
+                    <span class="activity-conversation-detail"><span>Created</span><strong>{{ conversation.created_at[:10] if conversation.created_at else "Unavailable" }}</strong></span>
+                    <span class="activity-conversation-detail"><span>Last active</span><strong>{{ conversation.last_active[:10] if conversation.last_active else "Unavailable" }}</strong></span>
+                    <span class="activity-conversation-arrow" aria-hidden="true">↗</span>
+                </a>
             </li>
             {% else %}<li class="empty">No conversations to display yet.</li>{% endfor %}
         </ul>

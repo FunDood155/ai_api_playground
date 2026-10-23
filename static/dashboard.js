@@ -1,5 +1,106 @@
 "use strict";
 
+// The server renders the complete calendar; JS adds one tab stop and hover details.
+function enhanceActivityCalendar() {
+    const calendar = document.querySelector(".activity-calendar");
+    if (!calendar) return;
+    const days = Array.from(calendar.querySelectorAll(".heatmap .day[data-date]"));
+    const tooltip = calendar.querySelector(".heatmap-tooltip");
+    if (!tooltip || !days.length) return;
+    const scroller = calendar.querySelector(".heatmap-scroller");
+    const heading = tooltip.querySelector("strong");
+    const detail = tooltip.querySelector("span");
+    let activeDay = null, focusedDay = null, tabStop = days[0];
+    let dismissedDay = null, hideTimer = null;
+
+    function hide() {
+        if (activeDay) activeDay.removeAttribute("aria-describedby");
+        activeDay = null;
+        tooltip.hidden = true;
+    }
+    function position() {
+        if (!activeDay) return;
+        const box = activeDay.getBoundingClientRect();
+        const visible = scroller.getBoundingClientRect();
+        const width = document.documentElement.clientWidth, height = window.innerHeight;
+        if (box.right <= visible.left || box.left >= visible.right || box.bottom <= 0 || box.top >= height) {
+            hide();
+            return;
+        }
+        const tip = tooltip.getBoundingClientRect();
+        const left = Math.max(8, Math.min(width - tip.width - 8, box.left + box.width / 2 - tip.width / 2));
+        const above = box.top - tip.height - 10;
+        const top = Math.max(8, Math.min(height - tip.height - 8, above >= 8 ? above : box.bottom + 10));
+        tooltip.style.left = left + "px";
+        tooltip.style.top = top + "px";
+    }
+    function show(day) {
+        window.clearTimeout(hideTimer);
+        hide();
+        activeDay = day;
+        heading.textContent = day.dataset.dateLabel;
+        detail.textContent = day.dataset.detail;
+        day.setAttribute("aria-describedby", tooltip.id);
+        tooltip.hidden = false;
+        position();
+    }
+    function leave() {
+        window.clearTimeout(hideTimer);
+        // Allow the pointer to cross the gap into the tooltip without dismissing it.
+        hideTimer = window.setTimeout(function () {
+            if (focusedDay && focusedDay !== dismissedDay) show(focusedDay);
+            else hide();
+        }, 140);
+    }
+    days.forEach(function (day, index) {
+        day.tabIndex = index === 0 ? 0 : -1;
+        // Native title remains available when JavaScript is absent.
+        day.removeAttribute("title");
+        day.addEventListener("mouseenter", function () { dismissedDay = null; show(day); });
+        day.addEventListener("mouseleave", leave);
+        day.addEventListener("focus", function () {
+            tabStop.tabIndex = -1;
+            tabStop = day;
+            day.tabIndex = 0;
+            focusedDay = day;
+            dismissedDay = null;
+            show(day);
+        });
+        day.addEventListener("blur", function () { focusedDay = null; leave(); });
+        day.addEventListener("click", function () { day.focus(); dismissedDay = null; show(day); });
+        day.addEventListener("keydown", function (event) {
+            let target = index;
+            switch (event.key) {
+                case "ArrowUp": target -= 1; break;
+                case "ArrowDown": target += 1; break;
+                case "ArrowLeft": target -= 7; break;
+                case "ArrowRight": target += 7; break;
+                case "Home": target = 0; break;
+                case "End": target = days.length - 1; break;
+                default: return;
+            }
+            event.preventDefault();
+            const next = days[Math.max(0, Math.min(days.length - 1, target))];
+            next.scrollIntoView({block: "nearest", inline: "nearest"});
+            next.focus({preventScroll: true});
+        });
+    });
+    tooltip.addEventListener("mouseenter", function () { window.clearTimeout(hideTimer); });
+    tooltip.addEventListener("mouseleave", leave);
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && activeDay) {
+            dismissedDay = activeDay;
+            window.clearTimeout(hideTimer);
+            hide();
+        }
+    });
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    calendar.querySelector("#heatmap-keyboard-help").hidden = false;
+    calendar.querySelector(".heatmap").setAttribute("aria-describedby", "heatmap-description heatmap-keyboard-help");
+}
+enhanceActivityCalendar();
+
 document.querySelectorAll(".period-form").forEach(function (form) {
     const selector = form.querySelector('select[name="range"]');
     const dates = form.querySelectorAll('input[type="date"]');

@@ -62,9 +62,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .record .label { color:var(--muted); font-size:12px; }
 .record strong { display:block; margin:10px 0 4px; font-size:19px; overflow-wrap:anywhere; }
 .record small { color:var(--muted); }
-.heatmap-scroller { overflow-x:auto; padding:8px 0 16px; }
-.heatmap { display:grid; grid-auto-flow:column; grid-template-rows:repeat(7,13px); grid-auto-columns:13px; gap:4px; width:max-content; }
-.day { width:13px; height:13px; border-radius:3px; background:var(--panel-raised); }
+.day { width:var(--day-size,12px); height:var(--day-size,12px); border-radius:3px; background:var(--panel-raised); }
 .day.level-1 { background:var(--heat-1); } .day.level-2 { background:var(--heat-2); }
 .day.level-3 { background:var(--heat-3); } .day.level-4 { background:var(--heat-4); }
 .heatmap-key { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; font-size:12px; color:var(--muted); }
@@ -103,6 +101,60 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     .period-form { width:100%; }
 }
 
+/* Activity-only layout; all colors come from the saved account theme. */
+.activity-calendar { --day-size:12px; --day-gap:3px; }
+.activity-calendar .panel-header { margin-bottom:8px; }
+.heatmap-layout { display:grid; grid-template-columns:28px minmax(0,1fr); gap:8px; }
+.heatmap-weekdays { display:grid; grid-template-rows:repeat(7,var(--day-size)); gap:var(--day-gap); padding-top:38px; align-content:start; color:var(--muted); font-size:10px; line-height:var(--day-size); }
+.heatmap-weekdays span:nth-child(1) { grid-row:1; }
+.heatmap-weekdays span:nth-child(2) { grid-row:3; }
+.heatmap-weekdays span:nth-child(3) { grid-row:5; }
+.heatmap-scroller { min-width:0; overflow-x:auto; padding:3px 3px 15px; scrollbar-width:thin; scrollbar-color:var(--border) var(--panel); }
+.heatmap { display:flex; gap:14px; width:max-content; }
+.heatmap-month { flex:none; min-width:30px; }
+.heatmap-month-label { margin:0 0 9px; font-size:12px; font-weight:650; line-height:14px; }
+.heatmap-month-label small { display:block; color:var(--muted); font-size:10px; font-weight:400; line-height:12px; }
+.heatmap-month-days { display:grid; grid-template-rows:repeat(7,var(--day-size)); gap:var(--day-gap); }
+.heatmap .day { display:block; cursor:help; }
+.heatmap .day:hover, .heatmap .day:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+.heatmap-footer { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; }
+.heatmap-footer p { margin:0; color:var(--muted); font-size:11px; }
+.heatmap-footer .heatmap-key { margin-left:auto; font-size:11px; }
+.heatmap-tooltip { position:fixed; z-index:100; width:max-content; max-width:calc(100vw - 16px); padding:11px 13px; border:1px solid var(--border); border-radius:9px; background:var(--panel-raised); color:var(--text); box-shadow:0 6px 24px var(--shadow); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.heatmap-tooltip strong, .heatmap-tooltip span { display:block; }
+.heatmap-tooltip span { color:var(--muted); font-size:11px; }
+.activity-records { margin:26px 0; }
+.activity-records h3 { margin:0 0 18px; font-size:16px; }
+.activity-record-group h4 { margin:0 0 10px; color:var(--muted); font-size:12px; font-weight:550; }
+.activity-records .tile-grid { grid-auto-rows:minmax(132px,auto); }
+.activity-records .activity-usage { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.activity-records .record { min-width:0; display:flex; flex-direction:column; }
+.activity-records .record strong { margin:11px 0 8px; font-size:clamp(20px,2vw,25px); letter-spacing:-.025em; line-height:1.25; font-variant-numeric:tabular-nums; }
+.activity-records .record-model strong { font-size:19px; }
+.activity-records .record small { margin-top:auto; font-size:11px; line-height:1.5; }
+.activity-history .panel-intro { margin-bottom:10px; }
+.activity-history .activity-item { display:block; padding:0; }
+.activity-history .activity-conversation { display:grid; grid-template-columns:minmax(0,1fr) 70px 100px 100px 16px; align-items:center; gap:20px; padding:17px 10px; border-radius:9px; font-weight:400; }
+.activity-history .activity-conversation:hover, .activity-history .activity-conversation:focus-visible { background:var(--hover); color:var(--text); }
+.activity-conversation-title { min-width:0; font-size:14px; font-weight:650; line-height:1.6; overflow-wrap:anywhere; }
+.activity-history .activity-conversation:hover .activity-conversation-title { color:var(--accent); }
+.activity-conversation-detail { display:flex; flex-direction:column; gap:5px; min-width:0; font-size:11px; }
+.activity-conversation-detail > span { color:var(--muted); }
+.activity-conversation-detail strong { font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
+.activity-conversation-arrow { color:var(--muted); font-size:16px; }
+.activity-history .empty { padding:20px 10px; }
+@media (max-width:760px) {
+    .activity-history .activity-conversation { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+    .activity-conversation-title { grid-column:1 / -1; }
+    .activity-conversation-arrow { display:none; }
+}
+@media (max-width:640px) {
+    .activity-records .tile-grid { grid-auto-rows:minmax(118px,auto); }
+    .activity-records .record { padding:16px; }
+    .activity-records .activity-usage { grid-template-columns:1fr; }
+    .activity-history .activity-conversation { padding:15px 4px; gap:12px 8px; }
+    .activity-conversation-detail strong { font-size:11px; }
+}
 
 /* Overview-specific polish; reuse the existing six theme palettes. */
 .overview-icon-defs { display:none; }

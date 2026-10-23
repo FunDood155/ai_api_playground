@@ -5,6 +5,7 @@ import unicodedata
 import csv
 import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
+from dashboard_activity import activity_months
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
     validate_preferences, process_avatar, THEMES, validate_appearance,
@@ -1126,6 +1127,7 @@ def dashboard():
     response = make_response(render_template(
         "dashboard.html", tabs=tabs, active_tab=active_tab,
         stats=stats, window=window, account=public_account,
+        activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
         themes=THEMES, appearance_ready="appearance" in account,
