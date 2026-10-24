@@ -8,9 +8,11 @@ if (themeForm) {
         const selected = radios.find(function (radio) { return radio.checked; });
         if (!selected) return;
         document.documentElement.dataset.theme = selected.value;
-        status.textContent = selected.value === themeForm.dataset.savedTheme
+        const saved = selected.value === themeForm.dataset.savedTheme;
+        status.textContent = saved
             ? "Your saved theme is selected."
-            : "Unsaved preview. Click Save Theme to keep this appearance.";
+            : "Unsaved preview. Save Theme to apply; leaving discards it.";
+        status.classList.toggle("profile-visually-hidden", saved);
     }
     radios.forEach(function (radio) { radio.addEventListener("change", preview); });
     document.getElementById("restore-theme").addEventListener("click", function () {

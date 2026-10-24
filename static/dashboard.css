@@ -313,3 +313,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     .profile-avatar-tools, .profile-password-content { animation:none; }
     .profile-password-toggle .profile-expand-arrow { transition:none; }
 }
+
+/* Profile microcopy: keep meaningful accessible labels without visual clutter. */
+.profile-visually-hidden {
+    position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+    overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+}
+.profile-avatar-status:empty { display:none; }
+.profile-backup-note { grid-column:1 / -1; margin:0; }
