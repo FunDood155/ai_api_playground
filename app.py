@@ -5,6 +5,9 @@ import unicodedata
 import csv
 import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
+from conversation_titles import (
+    fallback_title, generate_title, issue_title_ticket, read_title_ticket, TitleAttempts,
+)
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
     validate_preferences, process_avatar, THEMES, validate_appearance,
@@ -51,10 +54,13 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+title_attempts = TitleAttempts()
 
 @app.after_request
 def private_authenticated_pages(response):
-    if "user_id" in session and request.endpoint in ("home", "dashboard"):
+    if request.endpoint == "generate_conversation_title" or (
+        "user_id" in session and request.endpoint in ("home", "dashboard")
+    ):
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -218,10 +224,11 @@ def home():
     conversation_model = preferences["model"] if conversation_id is None else DEFAULT_GEMINI_MODEL
     fallback_mode = preferences["mode"] if conversation_id is None else "auto"
     fallback_models = preferences["backups"][:] if conversation_id is None else []
+    conversation_title = None
     if conversation_id is not None:
         ownership = (
             supabase.table("conversations")
-            .select("id, model_id, fallback_mode, fallback_models")
+            .select("id, title, model_id, fallback_mode, fallback_models")
             .eq("id", conversation_id)
             .eq("user_id", session["user_id"])
             .execute()
@@ -236,6 +243,7 @@ def home():
             return "Conversation not found.", 404
 
         saved_settings = ownership.data[0]
+        conversation_title = saved_settings.get("title")
         saved_model = saved_settings.get("model_id")
         if saved_model in GEMINI_MODELS:
             conversation_model = saved_model
@@ -283,7 +291,7 @@ def home():
                 fallback_models = []
 
             result = supabase.table("conversations").insert({
-                "title": prompt,
+                "title": fallback_title(prompt),
                 "user_id": session["user_id"],
                 "model_id": selected_model,
                 "fallback_mode": fallback_mode,
@@ -291,6 +299,7 @@ def home():
             }).execute()
 
             conversation_id = result.data[0]["id"]
+            conversation_title = result.data[0]["title"]
 
         elif selected_model != conversation_model:
             # Keep the submitted primary model and stored backup list compatible.
@@ -367,18 +376,31 @@ def home():
             if completion.data is not True:
                 return jsonify({
                     "conversation_id": conversation_id,
-                    "conversation_title": prompt,
+                    "conversation_title": conversation_title,
                     "is_new_conversation": is_new_conversation,
                     "user_message": prompt,
                     "error_code": "request_expired",
                     "error": "This request has expired. Please send it again."
                 }), 409
 
+            # Only a successfully persisted first reply grants title eligibility.
+            # Issuing this optional ticket cannot turn a saved chat into an error.
+            title_ticket = None
+            if is_new_conversation and session.get("dashboard_csrf"):
+                try:
+                    title_ticket = issue_title_ticket(
+                        app.secret_key, session["dashboard_csrf"], session["user_id"],
+                        conversation_id, message_id, conversation_title,
+                    )
+                except Exception:
+                    pass
+
             # Return data instead of redirecting/reloading
             return jsonify({
                 "conversation_id": conversation_id,
-                "conversation_title": prompt,
+                "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
+                "title_ticket": title_ticket,
                 "user_message": prompt,
                 "ai_message": response.text,
                 "model_used": used_model,
@@ -416,7 +438,7 @@ def home():
             error_message, http_status = friendly_model_error(e)
             return jsonify({
                 "conversation_id": conversation_id,
-                "conversation_title": prompt,
+                "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "error_code": "models_exhausted",
@@ -448,7 +470,7 @@ def home():
 
             return jsonify({
                 "conversation_id": conversation_id,
-                "conversation_title": prompt,
+                "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "error": error_message
@@ -463,7 +485,7 @@ def home():
 
             return jsonify({
                 "conversation_id": conversation_id,
-                "conversation_title": prompt,
+                "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "error": "An unexpected server error occurred. Please try again."
@@ -494,6 +516,9 @@ def home():
 
     error = session.pop("error", error)
 
+    if "dashboard_csrf" not in session:
+        session["dashboard_csrf"] = secrets.token_urlsafe(32)
+
     return render_template(
         "index.html",
         messages=messages,
@@ -511,6 +536,73 @@ def home():
         profile_display_name=(user_account or {}).get("display_name"),
         error=error
     )
+
+@app.route("/conversation/<int:conversation_id>/title", methods=["POST"])
+def generate_conversation_title(conversation_id):
+    if "user_id" not in session:
+        return jsonify({"error": "Please log in again."}), 401
+    csrf = session.get("dashboard_csrf", "")
+    supplied_csrf = request.headers.get("X-CSRF-Token", "")
+    if not csrf or not secrets.compare_digest(csrf.encode(), supplied_csrf.encode()):
+        return jsonify({"error": "Invalid request token."}), 403
+
+    payload = request.get_json(silent=True) or {}
+    ticket = read_title_ticket(app.secret_key, csrf, payload.get("ticket") if isinstance(payload, dict) else None)
+    if not ticket or ticket.get("user_id") != session["user_id"] or ticket.get("conversation_id") != conversation_id:
+        return jsonify({"error": "Invalid or expired title request."}), 403
+
+    user_id = session["user_id"]
+    key = (user_id, conversation_id)
+
+    def owned_conversation():
+        rows = supabase.table("conversations").select("id, title").eq(
+            "id", conversation_id
+        ).eq("user_id", user_id).execute().data
+        return rows[0] if rows else None
+
+    def unchanged(conversation):
+        return jsonify({"conversation_id": conversation_id,
+                        "title": conversation["title"], "updated": False})
+
+    try:
+        conversation = owned_conversation()
+        if conversation is None:
+            return jsonify({"error": "Conversation not found."}), 404
+        if conversation["title"] != ticket.get("fallback"):
+            return unchanged(conversation)
+
+        # Read only the owned chat's first user message, never a client prompt.
+        rows = supabase.table("messages").select("id, content, status").eq(
+            "conversation_id", conversation_id
+        ).eq("role", "user").order("id").limit(1).execute().data
+        if not rows or rows[0]["id"] != ticket.get("message_id") or rows[0].get("status") != "completed":
+            return unchanged(conversation)
+        prompt = rows[0].get("content")
+        if not isinstance(prompt, str) or fallback_title(prompt) != conversation["title"]:
+            return unchanged(conversation)
+        if not title_attempts.claim(key):
+            return unchanged(conversation)
+
+        title = generate_title(client, prompt)
+        if title is None:
+            return unchanged(owned_conversation() or conversation)
+
+        def save():
+            return supabase.table("conversations").update({"title": title}).eq(
+                "id", conversation_id
+            ).eq("user_id", user_id).eq("title", ticket["fallback"]).execute().data
+
+        updated = title_attempts.finish(key, save)
+        current = owned_conversation()
+        if current is None:
+            return jsonify({"error": "Conversation not found."}), 404
+        return jsonify({"conversation_id": conversation_id,
+                        "title": current["title"], "updated": bool(updated)})
+    except Exception:
+        # No provider/DB details or prompt contents are exposed by this optional path.
+        return jsonify({"conversation_id": conversation_id, "title": None,
+                        "updated": False, "error": "Title unavailable."}), 503
+
 
 @app.route("/search-messages", methods=["GET"])
 def search_messages():
@@ -1544,14 +1636,16 @@ def rename_conversation(conversation_id):
     if not new_title:
         return redirect("/")
 
-    (
-        supabase
-        .table("conversations")
-        .update({"title": new_title})
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
+    def save_manual_title():
+        return (
+            supabase
+            .table("conversations")
+            .update({"title": new_title})
+            .eq("id", conversation_id)
+            .eq("user_id", session["user_id"])
+            .execute()
+        )
+    title_attempts.rename((session["user_id"], conversation_id), save_manual_title)
 
     return redirect(url_for(
         "home",
