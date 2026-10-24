@@ -390,23 +390,27 @@
     <div class="notice error" role="alert">Profile editing requires the new SQL migration. Run <code>migrations/20261020_dashboard_profile.sql</code> in the Supabase SQL Editor, then refresh this page. Existing chat features are unaffected.</div>
     {% endif %}
     <section class="panel profile-account-panel" id="profile-account">
-        <details class="profile-identity-details" id="profile-avatar" {% if request.args.get('edit') == 'avatar' %}open{% endif %}>
-            <summary class="profile-identity-summary">
+        <div class="profile-identity-head">
+            <button class="profile-avatar-trigger" id="profile-avatar-trigger" type="button"
+                aria-label="Change profile photo" aria-controls="profile-avatar"
+                aria-expanded="{{ 'true' if request.args.get('edit') == 'avatar' else 'false' }}">
                 <span class="avatar-large">
-                    {% if account.avatar_image %}<img src="{{ account.avatar_image }}" alt="Your current profile photo">
+                    {% if account.avatar_image %}<img src="{{ account.avatar_image }}" alt="">
                     {% elif account.avatar_preset and account.avatar_preset != "initial" %}{{ presets.get(account.avatar_preset, "👤") }}
                     {% else %}{{ (account.display_name or account.username or "U")[0]|upper }}{% endif %}
                 </span>
-                <span class="profile-identity-info">
-                    <strong class="profile-display-name">{{ account.display_name or account.username }}</strong>
-                    <span class="profile-account-lines">
-                        <span><span>Username</span><strong>{{ account.username }}</strong></span>
-                        <span><span>User ID</span><strong>{{ account.id }}</strong></span>
-                        <span><span>Account created</span><strong>{{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}</strong></span>
-                    </span>
+            </button>
+            <span class="profile-identity-info">
+                <strong class="profile-display-name">{{ account.display_name or account.username }}</strong>
+                <span class="profile-account-lines">
+                    <span><span>Username</span><strong>{{ account.username }}</strong></span>
+                    <span><span>User ID</span><strong>{{ account.id }}</strong></span>
+                    <span><span>Account created</span><strong>{{ account.created_at[:10] if account.created_at else "Unavailable (historic account)" }}</strong></span>
                 </span>
-                <span class="profile-photo-label"><span aria-hidden="true">✎</span> Change photo</span>
-            </summary>
+            </span>
+        </div>
+        <details class="profile-identity-details" id="profile-avatar" {% if request.args.get('edit') == 'avatar' %}open{% endif %}>
+            <summary class="profile-photo-label"><span aria-hidden="true">✎</span> Change photo</summary>
             <div class="profile-avatar-tools">
                 <h4>Profile picture</h4>
                 <p class="panel-intro">Changes save automatically · JPG/PNG/WebP photos · Max 1 MB.</p>

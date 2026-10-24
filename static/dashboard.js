@@ -397,6 +397,22 @@ if (profileAccountPanel) {
     }
 }
 
+/* The avatar and Change Photo summary are the only profile-header toggles.
+   The name, account details and whitespace are not interactive. */
+const photoDetails = document.getElementById("profile-avatar");
+const photoTrigger = document.getElementById("profile-avatar-trigger");
+if (photoDetails && photoTrigger) {
+    function syncPhotoToggle() {
+        photoTrigger.setAttribute("aria-expanded", String(photoDetails.open));
+    }
+    photoTrigger.addEventListener("click", function () {
+        photoDetails.open = !photoDetails.open;
+        syncPhotoToggle();
+    });
+    photoDetails.addEventListener("toggle", syncPhotoToggle);
+    syncPhotoToggle();
+}
+
 /* Profile only: explicit avatar auto-save, password reveal and nearby feedback. */
 const avatarForm = document.getElementById("profile-avatar-form");
 if (avatarForm) {
