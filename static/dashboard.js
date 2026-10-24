@@ -344,6 +344,59 @@ if (chartPayload) {
 }
 
 
+/* Preserve the exact Profile scroll location across one successful or failed form save. */
+const profileAccountPanel = document.getElementById("profile-account");
+let profileRestoringScroll = false;
+const profileScrollKey = "ai-playground:profile-save-scroll";
+if (profileAccountPanel) {
+    function rememberProfileScroll() {
+        try {
+            sessionStorage.setItem(profileScrollKey, JSON.stringify({
+                y: window.scrollY,
+                avatarOpen: !!document.querySelector(".profile-identity-details")?.open,
+                passwordOpen: !!document.querySelector(".profile-password-details")?.open,
+                at: Date.now()
+            }));
+        } catch (_) {
+            // Browser may disable session storage. Saving still works normally.
+        }
+    }
+
+    document.querySelectorAll('.dashboard form[method="POST"]').forEach(function (form) {
+        form.addEventListener("submit", rememberProfileScroll);
+    });
+
+    let saved = null;
+    try {
+        const raw = sessionStorage.getItem(profileScrollKey);
+        sessionStorage.removeItem(profileScrollKey); // Only apply to the immediate return.
+        if (raw) saved = JSON.parse(raw);
+    } catch (_) {
+        saved = null;
+    }
+    if (saved && Number.isFinite(saved.y) && saved.y >= 0 &&
+        typeof saved.at === "number" && Date.now() - saved.at < 30000) {
+        profileRestoringScroll = true;
+        const avatar = document.querySelector(".profile-identity-details");
+        const password = document.querySelector(".profile-password-details");
+        if (avatar) avatar.open = !!saved.avatarOpen;
+        if (password) password.open = !!saved.passwordOpen;
+
+        function restoreProfileScroll() {
+            window.scrollTo({left:0, top:saved.y, behavior:"instant"});
+        }
+        restoreProfileScroll();
+        requestAnimationFrame(restoreProfileScroll);
+        window.addEventListener("load", function () {
+            restoreProfileScroll();
+            requestAnimationFrame(function () {
+                restoreProfileScroll();
+                profileRestoringScroll = false;
+            });
+        }, {once:true});
+    }
+}
+
 /* Profile only: explicit avatar auto-save, password reveal and nearby feedback. */
 const avatarForm = document.getElementById("profile-avatar-form");
 if (avatarForm) {
@@ -360,7 +413,18 @@ if (avatarForm) {
         operation.value = choice;
         if (status) status.textContent = "Saving avatar…";
         if (avatarForm.requestSubmit) avatarForm.requestSubmit();
-        else avatarForm.submit();
+        else {
+            // HTMLFormElement.submit bypasses submit events; save the location here too.
+            try {
+                sessionStorage.setItem(profileScrollKey, JSON.stringify({
+                    y: window.scrollY,
+                    avatarOpen: !!document.querySelector(".profile-identity-details")?.open,
+                    passwordOpen: !!document.querySelector(".profile-password-details")?.open,
+                    at: Date.now()
+                }));
+            } catch (_) {}
+            avatarForm.submit();
+        }
     }
 
     upload.addEventListener("change", function () {
@@ -384,14 +448,28 @@ if (avatarForm) {
 
 const passwordDetails = document.querySelector(".profile-password-details");
 if (passwordDetails) {
+    // Only an intentional summary activation may trigger smooth scrolling.
+    // Restoring an expanded form after a save must not move the viewport.
+    let userOpenedPassword = false;
+    passwordDetails.querySelector("summary").addEventListener("click", function () {
+        userOpenedPassword = true;
+    });
     passwordDetails.addEventListener("toggle", function () {
-        if (!passwordDetails.open || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const userInitiated = userOpenedPassword;
+        userOpenedPassword = false;
+        if (!userInitiated || !passwordDetails.open || profileRestoringScroll ||
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         passwordDetails.scrollIntoView({behavior:"smooth",block:"nearest"});
     });
 }
 
-document.querySelectorAll(".profile-feedback-dismiss").forEach(function (button) {
-    button.addEventListener("click", function () {
-        button.closest(".profile-feedback").hidden = true;
-    });
+document.querySelectorAll(".profile-feedback").forEach(function (feedback) {
+    const close = feedback.querySelector(".profile-feedback-dismiss");
+    if (close) {
+        close.addEventListener("click", function () { feedback.remove(); });
+    }
+    // Failed saves must remain visible until explicitly dismissed.
+    if (feedback.dataset.feedbackKind === "success") {
+        window.setTimeout(function () { feedback.remove(); }, 3000);
+    }
 });

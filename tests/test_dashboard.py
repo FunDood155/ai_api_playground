@@ -7,7 +7,7 @@ import unittest
 from dashboard_metrics import (
     build_dashboard, window_from_args, load_user_history, utc_datetime,
 )
-from dashboard_profile import safe_preferences, validate_preferences, process_avatar, avatar_updates
+from dashboard_profile import safe_preferences, validate_preferences, process_avatar, avatar_updates, profile_save_message
 
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
@@ -273,6 +273,19 @@ class DashboardProfileTests(unittest.TestCase):
         changes = avatar_updates("upload", preset="cat", upload=image_upload)
         self.assertEqual(set(changes), {"avatar_image"})
         self.assertTrue(changes["avatar_image"].startswith("data:image/jpeg;base64,"))
+
+    def test_profile_success_notifications_are_action_specific(self):
+        self.assertEqual(profile_save_message("display_name"), "Display name updated successfully.")
+        self.assertEqual(profile_save_message("password"), "Password changed successfully.")
+        self.assertEqual(profile_save_message("appearance"), "Theme saved successfully.")
+        self.assertEqual(profile_save_message("preferences"), "Playground preferences saved successfully.")
+        self.assertEqual(profile_save_message("avatar", "upload"), "Profile photo updated successfully.")
+        self.assertEqual(profile_save_message("avatar", "preset"), "Avatar preset updated successfully.")
+        self.assertEqual(profile_save_message("avatar", "remove"), "Avatar removed successfully.")
+        with self.assertRaisesRegex(ValueError, "Unsupported avatar operation"):
+            profile_save_message("avatar", None)
+        with self.assertRaisesRegex(ValueError, "Unsupported profile action"):
+            profile_save_message("unknown")
 
 
 if __name__ == "__main__":

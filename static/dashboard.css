@@ -295,10 +295,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .profile-name-editor h3 { margin:0 0 8px; font-size:15px; }
 .profile-password-details { margin-top:14px; }
 .profile-password-toggle { width:max-content; max-width:100%; list-style:none; }
-.profile-password-toggle .profile-expand-arrow { display:inline-block; transition:transform .2s ease; }
+.profile-password-toggle .profile-expand-arrow { display:inline-block; width:16px; height:16px; flex-shrink:0; transition:transform .2s ease; }
 .profile-password-details[open] .profile-expand-arrow { transform:rotate(180deg); }
 .profile-password-content { padding-top:18px; animation:profile-reveal .23s ease-out both; }
-.profile-feedback { position:fixed; top:16px; right:20px; z-index:120; max-width:min(420px,calc(100vw - 32px)); margin:0; padding-right:43px; box-shadow:0 8px 27px var(--shadow); }
+.profile-feedback-stack { position:fixed; top:16px; right:20px; z-index:120; width:min(420px,calc(100vw - 32px)); display:flex; flex-direction:column; gap:10px; pointer-events:none; }
+.profile-feedback { position:relative; width:100%; margin:0; padding-right:43px; box-shadow:0 8px 27px var(--shadow); pointer-events:auto; }
 .profile-feedback-dismiss { position:absolute; right:10px; top:8px; border:0; background:transparent; color:inherit; font-size:23px; line-height:1; cursor:pointer; }
 @keyframes profile-reveal { from { opacity:0; transform:translateY(-7px); } to { opacity:1; transform:translateY(0); } }
 @media (max-width:650px) {

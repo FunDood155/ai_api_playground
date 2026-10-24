@@ -82,6 +82,28 @@ def validate_preferences(form):
             "default_fallback_models": backups}
 
 
+def profile_save_message(action, avatar_action=None):
+    """Human-readable confirmation for a successful, validated profile update."""
+    if action == "avatar":
+        avatar_messages = {
+            "upload": "Profile photo updated successfully.",
+            "preset": "Avatar preset updated successfully.",
+            "remove": "Avatar removed successfully.",
+        }
+        if avatar_action not in avatar_messages:
+            raise ValueError("Unsupported avatar operation.")
+        return avatar_messages[avatar_action]
+    messages = {
+        "display_name": "Display name updated successfully.",
+        "password": "Password changed successfully.",
+        "appearance": "Theme saved successfully.",
+        "preferences": "Playground preferences saved successfully.",
+    }
+    if action not in messages:
+        raise ValueError("Unsupported profile action.")
+    return messages[action]
+
+
 def avatar_updates(operation, preset=None, upload=None):
     """Apply only an explicit avatar action; an empty upload never deletes a photo."""
     if operation == "upload":

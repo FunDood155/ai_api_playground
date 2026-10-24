@@ -30,12 +30,20 @@
     </nav>
 
     {% with notices = get_flashed_messages(with_categories=true) %}
+        {% if active_tab == 'Profile' and notices %}
+        <div class="profile-feedback-stack" aria-label="Profile notifications">
+        {% endif %}
         {% for category, message in notices %}
-            <div class="notice {% if category == 'error' %}error{% endif %}{% if active_tab == 'Profile' %} profile-feedback{% endif %}" role="status">
+            <div class="notice {% if category == 'error' %}error{% endif %}{% if active_tab == 'Profile' %} profile-feedback{% endif %}"
+                {% if active_tab == 'Profile' %}data-feedback-kind="{{ 'error' if category == 'error' else 'success' }}"{% endif %}
+                role="{{ 'alert' if category == 'error' else 'status' }}">
                 {{ message }}
                 {% if active_tab == 'Profile' %}<button type="button" class="profile-feedback-dismiss" aria-label="Dismiss notification">×</button>{% endif %}
             </div>
         {% endfor %}
+        {% if active_tab == 'Profile' and notices %}
+        </div>
+        {% endif %}
     {% endwith %}
 
     {% if active_tab in ("Overview", "Analytics", "Activity") %}
@@ -449,7 +457,7 @@
         <h3>Account security</h3>
         <p class="panel-intro">Change your password when needed. Current password verification is required.</p>
         <details class="profile-password-details" {% if request.args.get('edit') == 'password' %}open{% endif %}>
-            <summary class="button profile-password-toggle"><span>Change password</span><span aria-hidden="true" class="profile-expand-arrow">⌄</span></summary>
+            <summary class="button profile-password-toggle"><span>Change password</span><svg class="profile-expand-arrow" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
             <div class="profile-password-content">
                 <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
