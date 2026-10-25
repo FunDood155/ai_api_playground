@@ -138,7 +138,14 @@ class TitleHelperTests(unittest.TestCase):
             args['contents'],
             "Give a short 3 to 7 word title for this chat: " + prompt[:400]
         )
-        self.assertNotIn('config', args)  # Live-tested Gemini request has no config.
+        config = args['config']
+        self.assertEqual(config.max_output_tokens, 128)
+        self.assertIsNone(config.system_instruction)
+        self.assertIsNone(config.thinking_config)
+        self.assertIsNone(config.candidate_count)
+        self.assertIsNone(config.http_options)
+        self.assertIsNone(config.automatic_function_calling)
+        self.assertIsNone(config.tools)
 
     def test_provider_errors_and_empty_outputs_never_retry(self):
         for failure in (TimeoutError('private'), RuntimeError('404 unavailable'),
