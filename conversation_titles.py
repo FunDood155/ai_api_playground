@@ -14,7 +14,6 @@ TITLE_LOG = logging.getLogger("ai_playground.chat_titles")
 
 TITLE_MODEL = "gemini-3.5-flash-lite"
 TITLE_INPUT_CHARS = 400
-TITLE_OUTPUT_TOKENS = 128
 TITLE_MAX_CHARS = 80
 TITLE_TIMEOUT_MS = 8000
 TITLE_TICKET_SECONDS = 600
@@ -73,9 +72,7 @@ def generate_title(client, prompt):
             contents=(
                 "Give a short 3 to 7 word title for this chat: "
                 + prompt[:TITLE_INPUT_CHARS]
-            ),
-            # Only pass the output cap: the minimal request works with this model.
-            config=types.GenerateContentConfig(max_output_tokens=TITLE_OUTPUT_TOKENS),
+            )
         )
     except Exception as exc:
         # Log numeric client status only; exception messages may contain private data.

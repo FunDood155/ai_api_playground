@@ -138,14 +138,7 @@ class TitleHelperTests(unittest.TestCase):
             args['contents'],
             "Give a short 3 to 7 word title for this chat: " + prompt[:400]
         )
-        config = args['config']
-        self.assertEqual(config.max_output_tokens, 128)
-        self.assertIsNone(config.system_instruction)
-        self.assertIsNone(config.thinking_config)
-        self.assertIsNone(config.candidate_count)
-        self.assertIsNone(config.http_options)
-        self.assertIsNone(config.automatic_function_calling)
-        self.assertIsNone(config.tools)
+        self.assertNotIn('config', args)  # Live-tested Gemini request has no config.
 
     def test_title_client_is_separate_and_has_bounded_transport(self):
         with patch('conversation_titles.genai.Client') as factory:
