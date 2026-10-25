@@ -23,6 +23,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+    <script id="chat-title-config" type="application/json">{{ {"csrf": session.get("dashboard_csrf"), "userId": session.get("user_id")}|tojson }}</script>
+    <script src="{{ url_for('static', filename='chat_titles.js') }}" defer></script>
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.3.2/dist/purify.min.js"></script>
@@ -1975,6 +1977,10 @@
         }, immediate === true ? 0 : 300);
     }
 
+    document.addEventListener("conversation-title-updated", function () {
+        updateConversationSearch();
+    });
+
     // Search as the user types
     conversationSearch.addEventListener(
         "input",
@@ -2904,7 +2910,7 @@
                 data.conversation_id
             ) {
                 const conversationId = String(data.conversation_id);
-                const conversationTitle = data.conversation_title || prompt;
+                const conversationTitle = data.conversation_title || "New conversation";
 
                 // Update current conversation and URL
                 conversationIdInput.value = conversationId;
@@ -3120,6 +3126,8 @@
             promptInput.style.height = "auto";
 
             scrollToLatest();
+            // Do not await optional naming: the response/spinner/focus finish normally.
+            window.requestConversationTitle?.(data);
 
         } catch (error) {
             const errorMessage = document.createElement("div");
