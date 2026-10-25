@@ -5,8 +5,6 @@ import logging
 import re
 import unicodedata
 
-from google import genai
-from google.genai import types
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 # Log failure categories only; never record prompts, generated titles or error bodies.
@@ -15,7 +13,6 @@ TITLE_LOG = logging.getLogger("ai_playground.chat_titles")
 TITLE_MODEL = "gemini-3.5-flash-lite"
 TITLE_INPUT_CHARS = 400
 TITLE_MAX_CHARS = 80
-TITLE_TIMEOUT_MS = 8000
 TITLE_TICKET_SECONDS = 600
 
 
@@ -53,19 +50,8 @@ def validate_title(value):
     return value[:1].upper() + value[1:]
 
 
-def make_title_client(api_key):
-    """Isolate the short title deadline from regular chat requests."""
-    return genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(
-            timeout=TITLE_TIMEOUT_MS,
-            retry_options=types.HttpRetryOptions(attempts=1),
-        ),
-    )
-
-
 def generate_title(client, prompt):
-    """One bounded generateContent invocation; failures keep the fallback."""
+    """One generateContent invocation; failures keep the fallback."""
     try:
         response = client.models.generate_content(
             model=TITLE_MODEL,
