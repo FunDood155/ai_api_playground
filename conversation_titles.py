@@ -76,7 +76,13 @@ def generate_title(client, prompt):
             ),
         )
     except Exception as exc:
-        TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s)", type(exc).__name__)
+        # Log numeric client status only; exception messages may contain private data.
+        status = getattr(exc, "code", None)
+        if type(status) is int and 400 <= status < 500:
+            TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s, HTTP %d)",
+                              type(exc).__name__, status)
+        else:
+            TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s)", type(exc).__name__)
         return None
 
     try:

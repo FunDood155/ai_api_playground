@@ -168,6 +168,22 @@ class TitleHelperTests(unittest.TestCase):
         self.assertNotIn("secret-key", events.output[0])
         self.assertNotIn("private content", events.output[0])
 
+        error = RuntimeError("confidential API details")
+        error.code = 400
+        provider.models.generate_content.side_effect = error
+        with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
+            self.assertIsNone(generate_title(provider, "user private content"))
+        self.assertIn("HTTP 400", events.output[0])
+        self.assertNotIn("confidential API details", events.output[0])
+        self.assertNotIn("private content", events.output[0])
+
+        # Never log a non-numeric or unexpected status value.
+        error.code = "secret-status-text"
+        with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
+            self.assertIsNone(generate_title(provider, "user private content"))
+        self.assertIn("Gemini API/SDK exception (RuntimeError)", events.output[0])
+        self.assertNotIn("secret-status-text", events.output[0])
+
         provider.models.generate_content.side_effect = None
         for output, expected in [
             (None, "Empty model response"),
