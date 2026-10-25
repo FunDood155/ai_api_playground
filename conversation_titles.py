@@ -5,6 +5,7 @@ import logging
 import re
 import unicodedata
 
+from google import genai
 from google.genai import types
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
@@ -13,7 +14,7 @@ TITLE_LOG = logging.getLogger("ai_playground.chat_titles")
 
 TITLE_MODEL = "gemini-3.5-flash-lite"
 TITLE_INPUT_CHARS = 400
-TITLE_OUTPUT_TOKENS = 32
+TITLE_OUTPUT_TOKENS = 128
 TITLE_MAX_CHARS = 80
 TITLE_TIMEOUT_MS = 8000
 TITLE_TICKET_SECONDS = 600
@@ -53,15 +54,28 @@ def validate_title(value):
     return value[:1].upper() + value[1:]
 
 
+def make_title_client(api_key):
+    """Isolate the short title deadline from regular chat requests."""
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=TITLE_TIMEOUT_MS,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
 def generate_title(client, prompt):
-    """One generateContent invocation; all failures quietly keep the fallback."""
+    """One bounded generateContent invocation; failures keep the fallback."""
     try:
         response = client.models.generate_content(
             model=TITLE_MODEL,
             contents=(
                 "Give a short 3 to 7 word title for this chat: "
                 + prompt[:TITLE_INPUT_CHARS]
-            )
+            ),
+            # Only pass the output cap: the minimal request works with this model.
+            config=types.GenerateContentConfig(max_output_tokens=TITLE_OUTPUT_TOKENS),
         )
     except Exception as exc:
         # Log numeric client status only; exception messages may contain private data.

@@ -6,8 +6,8 @@ import csv
 import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from conversation_titles import (
-    fallback_title, generate_title, issue_title_ticket, read_title_ticket, TitleAttempts,
-    TITLE_LOG,
+    fallback_title, generate_title, make_title_client, issue_title_ticket,
+    read_title_ticket, TitleAttempts, TITLE_LOG,
 )
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
@@ -41,6 +41,8 @@ client = genai.Client(
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
+# Dedicated 8-second transport deadline for titles; regular chat retains 90 seconds.
+title_client = make_title_client(api_key)
 
 #Supabase Postgre SQL database
 from supabase import create_client
@@ -588,7 +590,7 @@ def generate_conversation_title(conversation_id):
             TITLE_LOG.warning("[AI Title] Skipped: duplicate or cancelled attempt")
             return unchanged(conversation)
 
-        title = generate_title(client, prompt)
+        title = generate_title(title_client, prompt)
         if title is None:
             return unchanged(owned_conversation() or conversation)
 

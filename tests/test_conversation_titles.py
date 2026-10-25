@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from conversation_titles import (
-    TitleAttempts, fallback_title, generate_title, issue_title_ticket,
+    TitleAttempts, fallback_title, generate_title, make_title_client, issue_title_ticket,
     read_title_ticket, validate_title,
 )
 from dashboard_metrics import build_dashboard, window_from_args
@@ -134,15 +134,28 @@ class TitleHelperTests(unittest.TestCase):
         provider.models.generate_content.assert_called_once()
         args = provider.models.generate_content.call_args.kwargs
         self.assertEqual(args['model'], 'gemini-3.5-flash-lite')
-        self.assertEqual(args['contents'], prompt[:400])
+        self.assertEqual(
+            args['contents'],
+            "Give a short 3 to 7 word title for this chat: " + prompt[:400]
+        )
         config = args['config']
-        self.assertEqual(config.max_output_tokens, 32)
-        self.assertIsNone(config.candidate_count)  # One is the API default.
-        self.assertEqual(config.http_options.timeout, 8000)
-        self.assertEqual(config.http_options.retry_options.attempts, 1)
-        self.assertIsNone(config.thinking_config)  # Flash-Lite defaults to MINIMAL.
+        self.assertEqual(config.max_output_tokens, 128)
+        self.assertIsNone(config.system_instruction)
+        self.assertIsNone(config.thinking_config)
+        self.assertIsNone(config.candidate_count)
+        self.assertIsNone(config.http_options)
         self.assertIsNone(config.automatic_function_calling)
         self.assertIsNone(config.tools)
+
+    def test_title_client_is_separate_and_has_bounded_transport(self):
+        with patch('conversation_titles.genai.Client') as factory:
+            created = make_title_client('offline-test-key')
+        self.assertIs(created, factory.return_value)
+        factory.assert_called_once()
+        options = factory.call_args.kwargs['http_options']
+        self.assertEqual(options.timeout, 8000)
+        self.assertEqual(options.retry_options.attempts, 1)
+        self.assertEqual(factory.call_args.kwargs['api_key'], 'offline-test-key')
 
     def test_provider_errors_and_empty_outputs_never_retry(self):
         for failure in (TimeoutError('private'), RuntimeError('404 unavailable'),
@@ -237,7 +250,8 @@ class TitleRouteTests(unittest.TestCase):
         self.module.title_attempts = TitleAttempts()
         self.provider = Mock()
         self.provider.models.generate_content.return_value = SimpleNamespace(text='Java Inheritance Types and Examples')
-        self.module.client = self.provider
+        self.module.title_client = self.provider
+        self.module.client = Mock()  # Title generation must not use the chat client.
         self.chat = Mock()
         self.chat.send_message.return_value = SimpleNamespace(
             text='A complete chat response.', model_version='primary-version',
@@ -283,7 +297,11 @@ class TitleRouteTests(unittest.TestCase):
         self.assertTrue(response.json['updated'])
         self.assertEqual(response.json['title'], 'Java Inheritance Types and Examples')
         self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
-        self.assertEqual(self.provider.models.generate_content.call_args.kwargs['contents'], self.prompt[:400])
+        self.assertEqual(
+            self.provider.models.generate_content.call_args.kwargs['contents'],
+            "Give a short 3 to 7 word title for this chat: " + self.prompt[:400]
+        )
+        self.module.client.models.generate_content.assert_not_called()
         self.assertEqual(self.db.records['messages'], before['messages'])
         self.assertEqual(self.db.records['users'], before['users'])
         self.assertEqual(self.db.records['conversations'][1], before['conversations'][1])
