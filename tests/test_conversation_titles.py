@@ -137,12 +137,11 @@ class TitleHelperTests(unittest.TestCase):
         self.assertEqual(args['contents'], prompt[:400])
         config = args['config']
         self.assertEqual(config.max_output_tokens, 32)
-        self.assertEqual(config.candidate_count, 1)
+        self.assertIsNone(config.candidate_count)  # One is the API default.
         self.assertEqual(config.http_options.timeout, 8000)
         self.assertEqual(config.http_options.retry_options.attempts, 1)
-        self.assertEqual(config.thinking_config.thinking_level, 'MINIMAL')
-        self.assertFalse(config.thinking_config.include_thoughts)
-        self.assertTrue(config.automatic_function_calling.disable)
+        self.assertIsNone(config.thinking_config)  # Flash-Lite defaults to MINIMAL.
+        self.assertIsNone(config.automatic_function_calling)
         self.assertIsNone(config.tools)
 
     def test_provider_errors_and_empty_outputs_never_retry(self):

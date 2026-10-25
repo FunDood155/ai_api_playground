@@ -6,11 +6,11 @@ New conversations save a capitalized fallback of up to seven original words / 60
 
 - Model: `gemini-3.5-flash-lite`, independent of chat preferences and fallback.
 - Input: first 400 prompt characters plus a short system instruction.
-- Output: 32 tokens, one candidate, validated to 3–7 words and at most 80 characters. Surrounding quotes are removed; controls, newlines, markup and malformed output are rejected.
-- Per-request timeout: 8,000 milliseconds. SDK attempts: one. Automatic function calling disabled. Thinking level: `MINIMAL`, the lowest supported level, not a claim that thinking is disabled.
+- Output: 32 tokens, one candidate by API default, validated to 3–7 words and at most 80 characters. Surrounding quotes are removed; controls, newlines, markup and malformed output are rejected.
+- Per-request timeout: 8,000 milliseconds. SDK attempts: one. No tools are provided. Flash-Lite defaults to `MINIMAL` thinking; the request no longer sets an explicit thinking configuration. This does not guarantee that thinking is off.
 - No retries, alternate models, messages, usage records or background workers. Unavailable models, provider errors and invalid output quietly retain the fallback.
 
-Configuration was checked against installed google-genai 2.33.0 and the official [thinking documentation](https://ai.google.dev/gemini-api/docs/generate-content/thinking). Live model availability for the user's account was not tested.
+Configuration was checked against installed google-genai 2.33.0 and the official [thinking documentation](https://ai.google.dev/gemini-api/docs/generate-content/thinking). Live model availability for the user's account was not tested at implementation time. After local tests returned HTTP 400, the request was simplified to omit optional candidate-count, thinking, and function-calling settings; this change still needs live verification.
 
 ## Ownership, manual titles and replay limits
 

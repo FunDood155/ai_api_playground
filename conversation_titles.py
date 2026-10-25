@@ -66,9 +66,8 @@ def generate_title(client, prompt):
                     "No quotes, explanations, numbering or Markdown. Start with a capital letter."
                 ),
                 max_output_tokens=TITLE_OUTPUT_TOKENS,
-                candidate_count=1,
-                thinking_config=types.ThinkingConfig(thinking_level="MINIMAL", include_thoughts=False),
-                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                # Flash-Lite defaults to minimal thinking and a single candidate.
+                # With no tools supplied, automatic function calling is not applicable.
                 http_options=types.HttpOptions(
                     timeout=TITLE_TIMEOUT_MS,
                     retry_options=types.HttpRetryOptions(attempts=1),
