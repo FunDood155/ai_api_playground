@@ -7,8 +7,8 @@ import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
 from conversation_titles import (
-    fallback_title, generate_title, issue_title_ticket, read_title_ticket, TitleAttempts,
-    TITLE_LOG,
+    fallback_title, generate_title, issue_title_ticket,
+    read_title_ticket, TitleAttempts, TITLE_LOG,
 )
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
@@ -42,7 +42,6 @@ client = genai.Client(
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
-
 #Supabase Postgre SQL database
 from supabase import create_client
 from postgrest.exceptions import APIError as PostgrestAPIError

@@ -145,7 +145,15 @@ class TitleHelperTests(unittest.TestCase):
             args['contents'],
             "Give a short 3 to 7 word title for this chat: " + prompt[:400]
         )
-        self.assertNotIn("config", args)
+        config = args['config']
+        self.assertEqual(config.max_output_tokens, 128)
+        self.assertIsNone(config.system_instruction)
+        self.assertIsNone(config.thinking_config)
+        self.assertIsNone(config.candidate_count)
+        self.assertIsNone(config.http_options)
+        self.assertIsNone(config.automatic_function_calling)
+        self.assertIsNone(config.tools)
+
     def test_provider_errors_and_empty_outputs_never_retry(self):
         for failure in (TimeoutError('private'), RuntimeError('404 unavailable'),
                         RuntimeError('429 rate limited'), RuntimeError('503 busy'),
@@ -239,7 +247,7 @@ class TitleRouteTests(unittest.TestCase):
         self.module.title_attempts = TitleAttempts()
         self.provider = Mock()
         self.provider.models.generate_content.return_value = SimpleNamespace(text='Java Inheritance Types and Examples')
-        self.module.client = self.provider
+        self.module.client = self.provider  # Restore shared client used by the proven live request.
         self.chat = Mock()
         self.chat.send_message.return_value = SimpleNamespace(
             text='A complete chat response.', model_version='primary-version',
@@ -286,7 +294,7 @@ class TitleRouteTests(unittest.TestCase):
         self.assertEqual(response.json['title'], 'Java Inheritance Types and Examples')
         self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
         self.assertEqual(
-            self.provider.models.generate_content.call_args.kwargs["contents"],
+            self.provider.models.generate_content.call_args.kwargs['contents'],
             "Give a short 3 to 7 word title for this chat: " + self.prompt[:400]
         )
         self.assertEqual(self.db.records['messages'], before['messages'])
