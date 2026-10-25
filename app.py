@@ -7,6 +7,7 @@ import secrets
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from conversation_titles import (
     fallback_title, generate_title, issue_title_ticket, read_title_ticket, TitleAttempts,
+    TITLE_LOG,
 )
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
@@ -569,6 +570,7 @@ def generate_conversation_title(conversation_id):
         if conversation is None:
             return jsonify({"error": "Conversation not found."}), 404
         if conversation["title"] != ticket.get("fallback"):
+            TITLE_LOG.warning("[AI Title] Skipped: current title differs from fallback")
             return unchanged(conversation)
 
         # Read only the owned chat's first user message, never a client prompt.
@@ -576,11 +578,14 @@ def generate_conversation_title(conversation_id):
             "conversation_id", conversation_id
         ).eq("role", "user").order("id").limit(1).execute().data
         if not rows or rows[0]["id"] != ticket.get("message_id") or rows[0].get("status") != "completed":
+            TITLE_LOG.warning("[AI Title] Skipped: first prompt not eligible")
             return unchanged(conversation)
         prompt = rows[0].get("content")
         if not isinstance(prompt, str) or fallback_title(prompt) != conversation["title"]:
+            TITLE_LOG.warning("[AI Title] Skipped: first-prompt fallback mismatch")
             return unchanged(conversation)
         if not title_attempts.claim(key):
+            TITLE_LOG.warning("[AI Title] Skipped: duplicate or cancelled attempt")
             return unchanged(conversation)
 
         title = generate_title(client, prompt)
@@ -593,12 +598,19 @@ def generate_conversation_title(conversation_id):
             ).eq("user_id", user_id).eq("title", ticket["fallback"]).execute().data
 
         updated = title_attempts.finish(key, save)
+        if updated is None:
+            TITLE_LOG.warning("[AI Title] Save skipped by manual-rename/attempt guard")
+        elif not updated:
+            TITLE_LOG.warning("[AI Title] Save did not update database row")
+        else:
+            TITLE_LOG.warning("[AI Title] AI title saved successfully")
         current = owned_conversation()
         if current is None:
             return jsonify({"error": "Conversation not found."}), 404
         return jsonify({"conversation_id": conversation_id,
                         "title": current["title"], "updated": bool(updated)})
-    except Exception:
+    except Exception as exc:
+        TITLE_LOG.warning("[AI Title] Backend save/check exception (%s)", type(exc).__name__)
         # No provider/DB details or prompt contents are exposed by this optional path.
         return jsonify({"conversation_id": conversation_id, "title": None,
                         "updated": False, "error": "Title unavailable."}), 503

@@ -159,6 +159,30 @@ class TitleHelperTests(unittest.TestCase):
                 provider.models.generate_content.assert_called_once()
                 provider.chats.create.assert_not_called()
 
+    def test_title_diagnostics_report_safe_categories(self):
+        provider = Mock()
+        provider.models.generate_content.side_effect = RuntimeError("secret-key private prompt")
+        with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
+            self.assertIsNone(generate_title(provider, "user private content"))
+        self.assertIn("Gemini API/SDK exception (RuntimeError)", events.output[0])
+        self.assertNotIn("secret-key", events.output[0])
+        self.assertNotIn("private content", events.output[0])
+
+        provider.models.generate_content.side_effect = None
+        for output, expected in [
+            (None, "Empty model response"),
+            ("", "Empty model response"),
+            ("invalid", "Generated title rejected by validation"),
+            ("Python Function Call Basics", "Valid AI title generated"),
+        ]:
+            provider.models.generate_content.return_value = SimpleNamespace(text=output)
+            with self.subTest(output=output):
+                with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
+                    generate_title(provider, "user private content")
+                self.assertIn(expected, events.output[0])
+                self.assertNotIn("private content", events.output[0])
+                self.assertNotIn("Python Function Call Basics", events.output[0])
+
     def test_tickets_are_signed_session_bound_and_expire(self):
         ticket = issue_title_ticket('secret', 'csrf', 1, 8, 3, 'Fallback')
         self.assertEqual(read_title_ticket('secret', 'csrf', ticket)['conversation_id'], 8)

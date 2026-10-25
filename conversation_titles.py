@@ -1,11 +1,15 @@
 """Bounded, optional titles. Never write messages or use chat-model fallback."""
 from threading import Lock
 from time import monotonic
+import logging
 import re
 import unicodedata
 
 from google.genai import types
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+
+# Log failure categories only; never record prompts, generated titles or error bodies.
+TITLE_LOG = logging.getLogger("ai_playground.chat_titles")
 
 TITLE_MODEL = "gemini-3.5-flash-lite"
 TITLE_INPUT_CHARS = 400
@@ -71,10 +75,24 @@ def generate_title(client, prompt):
                 ),
             ),
         )
-        return validate_title(response.text)
-    except Exception:
-        # Optional work: never log prompt/provider details or retry another model.
+    except Exception as exc:
+        TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s)", type(exc).__name__)
         return None
+
+    try:
+        raw_title = response.text
+    except Exception as exc:
+        TITLE_LOG.warning("[AI Title] Response text unavailable (%s)", type(exc).__name__)
+        return None
+    if not isinstance(raw_title, str) or not raw_title.strip():
+        TITLE_LOG.warning("[AI Title] Empty model response")
+        return None
+    title = validate_title(raw_title)
+    if title is None:
+        TITLE_LOG.warning("[AI Title] Generated title rejected by validation")
+    else:
+        TITLE_LOG.warning("[AI Title] Valid AI title generated")
+    return title
 
 
 def title_serializer(secret, csrf):
