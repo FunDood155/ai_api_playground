@@ -197,7 +197,9 @@ class TitleHelperTests(unittest.TestCase):
         for output, expected in [
             (None, "Empty model response"),
             ("", "Empty model response"),
-            ("invalid", "Generated title rejected by validation"),
+            ("invalid", "Generated title rejected by validation: Word count outside 3-7"),
+            ("one two three four five six seven eight",
+            "Generated title rejected by validation: Word count outside 3-7"),
             ("Python Function Call Basics", "Valid AI title generated"),
         ]:
             provider.models.generate_content.return_value = SimpleNamespace(text=output)

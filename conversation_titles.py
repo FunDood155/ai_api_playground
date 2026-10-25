@@ -31,24 +31,45 @@ def fallback_title(prompt):
     return title[:1].upper() + title[1:]
 
 
-def validate_title(value):
-    if not isinstance(value, str) or len(value) > TITLE_MAX_CHARS + 4:
+def validate_title(value, reasons=None):
+    def reject(reason):
+        if reasons is not None:
+            reasons.append(reason)
         return None
+
+    if not isinstance(value, str):
+        return reject("Non-text response")
+    if len(value) > TITLE_MAX_CHARS + 4:
+        return reject("Raw title exceeds length limit")
+
     value = unicodedata.normalize("NFKC", value)
-    # Reject line breaks, bidi overrides, invisible controls and unsafe markup.
+
     if any(unicodedata.category(c).startswith("C") or c in "\u2028\u2029" for c in value):
-        return None
+        return reject("Line break or control character")
+
     value = value.strip()
-    if len(value) >= 2 and (value[0], value[-1]) in (("\"", "\""), ("'", "'"), ("“", "”"), ("‘", "’")):
+    if len(value) >= 2 and (value[0], value[-1]) in (
+        ('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’")
+    ):
         value = value[1:-1].strip()
+
     value = " ".join(value.split())
-    if not value or len(value) > TITLE_MAX_CHARS or re.search(r"[<>`*_{}\[\]\\]", value):
-        return None
+
+    if not value:
+        return reject("Empty title")
+    if len(value) > TITLE_MAX_CHARS:
+        return reject("Title exceeds 80 characters")
+    if re.search(r"[<>`*_{}\[\]\\]", value):
+        return reject("Unsupported markup or formatting")
     if re.search(r"^(?:\d+[.)]\s|[-#>]\s|title\s*:|here(?: is|'s)\b)|https?://|javascript:", value, re.I):
-        return None
+        return reject("Unsupported prefix or URL")
+
     words = value.split()
-    if not 3 <= len(words) <= 7 or sum(any(c.isalpha() for c in word) for word in words) < 3:
-        return None
+    if not 3 <= len(words) <= 7:
+        return reject("Word count outside 3-7")
+    if sum(any(c.isalpha() for c in word) for word in words) < 3:
+        return reject("Too few alphabetic words")
+
     return value[:1].upper() + value[1:]
 
 
@@ -81,9 +102,13 @@ def generate_title(client, prompt):
     if not isinstance(raw_title, str) or not raw_title.strip():
         TITLE_LOG.warning("[AI Title] Empty model response")
         return None
-    title = validate_title(raw_title)
+    reasons = []
+    title = validate_title(raw_title, reasons)
     if title is None:
-        TITLE_LOG.warning("[AI Title] Generated title rejected by validation")
+        TITLE_LOG.warning(
+            "[AI Title] Generated title rejected by validation: %s",
+            reasons[0] if reasons else "Unknown reason"
+        )
     else:
         TITLE_LOG.warning("[AI Title] Valid AI title generated")
     return title
