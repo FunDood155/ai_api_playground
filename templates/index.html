@@ -2890,6 +2890,7 @@
 
         try {
             const requestBody = new FormData(form);
+            requestBody.set("model_id", modelSelector.value);
             if (newChatFallback) {
                 requestBody.set("fallback_mode", newChatFallback.mode);
                 newChatFallback.backups.forEach(function (id) {
