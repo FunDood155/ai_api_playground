@@ -93,6 +93,7 @@
                         <a
                             href="/conversation/{{ conversation.id }}"
                             class="{% if conversation.id == conversation_id %}active{% endif %}"
+                            {% if conversation.id == conversation_id %}aria-current="page"{% endif %}
                         >
                             {{ conversation.title }}
                         </a>
@@ -100,6 +101,7 @@
                         <button
                             type="button"
                             class="rename-button"
+                            aria-label="Rename conversation"
                             onclick="showRenameForm({{ conversation.id }})">
                             ✏️
                         </button>
@@ -113,7 +115,8 @@
                             value="{{ conversation_id if conversation_id is not none else '' }}">
                             <button
                                 type="submit"
-                                class="delete-button">
+                                class="delete-button"
+                                aria-label="Delete conversation">
                                 🗑️
                             </button>
                         </form>
@@ -2945,12 +2948,18 @@
                 link.href = "/conversation/" + conversationId;
                 link.textContent = conversationTitle;
                 link.className = "active";
+                document.querySelectorAll(".conversation-row a.active").forEach(function (previous) {
+                    previous.classList.remove("active");
+                    previous.removeAttribute("aria-current");
+                });
+                link.setAttribute("aria-current", "page");
 
                 // Rename button
                 const renameButton = document.createElement("button");
                 renameButton.type = "button";
                 renameButton.className = "rename-button";
                 renameButton.textContent = "✏️";
+                renameButton.setAttribute("aria-label", "Rename conversation");
 
                 renameButton.addEventListener("click", function () {
                     showRenameForm(conversationId);
@@ -2977,6 +2986,7 @@
                 deleteButton.type = "submit";
                 deleteButton.className = "delete-button";
                 deleteButton.textContent = "🗑️";
+                deleteButton.setAttribute("aria-label", "Delete conversation");
 
                 deleteForm.append(returnInput, deleteButton);
 
@@ -3209,6 +3219,7 @@
     const mobileSidebarQuery = window.matchMedia("(max-width: 700px)");
 
     function updateSidebarState() {
+        document.dispatchEvent(new Event("sidebar-state-changed"));
         const isMobile = mobileSidebarQuery.matches;
 
         const isOpen = isMobile
@@ -3287,6 +3298,100 @@
 
         updateSidebarState();
     });
+
+    // One visual title copy outside the clipped scroller. The link itself keeps
+    // its full accessible name, so announcing the same text again is unnecessary.
+    const titleTip = document.createElement("div");
+    titleTip.className = "conversation-title-tooltip";
+    titleTip.hidden = true;
+    titleTip.setAttribute("aria-hidden", "true");
+    const titleTipText = document.createElement("div");
+    const titleTipHint = document.createElement("small");
+    titleTipHint.textContent = "Scroll over the title or use Page Up / Page Down to read more.";
+    titleTip.append(titleTipText, titleTipHint);
+    document.body.append(titleTip);
+    let titleTipLink = null;
+    let titlePointer = "mouse";
+    const titleHover = matchMedia("(hover: hover) and (pointer: fine)");
+    const titleList = sidebar.querySelector(".conversation-list");
+
+    function hideTitleTip() {
+        titleTip.hidden = true;
+        titleTipLink = null;
+    }
+
+    function showTitleTip(link) {
+        if (!link || sidebar.inert || link.closest("[hidden]")) return hideTitleTip();
+        titleTipLink = link;
+        titleTipText.textContent = (link.dataset.searchOriginalTitle || link.textContent).trim();
+        titleTip.hidden = false;
+        titleTipHint.hidden = true;
+        const box = link.getBoundingClientRect();
+        const side = sidebar.getBoundingClientRect();
+        const width = document.documentElement.clientWidth;
+        const height = window.innerHeight;
+        const beside = width - side.right - 16 >= 180;
+        const below = height - box.bottom >= box.top;
+        const top = beside ? 8 : (below ? box.bottom + 6 : 8);
+        const room = beside ? height - 16 : (below ? height - top - 8 : box.top - 14);
+        titleTip.style.left = (beside ? side.right + 8 : 8) + "px";
+        titleTip.style.width = Math.min(360, beside ? width - side.right - 16 : width - 16) + "px";
+        titleTip.style.maxHeight = Math.max(24, room) + "px";
+        titleTip.style.top = top + "px";
+        titleTip.style.bottom = "auto";
+        if (!beside && !below) {
+            titleTip.style.top = "auto";
+            titleTip.style.bottom = (height - box.top + 6) + "px";
+        }
+        titleTipText.scrollTop = 0;
+        titleTipHint.hidden = titleTipText.scrollHeight <= titleTipText.clientHeight;
+    }
+
+    function titleLinkFrom(target) {
+        return target.closest?.(".conversation-row a") || null;
+    }
+    titleList.addEventListener("pointerover", function (event) {
+        if (event.pointerType === "mouse" && titleHover.matches) showTitleTip(titleLinkFrom(event.target));
+    });
+    titleList.addEventListener("pointerout", function (event) {
+        if (titleTipLink && !titleTipLink.contains(event.relatedTarget)) hideTitleTip();
+    });
+    titleList.addEventListener("pointerdown", function (event) {
+        titlePointer = event.pointerType;
+        hideTitleTip();
+    });
+    document.addEventListener("keydown", function (event) {
+        titlePointer = "keyboard";
+        if (event.key === "Escape") hideTitleTip();
+        if (titleTipLink === document.activeElement && ["PageDown", "PageUp"].includes(event.key)) {
+            event.preventDefault();
+            titleTipText.scrollTop += (event.key === "PageDown" ? 1 : -1) * titleTipText.clientHeight;
+        }
+    });
+    titleList.addEventListener("focusin", function (event) {
+        if (titlePointer === "keyboard" || (titlePointer === "mouse" && titleHover.matches)) {
+            showTitleTip(titleLinkFrom(event.target));
+        }
+    });
+    titleList.addEventListener("focusout", hideTitleTip);
+    titleList.addEventListener("wheel", function (event) {
+        if (titleTipLink?.contains(event.target) && titleTipText.scrollHeight > titleTipText.clientHeight) {
+            event.preventDefault();
+            titleTipText.scrollTop += event.deltaY;
+        }
+    }, {passive: false});
+    titleList.addEventListener("scroll", hideTitleTip);
+    window.addEventListener("scroll", hideTitleTip);
+    window.addEventListener("resize", hideTitleTip);
+    window.addEventListener("blur", hideTitleTip);
+    window.addEventListener("pagehide", hideTitleTip);
+    document.addEventListener("sidebar-state-changed", hideTitleTip);
+    document.addEventListener("conversation-title-updated", function () {
+        if (titleTipLink) showTitleTip(titleTipLink);
+    });
+    new MutationObserver(function () {
+        if (titleTipLink) showTitleTip(titleTipLink);
+    }).observe(titleList, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"]});
 
     // Set the correct initial state.
     updateSidebarState();

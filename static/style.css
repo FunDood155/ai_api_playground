@@ -250,6 +250,67 @@ button {
     margin-top: 0;
 }
 
+/* Reserve action space; only their paint changes on hover-capable desktops. */
+.conversation-row {
+    border-radius: 6px;
+}
+.conversation-row:has(a[aria-current="page"]) {
+    background: var(--panel-raised);
+    box-shadow: inset 2px 0 var(--accent);
+}
+.conversation-row a.active {
+    background: transparent;
+}
+.conversation-row :is(.rename-button, .delete-button) {
+    flex-shrink: 0;
+    min-width: 32px;
+    min-height: 32px;
+    opacity: 1;
+}
+html[data-theme] .conversation-row :is(a, button):focus-visible {
+    outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+    .conversation-row:not(:hover):not(:focus-within) :is(.rename-button, .delete-button) {
+        opacity: 0;
+    }
+}
+@media (hover: none), (pointer: coarse), (any-pointer: coarse) {
+    .conversation-row :is(.rename-button, .delete-button) {
+        min-width: 44px;
+        min-height: 44px;
+        opacity: 1 !important;
+    }
+}
+.conversation-title-tooltip {
+    position: fixed;
+    z-index: 1200;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-raised);
+    color: var(--text);
+    box-shadow: 0 3px 12px var(--shadow);
+    font-size: 13px;
+    line-height: 1.5;
+    pointer-events: none;
+}
+.conversation-title-tooltip[hidden] { display: none; }
+.conversation-title-tooltip > div {
+    min-height: 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+.conversation-title-tooltip small {
+    flex-shrink: 0;
+    margin-top: 6px;
+    color: var(--muted);
+}
+
 /* Main chat area */
 
 .chat-main {
