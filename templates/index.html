@@ -2123,10 +2123,14 @@
     // Markdown rendering
     // -------------------------
 
+    const originalAiMarkdown = new WeakMap();
+
     function renderAiMarkdown(container, markdown) {
+        const source = String(markdown ?? "");
+        originalAiMarkdown.set(container, source);
 
         // Convert Markdown to HTML and sanitize it
-        const html = marked.parse(markdown || "");
+        const html = marked.parse(source);
         container.innerHTML = DOMPurify.sanitize(html);
 
         // Enhance every code block
@@ -2347,6 +2351,56 @@
     const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
+
+    function ensureMessageCopyButton(message) {
+        if (message.querySelector(":scope > .copy-message-button")) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "copy-message-button";
+        button.textContent = "Copy";
+        button.setAttribute("aria-label", message.classList.contains("ai-message")
+            ? "Copy AI response" : "Copy user message");
+        button.setAttribute("aria-live", "polite");
+        message.prepend(button);
+    }
+
+    chat.querySelectorAll(".message.user-message, .message.ai-message")
+        .forEach(ensureMessageCopyButton);
+
+    chat.addEventListener("click", async function (event) {
+        const button = event.target.closest(".copy-message-button");
+        if (!button || button.getAttribute("aria-disabled") === "true") return;
+        const message = button.closest(".message");
+        const label = button.getAttribute("aria-label");
+        // Keep keyboard focus while preventing overlapping writes/timers.
+        button.setAttribute("aria-disabled", "true");
+        button.setAttribute("aria-busy", "true");
+        let feedback = "Copy failed";
+        try {
+            let source;
+            if (message.classList.contains("ai-message")) {
+                const response = message.querySelector(".ai-response");
+                if (!originalAiMarkdown.has(response)) throw new Error("Missing message source");
+                source = originalAiMarkdown.get(response);
+            } else {
+                const prompt = message.querySelector(":scope > p");
+                if (!prompt) throw new Error("Missing message source");
+                source = prompt.textContent;
+            }
+            await navigator.clipboard.writeText(source);
+            feedback = "Copied!";
+        } catch (error) {
+            // No rendered-text fallback, telemetry, or private content in logs.
+        }
+        button.removeAttribute("aria-busy");
+        button.textContent = feedback;
+        button.setAttribute("aria-label", label + ": " + feedback);
+        setTimeout(function () {
+            button.textContent = "Copy";
+            button.setAttribute("aria-label", label);
+            button.removeAttribute("aria-disabled");
+        }, 1600);
+    });
 
     // -------------------------
     // Copy code to clipboard
@@ -2878,6 +2932,7 @@
         userText.textContent = prompt;
 
         userMessage.append(userName, userTime, userText);
+        ensureMessageCopyButton(userMessage);
         chat.appendChild(userMessage);
         chat.appendChild(loading);
 
@@ -3130,6 +3185,7 @@
             }
 
             aiMessage.appendChild(aiResponse);
+            ensureMessageCopyButton(aiMessage);
             chat.appendChild(aiMessage);
 
             // Clear the input after a successful response
