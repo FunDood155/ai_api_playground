@@ -470,6 +470,11 @@
         </dialog>
 
 
+        <button type="button" id="jump-to-latest" class="jump-to-latest"
+                aria-label="Jump to latest message" title="Jump to latest message" hidden>
+            <span aria-hidden="true">↓</span>
+        </button>
+
         <div class="chat">
 
             {% if messages %}
@@ -2351,6 +2356,52 @@
     const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
+
+    // Manual navigation only: observing layout never initiates a scroll.
+    const latestButton = document.getElementById("jump-to-latest");
+    const chatToolbar = document.querySelector(".chat-toolbar");
+    let latestFrame = 0;
+    let latestActivated = false;
+
+    function documentBottom() {
+        return Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+    }
+
+    function updateLatestButton() {
+        latestFrame = 0;
+        const remaining = Math.max(0, documentBottom() - window.scrollY - window.innerHeight);
+        const bounds = chat.getBoundingClientRect();
+        const bottom = Math.min(window.innerHeight - 16, form.getBoundingClientRect().top - 12);
+        const topLimit = Math.max(16, chatToolbar.getBoundingClientRect().bottom + 12);
+        const show = !!chat.querySelector(".message") && remaining > 150 && bottom - 44 >= topLimit;
+        latestButton.style.left = (bounds.left + bounds.width / 2) + "px";
+        latestButton.style.top = (bottom - 44) + "px";
+        if (!show && latestActivated && remaining <= 150) {
+            if (document.activeElement === latestButton) promptInput.focus({ preventScroll: true });
+            latestActivated = false;
+        }
+        latestButton.hidden = !show;
+    }
+
+    function scheduleLatestButton() {
+        if (!latestFrame) latestFrame = requestAnimationFrame(updateLatestButton);
+    }
+
+    latestButton.addEventListener("click", function (event) {
+        // Restore keyboard focus without opening a touch keyboard on pointer activation.
+        latestActivated = event.detail === 0;
+        window.scrollTo({
+            top: documentBottom(),
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+        });
+        scheduleLatestButton();
+    });
+    window.addEventListener("scroll", scheduleLatestButton, { passive: true });
+    window.addEventListener("resize", scheduleLatestButton);
+    window.addEventListener("load", scheduleLatestButton);
+    const latestResizeObserver = new ResizeObserver(scheduleLatestButton);
+    [chat, form, document.querySelector(".chat-main")].forEach(element => latestResizeObserver.observe(element));
+    scheduleLatestButton();
 
     function ensureMessageCopyButton(message) {
         if (message.querySelector(":scope > .copy-message-button")) return;
