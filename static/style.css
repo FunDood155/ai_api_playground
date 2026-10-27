@@ -1252,7 +1252,7 @@ body.sidebar-collapsed .conversation-menu {
 /* Paragraphs */
 
 .ai-response p {
-    margin: 0 0 12px;
+    margin: 0 0 10px;
     white-space: normal;
 }
 
@@ -1261,8 +1261,10 @@ body.sidebar-collapsed .conversation-menu {
 .ai-response h1,
 .ai-response h2,
 .ai-response h3,
-.ai-response h4 {
-    margin: 20px 0 10px;
+.ai-response h4,
+.ai-response h5,
+.ai-response h6 {
+    margin: 18px 0 8px;
     line-height: 1.3;
 }
 
@@ -1278,36 +1280,59 @@ body.sidebar-collapsed .conversation-menu {
     font-size: 16px;
 }
 
+.ai-response h4 { font-size: 15px; }
+.ai-response h5 { font-size: 14px; }
+.ai-response h6 { font-size: 13px; }
+
 /* Lists */
 
 .ai-response ul,
 .ai-response ol {
-    margin: 10px 0 14px;
-    padding-left: 24px;
+    margin: 8px 0 12px;
+    padding-left: 1.6em;
 }
 
 .ai-response li {
-    margin-bottom: 5px;
+    margin-bottom: 4px;
+}
+
+.ai-response li > ul,
+.ai-response li > ol {
+    margin: 4px 0;
+}
+
+.ai-response li > p { margin-bottom: 6px; }
+
+/* Avoid doubled gaps within loose lists and multi-paragraph quotes. */
+.ai-response li > :first-child,
+.ai-response blockquote > :first-child {
+    margin-top: 0;
+}
+
+.ai-response li > :last-child,
+.ai-response blockquote > :last-child {
+    margin-bottom: 0;
 }
 
 /* Inline code */
 
 .ai-response :not(pre) > code {
-    padding: 2px 5px;
+    padding: 1px 4px;
     background: var(--panel-raised, #303030);
     border-radius: 4px;
     font-family: Consolas, monospace;
     font-size: 0.9em;
+    line-height: inherit;
 }
 
 /* Quotes */
 
 .ai-response blockquote {
-    margin: 14px 0;
-    padding: 8px 14px;
+    margin: 12px 0;
+    padding: 8px 12px;
     border-left: 3px solid var(--border, #777);
     background: var(--panel-raised, rgba(255, 255, 255, 0.04));
-    color: var(--muted, #ccc);
+    color: var(--text);
 }
 
 /* Horizontal rule */
@@ -1315,7 +1340,7 @@ body.sidebar-collapsed .conversation-menu {
 .ai-response hr {
     border: none;
     border-top: 1px solid var(--border, #555);
-    margin: 18px 0;
+    margin: 16px 0;
 }
 
 /* Tables */
@@ -1325,24 +1350,28 @@ body.sidebar-collapsed .conversation-menu {
     max-width: 100%;
     overflow-x: auto;
     border-collapse: collapse;
-    margin: 14px 0;
+    overflow-wrap: normal;
+    margin: 12px 0;
 }
 
 .ai-response th,
 .ai-response td {
-    padding: 8px 12px;
+    padding: 7px 10px;
+    vertical-align: top;
     border: 1px solid var(--border, #555);
     text-align: left;
 }
+
+.ai-response th { background: var(--panel-raised); }
 
 /* -------------------------
    Code block container
 ------------------------- */
 
-.code-block {
+.ai-response .code-block {
     max-width: 100%;
     min-width: 0;
-    margin: 14px 0;
+    margin: 12px 0;
     border: 1px solid var(--border, #444);
     border-radius: 10px;
     overflow: hidden;
@@ -1351,7 +1380,7 @@ body.sidebar-collapsed .conversation-menu {
 
 /* Code header */
 
-.code-header {
+.ai-response .code-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -1361,7 +1390,7 @@ body.sidebar-collapsed .conversation-menu {
     border-bottom: 1px solid var(--border, #444);
 }
 
-.code-language {
+.ai-response .code-language {
     font-size: 12px;
     color: var(--muted, #aaa);
     overflow: hidden;
@@ -1371,7 +1400,7 @@ body.sidebar-collapsed .conversation-menu {
 
 /* Copy code button */
 
-.copy-code-button {
+.ai-response .copy-code-button {
     flex-shrink: 0;
     margin: 0;
     padding: 5px 9px;
@@ -1383,16 +1412,16 @@ body.sidebar-collapsed .conversation-menu {
     cursor: pointer;
 }
 
-.copy-code-button:hover:not(:disabled) {
+.ai-response .copy-code-button:hover:not(:disabled) {
     background: var(--hover, #3a3a3a);
 }
 
-.copy-code-button:disabled {
+.ai-response .copy-code-button:disabled {
     opacity: 0.7;
     cursor: default;
 }
 
-.copy-code-button:focus-visible {
+.ai-response .copy-code-button:focus-visible {
     outline: 2px solid var(--accent, #8ab4f8);
 }
 
@@ -1419,7 +1448,11 @@ body.sidebar-collapsed .conversation-menu {
     color: var(--text, #e5e5e5);
 }
 
-/* Remove extra space at the end of responses */
+/* Trim outer spacing for every Markdown block, including code containers. */
+
+.ai-response > :first-child {
+    margin-top: 0;
+}
 
 .ai-response > :last-child {
     margin-bottom: 0;
