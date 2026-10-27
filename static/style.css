@@ -35,12 +35,20 @@ h1 {
 
 .message > strong {
     display: block;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
+    font-size: 14px;
+    font-weight: 600;
 }
 
 .message p {
     margin: 0;
     white-space: pre-wrap;
+}
+
+.user-message > p {
+    font-size: 15px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
 }
 
 .error-message {
@@ -161,7 +169,7 @@ button {
     display: block;
     margin: 4px 0 6px;
     color: var(--muted, #999);
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.4;
 }
 
@@ -1044,9 +1052,14 @@ body.sidebar-collapsed .conversation-menu {
     color: var(--muted, #c3d6e8);
     background: var(--accent-soft, rgba(100, 149, 237, 0.13));
     border: 1px solid var(--accent-soft, rgba(100, 149, 237, 0.25));
-    padding: 3px 7px;
+    padding: 4px 8px;
     border-radius: 6px;
-    font-size: 11px;
+    font-size: 12px;
+    line-height: 1.4;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
 }
 
 .fallback-label {
@@ -1186,7 +1199,7 @@ body.sidebar-collapsed .conversation-menu {
 ------------------------- */
 
 .ai-response {
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.65;
     overflow-wrap: anywhere;
 }
