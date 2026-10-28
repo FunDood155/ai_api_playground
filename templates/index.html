@@ -2403,16 +2403,27 @@
     [chat, form, document.querySelector(".chat-main")].forEach(element => latestResizeObserver.observe(element));
     scheduleLatestButton();
 
+    const MESSAGE_COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>';
+    const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
     function ensureMessageCopyButton(message) {
         if (message.querySelector(":scope > .copy-message-button")) return;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "copy-message-button";
-        button.textContent = "Copy";
-        button.setAttribute("aria-label", message.classList.contains("ai-message")
-            ? "Copy AI response" : "Copy user message");
-        button.setAttribute("aria-live", "polite");
-        message.prepend(button);
+        const label = message.classList.contains("ai-message")
+            ? "Copy AI response" : "Copy user message";
+        button.setAttribute("aria-label", label);
+        button.title = label;
+        const icon = document.createElement("span");
+        icon.className = "copy-message-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.innerHTML = MESSAGE_COPY_ICON;
+        const feedback = document.createElement("span");
+        feedback.className = "copy-message-feedback";
+        feedback.setAttribute("aria-live", "polite");
+        button.append(icon, feedback);
+        message.append(button);
     }
 
     chat.querySelectorAll(".message.user-message, .message.ai-message")
@@ -2422,8 +2433,9 @@
         const button = event.target.closest(".copy-message-button");
         if (!button || button.getAttribute("aria-disabled") === "true") return;
         const message = button.closest(".message");
-        const label = button.getAttribute("aria-label");
-        // Keep keyboard focus while preventing overlapping writes/timers.
+        const label = message.classList.contains("ai-message")
+            ? "Copy AI response" : "Copy user message";
+        // Prevent overlapping clipboard writes and keep keyboard focus.
         button.setAttribute("aria-disabled", "true");
         button.setAttribute("aria-busy", "true");
         let feedback = "Copy failed";
@@ -2431,7 +2443,7 @@
             let source;
             if (message.classList.contains("ai-message")) {
                 const response = message.querySelector(".ai-response");
-                if (!originalAiMarkdown.has(response)) throw new Error("Missing message source");
+                if (!response || !originalAiMarkdown.has(response)) throw new Error("Missing message source");
                 source = originalAiMarkdown.get(response);
             } else {
                 const prompt = message.querySelector(":scope > p");
@@ -2444,11 +2456,19 @@
             // No rendered-text fallback, telemetry, or private content in logs.
         }
         button.removeAttribute("aria-busy");
-        button.textContent = feedback;
+        const icon = button.querySelector(".copy-message-icon");
+        const status = button.querySelector(".copy-message-feedback");
+        icon.innerHTML = feedback === "Copied!" ? MESSAGE_CHECK_ICON : MESSAGE_COPY_ICON;
+        status.textContent = feedback;
+        button.dataset.copyState = feedback === "Copied!" ? "success" : "failed";
         button.setAttribute("aria-label", label + ": " + feedback);
+        button.title = feedback;
         setTimeout(function () {
-            button.textContent = "Copy";
+            icon.innerHTML = MESSAGE_COPY_ICON;
+            status.textContent = "";
+            delete button.dataset.copyState;
             button.setAttribute("aria-label", label);
+            button.title = label;
             button.removeAttribute("aria-disabled");
         }, 1600);
     });
