@@ -151,6 +151,25 @@ class SecurityRouteTests(unittest.TestCase):
                 self.assertEqual(client.post(url, data={'csrf_token': token, 'username': 'x', 'password': 'password'}).status_code, 403)
         self.assertEqual(self.db.queries, [])
 
+    def test_auth_form_errors_do_not_echo_passwords(self):
+        # JavaScript keeps the fields in the existing browser page; Flask must
+        # never place a submitted password in returned HTML.
+        self.anonymous()
+        for url in ('/login', '/register'):
+            html = self.client.get(url).get_data(as_text=True)
+            self.assertIn('auth_forms.js', html)
+            self.assertIn('autocomplete=', html)
+
+        secret = 'secret-from-browser-password'
+        login_response = self.post('/login', {'username': 'Account 1', 'password': secret})
+        self.assertEqual(login_response.status_code, 200)
+        self.assertIn(b'Invalid username or password.', login_response.data)
+        self.assertNotIn(secret.encode(), login_response.data)
+
+        register_response = self.post('/register', {'username': 'x' * 51, 'password': secret})
+        self.assertEqual(register_response.status_code, 400)
+        self.assertNotIn(secret.encode(), register_response.data)
+
     def test_anonymous_private_actions_remain_rejected(self):
         client = self.app.test_client()
         for url in ['/', '/conversation/1/title', '/conversation/1/model', '/conversation/1/fallback', '/export-conversation/1']:

@@ -1,0 +1,57 @@
+/* Keep login/register inputs in place when the server rejects a submission.
+ * Passwords stay in the live form only: never echo or persist them in page HTML.
+ */
+(function () {
+    "use strict";
+
+    const form = document.querySelector(".auth-form");
+    if (!form || typeof window.fetch !== "function") return;
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    let submitting = false;
+
+    function showError(message) {
+        let error = document.querySelector(".auth-error");
+        if (!error) {
+            error = document.createElement("p");
+            error.className = "auth-error";
+            error.setAttribute("role", "alert");
+            form.parentNode.insertBefore(error, form);
+        }
+        error.textContent = message;
+    }
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (submitting) return;
+        submitting = true;
+        if (submitButton) submitButton.disabled = true;
+
+        try {
+            const response = await fetch(form.action || window.location.href, {
+                method: "POST",
+                body: new FormData(form),
+                credentials: "same-origin"
+            });
+
+            if (response.redirected) {
+                const target = new URL(response.url, window.location.href);
+                if (target.origin === window.location.origin) {
+                    window.location.replace(target.href);
+                    return;
+                }
+            }
+
+            const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            const serverError = page.querySelector(".auth-error");
+            showError(serverError && serverError.textContent.trim()
+                ? serverError.textContent.trim()
+                : "Unable to continue. Please try again.");
+        } catch (error) {
+            showError("Unable to connect. Please try again.");
+        } finally {
+            submitting = false;
+            if (submitButton) submitButton.disabled = false;
+        }
+    });
+})();
