@@ -4,7 +4,7 @@ import re
 import unicodedata
 import csv
 import secrets
-from security_controls import configure_security, ensure_csrf_token, LoginThrottle
+from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
 from conversation_titles import (
@@ -58,6 +58,7 @@ if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 configure_security(app, os.getenv("APP_ENV", "development"))
 login_throttle = LoginThrottle()
+registration_throttle = RegistrationThrottle()
 # Verify a password hash for unknown users too, without real credentials.
 unknown_user_hash = generate_password_hash(secrets.token_urlsafe(32))
 title_attempts = TitleAttempts()
@@ -1298,11 +1299,17 @@ def dashboard_profile_update():
     if request.content_length and request.content_length > 2 * 1024 * 1024:
         return "Profile upload exceeds the 2 MB request limit.", 413
 
-    account = get_account(supabase, session["user_id"])
+    action = request.form.get("action")
+    try:
+        account = get_account(supabase, session["user_id"])
+    except Exception:
+        if action != "password":
+            raise
+        flash("Password change could not be confirmed. Try again later.", "error")
+        return redirect(url_for("dashboard", tab="profile", edit="password"))
     if not account:
         session.clear()
         return redirect(url_for("login"))
-    action = request.form.get("action")
     ready = "appearance" in account if action == "appearance" else profile_ready(account)
     if not ready:
         flash("Run the dashboard profile SQL migration before saving settings.", "error")
@@ -1310,6 +1317,7 @@ def dashboard_profile_update():
 
     updates = {}
     saved = False
+    password_error = None
     try:
         if action == "display_name":
             display_name = request.form.get("display_name", "").strip()
@@ -1322,11 +1330,14 @@ def dashboard_profile_update():
             new = request.form.get("new_password", "")
             confirm = request.form.get("confirm_password", "")
             if not check_password_hash(account["password_hash"], old):
-                raise ValueError("Current password is incorrect.")
+                password_error = "Current password is incorrect."
+                raise ValueError(password_error)
             if new != confirm:
-                raise ValueError("New passwords do not match.")
+                password_error = "New passwords do not match."
+                raise ValueError(password_error)
             if not 8 <= len(new) <= 128:
-                raise ValueError("New password must be between 8 and 128 characters.")
+                password_error = "New password must be between 8 and 128 characters."
+                raise ValueError(password_error)
             updates["password_hash"] = generate_password_hash(new)
 
         elif action == "avatar":
@@ -1353,12 +1364,15 @@ def dashboard_profile_update():
         flash(profile_save_message(action, request.form.get("avatar_action")), "success")
         saved = True
     except ValueError as exc:
-        flash(str(exc), "error")
+        flash((password_error or "Password change could not be confirmed. Try again later.") if action == "password" else str(exc), "error")
     except Exception:
-        if action != "appearance":
+        if action == "password":
+            flash("Password change could not be confirmed. Try again later.", "error")
+        elif action != "appearance":
             raise
-        # Do not expose database details or credentials in user-facing feedback.
-        flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
+        else:
+            # Do not expose database details or credentials in user-facing feedback.
+            flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
 
     edit = "avatar" if action == "avatar" else "password" if action == "password" and not saved else None
     # JavaScript restores the submitting user's scroll position after this reload.
@@ -1371,6 +1385,9 @@ def register():
 
     if request.method == "POST":
 
+        if not registration_throttle.allow(request.remote_addr):
+            return render_template("register.html", error="Too many registration attempts. Try again later."), 429
+
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
@@ -1381,13 +1398,16 @@ def register():
                 username=username
             ), 400
 
+        if len(username) > 50 or not username.isprintable():
+            return render_template("register.html", username=username,
+                                   error="Username must be at most 50 characters and contain no control characters."), 400
+
         if not 8 <= len(password) <= 128:
             return render_template("register.html", username=username,
                                    error="Password must be 8–128 characters."), 400
 
-        password_hash = generate_password_hash(password)
-
         try:
+            password_hash = generate_password_hash(password)
             supabase.table("users").insert({
                 "username": username,
                 "password_hash": password_hash
@@ -1402,7 +1422,9 @@ def register():
                     username=username
                 ), 409
 
-            raise
+            return render_template("register.html", error="Registration could not be completed. Try again later."), 503
+        except Exception:
+            return render_template("register.html", error="Registration could not be completed. Try again later."), 503
 
         return redirect(url_for("login"))
 
@@ -1419,19 +1441,22 @@ def login():
         if not login_throttle.allow(request.remote_addr, username):
             return render_template("login.html", error="Too many login attempts. Try again later."), 429
 
-        # Find the user in the users table
-        result = (
-            supabase
-            .table("users")
-            .select("*")
-            .eq("username", username)
-            .execute()
-        )
+        try:
+            # Find the user in the users table
+            result = (
+                supabase
+                .table("users")
+                .select("*")
+                .eq("username", username)
+                .execute()
+            )
 
-        user = result.data[0] if result.data else None
-        password_matches = check_password_hash(
-            user["password_hash"] if user else unknown_user_hash, password
-        )
+            user = result.data[0] if result.data else None
+            password_matches = check_password_hash(
+                user["password_hash"] if user else unknown_user_hash, password
+            )
+        except Exception:
+            return render_template("login.html", error="Login could not be completed. Try again later."), 503
         if not user or not password_matches:
             return render_template(
                 "login.html",

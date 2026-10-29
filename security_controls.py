@@ -95,3 +95,26 @@ class LoginThrottle:
                 expires, count = self.entries.get(key, (now + self.window, 0))
                 self.entries[key] = (expires, count + 1)
             return True
+
+
+class RegistrationThrottle:
+    """Separate bounded per-client fixed windows; local to this process."""
+    def __init__(self, window=900, limit=10, max_entries=4096, clock=time.monotonic):
+        self.window, self.limit = window, limit
+        self.max_entries, self.clock = max_entries, clock
+        self.entries = OrderedDict()
+        self.lock = Lock()
+
+    def allow(self, client):
+        key = sha256((client or "unknown").encode()).digest()
+        with self.lock:
+            now = self.clock()
+            while self.entries and next(iter(self.entries.values()))[0] <= now:
+                self.entries.popitem(last=False)
+            if key not in self.entries and len(self.entries) >= self.max_entries:
+                return False
+            expires, count = self.entries.get(key, (now + self.window, 0))
+            if count >= self.limit:
+                return False
+            self.entries[key] = (expires, count + 1)
+            return True

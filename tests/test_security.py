@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from security_controls import LoginThrottle, configure_security
+from security_controls import LoginThrottle, RegistrationThrottle, configure_security
 from test_themes import load_test_app
 from test_conversation_titles import TitleDatabase, TitleQuery
 
@@ -112,6 +112,7 @@ class SecurityRouteTests(unittest.TestCase):
         ]
         self.module.supabase = self.db
         self.module.login_throttle = LoginThrottle()
+        self.module.registration_throttle = RegistrationThrottle()
         self.client = self.app.test_client()
         self.token = 'security-test-token'
         with self.client.session_transaction() as s:
@@ -307,6 +308,152 @@ class SecurityRouteTests(unittest.TestCase):
         response = self.client.post('/dashboard/profile', data=b'x' * (2*1024*1024+1), content_type='application/octet-stream')
         self.assertEqual(response.status_code, 413)
         self.assertEqual(self.db.queries, [])
+
+    def test_new_username_boundaries_and_no_hash_or_insert_on_invalid(self):
+        self.anonymous()
+        for name in ['', '   ', 'a'*51, 'a\nb', 'a\0b', 'a\tb', 'a\x7fb', 'a\x85b']:
+            with self.subTest(name=repr(name)), patch.object(self.module, 'generate_password_hash') as hashing:
+                response = self.post('/register', {'username': name, 'password': 'valid-password'})
+                self.assertEqual(response.status_code, 400)
+                hashing.assert_not_called()
+        self.assertEqual(self.db.queries, [])
+
+    def test_unicode_trimmed_case_preserving_signup_and_login(self):
+        self.anonymous()
+        for name in ['a'*50, '  José தமிழ் 雪  ', 'Display.Name + 1']:
+            response = self.post('/register', {'username': name, 'password': 'valid-password'})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.db.records['users'][-1]['username'], name.strip())
+            self.assertEqual(self.post('/login', {'username': name, 'password': 'valid-password'}).status_code, 302)
+            self.anonymous()
+        html = self.client.get('/register').get_data(as_text=True)
+        parser = FormParser(); parser.feed(html)
+        field = next(i for i in parser.forms[0]['inputs'] if i.get('name') == 'username')
+        self.assertEqual(field['maxlength'], '50')
+
+    def test_historical_username_and_legacy_pbkdf2_hash_still_login(self):
+        legacy = generate_password_hash('old', method='pbkdf2:sha256:1000')
+        for name in ['x'*51, 'old\nname']:
+            self.anonymous()
+            self.db.records['users'][0].update(username=name, password_hash=legacy)
+            self.assertEqual(self.post('/login', {'username': name, 'password': 'old'}).status_code, 302)
+            self.assertEqual(self.db.records['users'][0]['password_hash'], legacy)
+
+    def test_registration_limit_before_hash_database_and_after_csrf(self):
+        self.anonymous()
+        now = [0]
+        self.module.registration_throttle = RegistrationThrottle(clock=lambda: now[0])
+        for _ in range(12):
+            self.assertEqual(self.client.post('/register').status_code, 403)
+        self.assertEqual(len(self.module.registration_throttle.entries), 0)
+        for i in range(10):
+            self.assertEqual(self.post('/register', {'username': str(i), 'password': 'short'}, headers={'X-Forwarded-For': str(i)}).status_code, 400)
+        with patch.object(self.module, 'generate_password_hash') as hashing:
+            self.assertEqual(self.post('/register', {'username': 'valid', 'password': 'valid-password'}).status_code, 429)
+            hashing.assert_not_called()
+        self.assertEqual(self.db.queries, [])
+        self.assertEqual(self.post('/register', {'username': 'other', 'password': 'valid-password'}, environ_overrides={'REMOTE_ADDR': '192.0.2.2'}).status_code, 302)
+        now[0] = 899
+        self.assertEqual(self.post('/register').status_code, 429)
+        now[0] = 900
+        self.assertEqual(self.post('/register', {'username': 'valid', 'password': 'valid-password'}).status_code, 302)
+        # Registration never consumes the independent login budget.
+        self.assertEqual(len(self.module.login_throttle.entries), 0)
+
+    def test_ten_successful_registrations_then_blocked(self):
+        self.anonymous()
+        with patch.object(self.module, 'generate_password_hash', return_value=self.legacy_hash) as hashing:
+            for i in range(10):
+                self.assertEqual(self.post('/register', {'username': str(i), 'password': 'valid-password'}).status_code, 302)
+            self.assertEqual(self.post('/register', {'username': 'eleven', 'password': 'valid-password'}).status_code, 429)
+            self.assertEqual(hashing.call_count, 10)
+        self.assertEqual(len([q for q in self.db.queries if q.inserts]), 10)
+
+    def test_duplicate_username_feedback_and_safe_backend_errors(self):
+        self.anonymous()
+        def fail(query):
+            raise self.module.PostgrestAPIError({'code': '23505', 'message': 'private backend detail', 'details': None, 'hint': None})
+        self.db.before_execute = fail
+        response = self.post('/register', {'username': 'Account 1', 'password': 'valid-password'})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(b'This username is already taken', response.data)
+        self.assertNotIn(b'private backend detail', response.data)
+        for error in [RuntimeError('private backend detail'), ValueError('private backend detail'), self.module.PostgrestAPIError({'code': 'XX000', 'message': 'private backend detail', 'details': None, 'hint': None})]:
+            self.db.before_execute = Mock(side_effect=error)
+            for url in ['/register', '/login']:
+                response = self.post(url, {'username': 'Account 1', 'password': 'valid-password'})
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn(b'private backend detail', response.data)
+                self.assertNotIn(b'valid-password', response.data)
+
+    def password_post(self, old='old', new='new-password', confirm=None, **extra):
+        return self.post('/dashboard/profile', dict(action='password', current_password=old,
+                         new_password=new, confirm_password=new if confirm is None else confirm, **extra))
+
+    def test_password_rejections_preserve_hashes_and_safe_feedback(self):
+        before = deepcopy(self.db.records['users'])
+        for old, new, confirm, message in [
+            ('wrong', 'new-password', 'new-password', 'Current password is incorrect.'),
+            ('old', 'new-password', 'different', 'New passwords do not match.'),
+            ('old', 'a'*7, 'a'*7, 'New password must be between 8 and 128 characters.'),
+            ('old', 'a'*129, 'a'*129, 'New password must be between 8 and 128 characters.'),
+        ]:
+            with patch.object(self.module, 'generate_password_hash') as hashing:
+                response = self.password_post(old, new, confirm)
+                self.assertEqual(response.status_code, 302)
+                hashing.assert_not_called()
+            with self.client.session_transaction() as session:
+                self.assertEqual(session['_flashes'][-1], ('error', message))
+            self.assertEqual(self.db.records['users'], before)
+        self.assertFalse(any(q.updates for q in self.db.queries))
+
+    def test_password_boundaries_update_only_authenticated_account(self):
+        other = deepcopy(self.db.records['users'][1])
+        for password in ['a'*8, '雪'*128]:
+            self.db.records['users'][0]['password_hash'] = self.legacy_hash
+            self.assertEqual(self.password_post(new=password, user_id='2').status_code, 302)
+            self.assertTrue(check_password_hash(self.db.records['users'][0]['password_hash'], password))
+            self.assertEqual(self.db.records['users'][1], other)
+            with self.client.session_transaction() as session:
+                self.assertEqual(session['user_id'], 1)
+                self.assertEqual(session['dashboard_csrf'], self.token)
+
+    def test_password_backend_errors_never_expose_details(self):
+        before = deepcopy(self.db.records['users'])
+        for on_read in [True, False]:
+            for exception in [RuntimeError, ValueError]:
+                def fail(query):
+                    if on_read or query.updates:
+                        raise exception('private backend detail')
+                self.db.before_execute = fail
+                self.assertEqual(self.password_post().status_code, 302)
+                with self.client.session_transaction() as session:
+                    self.assertEqual(session['_flashes'][-1], ('error', 'Password change could not be confirmed. Try again later.'))
+                self.assertEqual(self.db.records['users'], before)
+
+
+class RegistrationThrottleTests(unittest.TestCase):
+    def test_fixed_window_clients_and_capacity(self):
+        now = [0]
+        limiter = RegistrationThrottle(clock=lambda: now[0], max_entries=2)
+        self.assertTrue(all(limiter.allow('a') for _ in range(10)))
+        now[0] = 899
+        self.assertFalse(limiter.allow('a'))
+        self.assertTrue(limiter.allow('b'))
+        self.assertFalse(limiter.allow('c'))
+        self.assertEqual(len(limiter.entries), 2)
+        now[0] = 900
+        self.assertTrue(limiter.allow('a'))
+        self.assertEqual(len(limiter.entries), 2)
+        now[0] = 1800
+        self.assertTrue(limiter.allow('c'))
+        self.assertEqual(len(limiter.entries), 1)
+
+    def test_concurrent_attempts(self):
+        from concurrent.futures import ThreadPoolExecutor
+        limiter = RegistrationThrottle()
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            self.assertEqual(sum(pool.map(lambda _: limiter.allow('a'), range(100))), 10)
 
 
 if __name__ == '__main__':
