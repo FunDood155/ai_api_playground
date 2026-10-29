@@ -4,6 +4,7 @@ import re
 import unicodedata
 import csv
 import secrets
+from security_controls import configure_security, ensure_csrf_token, LoginThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
 from conversation_titles import (
@@ -55,11 +56,15 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+configure_security(app, os.getenv("APP_ENV", "development"))
+login_throttle = LoginThrottle()
+# Verify a password hash for unknown users too, without real credentials.
+unknown_user_hash = generate_password_hash(secrets.token_urlsafe(32))
 title_attempts = TitleAttempts()
 
 @app.after_request
 def private_authenticated_pages(response):
-    if request.endpoint == "generate_conversation_title" or (
+    if request.endpoint in {"generate_conversation_title", "login", "register", "logout"} or (
         "user_id" in session and request.endpoint in ("home", "dashboard")
     ):
         response.headers["Cache-Control"] = "private, no-store"
@@ -543,9 +548,6 @@ def generate_conversation_title(conversation_id):
     if "user_id" not in session:
         return jsonify({"error": "Please log in again."}), 401
     csrf = session.get("dashboard_csrf", "")
-    supplied_csrf = request.headers.get("X-CSRF-Token", "")
-    if not csrf or not secrets.compare_digest(csrf.encode(), supplied_csrf.encode()):
-        return jsonify({"error": "Invalid request token."}), 403
 
     payload = request.get_json(silent=True) or {}
     ticket = read_title_ticket(app.secret_key, csrf, payload.get("ticket") if isinstance(payload, dict) else None)
@@ -1296,12 +1298,6 @@ def dashboard_profile_update():
     if request.content_length and request.content_length > 2 * 1024 * 1024:
         return "Profile upload exceeds the 2 MB request limit.", 413
 
-    if not secrets.compare_digest(
-        session.get("dashboard_csrf", ""),
-        request.form.get("csrf_token", "")
-    ) or not session.get("dashboard_csrf"):
-        return "Invalid security token. Refresh the Profile page and try again.", 403
-
     account = get_account(supabase, session["user_id"])
     if not account:
         session.clear()
@@ -1385,6 +1381,10 @@ def register():
                 username=username
             ), 400
 
+        if not 8 <= len(password) <= 128:
+            return render_template("register.html", username=username,
+                                   error="Password must be 8–128 characters."), 400
+
         password_hash = generate_password_hash(password)
 
         try:
@@ -1413,8 +1413,11 @@ def login():
 
     if request.method == "POST":
 
-        username = request.form["username"].strip()
-        password = request.form["password"]
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        # REMOTE_ADDR only; arbitrary forwarded headers are not trusted.
+        if not login_throttle.allow(request.remote_addr, username):
+            return render_template("login.html", error="Too many login attempts. Try again later."), 429
 
         # Find the user in the users table
         result = (
@@ -1425,23 +1428,20 @@ def login():
             .execute()
         )
 
-        # Username doesn't exist
-        if not result.data:
+        user = result.data[0] if result.data else None
+        password_matches = check_password_hash(
+            user["password_hash"] if user else unknown_user_hash, password
+        )
+        if not user or not password_matches:
             return render_template(
                 "login.html",
                 error="Invalid username or password."
             )
 
-        user = result.data[0]
-
-        # Check password against stored hash
-        if not check_password_hash(user["password_hash"], password):
-            return render_template(
-                "login.html",
-                error="Invalid username or password."
-            )
-
-        # Login successful
+        # Discard prior-account/anonymous state and rotate CSRF on authentication.
+        session.clear()
+        session.permanent = True
+        ensure_csrf_token()
         session["user_id"] = user["id"]
         session["username"] = user["username"]
 
@@ -1449,7 +1449,7 @@ def login():
 
     return render_template("login.html")
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
 
     session.clear()

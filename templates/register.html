@@ -24,6 +24,7 @@
         {% endif %}
 
         <form method="POST" class="auth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <input
                 type="text"
@@ -39,6 +40,7 @@
                 name="password"
                 placeholder="Password"
                 autocomplete="new-password"
+                minlength="8" maxlength="128"
                 required
             >
 

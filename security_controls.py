@@ -1,0 +1,97 @@
+"""Small local security controls; no provider/database calls or persistent state."""
+from collections import OrderedDict
+from datetime import timedelta
+from hashlib import sha256
+from threading import Lock
+import secrets
+import time
+
+from flask import jsonify, render_template, request, session
+
+
+def configure_security(app, environment):
+    if environment not in {"development", "testing", "production"}:
+        raise ValueError("APP_ENV must be development, testing, or production.")
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=environment == "production",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        SESSION_REFRESH_EACH_REQUEST=False,
+    )
+
+    @app.context_processor
+    def csrf_context():
+        return {"csrf_token": ensure_csrf_token()}
+
+    @app.before_request
+    def protect_mutations():
+        if request.method not in {"POST", "PUT", "PATCH", "DELETE"} or request.endpoint is None:
+            return None
+        # Keep the established authentication responses; these routes reject
+        # anonymous callers before any provider/database operation.
+        if "user_id" not in session and request.endpoint not in {"login", "register", "logout"}:
+            return None
+        if request.endpoint == "dashboard_profile_update" and request.content_length and request.content_length > 2 * 1024 * 1024:
+            return "Profile upload exceeds the 2 MB request limit.", 413
+        expected = session.get("dashboard_csrf")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+        if valid_csrf(expected, supplied):
+            return None
+        error = "Invalid or expired security token. Refresh the page and try again."
+        if request.endpoint in {"login", "register"}:
+            return render_template(request.endpoint + ".html", error=error), 403
+        if request.endpoint in {"home", "generate_conversation_title", "set_conversation_model", "set_conversation_fallback"}:
+            return jsonify(error=error), 403
+        return error, 403
+
+
+def ensure_csrf_token():
+    if not session.get("dashboard_csrf"):
+        session["dashboard_csrf"] = secrets.token_urlsafe(32)
+    return session["dashboard_csrf"]
+
+
+def valid_csrf(expected, supplied):
+    return (isinstance(expected, str) and isinstance(supplied, str)
+            and bool(expected) and len(supplied) <= 128
+            and secrets.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8")))
+
+
+class LoginThrottle:
+    """Bounded, thread-safe fixed windows per client and client/account pair.
+
+    No account-wide lock: another IP cannot lock out a victim's account.
+    Rejected attempts do not extend the window. This is per-process only.
+    """
+    def __init__(self, window=900, client_limit=30, pair_limit=5, max_entries=4096, clock=time.monotonic):
+        self.window = window
+        self.client_limit = client_limit
+        self.pair_limit = pair_limit
+        self.max_entries = max_entries
+        self.clock = clock
+        self.entries = OrderedDict()
+        self.lock = Lock()
+
+    def allow(self, client, username):
+        # Hash identifiers so no raw username/IP is retained in this cache.
+        client_key = sha256((client or "unknown").encode()).digest()
+        account_key = sha256(username.casefold().encode()).digest()
+        keys = [(client_key,), (client_key, account_key)]
+        with self.lock:
+            now = self.clock()
+            # Entries remain ordered by creation, not access; O(expired entries).
+            while self.entries and next(iter(self.entries.values()))[0] <= now:
+                self.entries.popitem(last=False)
+            for key, limit in zip(keys, [self.client_limit, self.pair_limit]):
+                if key in self.entries and self.entries[key][1] >= limit:
+                    return False
+            missing = sum(key not in self.entries for key in keys)
+            # Fail closed for new buckets until a slot expires, rather than
+            # allowing identifier churn to evict an attacker's active limits.
+            if len(self.entries) + missing > self.max_entries:
+                return False
+            for key in keys:
+                expires, count = self.entries.get(key, (now + self.window, 0))
+                self.entries[key] = (expires, count + 1)
+            return True
