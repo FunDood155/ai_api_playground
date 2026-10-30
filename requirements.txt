@@ -4,4 +4,4 @@ supabase==2.33.0
 python-dotenv==1.2.4
 livereload==2.7.1
 reportlab==4.4.9
-Pillow==12.3.0
+Pillow==13.0.0

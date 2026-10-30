@@ -478,7 +478,7 @@ References:
 | 4 CSRF/session | All mutations/tokens/lifecycle/methods; expired form recovery | Application tests passed; copied-cookie revocation unresolved |
 | 5 Input/content | Bounds, encoding, Markdown, uploads, CSV/PDF/export tests | Implemented; no infrastructure resource budget or strict CSP |
 | 6 Database | Checked-in SQL + live read-only RLS/ACL/RPC/FK/advisor metadata | **Blocked** on separately authorized DB design/deployment and real role tests |
-| 7 Config/dependencies | Safe errors/headers/debug guard; scans/SRI; DOMPurify update | Partial: **Pillow advisories unresolved**; production setup remains operator work |
+| 7 Config/dependencies | Safe errors/headers/debug guard; scans/SRI; DOMPurify update | Pillow findings resolved by 13.0.0 follow-up below; production setup remains operator work |
 | 8 Regression/sign-off | Sequential checkpoints, clean-install full suite, real Chromium/fake services | Automated verification ready; **final sign-off blocked** by DB/dependency/local acceptance |
 
 ### User/Main Chat local acceptance (two disposable accounts)
@@ -530,3 +530,47 @@ local acceptance, database migrations, Pillow 13 upgrade or deployment. The meta
 inspection was live and read-only; the 150 tests/83 browser checks used fake services.
 **Final Stage 8 sign-off remains blocked**, even though the authorized source work,
 audit proposals and automated regression checks are prepared for Main Chat review.
+
+
+## Pillow-only authorized follow-up — current result (2026-10-30)
+
+Base: `b390d6e656715e78df11e0e9cfebbe56327be4cc`, existing
+`feature/security_review` branch. This follow-up supersedes only the earlier
+Pillow-unresolved/upgrade-pending status; the original 12.3.0 audit records and
+Stages 4–8 verification remain historical evidence. Database/release-sign-off
+blockers are unchanged. No database connections or changes were made in this task;
+`database-security-proposal.md` is untouched.
+
+- `requirements.txt`: Pillow pin only changed from 12.3.0 to **13.0.0**. PyPI's
+  version-specific metadata confirmed availability and Python **>=3.11**. A clean
+  environment on Python **3.12.14** installed successfully; other direct pins were
+  unchanged. Windows and other Python versions were not tested here.
+- No compatibility changes were required in `dashboard_profile.py`. Its accepted
+  decoder-format restriction, 1 MiB/9-million-pixel limits, EXIF orientation,
+  safe JPEG reencoding and metadata removal all remain intact.
+- Four focused tests in `tests/test_pillow_avatars.py` demonstrate JPEG/PNG/WebP
+  resizing/reencoding; orientation/EXIF removal; empty, invalid, unexpected-format,
+  oversized-byte and excessive-pixel rejection; saved-avatar refresh persistence;
+  invalid replacement preserving the saved avatar; and other account preservation.
+- `python -m unittest discover -s tests -p test_pillow_avatars.py -v`: **4 passed**.
+- `python -m unittest discover -s tests -p test_remaining_security.py -v`: **14 passed**.
+- Clean-environment `python -m unittest discover -s tests -v`: **154 passed**.
+- `python -m pip check`: **no broken requirements**.
+- `python -m py_compile dashboard_profile.py tests/test_pillow_avatars.py`: passed.
+- Fresh `pip-audit 2.10.1 -r requirements.txt --format json`: exit **0**, **52 resolved
+  packages, zero known vulnerabilities**, including Pillow 13.0.0. The prior 39
+  Pillow advisory records are absent from this fresh scan. Actual output is appended
+  to `dependency-audit-2026-10-30.json`; the prior findings are not erased. This is
+  a point-in-time advisory check, not proof that unknown vulnerabilities do not exist.
+- Real Chromium / local Flask Profile checks: **13 passed**, zero JavaScript page
+  errors. JPEG, PNG and WebP uploads become resized JPEGs, remain after refresh,
+  and invalid replacement preserves the saved photo. The account store was fake;
+  no live Supabase or Gemini was used.
+
+Manual acceptance: using a disposable account locally, upload a real JPEG/PNG/WebP
+Profile photo and refresh to confirm it persists with your actual backend.
+Pillow's reported dependency blocker is resolved. This does not complete database
+hardening, real-service/user acceptance, deployment verification or final Stage 8
+sign-off. Do not advance automatically to database or reliability work.
+
+Version metadata: https://pypi.org/pypi/Pillow/13.0.0/json
