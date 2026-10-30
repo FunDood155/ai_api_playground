@@ -237,7 +237,7 @@ def home():
             else None
         )
 
-        if conversation_id is not None and conversation_id <= 0:
+        if conversation_id is not None and not 1 <= conversation_id <= 9223372036854775807:
             raise ValueError
 
     except (ValueError, TypeError):
@@ -295,6 +295,9 @@ def home():
 
         if not prompt:
             return jsonify({"error": "Please enter a prompt."}), 400
+
+        if len(prompt) > 32000:
+            return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
 
         selected_model = request.form.get("model_id", conversation_model)
         if selected_model not in GEMINI_MODELS:
@@ -762,7 +765,7 @@ def search_messages():
 
 
     except Exception:
-        app.logger.exception("Message search failed")
+        app.logger.warning("Message search failed")
 
         return jsonify({
             "error": "Message search is temporarily unavailable."
@@ -957,7 +960,7 @@ def get_export_messages(conversation_id):
         return response
 
     except Exception:
-        app.logger.exception("Unable to load selectable messages")
+        app.logger.warning("Unable to load selectable messages")
 
         return jsonify({
             "error": "Unable to load messages right now."
@@ -1307,7 +1310,7 @@ def dashboard_export():
         for row in data["report_rows"]:
             # Guard against spreadsheet formula execution in downloaded CSVs.
             safe_row = {
-                key: ("'" + value if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value)
+                key: ("'" + value if isinstance(value, str) and (value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))) else value)
                 for key, value in row.items()
             }
             writer.writerow(safe_row)
@@ -1346,6 +1349,7 @@ def dashboard_profile_update():
     updates = {}
     saved = False
     password_error = None
+    validated = False
     try:
         if action == "display_name":
             display_name = request.form.get("display_name", "").strip()
@@ -1384,6 +1388,7 @@ def dashboard_profile_update():
         else:
             raise ValueError("Unsupported profile action.")
 
+        validated = True
         result = supabase.table("users").update(updates).eq(
             "id", session["user_id"]
         ).execute()
@@ -1392,7 +1397,11 @@ def dashboard_profile_update():
         flash(profile_save_message(action, request.form.get("avatar_action")), "success")
         saved = True
     except ValueError as exc:
-        flash((password_error or "Password change could not be confirmed. Try again later.") if action == "password" else str(exc), "error")
+        if action == "password":
+            message = password_error or "Password change could not be confirmed. Try again later."
+        else:
+            message = "Profile could not be saved. Try again later." if validated else str(exc)
+        flash(message, "error")
     except Exception:
         if action == "password":
             flash("Password change could not be confirmed. Try again later.", "error")
@@ -1677,7 +1686,7 @@ def model_availability():
             if exc.code in (403, 404):
                 status = "unavailable"
         except Exception:
-            app.logger.exception("Unable to check model metadata")
+            app.logger.warning("Unable to check model metadata")
 
         statuses.append({
             "model_id": model_id,
@@ -1701,10 +1710,13 @@ def rename_conversation(conversation_id):
     if "user_id" not in session:
         return redirect("/login")
 
-    new_title = request.form["title"].strip()
+    new_title = request.form.get("title", "").strip()
 
     if not new_title:
         return redirect("/")
+
+    if len(new_title) > 120 or not new_title.isprintable():
+        return "Title must be at most 120 characters and contain no control characters.", 400
 
     def save_manual_title():
         return (
@@ -1740,7 +1752,9 @@ def delete_conversation(conversation_id):
     # Keep the current chat open if a different chat was deleted.
     return_id = request.form.get("return_conversation_id", "")
 
-    if return_id.isdecimal() and int(return_id) != conversation_id:
+    if (return_id.isascii() and return_id.isdecimal() and len(return_id) <= 19
+            and 1 <= int(return_id) <= 9223372036854775807
+            and int(return_id) != conversation_id):
         return redirect(url_for(
             "home",
             conversation_id=int(return_id)
@@ -1750,6 +1764,8 @@ def delete_conversation(conversation_id):
 
 from livereload import Server
 if __name__ == "__main__":
+    if app.config["APP_ENV"] == "production":
+        raise RuntimeError("Use a production WSGI server; the development server is disabled in production.")
     server = Server(app)
     server.watch("templates/")
     server.watch("static/")

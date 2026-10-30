@@ -43,6 +43,12 @@
             }
 
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            // Recover a lost cookie session without replacing the live inputs.
+            if (response.status === 403) {
+                const fresh = page.querySelector('.auth-form input[name="csrf_token"]');
+                const current = form.querySelector('input[name="csrf_token"]');
+                if (fresh && current && fresh.value) current.value = fresh.value;
+            }
             const serverError = page.querySelector(".auth-error");
             showError(serverError && serverError.textContent.trim()
                 ? serverError.textContent.trim()

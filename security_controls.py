@@ -7,12 +7,16 @@ import secrets
 import time
 
 from flask import jsonify, render_template, request, session
+from werkzeug.exceptions import HTTPException
 
 
 def configure_security(app, environment):
     if environment not in {"development", "testing", "production"}:
         raise ValueError("APP_ENV must be development, testing, or production.")
     app.config.update(
+        APP_ENV=environment,
+        MAX_CONTENT_LENGTH=2 * 1024 * 1024,
+        MAX_FORM_MEMORY_SIZE=256 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=environment == "production",
@@ -20,12 +24,40 @@ def configure_security(app, environment):
         SESSION_REFRESH_EACH_REQUEST=False,
     )
 
+    @app.after_request
+    def security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "same-origin"
+        if environment == "production" and request.is_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    @app.errorhandler(Exception)
+    def safe_unexpected_error(error):
+        if isinstance(error, HTTPException):
+            return error
+        # Exception bodies can contain SQL/provider details and user text.
+        app.logger.warning("Request failed (%s)", type(error).__name__)
+        message = "An unexpected server error occurred. Please try again."
+        if request.endpoint in {"login", "register"}:
+            return render_template(request.endpoint + ".html", error=message), 503
+        if request.endpoint in {"home", "generate_conversation_title", "search_messages",
+                                "get_export_messages", "set_conversation_model",
+                                "set_conversation_fallback", "model_availability"}:
+            return jsonify(error=message), 500
+        return message, 500
+
     @app.context_processor
     def csrf_context():
         return {"csrf_token": ensure_csrf_token()}
 
     @app.before_request
     def protect_mutations():
+        # URL converters accept arbitrary-size integers; PostgreSQL bigint does not.
+        cid = (request.view_args or {}).get("conversation_id")
+        if cid is not None and not 1 <= cid <= 9223372036854775807:
+            return "Conversation not found.", 404
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"} or request.endpoint is None:
             return None
         # Keep the established authentication responses; these routes reject

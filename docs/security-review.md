@@ -312,3 +312,221 @@ https://supabase.com/docs/guides/database/postgres/row-level-security
 
 No live Supabase/Gemini checks, database queries/mutations, migrations, deployment,
 user local acceptance or Stage 6 database authorization verification were performed.
+
+## Stages 4–8: sequential review (2026-10-30)
+
+Base: `bf0ec3bbdd50055f700e38bdb10ea03f88a82ff2` on the existing
+`feature/security_review` branch. Baseline was independently rerun: 136 tests passed.
+The earlier Stage 1–3 notes above remain historical evidence, not final sign-off.
+No database writes, migrations, policies, grants, RPC edits, deployment, PR or merge
+were performed. Read-only live catalog/advisor inspection is distinguished below
+from fake-service application testing.
+
+### Stage 4 — CSRF and sessions
+
+All 11 mutation endpoints were audited: home/chat send/retry, registration, login,
+logout, title, model, fallback, rename, delete, selected export POST and Profile.
+The Stage 3 route inventory covers their methods and identity sources. Token paths
+were traced through regular forms, dynamically created rename/delete forms, title
+JSON, model/fallback fetch headers, prompt FormData, export preview/download and
+Profile forms. Whole exports are read-only GET; new-chat/selection only redirect.
+Existing server-side token/session/ownership protections were retained.
+
+**Confirmed usability defect, low:** after cookie loss/expiry, a 403 auth response
+initializes a new token but `auth_forms.js` kept submitting the old hidden token.
+The handler now adopts only the replacement hidden token from the same-origin
+403 response. Username/password stay in the existing DOM, never echoed or stored;
+a second submission can succeed. It does not adopt another tab's authenticated
+token or silently retry a credential submission.
+
+Tests cover missing/wrong/cross-account/stale tokens across all mutations, tampered
+cookies, GET method rejection, successful login state clearing/rotation, cookie
+attributes/lifetime, logout and anonymous rejection. Stage 4 checkpoint: 3 new
+focused tests passed; existing security tests remain in the full suite. Actual
+expired-cookie recovery on both auth pages and successful retry passed in Chromium.
+
+**Remaining architecture limits:** signed-cookie logout/password changes cannot
+revoke a copied cookie on another device; expiry is not a strict inactivity timer.
+Parallel cookie responses can race across tabs. Shared session state/revocation and
+distributed throttling need separate design; this work does not claim to solve them.
+
+### Stage 5 — input and content security
+
+**Confirmed missing bounds, medium availability risk:** new chat submissions were
+unbounded and manual titles had no size/control checks; arbitrary-size Python IDs
+could exceed database bigint, and huge return IDs could raise conversion errors.
+Changes: global 2 MiB request and 256 KiB non-file form-field limits; new prompts
+maximum 32,000 characters; manual rename maximum 120 printable characters; bigint
+bounds for query/path conversation IDs; bounded ASCII delete return-ID parsing.
+Matching composer/rename HTML limits apply, including dynamically created controls.
+Historical stored prompts/titles are not truncated or migrated. UTF-16 browser
+maxlength can be stricter than Python Unicode-character length for astral symbols.
+
+**Defense in depth, low/content spoofing:** DOMPurify now explicitly forbids forms,
+buttons, textareas, selects, styles, iframes/objects/embeds and inline style
+attributes in AI Markdown. Sanitization remains after Marked parsing; ordinary
+Markdown, tables, code, links and task checkboxes still work. User/history/template
+text remains Jinja-escaped or assigned with textContent; JSON config uses tojson.
+Raw source is retained for exact copy, not reinterpreted as trusted HTML. Remote
+Markdown images/links remain supported and can contact external sites; no claim
+of a network privacy sandbox is made.
+
+**Confirmed CSV guard gap, low/conditional:** leading whitespace/control characters
+could bypass the existing formula prefix check. Dashboard CSV now apostrophe-prefixes
+whitespace-prefixed formula markers and leading tab/newline/CR cells as well.
+JSON/plain text/Markdown exports remain downloads of authorized data; importing
+raw exported content into another interpreter is the recipient's responsibility.
+PDF renderer escapes content and permits only HTTP(S) hyperlinks, not arbitrary
+file/data/javascript destinations. It has no DB queries or remote-image fetch path.
+
+Avatar checks retain 1 MiB bytes, 9 million pixels, supported detected formats,
+JPEG reencoding/EXIF removal and 256-pixel dimensions. Stage 7 additionally restricts
+Pillow's opener formats before parsing (below). Invalid modes/dates/settings and
+selected export groups retain existing server validation and owner restrictions.
+Stage 5 checkpoint: 10 cumulative focused tests passed (bounds/no writes, huge IDs,
+request limits, image rejection/reencoding, escaping, CSV/export parameters, PDF).
+
+**Resource limits not solved:** no infrastructure request/time/concurrency limiter
+or maximum historical export size was added; large owned histories and long AI
+responses can still consume resources. DOMPurify is not a substitute for keeping
+browser dependencies patched.
+
+### Stage 6 — database audit / blocked deployment work
+
+All checked-in SQL and application queries were reviewed. Read-only live catalog
+and security-advisor checks were possible on the connected project named
+`ai api playground`; no private row data or secrets were read. Snapshot:
+- All three tables have RLS enabled, FORCE RLS false, and no policies.
+- anon/authenticated do not bypass RLS; service_role does. Table grants are broad.
+- Both deployed completion RPCs are invoker functions with PUBLIC/anon/authenticated/
+  service_role EXECUTE, no explicit application-owner check and mutable search_path.
+- FK cascades users → conversations → messages and username uniqueness are present.
+- Advisor returned three INFO no-policy notices and two WARN search_path notices.
+
+No-policy RLS denies ordinary row access for non-bypass roles: broad ACLs alone do
+not prove public data exposure. Conversely, service_role bypass makes the trusted
+server/application boundary critical. The effective Flask credential role was not
+read/inferred from secrets. Direct anonymous API behavior, role inheritance/default
+privileges, data API exposure and live write/concurrency isolation were not tested.
+
+**Conditional high-impact unresolved boundary:** custom Flask integer user IDs are
+not Supabase Auth identities; current RPCs do not atomically authenticate an owner.
+Application rechecks leave check-to-operation races with privileged external changes.
+A safe fix needs coordinated trusted-role/grant/RPC design and deployment, excluded
+by this assignment. See `database-security-proposal.md` for precise prerequisites,
+a versioned owner-checked/locked invoker RPC design, least-privilege proposals,
+disposable-account verification and rollback. It is **NOT APPLIED**. Stage 6 remains
+blocked for approval/implementation of that database work; not marked solved.
+Stage 6 checkpoint: 16 authorization tests passed; metadata SELECTs/advisors only.
+
+### Stage 7 — configuration, keys and dependencies
+
+**Confirmed error-detail exposure, medium:** uncaught backend errors could reach
+framework/debug handling; several logs retained raw exception tracebacks. A safe
+exception handler now preserves HTTP errors (400/403/404/405/413 etc.) but returns
+generic HTML/JSON for unexpected failures; logs record category/type only. Profile
+DB ValueErrors are no longer mistaken for safe validation messages. Search/preview/
+metadata failure logs no longer include raw provider/database exception bodies.
+
+**Configuration hardening:** responses add nosniff, SAMEORIGIN framing and same-origin
+referrer policy. HSTS is sent only for production HTTPS requests; local HTTP remains
+usable. APP_ENV=production refuses the built-in livereload debug entry point; this
+is not a replacement production server/deployment. The operator must still configure
+production APP_ENV, strong secret, HTTPS, trusted proxy handling, WSGI/worker limits,
+timeouts and debug=False. No broad ProxyFix trust or guessed deployment config added.
+A strict CSP is deferred: existing inline scripts/styles require a coordinated
+nonce/hash migration; adding unsafe-inline would not establish strict script policy.
+
+Tracked current source was scanned for common Google/GitHub/Supabase-secret/JWT/
+private-key patterns: zero matches. No tracked .env files; ignore rules now cover
+.env variants and common virtual environments. This heuristic scan is not a full
+history/secret audit, does not prove secrets never existed, and never opened .env.
+No live credentials were inspected. Direct Python pins remain unchanged.
+
+**Dependency scans (2026-10-30):** pip-audit 2.10.1 resolved 52 packages from pinned
+requirements and exited 1, reporting 39 advisory records in Pillow 12.3.0 with fixes
+listed at 13.0.0; aliases may overlap and not all paths are reachable. Compact versions,
+IDs/aliases/fixes are saved in `dependency-audit-2026-10-30.json`. The major upgrade
+is outside authorization, so the advisories remain unresolved/release-blocking
+pending a separately approved upgrade and compatibility tests. An upstream Pillow
+advisory was also checked (GHSA-78g4-xqwv-q3g8). Avatar processing now passes
+formats=(JPEG,PNG,WEBP) to Image.open *before* parsing; this reduces unused-codec
+exposure but is **not** a fix for all affected image operations.
+
+npm audit initially flagged DOMPurify 3.3.2 (one vulnerable package with multiple
+advisory records). It was updated within major 3 to **3.4.17**, confirmed against
+upstream releases; the exact CDN bytes were compared to the installed npm package
+and a new SHA-384 SRI computed. Marked stays 15.0.12. Final npm audit for those two
+exact packages reports zero known vulnerabilities. Advanced hook/IN_PLACE modes
+named in several advisories are not used by this app; that is not a reason to leave
+the sanitizer unpatched. SRI/CORS and rich-render/copy tests passed with new bytes.
+Scans are point-in-time database results, not guarantees of vulnerability absence.
+Stage 7 checkpoint: 14 cumulative focused tests passed.
+
+References:
+- https://flask.palletsprojects.com/en/stable/web-security/
+- https://github.com/python-pillow/Pillow/security/advisories/GHSA-78g4-xqwv-q3g8
+- https://github.com/cure53/DOMPurify/releases/tag/3.4.17
+
+### Stage 1–8 security matrix / release status
+
+| Stage | Reviewed evidence / action | Status and limitation |
+| --- | --- | --- |
+| 1 Inventory | Six scoped fixes; route/dependency notes above | Implemented; not production sign-off |
+| 2 Auth/password | Validation, independent throttles, legacy hashes, Profile tests | Implemented; local/per-process limits and no cross-device revocation |
+| 3 Authorization | Full route inventory; async owner checks and 2-account tests | Application review ready; atomic DB boundary not established |
+| 4 CSRF/session | All mutations/tokens/lifecycle/methods; expired form recovery | Application tests passed; copied-cookie revocation unresolved |
+| 5 Input/content | Bounds, encoding, Markdown, uploads, CSV/PDF/export tests | Implemented; no infrastructure resource budget or strict CSP |
+| 6 Database | Checked-in SQL + live read-only RLS/ACL/RPC/FK/advisor metadata | **Blocked** on separately authorized DB design/deployment and real role tests |
+| 7 Config/dependencies | Safe errors/headers/debug guard; scans/SRI; DOMPurify update | Partial: **Pillow advisories unresolved**; production setup remains operator work |
+| 8 Regression/sign-off | Sequential checkpoints, clean-install full suite, real Chromium/fake services | Automated verification ready; **final sign-off blocked** by DB/dependency/local acceptance |
+
+### User/Main Chat local acceptance (two disposable accounts)
+
+1. Login/Register wrong input keeps both fields; expired-session rejection retains
+   inputs and the next corrected submission works. Valid auth redirects; logout
+   requires POST; refresh old tabs after switching accounts.
+2. As A, try B's chat IDs in load/send/title/settings/search/previews/all export
+   formats/selected groups. Expect 401/403/404 or established no-op redirects,
+   no B data and no B writes. Check both accounts' Dashboard/Profile separately.
+3. Send/retry a normal multiline/Unicode chat; verify persistence, AI title,
+   model/fallback, conversation switch/rename/delete, search/jump/copy, selected and
+   whole txt/md/pdf/json exports and Dashboard csv/json. Confirm real Gemini/Supabase.
+4. Reject >32,000-character prompts and >120-character/control titles; test safe
+   avatar upload plus fake/oversize rejection; keep older saved long records readable.
+5. Verify all themes and desktop/mobile layout; AI Markdown code/tables/tasks still
+   render. Confirm CDN/SRI scripts load over the user's actual network.
+6. Do not approve production release until the DB proposal, Pillow upgrade and
+   deployment configuration decisions are resolved and their actual integration
+   tests reviewed. No destructive live tests or production-data experiments.
+
+### Stage 8 — final executed checks
+
+- Baseline: `python -m unittest discover -s tests -v` — 136 passed.
+- Stage 4 checkpoint: `python -m unittest discover -s tests -p test_remaining_security.py -v` — 3 passed.
+- Stage 5 checkpoint, same command after input tests — 10 passed.
+- Stage 6: `python -m unittest discover -s tests -p test_authorization.py -v` — 16 passed; read-only catalog/advisor checks described above.
+- Stage 7 focused remaining-security checkpoint — 14 passed.
+- Fresh isolated environment installed only `requirements.txt`; final
+  `python -m unittest discover -s tests -v` — **150 passed** in 6.629 seconds.
+- Clean-environment `python -m pip check` — no broken requirements.
+- `python -m compileall -q app.py security_controls.py dashboard_profile.py tests`,
+  `node --check static/auth_forms.js` and whitespace checks — passed.
+- Chromium with real local Flask requests/cookies/forms and fake DB/Gemini:
+  **83 checks passed** (34 chat/settings/exports/Profile/UI; 14 auth input/redirect/
+  network; 14 two-account isolation; 21 expiry recovery/content/theme/mobile).
+  Page-error collection suites reported zero JavaScript errors. All six themes,
+  390px composer, desktop/mobile logout, new DOMPurify SRI execution, code/table/task
+  rendering, hostile Markdown and repeated CSRF rejection/recovery were exercised.
+  CDN routing used exact npm bytes previously compared with the production URL;
+  external CDN delivery on the user's machine is still a local acceptance item.
+- Dependency audits deliberately are not reported as universally passing: Python
+  audit exited 1 for the documented Pillow records; final two-package npm audit
+  exited 0 with zero reported vulnerabilities. Findings are retained, not hidden.
+
+**Not performed:** real chat/auth writes against live Supabase, real Gemini calls,
+actual credential-role proof, real database authorization/concurrency tests, user
+local acceptance, database migrations, Pillow 13 upgrade or deployment. The metadata
+inspection was live and read-only; the 150 tests/83 browser checks used fake services.
+**Final Stage 8 sign-off remains blocked**, even though the authorized source work,
+audit proposals and automated regression checks are prepared for Main Chat review.
