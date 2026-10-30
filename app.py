@@ -57,6 +57,12 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 configure_security(app, os.getenv("APP_ENV", "development"))
+# Keep the deployed RPC until the separately approved migration is verified.
+app.config["AI_COMPLETION_RPC"] = os.getenv("AI_COMPLETION_RPC", "complete_ai_prompt_with_model")
+if app.config["AI_COMPLETION_RPC"] not in {
+    "complete_ai_prompt_with_model", "complete_ai_prompt_with_model_v2"
+}:
+    raise RuntimeError("AI_COMPLETION_RPC must name the legacy or prepared v2 completion RPC.")
 login_throttle = LoginThrottle()
 registration_throttle = RegistrationThrottle()
 # Verify a password hash for unknown users too, without real credentials.
@@ -407,7 +413,7 @@ def home():
             # Save response + model attribution in the SAME transaction.
             # The earlier complete_ai_prompt RPC remains untouched.
             require_owned_conversation(conversation_id, session["user_id"])
-            completion = supabase.rpc("complete_ai_prompt_with_model", {
+            completion_params = {
                 "p_message_id": message_id,
                 "p_conversation_id": conversation_id,
                 "p_reply": response.text,
@@ -418,7 +424,11 @@ def home():
                 ),
                 "p_model_attempts": attempts,
                 "p_model_usage": safe_usage_metadata(response),
-            }).execute()
+            }
+            rpc_name = app.config["AI_COMPLETION_RPC"]
+            if rpc_name == "complete_ai_prompt_with_model_v2":
+                completion_params["p_user_id"] = session["user_id"]
+            completion = supabase.rpc(rpc_name, completion_params).execute()
 
             if completion.data is not True:
                 return jsonify({

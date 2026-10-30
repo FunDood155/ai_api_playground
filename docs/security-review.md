@@ -574,3 +574,33 @@ hardening, real-service/user acceptance, deployment verification or final Stage 
 sign-off. Do not advance automatically to database or reliability work.
 
 Version metadata: https://pypi.org/pypi/Pillow/13.0.0/json
+
+## Stage 6 preparation follow-up — 2026-10-30 (not deployed)
+
+Base `21e9f9330abb40b0c77b86e6ee5c4c4d91751292`, same feature/security_review branch.
+Prepared `migrations/20261030180938_prepare_owner_checked_completion.sql`: gated,
+manual transaction creating an owner-checked/locked invoker v2 completion RPC,
+closing untrusted private table/sequence/legacy RPC privileges and narrowing v2
+execution. No live SQL was applied. Backend role remains unverified (user could not
+confirm it without secrets); migration gates intentionally stay unset. No role was
+guessed. Read-only live metadata now also includes memberships/default ACLs/sequence
+rights, no column grants/public views and no catalog RPC dependents; this is not
+external caller proof. No private rows or credentials were read.
+
+Flask's optional AI_COMPLETION_RPC selector defaults to the unchanged legacy RPC.
+Only explicit later activation uses v2 and passes the session owner; no browser
+owner and no automatic downgrade. No auth architecture, UI, dependencies, Pillow or
+historical data changes. See `database-security-proposal.md` for preflight conditions,
+exact deployment gates, safe rollback, evidence and remaining uncertainties.
+
+Verification: 6 new Flask activation tests, full **160-test suite passed**; actual
+prepared SQL passed **44 checks in disposable PGlite PostgreSQL** with fake accounts
+and roles; **34 Chromium regression checks passed** with fake provider/database and
+zero JS page errors. Python/Node syntax checks passed. PGlite cannot prove true
+multi-session contention; real role, PostgREST and concurrency verification remain.
+
+**Live SQL applied: NO. App default switched: NO.** Stage 6 and final Stage 8 sign-off
+remain blocked on independent backend-role proof/caller review, separately approved
+live migration and activation, actual concurrency/integration tests and local user
+acceptance. Existing Pillow resolution remains intact. Do not mark this prepared
+implementation as completed database rollout.

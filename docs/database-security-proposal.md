@@ -99,3 +99,157 @@ search_path during the authorized function revision rather than adding DEFINER.
   definitions and matching application version. No DROP/TRUNCATE/data reset.
   Do not restore public access automatically as a shortcut; evaluate security impact.
 - Final deployment and live verification require separate explicit approval.
+
+## Prepared Stage 6 implementation — 2026-10-30 (NOT APPLIED TO LIVE DB)
+
+Base: `21e9f9330abb40b0c77b86e6ee5c4c4d91751292`. The user's subsequent handoff
+allows preparation/testing, not live SQL or activation. The backend identity question
+was asked without requesting a credential; the user could not verify it. **Backend
+role remains unverified. Do not substitute the management connector's SQL role for
+Flask's effective role.** The following is gated preparation, not rollout readiness.
+
+### Checkpoint A — refreshed metadata and caller evidence
+
+Read-only catalog SELECTs confirmed the earlier RLS/table ACL/RPC/FK snapshot.
+Additional metadata:
+- anon/authenticated have no bypass-RLS flag; service_role has bypass-RLS.
+- authenticator is a member of anon/authenticated/service_role with SET allowed but
+  INHERIT false. This is the trusted API gateway pattern, not evidence that anon
+  can SET ROLE service_role. postgres also has those memberships with inheritance;
+  supabase_realtime_admin has SET memberships with INHERIT false. No membership
+  from anon/authenticated to service_role was returned.
+- public.users_id_seq, conversations_id_seq, messages_id_seq are the actual attached
+  ID sequences. Their ACLs grant read/write/usage to anon/authenticated/service_role.
+- Public-schema default table/sequence/function ACLs from postgres and
+  supabase_admin grant broadly to the same roles. Revoking existing objects alone
+  does not fix those defaults for future objects. Global defaults are deliberately
+  not altered here because that can affect unrelated consumers/objects.
+- No per-column ACLs, public views/materialized views, or catalog dependents of the
+  two existing completion RPCs were returned. Zero catalog dependents is **not**
+  proof of zero external clients, dynamic SQL callers or browser/API consumers.
+- Both deployed legacy invoker RPCs have PUBLIC/anon/authenticated/service_role
+  EXECUTE and no fixed search_path; definitions were read, not changed.
+- Source inventory: the repository has one active completion caller in `app.py`;
+  no frontend Supabase client/direct table/RPC caller was found. External callers,
+  effective Flask role and complete Data API exposure settings remain unknown.
+No .env, live key/JWT, private row values or request logs were inspected.
+
+### Checkpoints B/C — prepared artifacts
+
+`migrations/20261030180938_prepare_owner_checked_completion.sql` was created using
+the Supabase CLI's local migration creation command and placed in this repository's
+existing manually applied `migrations/` convention. It is **not automatically run**.
+No `supabase db push`, remote migration command or connector DDL was executed.
+
+The migration's first transaction block refuses all changes unless an authorized
+operator independently verifies the backend role and all callers, then explicitly
+sets both session-local review prerequisites in the SAME SQL connection:
+`ai_playground.verified_backend_role` (role name only) and
+`ai_playground.callers_reviewed=true`. The file leaves both unset. These review
+settings are an execution safety gate, not an authentication mechanism for RPCs.
+They must never contain a key/token/password. No settings have been made live.
+
+Preflight rejects missing/untrusted/nonexistent/superuser roles, anon/authenticated
+membership in the trusted role, unexpected RLS/policies/column ACLs, missing backend
+table/sequence/schema/legacy-function privileges, changed legacy signatures and an
+already existing v2 function. The current no-policy RLS design also requires the
+verified backend to bypass RLS; a non-bypass dedicated role needs a separate policy
+review. A future role cannot be selected just because it has a plausible name.
+
+Once prerequisites and separate live authorization are satisfied, the proposal:
+1. Adds `public.complete_ai_prompt_with_model_v2(bigint,bigint,bigint,text,text,text,text,jsonb,jsonb)`.
+   It is SECURITY INVOKER, explicitly schema-qualifies tables, and fixes search_path
+   to pg_catalog, pg_temp. Owner ID is a server trust-boundary assertion, not user
+   authentication or Supabase Auth identity.
+2. Locks the conversation matching conversation ID and trusted application owner
+   via FOR UPDATE, then conditionally updates the matching pending user message,
+   then inserts the AI response with all existing attribution/usage metadata.
+   Any false match makes no message change; insert failure rolls the transition
+   back. Row locks last until transaction end, including deletion/owner changes.
+3. Revokes private table and attached sequence rights from PUBLIC/anon/authenticated,
+   and execution of both legacy RPCs from those roles. It fixes legacy search_path
+   without deleting functions or removing existing trusted-server access.
+4. Clears default-granted execution on v2 from all non-owner recipients and grants
+   execution only to the independently verified backend role. Function owner/admin
+   capability remains inherent to PostgreSQL; this is not a claim to restrict admins.
+   Existing broad defaults remain a future-object governance issue, explicitly
+   recorded rather than globally rewritten.
+
+`app.py` adds one narrow server configuration: `AI_COMPLETION_RPC`. Unset means
+`complete_ai_prompt_with_model` exactly as before. The only opt-in value is
+`complete_ai_prompt_with_model_v2`; any other startup value is rejected. V2 adds
+`p_user_id=session['user_id']`; browser owner/RPC fields are ignored. Response/error,
+expired-request 409, model attribution and existing ownership checks remain intact.
+There is no automatic legacy fallback after a v2 error (that could bypass hardening
+or duplicate work). This branch has NOT switched the deployed/running default.
+
+### Precise staged activation gate (not authorized/executed)
+
+1. Verify privately the actual Flask backend role and credential isolation. Review
+   all external consumers and role/default/sequence grants. No secrets are needed
+   in chat. If this cannot be established, STOP rollout; the prepared file refuses
+   to run without that operator review.
+2. Review the SQL/ACL snapshot and obtain separate explicit approval for the exact
+   live migration. Test a disposable Supabase/PostgreSQL clone with the actual role
+   topology first, including separate sessions and real PostgREST calls.
+3. Apply the reviewed migration manually in one transaction as an authorized
+   administrative role, supplying only the verified ROLE NAME and caller-review
+   settings in that same connection. Any failed preflight aborts everything; use
+   ROLLBACK and investigate rather than bypassing guards. Refresh PostgREST's schema
+   cache through the separately approved administration workflow.
+4. Independently inspect v2 definition/search_path, grants, table/sequence rights
+   and legacy server compatibility. Prove anon/authenticated direct calls deny,
+   while the verified server can use legacy and v2. Never test on personal records.
+5. Only after SQL and API verification, separately authorize the environment/deploy
+   change `AI_COMPLETION_RPC=complete_ai_prompt_with_model_v2` and restart the app.
+   Repeat two-account registration/login/chat/retry/fallback/export/Profile checks.
+   Do not activate against a DB without v2: it will fail safely, not downgrade.
+
+### Safe rollback guidance
+
+Before any approved SQL change, capture exact object ACLs/defaults/function settings
+and definitions as metadata. If activation fails, stop new chat submissions, restore
+`AI_COMPLETION_RPC` to the legacy name (or unset it) and restart the app. This does
+not need reopening any public privileges: the migration preserves backend legacy
+execution and no function/data removal is needed. Investigate why v2 failed.
+
+If an actual legitimate caller was missed, do not blindly restore all public rights.
+Review that caller and restore only the specifically approved captured privileges.
+Any DB rollback needs separate explicit authorization. Keep the unused v2 function
+in place with narrow grants during investigation; no DROP/TRUNCATE/reset is proposed.
+If function creation/revokes fail before COMMIT, roll back the whole transaction.
+
+### Checkpoint D — test evidence and limits
+
+- `python -m unittest discover -s tests -p test_completion_activation.py -v`:
+  **6 passed** (default compatibility, server identity, metadata, foreign IDs,
+  false/expired result, failed v2 without downgrade, invalid startup name).
+- `python -m unittest discover -s tests -v`: **160 passed** (154 existing + 6 new).
+- `tests/test_database_rpc.cjs`: **44 checks passed** against a disposable in-memory
+  PGlite PostgreSQL engine, with fake tables, accounts, role topology and legacy
+  function stubs. Actual prepared SQL was executed there, not a Python simulation.
+  Covers review gate failures, fixed invoker config, ACL/default-grant cleanup,
+  real direct permission denial, owner/message/state checks, metadata, duplicate
+  completion, serial owner-change/deletion orderings, cascades and insert-failure
+  rollback. External PGlite tooling was scratch-only, not an application dependency.
+- **Not tested:** genuine two-session lock contention/deadlocks/transaction isolation,
+  actual legacy function logic in the embedded fixture, Supabase/PostgREST deployment,
+  verified real backend credential role, live data mutations or real Gemini.
+  PGlite is single-session; serial order tests do not establish concurrent behavior.
+- Chromium + real local Flask HTTP with fake DB/Gemini: **34 checks passed**, zero
+  JavaScript page errors. Default legacy path, chat/retry/title, model/fallback,
+  rename/delete/search/copy/jump, exports, Profile/theme and logout still work.
+- Python compilation and Node syntax validation passed.
+
+To reproduce isolated SQL tests, provide an externally installed
+`@electric-sql/pglite` package via PGLITE_MODULE, then run
+`node tests/test_database_rpc.cjs`. No live connection URL is accepted by this test.
+The prepared migration must still be tested with actual independent PostgreSQL
+sessions: completion first vs delete first, completion first vs reassignment first,
+duplicate completion, mismatched IDs and transaction rollback. Confirm no orphan or
+cross-owner rows in every interleaving before approval.
+
+**Current result:** prepared and regression-tested, SQL applied to live Supabase NO,
+app default switched NO, live deployment NO. Role proof, external-caller compatibility,
+true concurrency tests, live authorization and coordinated activation remain blockers.
+Stage 6 is NOT complete or production-safe on this evidence alone.
