@@ -65,9 +65,13 @@ title_attempts = TitleAttempts()
 
 @app.after_request
 def private_authenticated_pages(response):
-    if request.endpoint in {"generate_conversation_title", "login", "register", "logout"} or (
-        "user_id" in session and request.endpoint in ("home", "dashboard")
-    ):
+    if request.endpoint in {
+        "home", "select_conversation", "new_chat", "search_messages",
+        "generate_conversation_title", "get_export_messages", "export_conversation",
+        "dashboard", "dashboard_export", "dashboard_profile_update",
+        "set_conversation_model", "set_conversation_fallback", "model_availability",
+        "rename_conversation", "delete_conversation", "login", "register", "logout",
+    }:
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -96,6 +100,29 @@ def filter_duplicate_failed_messages(messages):
             filtered.append(message)
 
     return filtered
+
+def require_owned_conversation(conversation_id, user_id):
+    rows = supabase.table("conversations").select("id").eq(
+        "id", conversation_id
+    ).eq("user_id", user_id).execute().data
+    if not rows:
+        raise PermissionError("Conversation not found.")
+
+
+def fail_owned_prompt(message_id, conversation_id, user_id, **metadata):
+    # A delayed failure must not touch a deleted or no-longer-owned chat.
+    try:
+        require_owned_conversation(conversation_id, user_id)
+        supabase.table("messages").update({"status": "failed", **metadata}).eq(
+            "id", message_id
+        ).eq("conversation_id", conversation_id).eq("role", "user").eq(
+            "status", "pending"
+        ).execute()
+    except Exception:
+        # Cleanup is best effort; never replace the safe original response with
+        # database exception text (which can contain private request details).
+        app.logger.warning("Prompt failure cleanup unavailable")
+
 
 def create_conversation_chat(conversation_id, user_id, model_id):
     # Confirm that this conversation belongs to the logged-in user
@@ -316,13 +343,22 @@ def home():
                 ]
                 if not fallback_models:
                     fallback_mode = "auto"
-            supabase.table("conversations").update({
+            model_update = supabase.table("conversations").update({
                 "model_id": selected_model,
                 "fallback_mode": fallback_mode,
                 "fallback_models": fallback_models,
             }).eq("id", conversation_id).eq(
                 "user_id", session["user_id"]
             ).execute()
+
+            if not model_update.data:
+                return jsonify({"error": "Conversation not found."}), 404
+
+        # Recheck after creation/settings changes before accepting an inserted ID.
+        try:
+            require_owned_conversation(conversation_id, session["user_id"])
+        except PermissionError:
+            return jsonify({"error": "Conversation not found."}), 404
 
         # Save the user's prompt
         try:
@@ -367,6 +403,7 @@ def home():
 
             # Save response + model attribution in the SAME transaction.
             # The earlier complete_ai_prompt RPC remains untouched.
+            require_owned_conversation(conversation_id, session["user_id"])
             completion = supabase.rpc("complete_ai_prompt_with_model", {
                 "p_message_id": message_id,
                 "p_conversation_id": conversation_id,
@@ -422,9 +459,7 @@ def home():
             })
 
         except PermissionError:
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             return jsonify({
                 "error": "Conversation not found."
@@ -434,13 +469,10 @@ def home():
             # No AI message was generated. Save the actual failed attempts
             # on the pending user prompt instead, in the same row update.
             # Keep the user prompt's content intact for retries and exports.
-            supabase.table("messages").update({
-                "status": "failed",
-                "ai_preferred_model_id": selected_model,
-                "ai_model_attempts": e.attempts,
-            }).eq("id", message_id).eq(
-                "conversation_id", conversation_id
-            ).eq("role", "user").eq("status", "pending").execute()
+            fail_owned_prompt(
+                message_id, conversation_id, session["user_id"],
+                ai_preferred_model_id=selected_model, ai_model_attempts=e.attempts,
+            )
 
             error_message, http_status = friendly_model_error(e)
             return jsonify({
@@ -454,12 +486,10 @@ def home():
             }), http_status
 
         except errors.APIError as e:
-            print("Gemini API Error:", e)
+            app.logger.warning("Chat provider request failed")
 
             # Mark the user prompt as failed
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             status_code = e.code
 
@@ -484,11 +514,9 @@ def home():
             }), status_code if status_code in (404, 429, 503) else 502
 
         except Exception as e:
-            print("Unexpected backend error:", e)
+            app.logger.warning("Chat backend request failed")
 
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             return jsonify({
                 "conversation_id": conversation_id,
