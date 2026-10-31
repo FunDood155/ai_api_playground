@@ -2123,3 +2123,6 @@ html[data-theme] .jump-to-latest:focus-visible {
 @media (max-width: 700px) {
     body.sidebar-open .jump-to-latest { visibility: hidden; }
 }
+
+/* Match the former logout link without adding form spacing. */
+.account-menu .logout-form { margin: 0; }

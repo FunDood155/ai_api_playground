@@ -147,7 +147,7 @@ class ThemeTests(unittest.TestCase):
         self.sign_in(2)
         self.assertIn(b'data-theme="aqua"', self.client.get("/").data)
         self.save("plum")
-        self.client.get("/logout")
+        self.client.post("/logout", data={"csrf_token": "test-csrf"})
         self.sign_in(1)
         self.assertIn(b'data-theme="forest"', self.client.get("/").data)
         self.assertEqual(self.db.records["users"][1]["appearance"], "plum")

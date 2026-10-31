@@ -264,7 +264,7 @@ class TitleRouteTests(unittest.TestCase):
         self.prompt = 'explain Java inheritance types with examples and detailed code\nKeep this full second line intact.'
 
     def new_chat(self, **data):
-        return self.client.post('/', data={'prompt': self.prompt, 'fallback_mode': 'off', **data})
+        return self.client.post('/', data={'csrf_token': 'test-csrf', 'prompt': self.prompt, 'fallback_mode': 'off', **data})
 
     def title_request(self, data, **extra):
         return self.client.post('/conversation/' + str(data['conversation_id']) + '/title',
@@ -415,7 +415,7 @@ class TitleRouteTests(unittest.TestCase):
 
     def test_manual_rename_before_generation_blocks_provider(self):
         data = self.new_chat().json
-        self.client.post('/rename-conversation/1', data={'title':'My manual title'})
+        self.client.post('/rename-conversation/1', data={'csrf_token': 'test-csrf', 'title':'My manual title'})
         self.assertEqual(self.title_request(data).json['title'], 'My manual title')
         self.provider.models.generate_content.assert_not_called()
 
@@ -427,8 +427,8 @@ class TitleRouteTests(unittest.TestCase):
                 manual = 'My manual title' if choice == 'My manual title' else data['conversation_title']
                 def generate(**kwargs):
                     if choice == 'away-and-back':
-                        self.client.post(f'/rename-conversation/{cid}', data={'title':'Temporary manual title'})
-                    self.client.post(f'/rename-conversation/{cid}', data={'title':manual})
+                        self.client.post(f'/rename-conversation/{cid}', data={'csrf_token': 'test-csrf', 'title':'Temporary manual title'})
+                    self.client.post(f'/rename-conversation/{cid}', data={'csrf_token': 'test-csrf', 'title':manual})
                     return SimpleNamespace(text='Java Inheritance Types and Examples')
                 self.provider.models.generate_content.side_effect = generate
                 response = self.title_request(data)
@@ -448,7 +448,7 @@ class TitleRouteTests(unittest.TestCase):
     def test_manual_rename_after_generation_remains_authoritative(self):
         data = self.new_chat().json
         self.title_request(data)
-        self.client.post('/rename-conversation/1', data={'title':'Final manual choice'})
+        self.client.post('/rename-conversation/1', data={'csrf_token': 'test-csrf', 'title':'Final manual choice'})
         self.assertEqual(self.title_request(data).json['title'], 'Final manual choice')
         self.provider.models.generate_content.assert_called_once()
 

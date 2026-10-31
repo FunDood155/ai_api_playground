@@ -127,7 +127,7 @@ def process_avatar(upload):
     if not raw or len(raw) > MAX_UPLOAD:
         raise ValueError("Choose an image smaller than 1 MB.")
     try:
-        with Image.open(BytesIO(raw)) as opened:
+        with Image.open(BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as opened:
             if opened.format not in ("JPEG", "PNG", "WEBP"):
                 raise ValueError("Use a JPG, PNG, or WebP image.")
             if opened.width * opened.height > 9_000_000:

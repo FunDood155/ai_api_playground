@@ -4,6 +4,7 @@ import re
 import unicodedata
 import csv
 import secrets
+from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
 from conversation_titles import (
@@ -55,13 +56,28 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
+configure_security(app, os.getenv("APP_ENV", "development"))
+# Keep the deployed RPC until the separately approved migration is verified.
+app.config["AI_COMPLETION_RPC"] = os.getenv("AI_COMPLETION_RPC", "complete_ai_prompt_with_model")
+if app.config["AI_COMPLETION_RPC"] not in {
+    "complete_ai_prompt_with_model", "complete_ai_prompt_with_model_v2"
+}:
+    raise RuntimeError("AI_COMPLETION_RPC must name the legacy or prepared v2 completion RPC.")
+login_throttle = LoginThrottle()
+registration_throttle = RegistrationThrottle()
+# Verify a password hash for unknown users too, without real credentials.
+unknown_user_hash = generate_password_hash(secrets.token_urlsafe(32))
 title_attempts = TitleAttempts()
 
 @app.after_request
 def private_authenticated_pages(response):
-    if request.endpoint == "generate_conversation_title" or (
-        "user_id" in session and request.endpoint in ("home", "dashboard")
-    ):
+    if request.endpoint in {
+        "home", "select_conversation", "new_chat", "search_messages",
+        "generate_conversation_title", "get_export_messages", "export_conversation",
+        "dashboard", "dashboard_export", "dashboard_profile_update",
+        "set_conversation_model", "set_conversation_fallback", "model_availability",
+        "rename_conversation", "delete_conversation", "login", "register", "logout",
+    }:
         response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -90,6 +106,29 @@ def filter_duplicate_failed_messages(messages):
             filtered.append(message)
 
     return filtered
+
+def require_owned_conversation(conversation_id, user_id):
+    rows = supabase.table("conversations").select("id").eq(
+        "id", conversation_id
+    ).eq("user_id", user_id).execute().data
+    if not rows:
+        raise PermissionError("Conversation not found.")
+
+
+def fail_owned_prompt(message_id, conversation_id, user_id, **metadata):
+    # A delayed failure must not touch a deleted or no-longer-owned chat.
+    try:
+        require_owned_conversation(conversation_id, user_id)
+        supabase.table("messages").update({"status": "failed", **metadata}).eq(
+            "id", message_id
+        ).eq("conversation_id", conversation_id).eq("role", "user").eq(
+            "status", "pending"
+        ).execute()
+    except Exception:
+        # Cleanup is best effort; never replace the safe original response with
+        # database exception text (which can contain private request details).
+        app.logger.warning("Prompt failure cleanup unavailable")
+
 
 def create_conversation_chat(conversation_id, user_id, model_id):
     # Confirm that this conversation belongs to the logged-in user
@@ -204,7 +243,7 @@ def home():
             else None
         )
 
-        if conversation_id is not None and conversation_id <= 0:
+        if conversation_id is not None and not 1 <= conversation_id <= 9223372036854775807:
             raise ValueError
 
     except (ValueError, TypeError):
@@ -263,6 +302,9 @@ def home():
         if not prompt:
             return jsonify({"error": "Please enter a prompt."}), 400
 
+        if len(prompt) > 32000:
+            return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
+
         selected_model = request.form.get("model_id", conversation_model)
         if selected_model not in GEMINI_MODELS:
             return jsonify({"error": "Unsupported AI model."}), 400
@@ -310,13 +352,22 @@ def home():
                 ]
                 if not fallback_models:
                     fallback_mode = "auto"
-            supabase.table("conversations").update({
+            model_update = supabase.table("conversations").update({
                 "model_id": selected_model,
                 "fallback_mode": fallback_mode,
                 "fallback_models": fallback_models,
             }).eq("id", conversation_id).eq(
                 "user_id", session["user_id"]
             ).execute()
+
+            if not model_update.data:
+                return jsonify({"error": "Conversation not found."}), 404
+
+        # Recheck after creation/settings changes before accepting an inserted ID.
+        try:
+            require_owned_conversation(conversation_id, session["user_id"])
+        except PermissionError:
+            return jsonify({"error": "Conversation not found."}), 404
 
         # Save the user's prompt
         try:
@@ -361,7 +412,8 @@ def home():
 
             # Save response + model attribution in the SAME transaction.
             # The earlier complete_ai_prompt RPC remains untouched.
-            completion = supabase.rpc("complete_ai_prompt_with_model", {
+            require_owned_conversation(conversation_id, session["user_id"])
+            completion_params = {
                 "p_message_id": message_id,
                 "p_conversation_id": conversation_id,
                 "p_reply": response.text,
@@ -372,7 +424,11 @@ def home():
                 ),
                 "p_model_attempts": attempts,
                 "p_model_usage": safe_usage_metadata(response),
-            }).execute()
+            }
+            rpc_name = app.config["AI_COMPLETION_RPC"]
+            if rpc_name == "complete_ai_prompt_with_model_v2":
+                completion_params["p_user_id"] = session["user_id"]
+            completion = supabase.rpc(rpc_name, completion_params).execute()
 
             if completion.data is not True:
                 return jsonify({
@@ -416,9 +472,7 @@ def home():
             })
 
         except PermissionError:
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             return jsonify({
                 "error": "Conversation not found."
@@ -428,13 +482,10 @@ def home():
             # No AI message was generated. Save the actual failed attempts
             # on the pending user prompt instead, in the same row update.
             # Keep the user prompt's content intact for retries and exports.
-            supabase.table("messages").update({
-                "status": "failed",
-                "ai_preferred_model_id": selected_model,
-                "ai_model_attempts": e.attempts,
-            }).eq("id", message_id).eq(
-                "conversation_id", conversation_id
-            ).eq("role", "user").eq("status", "pending").execute()
+            fail_owned_prompt(
+                message_id, conversation_id, session["user_id"],
+                ai_preferred_model_id=selected_model, ai_model_attempts=e.attempts,
+            )
 
             error_message, http_status = friendly_model_error(e)
             return jsonify({
@@ -448,12 +499,10 @@ def home():
             }), http_status
 
         except errors.APIError as e:
-            print("Gemini API Error:", e)
+            app.logger.warning("Chat provider request failed")
 
             # Mark the user prompt as failed
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             status_code = e.code
 
@@ -478,11 +527,9 @@ def home():
             }), status_code if status_code in (404, 429, 503) else 502
 
         except Exception as e:
-            print("Unexpected backend error:", e)
+            app.logger.warning("Chat backend request failed")
 
-            supabase.table("messages").update({
-                "status": "failed"
-            }).eq("id", message_id).eq("status", "pending").execute()
+            fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             return jsonify({
                 "conversation_id": conversation_id,
@@ -543,9 +590,6 @@ def generate_conversation_title(conversation_id):
     if "user_id" not in session:
         return jsonify({"error": "Please log in again."}), 401
     csrf = session.get("dashboard_csrf", "")
-    supplied_csrf = request.headers.get("X-CSRF-Token", "")
-    if not csrf or not secrets.compare_digest(csrf.encode(), supplied_csrf.encode()):
-        return jsonify({"error": "Invalid request token."}), 403
 
     payload = request.get_json(silent=True) or {}
     ticket = read_title_ticket(app.secret_key, csrf, payload.get("ticket") if isinstance(payload, dict) else None)
@@ -731,7 +775,7 @@ def search_messages():
 
 
     except Exception:
-        app.logger.exception("Message search failed")
+        app.logger.warning("Message search failed")
 
         return jsonify({
             "error": "Message search is temporarily unavailable."
@@ -926,7 +970,7 @@ def get_export_messages(conversation_id):
         return response
 
     except Exception:
-        app.logger.exception("Unable to load selectable messages")
+        app.logger.warning("Unable to load selectable messages")
 
         return jsonify({
             "error": "Unable to load messages right now."
@@ -1276,7 +1320,7 @@ def dashboard_export():
         for row in data["report_rows"]:
             # Guard against spreadsheet formula execution in downloaded CSVs.
             safe_row = {
-                key: ("'" + value if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value)
+                key: ("'" + value if isinstance(value, str) and (value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))) else value)
                 for key, value in row.items()
             }
             writer.writerow(safe_row)
@@ -1296,17 +1340,17 @@ def dashboard_profile_update():
     if request.content_length and request.content_length > 2 * 1024 * 1024:
         return "Profile upload exceeds the 2 MB request limit.", 413
 
-    if not secrets.compare_digest(
-        session.get("dashboard_csrf", ""),
-        request.form.get("csrf_token", "")
-    ) or not session.get("dashboard_csrf"):
-        return "Invalid security token. Refresh the Profile page and try again.", 403
-
-    account = get_account(supabase, session["user_id"])
+    action = request.form.get("action")
+    try:
+        account = get_account(supabase, session["user_id"])
+    except Exception:
+        if action != "password":
+            raise
+        flash("Password change could not be confirmed. Try again later.", "error")
+        return redirect(url_for("dashboard", tab="profile", edit="password"))
     if not account:
         session.clear()
         return redirect(url_for("login"))
-    action = request.form.get("action")
     ready = "appearance" in account if action == "appearance" else profile_ready(account)
     if not ready:
         flash("Run the dashboard profile SQL migration before saving settings.", "error")
@@ -1314,6 +1358,8 @@ def dashboard_profile_update():
 
     updates = {}
     saved = False
+    password_error = None
+    validated = False
     try:
         if action == "display_name":
             display_name = request.form.get("display_name", "").strip()
@@ -1326,11 +1372,14 @@ def dashboard_profile_update():
             new = request.form.get("new_password", "")
             confirm = request.form.get("confirm_password", "")
             if not check_password_hash(account["password_hash"], old):
-                raise ValueError("Current password is incorrect.")
+                password_error = "Current password is incorrect."
+                raise ValueError(password_error)
             if new != confirm:
-                raise ValueError("New passwords do not match.")
+                password_error = "New passwords do not match."
+                raise ValueError(password_error)
             if not 8 <= len(new) <= 128:
-                raise ValueError("New password must be between 8 and 128 characters.")
+                password_error = "New password must be between 8 and 128 characters."
+                raise ValueError(password_error)
             updates["password_hash"] = generate_password_hash(new)
 
         elif action == "avatar":
@@ -1349,6 +1398,7 @@ def dashboard_profile_update():
         else:
             raise ValueError("Unsupported profile action.")
 
+        validated = True
         result = supabase.table("users").update(updates).eq(
             "id", session["user_id"]
         ).execute()
@@ -1357,12 +1407,19 @@ def dashboard_profile_update():
         flash(profile_save_message(action, request.form.get("avatar_action")), "success")
         saved = True
     except ValueError as exc:
-        flash(str(exc), "error")
+        if action == "password":
+            message = password_error or "Password change could not be confirmed. Try again later."
+        else:
+            message = "Profile could not be saved. Try again later." if validated else str(exc)
+        flash(message, "error")
     except Exception:
-        if action != "appearance":
+        if action == "password":
+            flash("Password change could not be confirmed. Try again later.", "error")
+        elif action != "appearance":
             raise
-        # Do not expose database details or credentials in user-facing feedback.
-        flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
+        else:
+            # Do not expose database details or credentials in user-facing feedback.
+            flash("Theme save could not be confirmed. Check the selected theme below, then try again if needed.", "error")
 
     edit = "avatar" if action == "avatar" else "password" if action == "password" and not saved else None
     # JavaScript restores the submitting user's scroll position after this reload.
@@ -1375,6 +1432,9 @@ def register():
 
     if request.method == "POST":
 
+        if not registration_throttle.allow(request.remote_addr):
+            return render_template("register.html", error="Too many registration attempts. Try again later."), 429
+
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
@@ -1385,9 +1445,16 @@ def register():
                 username=username
             ), 400
 
-        password_hash = generate_password_hash(password)
+        if len(username) > 50 or not username.isprintable():
+            return render_template("register.html", username=username,
+                                   error="Username must be at most 50 characters and contain no control characters."), 400
+
+        if not 8 <= len(password) <= 128:
+            return render_template("register.html", username=username,
+                                   error="Password must be 8–128 characters."), 400
 
         try:
+            password_hash = generate_password_hash(password)
             supabase.table("users").insert({
                 "username": username,
                 "password_hash": password_hash
@@ -1402,7 +1469,9 @@ def register():
                     username=username
                 ), 409
 
-            raise
+            return render_template("register.html", error="Registration could not be completed. Try again later."), 503
+        except Exception:
+            return render_template("register.html", error="Registration could not be completed. Try again later."), 503
 
         return redirect(url_for("login"))
 
@@ -1413,35 +1482,38 @@ def login():
 
     if request.method == "POST":
 
-        username = request.form["username"].strip()
-        password = request.form["password"]
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        # REMOTE_ADDR only; arbitrary forwarded headers are not trusted.
+        if not login_throttle.allow(request.remote_addr, username):
+            return render_template("login.html", error="Too many login attempts. Try again later."), 429
 
-        # Find the user in the users table
-        result = (
-            supabase
-            .table("users")
-            .select("*")
-            .eq("username", username)
-            .execute()
-        )
+        try:
+            # Find the user in the users table
+            result = (
+                supabase
+                .table("users")
+                .select("*")
+                .eq("username", username)
+                .execute()
+            )
 
-        # Username doesn't exist
-        if not result.data:
+            user = result.data[0] if result.data else None
+            password_matches = check_password_hash(
+                user["password_hash"] if user else unknown_user_hash, password
+            )
+        except Exception:
+            return render_template("login.html", error="Login could not be completed. Try again later."), 503
+        if not user or not password_matches:
             return render_template(
                 "login.html",
                 error="Invalid username or password."
             )
 
-        user = result.data[0]
-
-        # Check password against stored hash
-        if not check_password_hash(user["password_hash"], password):
-            return render_template(
-                "login.html",
-                error="Invalid username or password."
-            )
-
-        # Login successful
+        # Discard prior-account/anonymous state and rotate CSRF on authentication.
+        session.clear()
+        session.permanent = True
+        ensure_csrf_token()
         session["user_id"] = user["id"]
         session["username"] = user["username"]
 
@@ -1449,7 +1521,7 @@ def login():
 
     return render_template("login.html")
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
 
     session.clear()
@@ -1624,7 +1696,7 @@ def model_availability():
             if exc.code in (403, 404):
                 status = "unavailable"
         except Exception:
-            app.logger.exception("Unable to check model metadata")
+            app.logger.warning("Unable to check model metadata")
 
         statuses.append({
             "model_id": model_id,
@@ -1648,10 +1720,13 @@ def rename_conversation(conversation_id):
     if "user_id" not in session:
         return redirect("/login")
 
-    new_title = request.form["title"].strip()
+    new_title = request.form.get("title", "").strip()
 
     if not new_title:
         return redirect("/")
+
+    if len(new_title) > 120 or not new_title.isprintable():
+        return "Title must be at most 120 characters and contain no control characters.", 400
 
     def save_manual_title():
         return (
@@ -1687,7 +1762,9 @@ def delete_conversation(conversation_id):
     # Keep the current chat open if a different chat was deleted.
     return_id = request.form.get("return_conversation_id", "")
 
-    if return_id.isdecimal() and int(return_id) != conversation_id:
+    if (return_id.isascii() and return_id.isdecimal() and len(return_id) <= 19
+            and 1 <= int(return_id) <= 9223372036854775807
+            and int(return_id) != conversation_id):
         return redirect(url_for(
             "home",
             conversation_id=int(return_id)
@@ -1697,6 +1774,8 @@ def delete_conversation(conversation_id):
 
 from livereload import Server
 if __name__ == "__main__":
+    if app.config["APP_ENV"] == "production":
+        raise RuntimeError("Use a production WSGI server; the development server is disabled in production.")
     server = Server(app)
     server.watch("templates/")
     server.watch("static/")

@@ -26,8 +26,8 @@
     <script id="chat-title-config" type="application/json">{{ {"csrf": session.get("dashboard_csrf"), "userId": session.get("user_id")}|tojson }}</script>
     <script src="{{ url_for('static', filename='chat_titles.js') }}" defer></script>
 
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.3.2/dist/purify.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js" integrity="sha384-fGlgqlm/GUgiVEyV6lvBJbxjprBPT1g0VoE9o/FjCWntEwOQYGqANQdFeFlqbObP" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous"></script>
 </head>
 
 <body>
@@ -109,6 +109,7 @@
                             method="POST"
                             action="/delete-conversation/{{ conversation.id }}"
                             onsubmit="return confirm('Delete this conversation?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input
                             type="hidden"
                             name="return_conversation_id"
@@ -128,9 +129,10 @@
                         class="rename-form"
                         method="POST"
                         action="/rename-conversation/{{ conversation.id }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input
                             type="text"
-                            name="title"
+                            name="title" maxlength="120"
                             value="{{ conversation.title }}"
                             required
                         >
@@ -173,10 +175,13 @@
 
             <div class="account-menu-divider"></div>
 
-            <a href="/logout" class="account-menu-item logout-option">
-                <span>↪</span>
-                Log out
-            </a>
+            <form method="POST" action="{{ url_for('logout') }}" class="logout-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="account-menu-item logout-option">
+                    <span>↪</span>
+                    Log out
+                </button>
+            </form>
 
         </div>
             <!-- Avatar and username -->
@@ -566,6 +571,7 @@
         </div>
 
         <form method="POST" id="prompt-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <input
                 type="hidden"
@@ -648,6 +654,7 @@
                 <textarea
                     id="prompt-input"
                     name="prompt"
+                    maxlength="32000"
                     placeholder="Ask anything..."
                     rows="2"
                     aria-label="Your message"
@@ -1179,6 +1186,7 @@
         selectedExportStatus.textContent = "Preparing download...";
 
         const body = new URLSearchParams();
+        body.set("csrf_token", csrfToken);
         body.append("selection", "selected");
 
         groupIds.forEach(id => {
@@ -1356,6 +1364,7 @@
                 body.append("group_ids", id);
             });
 
+            body.set("csrf_token", csrfToken);
             options.body = body;
         }
 
@@ -2136,7 +2145,10 @@
 
         // Convert Markdown to HTML and sanitize it
         const html = marked.parse(source);
-        container.innerHTML = DOMPurify.sanitize(html);
+        container.innerHTML = DOMPurify.sanitize(html, {
+            FORBID_TAGS: ["form", "button", "textarea", "select", "style", "iframe", "object", "embed"],
+            FORBID_ATTR: ["style"]
+        });
 
         // Enhance every code block
         container.querySelectorAll("pre").forEach(function (pre) {
@@ -2356,6 +2368,14 @@
     const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
+    const csrfToken = {{ csrf_token|tojson }};
+    function csrfInput() {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "csrf_token";
+        input.value = csrfToken;
+        return input;
+    }
 
     // Manual navigation only: observing layout never initiates a scroll.
     const latestButton = document.getElementById("jump-to-latest");
@@ -2740,7 +2760,7 @@
                 "/conversation/" +
                 encodeURIComponent(conversationIdInput.value) +
                 "/fallback",
-                { method: "POST", body }
+                { method: "POST", headers: {"X-CSRF-Token": csrfToken}, body }
             );
             const data = await response.json();
             if (!response.ok) {
@@ -2863,7 +2883,7 @@
                 "/conversation/" +
                 encodeURIComponent(conversationId) +
                 "/model",
-                { method: "POST", body: body }
+                { method: "POST", headers: {"X-CSRF-Token": csrfToken}, body: body }
             );
 
             const data = await response.json();
@@ -3114,7 +3134,7 @@
                 deleteButton.textContent = "🗑️";
                 deleteButton.setAttribute("aria-label", "Delete conversation");
 
-                deleteForm.append(returnInput, deleteButton);
+                deleteForm.append(csrfInput(), returnInput, deleteButton);
 
                 // Assemble conversation row
                 row.append(link, renameButton, deleteForm);
@@ -3129,6 +3149,7 @@
                 const renameInput = document.createElement("input");
                 renameInput.type = "text";
                 renameInput.name = "title";
+                renameInput.maxLength = 120;
                 renameInput.value = conversationTitle;
                 renameInput.required = true;
 
@@ -3136,7 +3157,7 @@
                 saveButton.type = "submit";
                 saveButton.textContent = "Save";
 
-                renameForm.append(renameInput, saveButton);
+                renameForm.append(csrfInput(), renameInput, saveButton);
 
                 // Assemble full conversation item
                 item.append(row, renameForm);

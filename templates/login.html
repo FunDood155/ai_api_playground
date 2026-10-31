@@ -8,6 +8,7 @@
     <title>Login - AI API Playground</title>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='auth_forms.js') }}" defer></script>
 </head>
 
 <body class="auth-page">
@@ -24,6 +25,7 @@
         {% endif %}
 
         <form method="POST" class="auth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <input
                 type="text"

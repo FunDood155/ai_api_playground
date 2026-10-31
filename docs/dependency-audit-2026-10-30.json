@@ -1,0 +1,948 @@
+{
+  "scan_date": "2026-10-30",
+  "tool": "pip-audit 2.10.1",
+  "command": "python -m pip_audit -r requirements.txt --format json",
+  "result": "39 advisory records in Pillow 12.3.0; not necessarily 39 distinct/reachable vulnerabilities",
+  "packages": [
+    {
+      "name": "flask",
+      "version": "3.1.3",
+      "advisories": []
+    },
+    {
+      "name": "google-genai",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "supabase",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4",
+      "advisories": []
+    },
+    {
+      "name": "livereload",
+      "version": "2.7.1",
+      "advisories": []
+    },
+    {
+      "name": "reportlab",
+      "version": "4.4.9",
+      "advisories": []
+    },
+    {
+      "name": "pillow",
+      "version": "12.3.0",
+      "advisories": [
+        {
+          "id": "PYSEC-2026-4327",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-4558-3h8r-v8xp",
+            "CVE-2026-112394"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4328",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-112396",
+            "GHSA-4rr5-89j8-mwwm"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4326",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-112392",
+            "GHSA-27h8-gf7j-v5hc"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4339",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-v9pv-5gc8-w2m6",
+            "CVE-2026-96639"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4340",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-96641",
+            "GHSA-4rm8-3hmm-39fg"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4343",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-96644",
+            "GHSA-9v9v-9qvf-h2hj"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4334",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-pchr-8j38-3x4p",
+            "CVE-2026-112896"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4337",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-96636",
+            "GHSA-p8hx-v2p6-rp84"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4341",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-96642",
+            "GHSA-3j72-p6qg-6xp7"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4330",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-5x8w-8jj5-q52h",
+            "CVE-2026-112398"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4338",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-g842-9rc4-69pw",
+            "CVE-2026-96637"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4335",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-xgh8-jp6q-p5x8",
+            "CVE-2026-112901"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4336",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-654x-cwwv-5j9c",
+            "CVE-2026-114501"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4331",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-7mwm-ghpf-9vrm",
+            "CVE-2026-112402"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4332",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-8g5g-8vmr-9782",
+            "CVE-2026-112403"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4329",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-112397",
+            "GHSA-58r4-6rv3-gfh8"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4333",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-cp9v-662q-vvx9",
+            "CVE-2026-112405"
+          ]
+        },
+        {
+          "id": "PYSEC-2026-4342",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "CVE-2026-96643",
+            "GHSA-g4qv-2jxx-769h"
+          ]
+        },
+        {
+          "id": "CVE-2026-112895",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-p4wg-p73j-c528"
+          ]
+        },
+        {
+          "id": "CVE-2026-112400",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-65qm-jvmh-6pqg"
+          ]
+        },
+        {
+          "id": "CVE-2026-112897",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-q45j-58j2-45rg"
+          ]
+        },
+        {
+          "id": "CVE-2026-112395",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-462x-pgg6-55fp"
+          ]
+        },
+        {
+          "id": "CVE-2026-112404",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-c6hw-5grf-ff96"
+          ]
+        },
+        {
+          "id": "CVE-2026-112899",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-vx6w-vv9f-6gvg"
+          ]
+        },
+        {
+          "id": "CVE-2026-112900",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-w889-685w-c8fh"
+          ]
+        },
+        {
+          "id": "CVE-2026-112893",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-j4m9-6w36-pw47"
+          ]
+        },
+        {
+          "id": "CVE-2026-112891",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-fc9g-5qg7-mf45"
+          ]
+        },
+        {
+          "id": "CVE-2026-112390",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-22hg-r758-rrw9"
+          ]
+        },
+        {
+          "id": "CVE-2026-112401",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-74r2-7ff9-mjj2"
+          ]
+        },
+        {
+          "id": "CVE-2026-112391",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-254f-3936-288h"
+          ]
+        },
+        {
+          "id": "CVE-2026-112894",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-jg86-v3jv-hrpm"
+          ]
+        },
+        {
+          "id": "CVE-2026-112406",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-f2g6-542v-9j58"
+          ]
+        },
+        {
+          "id": "CVE-2026-112399",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-5xm2-6676-qcp9"
+          ]
+        },
+        {
+          "id": "CVE-2026-112892",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-gg2r-wvfm-q9rx"
+          ]
+        },
+        {
+          "id": "CVE-2026-112393",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-332p-7hrc-92wf"
+          ]
+        },
+        {
+          "id": "CVE-2026-96638",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-24rc-8hj2-v98c"
+          ]
+        },
+        {
+          "id": "CVE-2026-96640",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-mrfp-p49p-3hf2"
+          ]
+        },
+        {
+          "id": "CVE-2026-96778",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": [
+            "GHSA-g7cr-3p24-7wf7"
+          ]
+        },
+        {
+          "id": "GHSA-78g4-xqwv-q3g8",
+          "fix_versions": [
+            "13.0.0"
+          ],
+          "aliases": []
+        }
+      ]
+    },
+    {
+      "name": "postgrest",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "realtime",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "storage3",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "supabase-auth",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "supabase-functions",
+      "version": "2.33.0",
+      "advisories": []
+    },
+    {
+      "name": "anyio",
+      "version": "4.15.1",
+      "advisories": []
+    },
+    {
+      "name": "distro",
+      "version": "1.9.0",
+      "advisories": []
+    },
+    {
+      "name": "google-auth",
+      "version": "2.62.0",
+      "advisories": []
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1",
+      "advisories": []
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "advisories": []
+    },
+    {
+      "name": "h2",
+      "version": "4.4.1",
+      "advisories": []
+    },
+    {
+      "name": "hpack",
+      "version": "4.2.0",
+      "advisories": []
+    },
+    {
+      "name": "hyperframe",
+      "version": "6.1.0",
+      "advisories": []
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.2",
+      "advisories": []
+    },
+    {
+      "name": "pydantic-core",
+      "version": "2.50.2",
+      "advisories": []
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2",
+      "advisories": []
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.2",
+      "advisories": []
+    },
+    {
+      "name": "idna",
+      "version": "3.20",
+      "advisories": []
+    },
+    {
+      "name": "tenacity",
+      "version": "9.1.4",
+      "advisories": []
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "advisories": []
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.0",
+      "advisories": []
+    },
+    {
+      "name": "websockets",
+      "version": "15.0.1",
+      "advisories": []
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "advisories": []
+    },
+    {
+      "name": "blinker",
+      "version": "1.9.0",
+      "advisories": []
+    },
+    {
+      "name": "certifi",
+      "version": "2026.10.23",
+      "advisories": []
+    },
+    {
+      "name": "click",
+      "version": "8.5.0",
+      "advisories": []
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "advisories": []
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "advisories": []
+    },
+    {
+      "name": "deprecation",
+      "version": "2.1.0",
+      "advisories": []
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "advisories": []
+    },
+    {
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "advisories": []
+    },
+    {
+      "name": "jinja2",
+      "version": "3.1.6",
+      "advisories": []
+    },
+    {
+      "name": "markupsafe",
+      "version": "3.0.4",
+      "advisories": []
+    },
+    {
+      "name": "pyasn1-modules",
+      "version": "0.4.2",
+      "advisories": []
+    },
+    {
+      "name": "pyasn1",
+      "version": "0.6.5",
+      "advisories": []
+    },
+    {
+      "name": "pyjwt",
+      "version": "2.15.1",
+      "advisories": []
+    },
+    {
+      "name": "strenum",
+      "version": "0.4.15",
+      "advisories": []
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "advisories": []
+    },
+    {
+      "name": "werkzeug",
+      "version": "3.1.9",
+      "advisories": []
+    },
+    {
+      "name": "yarl",
+      "version": "1.25.1",
+      "advisories": []
+    },
+    {
+      "name": "multidict",
+      "version": "7.2.1",
+      "advisories": []
+    },
+    {
+      "name": "propcache",
+      "version": "0.5.4",
+      "advisories": []
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "advisories": []
+    },
+    {
+      "name": "sniffio",
+      "version": "1.3.1",
+      "advisories": []
+    },
+    {
+      "name": "tornado",
+      "version": "6.6",
+      "advisories": []
+    }
+  ],
+  "browser": {
+    "before": {
+      "marked": "15.0.12",
+      "dompurify": "3.3.2",
+      "advisory_urls": [
+        "https://github.com/advisories/GHSA-h7mw-gpvr-xq4m",
+        "https://github.com/advisories/GHSA-crv5-9vww-q3g8",
+        "https://github.com/advisories/GHSA-v9jr-rg53-9pgp",
+        "https://github.com/advisories/GHSA-hpcv-96wg-7vj8",
+        "https://github.com/advisories/GHSA-r47g-fvhr-h676",
+        "https://github.com/advisories/GHSA-rp9w-3fw7-7cwq",
+        "https://github.com/advisories/GHSA-cmwh-pvxp-8882",
+        "https://github.com/advisories/GHSA-vxr8-fq34-vvx9",
+        "https://github.com/advisories/GHSA-gvmj-g25r-r7wr",
+        "https://github.com/advisories/GHSA-x4vx-rjvf-j5p4",
+        "https://github.com/advisories/GHSA-76mc-f452-cxcm",
+        "https://github.com/advisories/GHSA-39q2-94rc-95cp",
+        "https://github.com/advisories/GHSA-55q2-fjhq-7xh7",
+        "https://github.com/advisories/GHSA-c2j3-45gr-mqc4",
+        "https://github.com/advisories/GHSA-6688-9rhm-gjv2",
+        "https://github.com/advisories/GHSA-mrv2-3pqr-j5jr",
+        "https://github.com/advisories/GHSA-c6gr-qvv4-5v3f"
+      ]
+    },
+    "after": {
+      "marked": "15.0.12",
+      "dompurify": "3.4.17",
+      "audit": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 0
+      },
+      "dompurify_sri": "sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx"
+    }
+  },
+  "current_status": "Pillow follow-up: pinned 13.0.0; fresh requirements audit reports zero known vulnerabilities. Original 12.3.0 findings above retained as history.",
+  "pillow_upgrade_follow_up": {
+    "scan_date": "2026-10-30",
+    "tool": "pip-audit 2.10.1",
+    "command": "python -m pip_audit -r requirements.txt --format json",
+    "exit_code": 0,
+    "python_tested": "3.12.14",
+    "pillow_requires_python": ">=3.11",
+    "actual_scan_output": {
+      "dependencies": [
+        {
+          "name": "flask",
+          "version": "3.1.3",
+          "vulns": []
+        },
+        {
+          "name": "google-genai",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "supabase",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "python-dotenv",
+          "version": "1.2.4",
+          "vulns": []
+        },
+        {
+          "name": "livereload",
+          "version": "2.7.1",
+          "vulns": []
+        },
+        {
+          "name": "reportlab",
+          "version": "4.4.9",
+          "vulns": []
+        },
+        {
+          "name": "pillow",
+          "version": "13.0.0",
+          "vulns": []
+        },
+        {
+          "name": "postgrest",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "realtime",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "storage3",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "supabase-auth",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "supabase-functions",
+          "version": "2.33.0",
+          "vulns": []
+        },
+        {
+          "name": "anyio",
+          "version": "4.15.1",
+          "vulns": []
+        },
+        {
+          "name": "distro",
+          "version": "1.9.0",
+          "vulns": []
+        },
+        {
+          "name": "google-auth",
+          "version": "2.62.0",
+          "vulns": []
+        },
+        {
+          "name": "httpx",
+          "version": "0.28.1",
+          "vulns": []
+        },
+        {
+          "name": "httpcore",
+          "version": "1.0.9",
+          "vulns": []
+        },
+        {
+          "name": "h2",
+          "version": "4.4.1",
+          "vulns": []
+        },
+        {
+          "name": "hpack",
+          "version": "4.2.0",
+          "vulns": []
+        },
+        {
+          "name": "hyperframe",
+          "version": "6.1.0",
+          "vulns": []
+        },
+        {
+          "name": "pydantic",
+          "version": "2.14.2",
+          "vulns": []
+        },
+        {
+          "name": "pydantic-core",
+          "version": "2.50.2",
+          "vulns": []
+        },
+        {
+          "name": "requests",
+          "version": "2.34.2",
+          "vulns": []
+        },
+        {
+          "name": "charset-normalizer",
+          "version": "3.5.2",
+          "vulns": []
+        },
+        {
+          "name": "idna",
+          "version": "3.20",
+          "vulns": []
+        },
+        {
+          "name": "tenacity",
+          "version": "9.1.4",
+          "vulns": []
+        },
+        {
+          "name": "typing-extensions",
+          "version": "4.16.0",
+          "vulns": []
+        },
+        {
+          "name": "urllib3",
+          "version": "2.8.0",
+          "vulns": []
+        },
+        {
+          "name": "websockets",
+          "version": "15.0.1",
+          "vulns": []
+        },
+        {
+          "name": "annotated-types",
+          "version": "0.8.0",
+          "vulns": []
+        },
+        {
+          "name": "blinker",
+          "version": "1.9.0",
+          "vulns": []
+        },
+        {
+          "name": "certifi",
+          "version": "2026.10.23",
+          "vulns": []
+        },
+        {
+          "name": "click",
+          "version": "8.5.0",
+          "vulns": []
+        },
+        {
+          "name": "cryptography",
+          "version": "50.0.2",
+          "vulns": []
+        },
+        {
+          "name": "cffi",
+          "version": "2.1.1",
+          "vulns": []
+        },
+        {
+          "name": "deprecation",
+          "version": "2.1.0",
+          "vulns": []
+        },
+        {
+          "name": "h11",
+          "version": "0.16.0",
+          "vulns": []
+        },
+        {
+          "name": "itsdangerous",
+          "version": "2.2.0",
+          "vulns": []
+        },
+        {
+          "name": "jinja2",
+          "version": "3.1.6",
+          "vulns": []
+        },
+        {
+          "name": "markupsafe",
+          "version": "3.0.4",
+          "vulns": []
+        },
+        {
+          "name": "pyasn1-modules",
+          "version": "0.4.2",
+          "vulns": []
+        },
+        {
+          "name": "pyasn1",
+          "version": "0.6.5",
+          "vulns": []
+        },
+        {
+          "name": "pyjwt",
+          "version": "2.15.1",
+          "vulns": []
+        },
+        {
+          "name": "strenum",
+          "version": "0.4.15",
+          "vulns": []
+        },
+        {
+          "name": "typing-inspection",
+          "version": "0.4.4",
+          "vulns": []
+        },
+        {
+          "name": "werkzeug",
+          "version": "3.1.9",
+          "vulns": []
+        },
+        {
+          "name": "yarl",
+          "version": "1.25.1",
+          "vulns": []
+        },
+        {
+          "name": "multidict",
+          "version": "7.2.1",
+          "vulns": []
+        },
+        {
+          "name": "propcache",
+          "version": "0.5.4",
+          "vulns": []
+        },
+        {
+          "name": "pycparser",
+          "version": "3.12",
+          "vulns": []
+        },
+        {
+          "name": "sniffio",
+          "version": "1.3.1",
+          "vulns": []
+        },
+        {
+          "name": "tornado",
+          "version": "6.6",
+          "vulns": []
+        }
+      ],
+      "fixes": []
+    }
+  }
+}
