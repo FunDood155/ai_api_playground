@@ -2126,3 +2126,12 @@ html[data-theme] .jump-to-latest:focus-visible {
 
 /* Match the former logout link without adding form spacing. */
 .account-menu .logout-form { margin: 0; }
+
+/* Recovery drafts stay readable without widening a narrow chat. */
+.recovery-notice pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 12rem;
+    overflow: auto;
+}
+.recovery-notice button { margin: .4rem .4rem 0 0; }

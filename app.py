@@ -119,15 +119,26 @@ def fail_owned_prompt(message_id, conversation_id, user_id, **metadata):
     # A delayed failure must not touch a deleted or no-longer-owned chat.
     try:
         require_owned_conversation(conversation_id, user_id)
-        supabase.table("messages").update({"status": "failed", **metadata}).eq(
+        result = supabase.table("messages").update({"status": "failed", **metadata}).eq(
             "id", message_id
         ).eq("conversation_id", conversation_id).eq("role", "user").eq(
             "status", "pending"
         ).execute()
+        return bool(result.data)
     except Exception:
         # Cleanup is best effort; never replace the safe original response with
         # database exception text (which can contain private request details).
         app.logger.warning("Prompt failure cleanup unavailable")
+        return False
+
+
+def unknown_chat_outcome(conversation_id, title, is_new):
+    return jsonify({
+        "conversation_id": conversation_id, "conversation_title": title,
+        "is_new_conversation": is_new, "outcome": "unknown", "retry_allowed": False,
+        "error_code": "outcome_unknown",
+        "error": "The request outcome could not be confirmed. Review saved history before sending again.",
+    }), 503
 
 
 def create_conversation_chat(conversation_id, user_id, model_id):
@@ -391,6 +402,7 @@ def home():
             raise
 
         message_id = result.data[0]["id"]
+        completion_started = False
 
         try:
             model_order = resolve_model_attempts(
@@ -428,6 +440,7 @@ def home():
             rpc_name = app.config["AI_COMPLETION_RPC"]
             if rpc_name == "complete_ai_prompt_with_model_v2":
                 completion_params["p_user_id"] = session["user_id"]
+            completion_started = True
             completion = supabase.rpc(rpc_name, completion_params).execute()
 
             if completion.data is not True:
@@ -436,8 +449,9 @@ def home():
                     "conversation_title": conversation_title,
                     "is_new_conversation": is_new_conversation,
                     "user_message": prompt,
+                    "outcome": "unknown", "retry_allowed": False,
                     "error_code": "request_expired",
-                    "error": "This request has expired. Please send it again."
+                    "error": "This request could not be completed. Review saved history before sending again."
                 }), 409
 
             # Only a successfully persisted first reply grants title eligibility.
@@ -459,6 +473,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "title_ticket": title_ticket,
                 "user_message": prompt,
+                "outcome": "saved",
                 "ai_message": response.text,
                 "model_used": used_model,
                 "model_used_label": GEMINI_MODELS[used_model],
@@ -472,6 +487,8 @@ def home():
             })
 
         except PermissionError:
+            if completion_started:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
             fail_owned_prompt(message_id, conversation_id, session["user_id"])
 
             return jsonify({
@@ -479,13 +496,17 @@ def home():
             }), 404
 
         except ModelAttemptsFailed as e:
+            if completion_started:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
             # No AI message was generated. Save the actual failed attempts
             # on the pending user prompt instead, in the same row update.
             # Keep the user prompt's content intact for retries and exports.
-            fail_owned_prompt(
+            failed = fail_owned_prompt(
                 message_id, conversation_id, session["user_id"],
                 ai_preferred_model_id=selected_model, ai_model_attempts=e.attempts,
             )
+            if not failed:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
             error_message, http_status = friendly_model_error(e)
             return jsonify({
@@ -493,52 +514,18 @@ def home():
                 "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
+                "outcome": "failed", "retry_allowed": True,
                 "error_code": "models_exhausted",
                 "error": error_message,
                 "attempted_models": [a["model_id"] for a in e.attempts],
             }), http_status
 
-        except errors.APIError as e:
-            app.logger.warning("Chat provider request failed")
+        except Exception:
+            # A transport/DB error may arrive after remote execution committed.
+            # Never change the pending state or repeat the provider call here.
+            app.logger.warning("Chat outcome could not be confirmed")
+            return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
-            # Mark the user prompt as failed
-            fail_owned_prompt(message_id, conversation_id, session["user_id"])
-
-            status_code = e.code
-
-            if status_code == 404:
-                error_message = "The selected AI model is unavailable."
-
-            elif status_code == 429:
-                error_message = "API quota exceeded. Please try again later."
-
-            elif status_code == 503:
-                error_message = "The AI service is temporarily busy. Please try again."
-
-            else:
-                error_message = "An unexpected AI service error occurred."
-
-            return jsonify({
-                "conversation_id": conversation_id,
-                "conversation_title": conversation_title,
-                "is_new_conversation": is_new_conversation,
-                "user_message": prompt,
-                "error": error_message
-            }), status_code if status_code in (404, 429, 503) else 502
-
-        except Exception as e:
-            app.logger.warning("Chat backend request failed")
-
-            fail_owned_prompt(message_id, conversation_id, session["user_id"])
-
-            return jsonify({
-                "conversation_id": conversation_id,
-                "conversation_title": conversation_title,
-                "is_new_conversation": is_new_conversation,
-                "user_message": prompt,
-                "error": "An unexpected server error occurred. Please try again."
-            }), 500
-        
     # GET: load the page and conversation history
     conversations = (
         supabase
