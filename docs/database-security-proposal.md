@@ -253,3 +253,26 @@ cross-owner rows in every interleaving before approval.
 app default switched NO, live deployment NO. Role proof, external-caller compatibility,
 true concurrency tests, live authorization and coordinated activation remain blockers.
 Stage 6 is NOT complete or production-safe on this evidence alone.
+
+## Concurrency verification follow-up — 2026-10-31
+
+Base `5fc72cef94077e4bacd6c720bf3415a5e74fbb07`. **NO-GO for live rollout**:
+a native independent-session test environment could not be initialized. The sandbox
+maps only UID/GID 0; native PostgreSQL initdb rejects root, and user-namespace mapping
+is prohibited. No server was started and no real lock-wait/isolation/concurrent
+transaction evidence was produced. Single-session PGlite results are not substituted.
+
+Fresh regressions preserved the baseline: 6 activation tests / full **160 Python
+tests**, **44 single-session PGlite checks**, and **34 Chromium checks**, all passed.
+No app or SQL source was changed; v2 remains absent/unactivated according to the
+handoff's last reported state (not re-inspected here). No live Supabase connection,
+metadata read, mutation, migration, role/grant change or deployment was performed.
+The user's reported server-secret class and only-app usage are recorded as reports,
+not proof of the runtime role or exhaustive external caller inventory.
+
+See `database-concurrency-verification.md` for exact environment attempts/results,
+independent-session barrier/lock-observer protocol and per-scenario pending status,
+remaining identity/caller/PostgREST review, and the required next safe environment.
+Keep the existing migration gates, default legacy RPC and rollout/rollback plan
+unchanged. Final Stage 6 approval still requires the blocked concurrency tests and
+all independent deployment prerequisites, followed by separate live authorization.
