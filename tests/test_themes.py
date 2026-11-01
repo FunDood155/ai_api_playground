@@ -2,30 +2,12 @@
 
 No credentials are loaded; SDK clients are replaced before importing app.py.
 """
-import importlib.util
-import os
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 
 from dashboard_profile import APPEARANCES, safe_preferences, validate_appearance
 
-
-def load_test_app():
-    path = Path(__file__).resolve().parents[1] / "app.py"
-    spec = importlib.util.spec_from_file_location("theme_test_app", path)
-    module = importlib.util.module_from_spec(spec)
-    with patch("dotenv.load_dotenv"), patch("google.genai.Client"), \
-         patch("supabase.create_client"), patch.dict(os.environ, {
-             "GEMINI_API_KEY": "offline", "SUPABASE_URL": "https://offline.invalid",
-             "SUPABASE_KEY": "offline", "FLASK_SECRET_KEY": "offline-test-only",
-         }):
-        spec.loader.exec_module(module)
-    module.app.template_folder = str(path.parent / "templates")
-    module.app.static_folder = str(path.parent / "static")
-    module.app.config.update(TESTING=True)
-    return module
+from support import load_test_app
 
 
 class Query:

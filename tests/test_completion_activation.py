@@ -64,6 +64,5 @@ class CompletionActivationTests(unittest.TestCase):
         self.assertEqual(rpc.call_args.args[0],'complete_ai_prompt_with_model_v2')
 
     def test_invalid_activation_name_rejected_at_startup(self):
-        with patch.dict(os.environ,{'AI_COMPLETION_RPC':'arbitrary_function'}):
-            with self.assertRaisesRegex(RuntimeError,'AI_COMPLETION_RPC'):
-                load_test_app()
+        with self.assertRaisesRegex(RuntimeError,'AI_COMPLETION_RPC'):
+            load_test_app(environment={'AI_COMPLETION_RPC':'arbitrary_function'})
