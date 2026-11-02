@@ -1,7 +1,8 @@
 # Testing infrastructure — Phase 4
 
-This is a test-only layer on unaccepted Phase 3. It does not approve a merge or
-change production behavior. All results below use synthetic data and fake
+Phase 4 adds testing infrastructure on unaccepted Phase 3. The focused follow-up
+fix below removes a duplicate recovery notice on Phase 4 only. Neither change
+approves a merge. All results below use synthetic data and fake
 Gemini/Supabase implementations; none establish real-service correctness.
 
 ## Run locally
@@ -50,7 +51,7 @@ python -m unittest discover -s tests -p 'test_reliability.py' -v
 Always limit discovery to `tests/`. The root `test_gemini.py` is a live-provider
 script and is deliberately excluded. Do not run it as an offline test.
 
-## Inventory and changes
+## Initial Phase 4 inventory and changes
 
 The starting commit contains 13 `tests/test_*.py` modules and 168 passing unittest
 cases. They cover reliability outcome contracts, activation controls, model
@@ -78,8 +79,9 @@ Changed/new files:
 
 The existing `tests/test_database_rpc.cjs` embedded-PGlite checks remain separate
 and were not rerun in this phase. Native PostgreSQL concurrency checks and Stage 6
-migration activation remain **DEFERRED**. No migration, RPC selector, dependency,
-application source, template or static asset was changed.
+migration activation remain **DEFERRED**. The initial testing implementation
+changed no migration, RPC selector, dependency, application source, template or
+static asset. The focused template correction below is separately authorized.
 
 ## Optional browser smoke suite
 
@@ -125,7 +127,7 @@ throttle. Exit 2 means missing prerequisites, exit 1 means a failed assertion,
 exit 0 means all scenarios passed. Missing prerequisites must be recorded as
 **NOT RUN — BLOCKED**, not a passing check.
 
-## Executed verification
+## Historical verification — initial Phase 4 (`d73531f`)
 
 | Check | Result |
 | --- | --- |
@@ -151,7 +153,7 @@ draft preservation, restored controls and no uncaught JavaScript errors up to
 their failing assertion. Unknown recovery checks the acknowledgement gate and
 narrow layout.
 
-**Open Phase 3 defect:** both the network-loss and non-JSON/HTML-response scenarios
+**Historical defect, resolved by the follow-up below:** both the network-loss and non-JSON/HTML-response scenarios
 fail the expectation that one failed send renders one `.error-message`; actual
 count is two. Reproduction: open a synthetic chat, submit once with fetch aborted
 (or a 502 HTML response), observe the recovery gate, refresh, acknowledge history,
@@ -159,14 +161,62 @@ then submit once again. The browser suite retains this failure with nonzero exit
 it is neither skipped nor treated as expected success. Draft/review/no-replay
 checks pass before the duplicate-notice assertion. The production catch path in
 `templates/index.html` calls `showRecovery` and also appends another error
-container. This is reported for a separate Phase 3 fix, not repaired here.
+container. The initial test-only assignment reported the defect without fixing
+it. The follow-up explicitly authorizes its repair on Phase 4 only; it supersedes
+the earlier plan to repair the older Phase 3 branch.
+
+## Recovered duplicate-notice fix — 3 November 2026
+
+Starting from verified GitHub HEAD `d73531fec6c3dc279d293ca74b161b66b942ca19` on
+`feature/testing_infrastructure`, the original browser suite was rerun unchanged:
+**4 passed, 2 failed, 0 skipped**. Network abort and HTML/non-JSON response each
+rendered two error notices. The previous local commit was lost before publication;
+this is a newly recreated and tested fix, not recovery of that old commit object.
+
+Only three files change:
+
+- `templates/index.html`: the send catch path retains `showRecovery` with identical
+  wording, removes its redundant error node and retains scrolling. Recovery helper,
+  draft storage, acknowledgement, final control cleanup and server behavior are
+  unchanged.
+- `tests/browser/smoke.cjs`: preserves the strict single-notice assertion following
+  review/resubmission and also checks the initial notice, submitted draft details,
+  actual Refresh saved history button, Send gating and 390px layout. Confirmed
+  failure allows Retry; if that retry has an unknown outcome, both Retry and Send
+  remain disabled until acknowledgement, which itself sends nothing.
+- `docs/testing-infrastructure.md`: keeps the historical results and records the
+  new verification and combined manual-acceptance plan.
+
+| Executed check | Result |
+| --- | --- |
+| `node --check tests/browser/smoke.cjs` | Passed |
+| `node tests/browser/smoke.cjs` using the existing runtime paths documented above | 6 passed, 0 failed, 0 skipped |
+| `python tools/run_tests.py --quick` | 38 passed, 0 failed/skipped |
+| `python tools/run_tests.py --repeat 2` | 177 passed on each pass, 0 failed/skipped |
+| File/hash and whitespace review | Only the three authorized files changed; no new trailing whitespace |
+
+All six browser scenarios pass: normal saved reply surviving refresh, explicit
+unknown outcome, confirmed failure/Retry, 409 conflict, network abort and HTML
+response. Network/HTML display one notice initially and on an explicit second
+send after history review. No uncaught page errors occurred. Draft preservation,
+submitted draft, no auto-replay, refresh, acknowledgement, restored controls and
+390px layout checks pass. Existing Playwright, Chromium and pinned assets were
+reused; no dependencies were installed.
+
+The recovery assignment explicitly authorizes a new commit and same-session
+fast-forward publication to the existing Phase 4 branch, using the exact message
+`fix duplicate recovery error notice`. Publication must be verified independently
+against GitHub; local test results alone do not prove publication or hosted CI.
+The earlier local commit is not claimed as pushed. Real Gemini/Supabase behavior
+and combined user manual acceptance remain unverified. No further defect was
+observed within these offline checks.
 
 ## Repository and acceptance gates
 
-Base branch: `feature/reliability_error_recovery`, exact parent
+Initial Phase 4 base branch: `feature/reliability_error_recovery`, exact parent
 `4ac0a10823a9a2cf2ff9a768def9024a8d1dd10a`.
 Phase 4 branch: `feature/testing_infrastructure`.
-Requested commit message: ` strengthening the testing infrastructure ` (including
+Initial Phase 4 commit message: ` strengthening the testing infrastructure ` (including
 one leading and trailing space). `main` remains
 `d1b51e1bb60361d05841a0ed40d5f471247801cb`; Phase 3 is unchanged.
 No merge, deployment, live database call or SQL application was performed.
@@ -175,20 +225,21 @@ The CI file uses `contents: read`, no secrets, no persisted checkout credentials
 no deploy steps and no databases. Only dependency setup uses the network; tests
 run under the socket guard. It runs on pushes to this Phase 4 branch and pull
 requests. Browser smoke checks are deliberately outside core CI while their
-prerequisites vary and the legitimate Phase 3 failure remains unresolved.
+prerequisites vary. The duplicate notice is fixed on Phase 4; the separate Phase 3
+branch remains unchanged.
 
-Phase 3 manual acceptance is **NOT STARTED**. Phase 3 and Phase 4 merges are
-**NOT AUTHORIZED**. Next steps, when time permits:
+Combined Phase 3 + Phase 4 manual acceptance is **NOT STARTED**. All merges remain
+**NOT AUTHORIZED**. Work and eventual combined manual testing stay on
+`feature/testing_infrastructure`; leave `feature/reliability_error_recovery`
+untouched. Next steps, when time permits:
 
-1. Review the duplicate-notice defect and authorize a focused fix on Phase 3.
-   Integrating corrected Phase 3 into Phase 4 requires a separately approved,
-   non-destructive plan; no silent rebase/history rewrite. Retest the combined code.
-2. Locally test real chat/send/refresh, model and fallback choice; failed/unknown
-   recovery, draft refresh and explicit retry without duplicate sends.
-3. Check sidebar management, search/jump, copy, selected exports, dashboard/profile,
+1. Test real chat/send/refresh, model/fallback choice, failed/unknown recovery,
+   draft refresh and explicit retry without duplicate sends from Phase 4.
+2. Check sidebar management, search/jump, copy, selected exports, dashboard/profile,
    themes/avatar and narrow-window layout using normal application functions.
-4. Review the new testing branch and its CI results separately. Any merge requires
-   the user's explicit acceptance; Phase 3 must be accepted before Phase 4.
+3. Review combined manual results in Main Development Chat and require explicit
+   user merge approval. No merge or cleanup of the older Phase 3 branch is part
+   of this work.
 
 Automation does not substitute for these manual checks. Do not deliberately break
 the live database, expose secrets or apply deferred Stage 6 migrations for tests.

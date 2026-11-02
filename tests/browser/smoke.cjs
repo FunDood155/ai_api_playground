@@ -83,11 +83,12 @@ async function main() {
     for (const mode of ['unknown','failed','conflict','network','html']) {
       await scenario(mode+' outcome and recovery',async page => {
         let calls=0;
+        let retryUnknown=false;
         await page.route(base+'/',route => {
           calls++;
           if (mode==='network') return route.abort();
           if (mode==='html') return route.fulfill({status:502,contentType:'text/html',body:'Synthetic gateway failure'});
-          const result=mode==='unknown'?{outcome:'unknown',retry_allowed:false,error:'Synthetic unknown outcome'}:
+          const result=(mode==='unknown'||retryUnknown)?{outcome:'unknown',retry_allowed:false,error:'Synthetic unknown outcome'}:
             mode==='failed'?{outcome:'failed',retry_allowed:true,conversation_id:1,user_message:'Synthetic unsaved draft',error:'Synthetic failed'}:
             {error_code:'request_in_progress',error:'Synthetic conflict'};
           return route.fulfill({status:mode==='conflict'?409:503,contentType:'application/json',body:JSON.stringify(result)});
@@ -97,24 +98,48 @@ async function main() {
         assert.equal(await page.locator('#model-selector').isDisabled(),false);
         if (mode==='failed') assert.equal(await page.locator('.retry-button').count(),1);
         else assert.equal(await page.locator('.retry-button').count(),0);
+        if (mode==='failed') {
+          const retry=page.locator('.retry-button');
+          assert.equal(await retry.isDisabled(),false);
+          retryUnknown=true;
+          await retry.click();
+          await page.waitForSelector('.recovery-notice');
+          await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
+          assert.equal(calls,2,'Retry must send only once after confirmed failure');
+          assert.equal(await retry.isDisabled(),true);
+          assert.equal(await page.locator('#send-button').isDisabled(),true);
+          await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,2);
+          await page.getByRole('button',{name:'I have checked history'}).click();assert.equal(calls,2);
+          assert.equal(await retry.isDisabled(),false);
+        }
         if (['unknown','network','html'].includes(mode)) {
           assert.equal(await page.locator('.recovery-notice').count(),1);
+          assert.equal(await page.locator('.error-message').count(),1,'one failure should render one error notice');
+          assert.equal(await page.locator('.recovery-notice summary').textContent(),'Submitted draft');
+          assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
+          assert.equal(await page.locator('#send-button').isDisabled(),true);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
           await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,1);
-          await page.reload();assert.equal(calls,1,'refresh replayed request');
+          await Promise.all([
+            page.waitForEvent('load'),
+            page.getByRole('button',{name:'Refresh saved history'}).click()
+          ]);
+          assert.equal(calls,1,'refresh replayed request');
           assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved draft');
           assert.equal(await page.locator('#send-button').isDisabled(),true);
           await page.getByRole('button',{name:'I have checked history'}).click();assert.equal(calls,1);
           assert.equal(await page.locator('.recovery-notice').count(),0);
+          assert.equal(await page.locator('#send-button').isDisabled(),false);
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
-          // Desired behavior reproduction: Phase 3 currently adds two error
-          // containers for thrown fetch/JSON errors. Do not fix it in Phase 4.
+          // A second explicit send after review must also show only one notice.
           if (['network','html'].includes(mode)) {
-            // Reload cleared the original duplicated containers; reproduce once
-            // more without inspecting source strings or weakening the assertion.
             await page.locator('#prompt-form').evaluate(f => f.requestSubmit());
             await page.waitForSelector('.recovery-notice');
             await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
             assert.equal(await page.locator('.error-message').count(),1,'one failure should render one error notice');
+            assert.equal(calls,2,'review acknowledgement should allow only the explicit second send');
+            assert.equal(await page.locator('#send-button').isDisabled(),true);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
           }
         }
       });

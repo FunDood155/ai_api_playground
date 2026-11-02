@@ -3363,13 +3363,9 @@
             window.requestConversationTitle?.(data);
 
         } catch (error) {
-            const errorMessage = document.createElement("div");
-            errorMessage.className = "error-message";
-            errorMessage.textContent =
-                "Connection or response lost. The request may have finished. Review saved history before sending again.";
-            showRecovery(errorMessage.textContent);
-
-            userMessage.appendChild(errorMessage);
+            showRecovery(
+                "Connection or response lost. The request may have finished. Review saved history before sending again."
+            );
             scrollToLatest();
 
         } finally {
