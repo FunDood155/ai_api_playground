@@ -243,3 +243,60 @@ untouched. Next steps, when time permits:
 
 Automation does not substitute for these manual checks. Do not deliberately break
 the live database, expose secrets or apply deferred Stage 6 migrations for tests.
+
+
+## Two-step network recovery UI — 3 November 2026
+
+Follow-up base: `1cef1e54abb3888c6d4efe85c43d504323707d57`, on the existing
+`feature/testing_infrastructure` branch. Commit message:
+`made network problem error pop-up msg more user friendly`.
+
+The single notice now starts with **Connection interrupted**, **Refresh chat**
+and **Your message** details. Refresh first makes a no-cache, read-only GET and
+validates the returned account, conversation and a fresh server-echoed navigation
+token. Only then does it navigate to that unique URL. A failed/offline GET, login
+redirect or invalid page leaves Step 1 and the Send/Retry lock intact. No prompt
+is posted by refresh. The small token is a navigation marker, not a credential;
+it does not change any route, server outcome or database configuration.
+
+After the successful navigation the notice becomes **Check your message**, with
+**Try again** and **Close**. An existing/pending message should be left alone using
+Close; a second send is never promised safe. Try again explicitly sends the
+original attempted text through the existing submit path. Replacing a different
+newer draft requires confirmation. Close sends nothing, preserves the current
+draft and restores normal empty-input/settings/in-flight rules. Typing or saving
+settings cannot lift the unknown-outcome Send lock. A failed Try again returns to
+Step 1 and invalidates the previous navigation marker. Confirmed-failure Retry
+remains separate. The original prompt is inserted with textContent, not HTML.
+
+Storage holds the existing account/tab draft plus the small refresh marker. If
+storage cannot preserve the attempt, Refresh stays on Step 1 with instructions
+to copy the message before reloading. A manual reload before the Refresh action
+conservatively remains on Step 1. Subsequent reloads of a verified Step 2 preserve
+that stage; neither path auto-submits. Closing or retrying clears the marker.
+
+Files changed: `templates/index.html`, `tests/browser/smoke.cjs`, and this document.
+The browser suite retains strict one-error assertions and covers all three unknown
+paths, offline refresh, invalid refresh HTML, both stages, original-message details,
+newer-draft cancellation/confirmation, one POST on explicit double-clicked retry,
+Close without a send, empty composer, later reloads, failed retries and 390px width.
+
+Executed using the pre-existing offline Python/Playwright/Chromium/pinned assets:
+
+| Check | Result |
+| --- | --- |
+| `node --check tests/browser/smoke.cjs` | Passed |
+| `python tools/run_tests.py --quick` | 38 passed, 0 failed/skipped |
+| `python tools/run_tests.py` | 177 passed, 0 failed/skipped |
+| `node tests/browser/smoke.cjs` with the documented existing-runtime environment | 6 passed, 0 failed/skipped; repeated during visual review with the same result |
+| Both notices at 390px | Visually inspected; readable and within the viewport |
+
+No dependencies, provider behavior, database writes, schemas, migrations, auth,
+workflow triggers, main or the older Phase 3 branch were changed. All automated
+checks use synthetic data. Hosted CI status is reported separately after publishing.
+
+Current acceptance status supersedes the older NOT STARTED notes above: the
+handoff reports most existing features were manually checked, but the new two-step
+recovery interaction still needs the user's short final local-browser check.
+No final phase acceptance or merge approval is inferred. The authorized commit
+and fast-forward publication belong to this same focused assignment.

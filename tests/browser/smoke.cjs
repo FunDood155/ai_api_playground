@@ -80,12 +80,26 @@ async function main() {
       assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
       await page.reload();assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
     });
+    async function refreshChat(page) {
+      await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
+      await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Check your message');
+    }
+    async function stepOne(page) {
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
+      assert.equal(await page.locator('.error-message').count(),1,'one failure should render one notice');
+      assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Close',exact:true}).count(),0);
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
+    }
     for (const mode of ['unknown','failed','conflict','network','html']) {
-      await scenario(mode+' outcome and recovery',async page => {
-        let calls=0;
-        let retryUnknown=false;
+      await scenario(mode+' outcome and recovery',async (page,context) => {
+        let calls=0, retryUnknown=false;
+        const bodies=[];
         await page.route(base+'/',route => {
-          calls++;
+          // Recovery checks/navigation are GET-only and must never count as sends.
+          if (route.request().method()!=='POST') return route.continue();
+          calls++;bodies.push(route.request().postData());
           if (mode==='network') return route.abort();
           if (mode==='html') return route.fulfill({status:502,contentType:'text/html',body:'Synthetic gateway failure'});
           const result=(mode==='unknown'||retryUnknown)?{outcome:'unknown',retry_allowed:false,error:'Synthetic unknown outcome'}:
@@ -96,52 +110,90 @@ async function main() {
         await submit(page);assert.equal(calls,1,'double submit made more than one request');
         assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved draft');
         assert.equal(await page.locator('#model-selector').isDisabled(),false);
-        if (mode==='failed') assert.equal(await page.locator('.retry-button').count(),1);
-        else assert.equal(await page.locator('.retry-button').count(),0);
         if (mode==='failed') {
           const retry=page.locator('.retry-button');
-          assert.equal(await retry.isDisabled(),false);
-          retryUnknown=true;
-          await retry.click();
+          assert.equal(await retry.count(),1);assert.equal(await retry.isDisabled(),false);
+          retryUnknown=true;await retry.click();
           await page.waitForSelector('.recovery-notice');
           await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
-          assert.equal(calls,2,'Retry must send only once after confirmed failure');
-          assert.equal(await retry.isDisabled(),true);
-          assert.equal(await page.locator('#send-button').isDisabled(),true);
-          await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,2);
-          await page.getByRole('button',{name:'I have checked history'}).click();assert.equal(calls,2);
-          assert.equal(await retry.isDisabled(),false);
-        }
-        if (['unknown','network','html'].includes(mode)) {
-          assert.equal(await page.locator('.recovery-notice').count(),1);
-          assert.equal(await page.locator('.error-message').count(),1,'one failure should render one error notice');
-          assert.equal(await page.locator('.recovery-notice summary').textContent(),'Submitted draft');
-          assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
-          assert.equal(await page.locator('#send-button').isDisabled(),true);
-          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
-          await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,1);
-          await Promise.all([
-            page.waitForEvent('load'),
-            page.getByRole('button',{name:'Refresh saved history'}).click()
-          ]);
-          assert.equal(calls,1,'refresh replayed request');
-          assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved draft');
-          assert.equal(await page.locator('#send-button').isDisabled(),true);
-          await page.getByRole('button',{name:'I have checked history'}).click();assert.equal(calls,1);
-          assert.equal(await page.locator('.recovery-notice').count(),0);
+          assert.equal(calls,2);assert.equal(await retry.isDisabled(),true);
+          await stepOne(page);
+          await refreshChat(page);assert.equal(calls,2);
+          await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,2);
           assert.equal(await page.locator('#send-button').isDisabled(),false);
-          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
-          // A second explicit send after review must also show only one notice.
-          if (['network','html'].includes(mode)) {
-            await page.locator('#prompt-form').evaluate(f => f.requestSubmit());
-            await page.waitForSelector('.recovery-notice');
-            await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
-            assert.equal(await page.locator('.error-message').count(),1,'one failure should render one error notice');
-            assert.equal(calls,2,'review acknowledgement should allow only the explicit second send');
-            assert.equal(await page.locator('#send-button').isDisabled(),true);
-            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
-          }
+          return;
         }
+        assert.equal(await page.locator('.retry-button').count(),0);
+        if (mode==='conflict') return;
+        await stepOne(page);
+        assert.equal(await page.locator('.recovery-notice summary').textContent(),'Your message');
+        assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
+        await page.locator('#prompt-input').fill('A newer unsent draft');
+        assert.equal(await page.locator('#send-button').isDisabled(),true,'editing must retain unknown lock');
+        await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,1);
+
+        // Failed/offline GET must leave Step 1, its draft, and its lock intact.
+        await context.setOffline(true);
+        await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
+        await page.getByText("Couldn't refresh the chat. Check your connection and try again.",{exact:true}).waitFor();
+        await stepOne(page);assert.equal(calls,1);
+        await context.setOffline(false);
+        if (mode==='unknown') {
+          const badRefresh=route => route.fulfill({status:200,contentType:'text/html',body:'<form id="prompt-form"></form>'});
+          await page.route('**/*_chat_recovery*',badRefresh);
+          await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
+          await page.getByText("Couldn't refresh the chat. Check your connection and try again.",{exact:true}).waitFor();
+          await stepOne(page);assert.equal(calls,1);
+          await page.unroute('**/*_chat_recovery*',badRefresh);
+          await page.evaluate(() => {
+            window.savedStorageWriter=Storage.prototype.setItem;
+            Storage.prototype.setItem=() => {throw new Error('Synthetic storage denied');};
+          });
+          await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
+          await page.getByText("Your browser couldn't keep your message for refresh. Copy it before reloading.",{exact:true}).waitFor();
+          await stepOne(page);assert.equal(calls,1);
+          await page.evaluate(() => {Storage.prototype.setItem=window.savedStorageWriter;delete window.savedStorageWriter;});
+        }
+        await refreshChat(page);assert.equal(calls,1,'refresh must not send');
+        assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
+        assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
+        assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
+        assert.equal(await page.locator('.error-message').count(),1);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.getByRole('button',{name:'Refresh chat',exact:true}).count(),0);
+        await page.reload();assert.equal(calls,1,'reload must not replay');
+        assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
+        page.once('dialog',dialog => dialog.dismiss());
+        await page.getByRole('button',{name:'Try again',exact:true}).click();
+        assert.equal(calls,1,'declining draft replacement must not send');
+        assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
+        await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,1);
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(await page.locator('#send-button').isDisabled(),false);
+        await page.reload();assert.equal(calls,1);
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
+
+        // Explicit Try again sends only the original text, once even on double click.
+        await submit(page);assert.equal(calls,2);await stepOne(page);
+        await page.locator('#prompt-input').fill('Another newer draft');
+        await refreshChat(page);assert.equal(calls,2);
+        page.once('dialog',dialog => dialog.accept());
+        await page.getByRole('button',{name:'Try again',exact:true}).evaluate(button => {button.click();button.click();});
+        await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Connection interrupted');
+        await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
+        assert.equal(calls,3,'explicit retry must send once');
+        assert.ok(bodies[2].includes('Synthetic unsaved draft'));
+        assert.ok(!bodies[2].includes('Another newer draft'));
+        await stepOne(page);
+        await page.reload();assert.equal(calls,3);
+        await stepOne(page); // The failed retry invalidated the previous refresh token.
+        await refreshChat(page);assert.equal(calls,3);
+        await page.locator('#prompt-input').fill('');
+        await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,3);
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(await page.locator('#send-button').isDisabled(),true,'empty composer stays disabled');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
       });
     }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes',viewport:390}));
