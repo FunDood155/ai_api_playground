@@ -1,63 +1,53 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
+    <meta name="color-scheme" content="dark">
     <title>Register - AI API Playground</title>
-
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='auth_forms.js') }}" defer></script>
 </head>
-
 <body class="auth-page">
-
-    <main class="auth-card">
-
-        <p class="auth-brand">AI API Playground</p>
-
-        <h1>Create account</h1>
-        <p class="auth-subtitle">Get started with your AI playground.</p>
-
-        {% if error %}
-            <p class="auth-error" role="alert">{{ error }}</p>
-        {% endif %}
-
-        <form method="POST" class="auth-form">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-            <input
-                type="text"
-                name="username"
-                placeholder="Username"
-                value="{{ username | default('', true) }}"
-                autocomplete="username"
-                maxlength="50"
-                required
-            >
-
-            <input
-                type="password"
-                name="password"
-                placeholder="Password"
-                autocomplete="new-password"
-                minlength="8" maxlength="128"
-                required
-            >
-
-            <button type="submit">
-                Create account
-            </button>
-
-        </form>
-
-        <p class="auth-switch">
-            Already have an account?
-            <a href="{{ url_for('login') }}">Log in</a>
-        </p>
-
+    <main class="auth-card auth-card--register">
+        <section class="auth-panel" aria-labelledby="auth-heading">
+            <p class="auth-brand"><span class="auth-brand-mark"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m4 2 .8 2.2L7 5l-2.2.8L4 8l-.8-2.2L1 5l2.2-.8L4 2Z"/></svg></span>AI API Playground</p>
+            <h1 id="auth-heading">Create account</h1>
+            <p class="auth-subtitle">Get started with your AI playground.</p>
+            {% if error %}
+                <p class="auth-error" role="alert">{{ error }}</p>
+            {% endif %}
+            <form method="POST" class="auth-form" data-pending-label="Creating account…">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="auth-field">
+                    <label for="auth-username">Username</label>
+                    <div class="auth-input-wrap">
+                        <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg>
+                        <input id="auth-username" type="text" name="username" placeholder="Choose a username" value="{{ username | default('', true) }}" maxlength="50" autocomplete="username" required>
+                    </div>
+                </div>
+                <div class="auth-field">
+                    <label for="auth-password">Password</label>
+                    <div class="auth-input-wrap">
+                        <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                        <input id="auth-password" type="password" name="password" placeholder="Create a password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="auth-password-hint" required>
+                        <button class="auth-password-toggle" type="button" aria-label="Show password" aria-controls="auth-password" aria-pressed="false" hidden><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="auth-eye-slash" d="m3 3 18 18"/></svg></button>
+                    </div>
+                    <p class="auth-password-hint" id="auth-password-hint"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 4-8 9-8 9s-8-5-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg>At least 8 characters</p>
+                </div>
+                <button class="auth-submit" type="submit">
+                    <span class="auth-spinner" aria-hidden="true"></span>
+                    <span class="auth-submit-label">Create account</span><svg class="auth-submit-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+                </button>
+            </form>
+            <p class="auth-switch">
+                Already have an account?
+                <a href="{{ url_for('login') }}">Log in</a>
+            </p>
+        </section>
+        <div class="auth-art" aria-hidden="true">
+            <img src="{{ url_for('static', filename='auth_mountains_register.png') }}" alt="" width="492" height="391" fetchpriority="low">
+        </div>
     </main>
-
 </body>
 </html>

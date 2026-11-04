@@ -5,10 +5,35 @@
     "use strict";
 
     const form = document.querySelector(".auth-form");
-    if (!form || typeof window.fetch !== "function") return;
+    if (!form) return;
+
+    const passwordToggle = form.querySelector(".auth-password-toggle");
+    const passwordInput = form.querySelector('input[name="password"]');
+    if (passwordToggle && passwordInput) {
+        passwordToggle.hidden = false;
+        passwordToggle.addEventListener("click", function () {
+            const visible = passwordInput.type === "password";
+            passwordInput.type = visible ? "text" : "password";
+            passwordToggle.setAttribute("aria-pressed", String(visible));
+            passwordToggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+        });
+    }
+    if (typeof window.fetch !== "function") return;
 
     const submitButton = form.querySelector('button[type="submit"]');
+    const submitLabel = submitButton && submitButton.querySelector(".auth-submit-label");
+    const idleLabel = submitLabel && submitLabel.textContent;
     let submitting = false;
+
+    function setLoading(loading) {
+        form.setAttribute("aria-busy", String(loading));
+        if (submitButton) {
+            submitButton.disabled = loading;
+            submitButton.classList.toggle("is-loading", loading);
+        }
+        if (submitLabel) submitLabel.textContent = loading
+            ? form.dataset.pendingLabel || idleLabel : idleLabel;
+    }
 
     function showError(message) {
         let error = document.querySelector(".auth-error");
@@ -25,7 +50,7 @@
         event.preventDefault();
         if (submitting) return;
         submitting = true;
-        if (submitButton) submitButton.disabled = true;
+        setLoading(true);
 
         try {
             const response = await fetch(form.action || window.location.href, {
@@ -57,7 +82,7 @@
             showError("Unable to connect. Please try again.");
         } finally {
             submitting = false;
-            if (submitButton) submitButton.disabled = false;
+            setLoading(false);
         }
     });
 })();
