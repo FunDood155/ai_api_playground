@@ -1,0 +1,105 @@
+# Phase 3 — reliability and error recovery
+
+Base main: d1b51e1bb60361d05841a0ed40d5f471247801cb.
+New branch: feature/reliability_error_recovery. No live DB/provider testing,
+migration, activation, dependency update or deployment is part of this change.
+Default AI_COMPLETION_RPC remains the legacy complete_ai_prompt_with_model.
+
+## Checkpoint A — audit matrix
+
+| Path | Existing safeguard | Confirmed gap / severity | Change or deferral |
+| --- | --- | --- | --- |
+| Gemini fallback | At most 3 distinct attempts, SDK retry disabled; no fallback on 400/401/403, no-text or transport exceptions | No new defect found in fallback policy | Retained; existing model tests run |
+| Provider timeout after pending insert | Exception returned safely | Medium: generic cleanup called a possibly executed remote request failed | Keep pending, return unknown; never rerun provider |
+| Completion response lost after commit | Atomic RPC protects its transaction | Medium: exception cleanup could mislabel uncertain execution and UI offered retry | Preserve DB status; unknown outcome; no retry/downgrade |
+| Known model exhaustion / rejected output | Scoped best-effort failed-state update | Medium: caller could not distinguish failed cleanup from confirmed failed state | Cleanup returns a boolean; allow Retry only after confirmed failed update |
+| Browser fetch/non-JSON failure | finally restores controls; local submit guard | Medium: generic try-again message could invite duplicate remote processing | Unknown-outcome notice and explicit history-review gate; no automatic resend |
+| First-message create/insert interruption | Generic safe server errors, owner-scoped insert | Actual result can be unknown even when no ID was returned | Preserve draft, do not fabricate ID; review sidebar after refresh |
+| Duplicate clicks / other tab | Local isRequestInProgress and existing pending-message DB conflict | No cross-worker exactly-once guarantee | Retain guard/conflict; browser double-submit test; no new guarantee |
+| Orphan pending after restart/crash | Saved pending status; no Retry on pending | Age does not prove inactivity | Leave records untouched; show pending uncertainty and separate-chat link |
+| Lost auth/CSRF / foreign/deleted IDs | Server 401/403/404 and ownership checks | No new ownership defect found | Keep safe rejection, draft, no synthetic failed-row Retry |
+| Draft/reload | Composer retained text until success | Medium: reload could lose unsaved/uncertain draft | Tab/account-bound sessionStorage draft and submitted text; no auto-submit |
+
+## Checkpoints B/C — behavior
+
+`app.py` now explicitly returns saved success, confirmed failed/retry-allowed
+model failure, or unknown/retry-disallowed post-insert outcomes. Exceptions during
+RPC completion never trigger failed-state cleanup. Unexpected provider exceptions
+are also conservative: they may have executed remotely, so pending stays pending.
+Permission loss before completion still returns safe missing-conversation status;
+permission-like completion exceptions are treated as unknown. A false RPC result
+retains request_expired/409 but asks for history review rather than blind resend.
+
+`fail_owned_prompt` keeps its ID/conversation/role/pending predicates and fresh owner
+check. It returns true only when an updated row was returned. Failure, zero updated
+rows or unknown cleanup result cannot grant Retry. Logs remain fixed categories;
+no prompt, reply, credentials or raw exception bodies are added.
+
+The browser validates saved-success shape; network errors, invalid response bodies
+and uncertain server outcomes show a history-refresh and review-acknowledgment flow.
+Send/Retry are gated until explicit acknowledgment; acknowledgment itself sends no
+request. Controls/loading always finish via finally. Known failed saved messages
+retain Retry. Draft and submitted text survive reload in per-account tab storage;
+submitted text is available in a collapsed detail, not interpreted as HTML. A newly
+created ID is adopted only from the authenticated server response, never fabricated.
+New text typed while a request runs is retained after success rather than cleared.
+Logout clears this account's recovery draft. Storage denial/malformed entries must
+not break normal sending; no server-side or cross-tab draft store was added.
+
+The tab holds one current draft per account; navigating among conversations only
+restores it for its matching conversation ID. This is not a multi-conversation draft
+manager. Closing/clearing a tab or disabled/full storage can lose local drafts.
+
+## Controlled recovery and deliberate deferrals
+
+Refresh saved history (and sidebar for an interrupted new chat) before deciding to
+send again. If pending persists, do not assume it has failed: the current schema has
+no request lease, worker heartbeat or idempotency token proving inactivity. Leave
+that record alone, wait/review, or start a separate chat manually. No timer marks
+active requests failed, no records are deleted, and no automatic replay is added.
+
+A user can explicitly acknowledge history and manually submit; the app cannot prove
+exactly-once processing across tabs/workers or prevent a deliberate duplicate. A
+safe automatic stale-pending expiry/recovery flow would require separately approved
+lease/idempotency/transactional changes. The prepared Stage 6 migration and native
+multi-session concurrency blocker remain deferred and unactivated.
+
+## Checkpoint D — acceptance and scope
+
+Automated services are fake; real Supabase/Gemini and local user acceptance remain
+pending. Existing authorization, auth/CSRF, model/fallback, message metadata, titles,
+search/jump/copy, rename/delete, exports, Dashboard/Profile/themes are retained.
+
+Local acceptance: send/reload a normal chat; try a known model rejection and Retry;
+interrupt network after Send and confirm no automatic resend; refresh and review
+history before acknowledging. Check first-message uncertainty against the sidebar,
+try two tabs for the existing request-in-progress response, and verify long/narrow
+chat controls, exports and account switching. Do not modify production rows to
+simulate crashes. Never run unapplied database migrations to test this phase.
+
+### Executed verification
+
+- `python -m unittest discover -s tests -p test_reliability.py -v`: 8 passed.
+- `python -m unittest discover -s tests -v`: 168 passed (160 existing + 8 new).
+- `python -m py_compile app.py model_fallback.py security_controls.py`: passed.
+- Existing Chromium regression: 34 passed, zero page errors; chat, model/fallback,
+  title, retry, copy, rename/delete, search/jump, selected exports, Profile and logout.
+- Focused recovery Chromium: 38 passed, zero page errors, at 390px width. Includes
+  network loss, HTML/non-JSON response, explicit unknown outcome, request-in-progress,
+  confirmed failed Retry, double submit, refresh/draft restoration and review gate,
+  no automatic replay, normal saved success, new draft typed during a request and
+  retained pending-state separate-chat link. Narrow recovery notices did not widen
+  the page. Storage availability remains browser-dependent; disabled storage is
+  handled defensively but was not separately browser-tested.
+- The two existing tests expecting generic post-prompt failure were updated to
+  expect unknown/503 and preserved pending state. These are intentional contract
+  changes, not unrelated test weakening. Existing pending predicates already
+  protected completed rows; the principal previous gap was misleading failure/
+  retry semantics after an uncertain completion, not unconditional overwriting of
+  completed rows.
+
+All backend/browser services were offline fakes. Real service behavior, actual
+multi-worker/two-tab database conflict scheduling, crash/restart recovery and native
+PostgreSQL concurrency are NOT verified by these checks. No live database operation
+was performed. Stale pending cleanup, database idempotency/leases and Stage 6 rollout
+remain deliberately deferred. No existing records or migration files were changed.

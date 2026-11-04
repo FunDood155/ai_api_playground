@@ -160,14 +160,15 @@ class AuthorizationTests(unittest.TestCase):
         self.module.fail_owned_prompt(11,1,1)
         self.assertEqual(self.db.records['messages'],before)
 
-    def test_chat_failure_only_marks_owned_prompt_and_no_raw_logging(self):
+    def test_unknown_chat_failure_preserves_prompt_and_no_raw_logging(self):
         before=deepcopy(self.db.records['messages'])
         self.provider.send_message.side_effect=RuntimeError('PRIVATE provider body')
         with patch.object(self.module,'create_conversation_chat',return_value=self.provider),patch('builtins.print') as output:
             response=self.post('/',dict(conversation_id=1,prompt='retry later'))
-            self.assertEqual(response.status_code,500); self.assertNotIn(b'PRIVATE',response.data); output.assert_not_called()
+            self.assertEqual(response.status_code,503); self.assertNotIn(b'PRIVATE',response.data); output.assert_not_called()
         self.assertEqual(self.db.records['messages'][:4],before)
-        self.assertEqual(self.db.records['messages'][-1]['status'],'failed')
+        self.assertEqual(self.db.records['messages'][-1]['status'],'pending')
+        self.assertEqual(response.json['outcome'],'unknown')
 
     def test_settings_race_stops_before_prompt_insert(self):
         def lose_owner(query):

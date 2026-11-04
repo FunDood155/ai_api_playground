@@ -58,12 +58,11 @@ class CompletionActivationTests(unittest.TestCase):
         self.app.config['AI_COMPLETION_RPC'] = 'complete_ai_prompt_with_model_v2'
         with patch.object(self.db,'rpc',side_effect=RuntimeError('PRIVATE missing function details')) as rpc:
             response=self.send()
-        self.assertEqual(response.status_code,500)
+        self.assertEqual(response.status_code,503)
         self.assertNotIn(b'PRIVATE',response.data)
         self.assertEqual(rpc.call_count,1)
         self.assertEqual(rpc.call_args.args[0],'complete_ai_prompt_with_model_v2')
 
     def test_invalid_activation_name_rejected_at_startup(self):
-        with patch.dict(os.environ,{'AI_COMPLETION_RPC':'arbitrary_function'}):
-            with self.assertRaisesRegex(RuntimeError,'AI_COMPLETION_RPC'):
-                load_test_app()
+        with self.assertRaisesRegex(RuntimeError,'AI_COMPLETION_RPC'):
+            load_test_app(environment={'AI_COMPLETION_RPC':'arbitrary_function'})
