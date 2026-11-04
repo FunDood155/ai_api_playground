@@ -489,3 +489,43 @@ document.querySelectorAll(".profile-feedback").forEach(function (feedback) {
         window.setTimeout(function () { feedback.remove(); }, 3000);
     }
 });
+
+
+/* Only the five traditional dashboard/profile submit actions get this feedback.
+   Native navigation, submit data and existing scroll listeners remain in charge. */
+document.querySelectorAll('.dashboard button[data-loading-label]').forEach(function (button) {
+    const form = button.form;
+    if (!form) return;
+    const originallyDisabled = button.disabled;
+    const originalLabel = button.getAttribute("aria-label");
+    const originalBusy = form.getAttribute("aria-busy");
+    let submitting = false;
+
+    form.addEventListener("submit", function (event) {
+        if (submitting) {
+            event.preventDefault();
+            return;
+        }
+        if (event.defaultPrevented || button.disabled) return;
+        if (!form.checkValidity()) {
+            event.preventDefault();
+            return;
+        }
+        submitting = true;
+        form.setAttribute("aria-busy", "true");
+        button.classList.add("is-loading");
+        button.setAttribute("aria-label", button.dataset.loadingLabel);
+        button.disabled = true;
+    });
+
+    // A restored document must not retain a disabled/loading submit button.
+    window.addEventListener("pageshow", function () {
+        submitting = false;
+        button.disabled = originallyDisabled;
+        button.classList.remove("is-loading");
+        if (originalLabel === null) button.removeAttribute("aria-label");
+        else button.setAttribute("aria-label", originalLabel);
+        if (originalBusy === null) form.removeAttribute("aria-busy");
+        else form.setAttribute("aria-busy", originalBusy);
+    });
+});

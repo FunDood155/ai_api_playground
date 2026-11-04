@@ -324,3 +324,24 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 .profile-avatar-status:empty { display:none; }
 .profile-backup-note { grid-column:1 / -1; margin:0; }
+
+
+/* Reserve both labels in one grid cell so feedback never widens these buttons. */
+.dashboard .button[data-loading-label] { display:inline-grid; }
+.dashboard .button[data-loading-label] > span { grid-area:1 / 1; }
+.dashboard .dashboard-button-loading {
+    display:inline-flex; align-items:center; justify-content:center; gap:7px;
+    visibility:hidden;
+}
+.dashboard .button.is-loading .dashboard-button-idle { visibility:hidden; }
+.dashboard .button.is-loading .dashboard-button-loading { visibility:visible; }
+.dashboard .button[data-loading-label]:disabled { cursor:wait; }
+.dashboard .dashboard-button-spinner {
+    width:13px; height:13px; flex:none; border:2px solid currentColor;
+    border-inline-end-color:transparent; border-radius:50%;
+}
+.dashboard .button.is-loading .dashboard-button-spinner { animation:dashboard-button-spin .8s linear infinite; }
+@keyframes dashboard-button-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) {
+    .dashboard .button.is-loading .dashboard-button-spinner { animation:none; }
+}
