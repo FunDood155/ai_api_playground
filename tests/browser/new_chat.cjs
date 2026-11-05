@@ -73,18 +73,25 @@ async function main() {
           assert.equal(await page.locator('.empty-state h2').textContent(),'What can I help you with?');
           assert.equal(await page.locator('#model-description').isVisible(),false);
           assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
+          assert.equal(await page.locator('#model-info-toggle').evaluate(e=>e.closest('.model-picker')),null);
+          assert.equal((await page.locator('#model-info-toggle').innerText()).trim(),'Model details');
+          assert.equal(await page.locator('#model-selector').evaluate(e=>e.nextElementSibling.id),'fallback-settings-toggle');
+          assert.equal(await page.locator('#fallback-settings-toggle').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
           assert.equal(await page.locator('.composer-hint').isVisible(),false);
           assert.equal(await page.locator('.prompt-composer').evaluate(e=>e.firstElementChild.id),'prompt-input');
           const input=await page.locator('#prompt-input').boundingBox(),picker=await page.locator('.model-picker').boundingBox();
           assert.ok(input.y+input.height<=picker.y+1,'textarea is not the primary top row');
+          const info=await page.locator('#model-info-toggle').boundingBox();
+          assert.ok(info.y>=picker.y+picker.height,'model details must sit below the control row');
           await fits(page);
           await page.locator('#model-info-toggle').focus();await page.keyboard.press('Enter');
           assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-expanded'),'true');
           assert.equal(await page.locator('#model-description').isVisible(),true);
           assert.ok((await page.locator('#model-description').textContent()).length>20);
+          await fits(page);
           await page.keyboard.press('Space');assert.equal(await page.locator('#model-description').isVisible(),false);
           const options=await page.locator('#model-selector option').evaluateAll(es=>es.map(e=>e.value));
-          const selected=options[1];await page.locator('#model-selector').selectOption(selected);
+          const selected=await page.locator('#model-selector option').evaluateAll(es=>[...es].sort((a,b)=>b.textContent.length-a.textContent.length)[0].value);await page.locator('#model-selector').selectOption(selected);
           assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
           assert.equal(await page.locator('#model-status').isVisible(),true);
           await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
@@ -105,6 +112,20 @@ async function main() {
         },{viewport:{width,height:844},reducedMotion:'reduce'});
       }
     }
+    await scenario('desktop greeting spacing and uncluttered control row',async(page,context)=>{
+      await open(page,context);
+      const toolbar=await page.locator('.chat-toolbar').boundingBox();
+      const greeting=await page.locator('.empty-state h2').boundingBox();
+      const composer=await page.locator('.prompt-composer').boundingBox();
+      assert.ok(greeting.y-toolbar.y-toolbar.height>75,'greeting needs breathing room below toolbar');
+      assert.ok(composer.y+composer.height<768,'greeting and composer should remain comfortably visible');
+      const model=await page.locator('#model-selector').boundingBox(),fallback=await page.locator('#fallback-settings-toggle').boundingBox();
+      assert.ok(Math.abs(model.y-fallback.y)<3);assert.ok(fallback.x>=model.x+model.width);
+      const info=await page.locator('#model-info-toggle').boundingBox();
+      assert.ok(info.y>=fallback.y+fallback.height,'details should be secondary to the control row');
+      await page.locator('#model-info-toggle').click();await fits(page);
+      await page.locator('#fallback-settings-toggle').click();await fits(page);
+    });
     await scenario('first real fake-backed send returns to normal composer without reload',async(page,context)=>{
       await open(page,context);await page.evaluate(()=>{window.syntheticDocumentMarker='same-document';});
       await page.locator('#model-info-toggle').click();
