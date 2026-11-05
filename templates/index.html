@@ -547,8 +547,8 @@
             {% else %}
 
                 <div class="empty-state">
-                    <h2>Start a new conversation</h2>
-                    <p>Ask me anything and let's get started.</p>
+                    <h2>What can I help you with?</h2>
+                    <p>Start a new conversation</p>
                 </div>
 
             {% endif %}
@@ -596,10 +596,16 @@
                         </option>
                         {% endfor %}
                     </select>
+                    <button type="button" id="model-info-toggle" class="model-info-toggle"
+                            aria-label="About the selected model" title="Model details"
+                            aria-controls="model-description" aria-expanded="false">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg>
+                    </button>
                     <button type="button" id="fallback-settings-toggle"
                             aria-controls="fallback-settings"
                             aria-expanded="false">
-                        Fallback settings
+                        <span class="fallback-label-full">Fallback settings</span>
+                        <span class="fallback-label-compact"><span aria-hidden="true">⚙</span> Fallback</span>
                     </button>
                 </div>
 
@@ -2371,6 +2377,8 @@
     const conversationIdInput = document.getElementById("conversation-id");
     
     const chat = document.querySelector(".chat");
+    // Keep keyboard order aligned with the textarea-first empty-chat layout.
+    if (chat.querySelector(".empty-state")) promptInput.parentNode.prepend(promptInput);
     const csrfToken = {{ csrf_token|tojson }};
     function csrfInput() {
         const input = document.createElement("input");
@@ -2549,6 +2557,12 @@
 
     const modelCatalog = {{ model_catalog | tojson }};
     const modelDescription = document.getElementById("model-description");
+    const modelInfoToggle = document.getElementById("model-info-toggle");
+    modelInfoToggle.addEventListener("click", function () {
+        const expanded = modelInfoToggle.getAttribute("aria-expanded") !== "true";
+        modelInfoToggle.setAttribute("aria-expanded", String(expanded));
+        modelDescription.classList.toggle("is-open", expanded);
+    });
     const fallbackToggle = document.getElementById("fallback-settings-toggle");
     const fallbackPanel = document.getElementById("fallback-settings");
     const fallbackModeSelect = document.getElementById("fallback-mode");
@@ -3143,6 +3157,8 @@
         const emptyState = chat.querySelector(".empty-state");
         if (emptyState) {
             emptyState.remove();
+            // Restore the original populated-chat order before building FormData.
+            promptInput.parentNode.insertBefore(promptInput, document.querySelector(".composer-actions"));
         }
 
         // Remove any previous error message
