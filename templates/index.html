@@ -49,10 +49,13 @@
             </div>
 
             <a href="/new-chat" class="new-chat">
-                + New Chat
+                <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7"/><path d="m16 3 5 5-9 9-6 1 1-6Z"/></svg>
+                <span>New Chat</span>
             </a>
 
             <div class="sidebar-search">
+                <div class="sidebar-search-field">
+                    <svg class="sidebar-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
                     <input
                         type="search"
                         id="conversation-search"
@@ -60,6 +63,7 @@
                         aria-label="Search conversations"
                         autocomplete="off"
                     >
+                </div>
 
                     <div class="search-role-filters" role="group"
                         aria-label="Search message sender" hidden>
@@ -103,7 +107,7 @@
                             class="rename-button"
                             aria-label="Rename conversation"
                             onclick="showRenameForm({{ conversation.id }})">
-                            ✏️
+                            <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>
                         </button>
                         <form
                             method="POST"
@@ -118,7 +122,7 @@
                                 type="submit"
                                 class="delete-button"
                                 aria-label="Delete conversation">
-                                🗑️
+                                <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
                             </button>
                         </form>
 
