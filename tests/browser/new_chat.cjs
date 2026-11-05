@@ -62,6 +62,17 @@ async function main() {
         assert.ok(b.x>=0&&b.x+b.width<=await page.evaluate(()=>innerWidth)+1,selector+' overflows');
       }
     }
+    async function centeredComposer(page) {
+      const alignment=await page.evaluate(()=>{
+        const main=document.querySelector('.chat-main'),bar=document.querySelector('.chat-toolbar');
+        const box=document.querySelector('.prompt-composer').getBoundingClientRect();
+        const greeting=document.querySelector('.empty-state').getBoundingClientRect();
+        return {expected:(bar.getBoundingClientRect().bottom+parseFloat(getComputedStyle(bar).marginBottom)+innerHeight-parseFloat(getComputedStyle(main).paddingBottom))/2,
+          actual:(box.top+box.bottom)/2,greetingBottom:greeting.bottom,boxTop:box.top};
+      });
+      assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area');
+      assert.ok(alignment.greetingBottom<=alignment.boxTop+1,'welcome text overlaps composer');
+    }
     for(const theme of ['dark','light','espresso','aqua','forest','plum']) {
       for(const width of [390,320]) {
         await scenario(theme+' empty composer at '+width+'px with model/fallback access',async(page,context)=>{
@@ -93,7 +104,7 @@ async function main() {
           assert.ok((await inputField.evaluate(e=>getComputedStyle(e).boxShadow)).includes('1px'));
           assert.equal(await inputField.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
           assert.deepEqual(await inputField.boundingBox(),rest,'focus must not resize the textarea');
-          await fits(page);
+          await fits(page);await centeredComposer(page);
           await page.locator('#model-info-toggle').focus();await page.keyboard.press('Enter');
           assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-expanded'),'true');
           assert.equal(await page.locator('#model-description').isVisible(),true);
@@ -122,13 +133,12 @@ async function main() {
         },{viewport:{width,height:844},reducedMotion:'reduce'});
       }
     }
-    await scenario('desktop composition centers below unchanged toolbar and groups model info',async(page,context)=>{
+    await scenario('desktop composer box centers below unchanged toolbar and groups model info',async(page,context)=>{
       await open(page,context);
       const toolbar=await page.locator('.chat-toolbar').boundingBox();
       const greeting=await page.locator('.empty-state h2').boundingBox();
       const composer=await page.locator('.prompt-composer').boundingBox();
-      const alignment=await page.evaluate(()=>{const main=document.querySelector('.chat-main'),bar=document.querySelector('.chat-toolbar'),chat=document.querySelector('.chat'),form=document.querySelector('#prompt-form');return {expected:(bar.getBoundingClientRect().bottom+parseFloat(getComputedStyle(bar).marginBottom)+innerHeight-parseFloat(getComputedStyle(main).paddingBottom))/2,actual:(chat.getBoundingClientRect().top+form.getBoundingClientRect().bottom)/2};});
-      assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composition is not centered in usable chat area');
+      await centeredComposer(page);
       assert.ok(toolbar.y<=32,'toolbar moved from its normal top position');
       assert.ok(composer.y+composer.height<768,'greeting and composer should remain comfortably visible');
       const model=await page.locator('#model-selector').boundingBox(),fallback=await page.locator('#fallback-settings-toggle').boundingBox();

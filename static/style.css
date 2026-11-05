@@ -2185,12 +2185,16 @@ html[data-theme] .jump-to-latest:focus-visible {
 .model-selector-group { display:contents; }
 .chat-main:has(.chat > .empty-state) > .chat,
 .chat-main:has(.chat > .empty-state) > #prompt-form { width:100%; max-width:680px; flex-shrink:0; }
-/* Auto margins center the welcome/composer group below the unchanged toolbar.
-   They collapse naturally when details or a short viewport need more room. */
-.chat-main:has(.chat > .empty-state) { display:flex; flex-direction:column; min-height:100svh; }
-.chat-main:has(.chat > .empty-state) > .chat-toolbar { width:100%; flex-shrink:0; }
-.chat-main:has(.chat > .empty-state) > .chat { margin-top:auto; margin-bottom:0; }
-.chat-main:has(.chat > .empty-state) > #prompt-form { margin-top:0; margin-bottom:auto; }
+/* Equal space above and below the composer centers the box itself.
+   The greeting sits at the bottom of the upper track; short views grow
+   naturally when its content needs more room. */
+.chat-main:has(.chat > .empty-state) {
+    display:grid; grid-template-rows:auto minmax(max-content, 1fr) auto minmax(0, 1fr);
+    justify-items:center; min-height:100svh;
+}
+.chat-main:has(.chat > .empty-state) > .chat-toolbar { grid-row:1; width:100%; }
+.chat-main:has(.chat > .empty-state) > .chat { grid-row:2; align-self:end; margin-top:0; margin-bottom:0; }
+.chat-main:has(.chat > .empty-state) > #prompt-form { grid-row:3; align-self:start; margin-top:0; margin-bottom:0; }
 .chat-main:has(.chat > .empty-state) .empty-state { padding:24px 12px 28px; }
 .chat-main:has(.chat > .empty-state) .empty-state h2 {
     margin:0; color:var(--text); font-size:clamp(24px, 3vw, 32px);
