@@ -56,6 +56,29 @@ async function main() {
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
     }
     const longTitle='Synthetic conversation with a long readable title that must remain available in its full keyboard tooltip';
+    async function desktopActions(page,link) {
+      const row=link.locator('..'),rename=row.locator('.rename-button'),del=row.locator('.delete-button');
+      await link.evaluate(e=>e.blur());await page.mouse.move(1000,20);
+      const textWidth=()=>link.evaluate(e=>{const s=getComputedStyle(e);return e.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight);});
+      const rest=await textWidth(),bounds=await row.boundingBox();
+      assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'0');
+      assert.equal(await rename.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+      assert.equal(await del.evaluate(e=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('a')===e.closest('.conversation-row').querySelector('a');}),true,'invisible delete form intercepts title click');
+      assert.ok(rest>bounds.width-24,'idle title does not reclaim action width');
+      assert.equal(await rename.evaluate(e=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('a')===e.parentElement.querySelector('a');}),true,'invisible action intercepts title click');
+      await link.hover();assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'1');
+      const rb=await rename.boundingBox(),db=await del.boundingBox();
+      assert.ok(Math.abs(db.x-rb.x-rb.width-4)<1,'action gap must be 4px');
+      assert.ok(Math.abs(db.x+db.width-bounds.x-bounds.width)<1,'actions are not at right edge');
+      assert.ok(rest-await textWidth()>=60,'hover must reserve title space for actions');
+      assert.deepEqual(await row.boundingBox(),bounds,'hover moves or resizes row');
+      await page.mouse.move(1000,20);assert.ok(Math.abs(await textWidth()-rest)<1,'idle title width not restored');
+      await link.focus();assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'1');
+      await page.keyboard.press('Tab');assert.equal(await rename.evaluate(e=>document.activeElement===e),true);
+      assert.notEqual(await rename.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
+      await page.keyboard.press('Tab');assert.equal(await del.evaluate(e=>document.activeElement===e),true);
+      assert.equal(await del.evaluate(e=>getComputedStyle(e).opacity),'1');
+    }
     async function noOverflow(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal page overflow');
     }
@@ -70,6 +93,7 @@ async function main() {
         assert.equal(await link.evaluate(e=>getComputedStyle(e).fontSize),'13px');
         assert.equal(await link.getAttribute('aria-current'),'page');
         await link.evaluate((e,text)=>{e.textContent=text;},longTitle);
+        await desktopActions(page,link);
         assert.equal(await link.evaluate(e=>getComputedStyle(e).whiteSpace),'nowrap');
         assert.equal(await link.evaluate(e=>getComputedStyle(e).textOverflow),'ellipsis');
         assert.ok(await link.evaluate(e=>e.scrollWidth>e.clientWidth));
@@ -121,6 +145,19 @@ async function main() {
         assert.equal(await page.locator('.empty-state').count(),1);await noOverflow(page);
       },{viewport:{width,height:844},isMobile:true,hasTouch:true});
     }
+    await scenario('newly inserted row inherits desktop action layout and SVGs',async(page,context)=>{
+      await open(page,context);
+      await page.locator('#prompt-input').fill('Synthetic dynamic row');await page.locator('#prompt-input').press('Enter');
+      await page.waitForSelector('.ai-message');
+      const link=page.locator('.conversation-row > a[aria-current="page"]');
+      await link.waitFor();const id=(await link.getAttribute('href')).split('/').pop();assert.notEqual(id,'1');
+      const row=link.locator('..');
+      assert.equal(await row.locator('.rename-button svg').getAttribute('stroke'),'currentColor');
+      assert.equal(await row.locator('.delete-button svg').getAttribute('stroke'),'currentColor');
+      await link.evaluate((e,text)=>{e.textContent=text;},longTitle);await desktopActions(page,link);
+      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      assert.equal((await page.request.post(base+'/delete-conversation/'+id,{form:{csrf_token:csrf}})).status(),200);
+    });
     await scenario('sidebar search, restoration, jump, rename/delete and logout',async(page,context)=>{
       await open(page,context);
       const roles=[];
@@ -147,10 +184,13 @@ async function main() {
       assert.equal(await page.locator('.conversation-item:visible').count(),0);
       await search.fill('error');await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='Message search unavailable.');
       await search.fill('');await page.waitForFunction(()=>!document.querySelector('.conversation-item').hidden);
+      await page.locator('.conversation-row').first().hover();
       await page.locator('.rename-button').first().click();const form=page.locator('#rename-form-1');assert.equal(await form.isVisible(),true);
       await form.locator('[name=title]').fill(longTitle);await form.getByRole('button',{name:'Save',exact:true}).click();await page.waitForLoadState('domcontentloaded');
       assert.equal((await page.locator('.conversation-row > a').first().textContent()).trim(),longTitle);
+      await page.locator('.conversation-row').first().hover();
       page.once('dialog',dialog=>dialog.dismiss());await page.locator('.delete-button').first().click();assert.equal(await page.locator('.conversation-item').count(),1);
+      await page.locator('.conversation-row').first().hover();
       page.once('dialog',dialog=>dialog.accept());await page.locator('.delete-button').first().click();await page.waitForFunction(()=>document.querySelectorAll('.conversation-item').length===0);
       await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');
     });

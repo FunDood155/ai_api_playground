@@ -3282,7 +3282,7 @@
                 const renameButton = document.createElement("button");
                 renameButton.type = "button";
                 renameButton.className = "rename-button";
-                renameButton.textContent = "✏️";
+                renameButton.innerHTML = '<svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';
                 renameButton.setAttribute("aria-label", "Rename conversation");
 
                 renameButton.addEventListener("click", function () {
@@ -3309,7 +3309,7 @@
                 const deleteButton = document.createElement("button");
                 deleteButton.type = "submit";
                 deleteButton.className = "delete-button";
-                deleteButton.textContent = "🗑️";
+                deleteButton.innerHTML = '<svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
                 deleteButton.setAttribute("aria-label", "Delete conversation");
 
                 deleteForm.append(csrfInput(), returnInput, deleteButton);

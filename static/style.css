@@ -322,7 +322,7 @@ button {
     margin-top: 0;
 }
 
-/* Reserve action space; only their paint changes on hover-capable desktops. */
+/* Keep the selected-row treatment and accessible action targets. */
 .conversation-row {
     border-radius: 6px;
 }
@@ -342,9 +342,29 @@ button {
 html[data-theme] .conversation-row :is(a, button):focus-visible {
     outline-offset: -2px;
 }
-@media (hover: hover) and (pointer: fine) {
+/* Mouse-only actions reclaim title space until hover or keyboard focus.
+   Touch-capable devices retain the ordinary, always-visible flex layout. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .conversation-row { position: relative; }
+    .conversation-row > .rename-button,
+    .conversation-row > form {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+    .conversation-row > .rename-button { right: 36px; }
+    .conversation-row > form { right: 0; }
+    .conversation-row :is(.rename-button, .delete-button) {
+        box-sizing: border-box;
+        width: 32px !important;
+        margin-left: 0 !important;
+        padding: 5px !important;
+    }
+    .conversation-row:is(:hover, :focus-within) > a { padding-right: 76px; }
+    .conversation-row:not(:hover):not(:focus-within) > form { pointer-events: none; }
     .conversation-row:not(:hover):not(:focus-within) :is(.rename-button, .delete-button) {
         opacity: 0;
+        pointer-events: none;
     }
 }
 @media (hover: none), (pointer: coarse), (any-pointer: coarse) {
