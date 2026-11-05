@@ -1,0 +1,207 @@
+"""Offline development-console tests; every private value below is synthetic."""
+import io
+import logging
+import os
+from pathlib import Path
+import runpy
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+from terminal_logging import DevelopmentFormatter, setup_development_logging, _SOURCES
+
+
+class TTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class TerminalLoggingTests(unittest.TestCase):
+    def setUp(self):
+        self.app_logger = logging.getLogger('terminal_logging_test_app')
+        self.loggers = [self.app_logger] + [logging.getLogger(n) for n in _SOURCES]
+        self.states = [(l, l.level, l.propagate, l.disabled, l.handlers[:], l.filters[:]) for l in self.loggers]
+        for logger in self.loggers:
+            logger.handlers.clear()
+            logger.filters.clear()
+            logger.disabled = False
+        self.output = io.StringIO()
+
+    def tearDown(self):
+        for logger, level, propagate, disabled, handlers, filters in self.states:
+            logger.handlers[:] = handlers
+            logger.filters[:] = filters
+            logger.setLevel(level)
+            logger.propagate = propagate
+            logger.disabled = disabled
+
+    def setup(self, stream=None):
+        return setup_development_logging(self.app_logger, self.output if stream is None else stream)
+
+    def test_local_timestamp_and_plain_warning(self):
+        self.setup()
+        self.app_logger.warning('Chat outcome could not be confirmed')
+        line = self.output.getvalue().splitlines()[-1]
+        self.assertRegex(line, r'^\d{2}:\d{2}:\d{2}  WARNING  \[CHAT\]')
+        self.assertNotIn('\033', line)
+        with patch('terminal_logging.time.localtime', return_value=(2026, 1, 1, 14, 5, 21, 0, 1, 0)):
+            self.assertTrue(DevelopmentFormatter().format(logging.makeLogRecord({'msg':'safe','levelno':logging.INFO})).startswith('14:05:21'))
+
+    def test_categories_and_confirmed_success(self):
+        self.setup()
+        title = logging.getLogger('ai_playground.chat_titles')
+        title.warning('[AI Title] AI title saved successfully')
+        title.warning('[AI Title] Generated title rejected by validation: %s', 'private synthetic title')
+        self.app_logger.warning('Prompt failure cleanup unavailable')
+        self.app_logger.warning('Unable to check model metadata')
+        output = self.output.getvalue()
+        for expected in ('SUCCESS  [AI Title]', 'WARNING  [AI Title]', '[DATABASE]', '[GEMINI]'):
+            self.assertIn(expected, output)
+        self.assertNotIn('private synthetic title', output)
+        self.assertEqual(output.count('SUCCESS'), 1)
+
+    def test_colors_no_color_and_redirects(self):
+        with patch.dict(os.environ, {'TERM':'xterm'}, clear=True), patch('terminal_logging.os.name', 'posix'):
+            tty = TTY()
+            self.setup(tty)
+            self.app_logger.warning('Chat outcome could not be confirmed')
+            self.assertIn('\033[33m', tty.getvalue())
+            with patch.dict(os.environ, {'NO_COLOR':''}):
+                out = TTY();self.setup(out);self.app_logger.error('private')
+                self.assertNotIn('\033', out.getvalue())
+            plain = io.StringIO();self.setup(plain);self.app_logger.info('private')
+            self.assertNotIn('\033', plain.getvalue())
+            with patch.dict(os.environ, {'TERM':'dumb'}):
+                out = TTY();self.setup(out);self.app_logger.error('private')
+                self.assertNotIn('\033', out.getvalue())
+        for level, color in [('INFO','34'),('SUCCESS','32'),('WARNING','33'),('ERROR','31')]:
+            msg = '[AI Title] Valid AI title generated' if level=='SUCCESS' else 'private'
+            record = logging.makeLogRecord({'msg':msg,'levelno':getattr(logging, level, logging.INFO)})
+            self.assertIn('\033['+color+'m',DevelopmentFormatter(True).format(record))
+
+    def test_windows_console_failure_falls_back(self):
+        with patch('terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True):
+            out = TTY();self.setup(out);self.app_logger.warning('private')
+            self.assertNotIn('\033', out.getvalue())
+
+    def test_windows_vt_console_is_detected_without_changing_settings(self):
+        import ctypes
+        from types import SimpleNamespace
+        class Console(TTY):
+            def fileno(self):
+                return 2
+        def get_mode(handle, mode):
+            self.assertEqual(handle.value, 1234567890123)
+            mode._obj.value = 4
+            return 1
+        kernel = SimpleNamespace(GetConsoleMode=Mock(side_effect=get_mode))
+        with patch('terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True), \
+             patch.dict(sys.modules,{'msvcrt':SimpleNamespace(get_osfhandle=lambda fd:1234567890123)}), \
+             patch.object(ctypes,'windll',SimpleNamespace(kernel32=kernel),create=True):
+            out=Console();self.setup(out);self.app_logger.warning('Message search failed')
+            self.assertIn('\033[33m',out.getvalue())
+        kernel.GetConsoleMode.assert_called_once()
+
+    def test_exception_records_never_get_success_presentation(self):
+        self.setup()
+        try:
+            raise RuntimeError('SYNTHETIC_SECRET')
+        except RuntimeError:
+            self.app_logger.error('[AI Title] AI title saved successfully',exc_info=True)
+        self.assertNotIn('SUCCESS',self.output.getvalue())
+        self.assertIn('ERROR',self.output.getvalue())
+        self.assertNotIn('SYNTHETIC_SECRET',self.output.getvalue())
+
+    def test_repeated_setup_and_late_framework_handler_do_not_duplicate(self):
+        first = self.setup();second = self.setup()
+        self.assertIs(first, second)
+        raw = io.StringIO()
+        # LiveReload's actual serve() installs these handlers after our setup.
+        logging.getLogger('livereload').addHandler(logging.StreamHandler(raw))
+        logging.getLogger('tornado').addHandler(logging.StreamHandler(raw))
+        self.app_logger.warning('Message search failed')
+        logging.getLogger('livereload').error('secret framework details')
+        logging.getLogger('tornado.application').exception('secret framework details')
+        self.assertEqual(raw.getvalue(),'')
+        self.assertEqual(self.output.getvalue().count('Development Server'),1)
+        self.assertEqual(self.output.getvalue().count('Message search failed'),1)
+        self.assertEqual(self.output.getvalue().count('ERROR'),2)
+
+    def test_private_messages_urls_args_and_tracebacks_are_not_rendered(self):
+        self.setup()
+        private='SYNTHETIC_PASSWORD prompt title cookie csrf https://private.invalid/?token=SECRET'
+        try:
+            raise ValueError(private)
+        except ValueError:
+            self.app_logger.exception(private, stack_info=True)
+        self.app_logger.warning('Request failed (%s)',private)
+        logging.getLogger('livereload').error(private)
+        self.app_logger.warning('%s',private)
+        output=self.output.getvalue()
+        for value in ('SYNTHETIC_PASSWORD','prompt title','cookie','csrf','private.invalid','SECRET','Traceback','Stack ('):
+            self.assertNotIn(value,output)
+        self.assertIn('ValueError',output)
+        self.assertIn('Request failed (Exception)',output)
+
+    def test_unknown_message_objects_are_never_stringified(self):
+        class Private:
+            def __str__(self):
+                raise AssertionError('should not stringify private objects')
+        self.setup();self.app_logger.error(Private())
+        self.assertIn('ERROR',self.output.getvalue())
+
+    def test_http_status_only_and_success_noise_control(self):
+        self.setup();access=logging.getLogger('tornado.access')
+        for status in (200,204,304,400,401,403,404,409,429,500,502):
+            level=logging.INFO if status<400 else (logging.WARNING if status<500 else logging.ERROR)
+            access.log(level,'%d %s %.2fms',status,'GET /?private=SECRET (127.0.0.1)',2.4)
+        output=self.output.getvalue()
+        for status in (200,204,304):self.assertNotIn('HTTP '+str(status),output)
+        for status in (400,401,403,404,409,429,500,502):self.assertIn('HTTP '+str(status),output)
+        self.assertNotIn('private',output);self.assertNotIn('SECRET',output)
+        access.warning('%d %s %.2fms',200,'private',0)
+        self.assertIn('HTTP 200',self.output.getvalue(),'warnings must never be suppressed')
+
+    def test_livereload_noise_and_real_reload_events(self):
+        self.setup();logger=logging.getLogger('livereload')
+        logger.info('Browser Connected: http://private.invalid/?token=SECRET')
+        self.assertNotIn('Browser Connected',self.output.getvalue())
+        logger.warning('Browser Connected: http://private.invalid/?token=SECRET')
+        logger.info('Start watching changes')
+        logger.info('Reload %s waiters: %s',3,'/private/filename')
+        logger.info('Serving on http://private.invalid:5000')
+        output=self.output.getvalue()
+        self.assertIn('WARNING',output);self.assertIn('Watching for file changes',output)
+        self.assertIn('notifying browsers',output);self.assertIn('Starting development server',output)
+        self.assertNotIn('private.invalid',output);self.assertNotIn('/private/filename',output)
+        self.assertNotIn('SUCCESS',output)
+
+    def test_safe_exception_types_and_numeric_provider_status(self):
+        self.setup();logger=logging.getLogger('ai_playground.chat_titles')
+        logger.warning('[AI Title] Gemini API/SDK exception (%s, HTTP %d)','ClientError',429)
+        logger.warning('[AI Title] Backend save/check exception (%s)','RuntimeError')
+        output=self.output.getvalue()
+        self.assertIn('[GEMINI]',output);self.assertIn('ClientError',output)
+        self.assertIn('HTTP 429',output);self.assertIn('RuntimeError',output)
+
+    def test_root_and_unrelated_loggers_are_not_changed(self):
+        root=logging.getLogger();other=logging.getLogger('unrelated_terminal_test')
+        before=[(l.level,l.handlers[:],l.filters[:],l.propagate) for l in (root,other)]
+        self.setup()
+        self.assertEqual(before,[(l.level,l.handlers[:],l.filters[:],l.propagate) for l in (root,other)])
+
+    def test_module_import_has_no_logging_side_effects(self):
+        root=logging.getLogger();before=(root.handlers[:],root.filters[:],root.level)
+        runpy.run_path(str(Path(__file__).resolve().parents[1]/'terminal_logging.py'))
+        self.assertEqual(before,(root.handlers[:],root.filters[:],root.level))
+
+    def test_wsgi_app_import_does_not_initialize_development_logging(self):
+        from support import load_test_app
+        with patch('terminal_logging.setup_development_logging') as setup:
+            module=load_test_app()
+        setup.assert_not_called()
+        self.assertFalse(any(isinstance(f,logging.Filter) and type(f).__name__=='_DevelopmentRoute' for f in module.app.logger.filters))
+
+
+if __name__=='__main__':
+    unittest.main()

@@ -1763,6 +1763,8 @@ from livereload import Server
 if __name__ == "__main__":
     if app.config["APP_ENV"] == "production":
         raise RuntimeError("Use a production WSGI server; the development server is disabled in production.")
+    from terminal_logging import setup_development_logging
+    setup_development_logging(app.logger)
     server = Server(app)
     server.watch("templates/")
     server.watch("static/")
