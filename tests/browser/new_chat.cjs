@@ -73,16 +73,26 @@ async function main() {
           assert.equal(await page.locator('.empty-state h2').textContent(),'What can I help you with?');
           assert.equal(await page.locator('#model-description').isVisible(),false);
           assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
-          assert.equal(await page.locator('#model-info-toggle').evaluate(e=>e.closest('.model-picker')),null);
-          assert.equal((await page.locator('#model-info-toggle').innerText()).trim(),'Model details');
-          assert.equal(await page.locator('#model-selector').evaluate(e=>e.nextElementSibling.id),'fallback-settings-toggle');
+          assert.equal(await page.locator('#model-info-toggle').evaluate(e=>e.parentElement.className),'model-selector-group');
+          assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-label'),'About the selected model');
+          assert.equal(await page.locator('#model-selector').evaluate(e=>e.nextElementSibling.id),'model-info-toggle');
+          assert.equal(await page.locator('.model-selector-group').evaluate(e=>e.nextElementSibling.id),'fallback-settings-toggle');
+          assert.equal(await page.locator('#fallback-settings-toggle svg').getAttribute('stroke-width'),'1.8');
           assert.equal(await page.locator('#fallback-settings-toggle').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
           assert.equal(await page.locator('.composer-hint').isVisible(),false);
           assert.equal(await page.locator('.prompt-composer').evaluate(e=>e.firstElementChild.id),'prompt-input');
           const input=await page.locator('#prompt-input').boundingBox(),picker=await page.locator('.model-picker').boundingBox();
           assert.ok(input.y+input.height<=picker.y+1,'textarea is not the primary top row');
           const info=await page.locator('#model-info-toggle').boundingBox();
-          assert.ok(info.y>=picker.y+picker.height,'model details must sit below the control row');
+          const group=await page.locator('.model-selector-group').boundingBox();
+          assert.ok(info.x>=group.x&&info.x+info.width<=group.x+group.width+1,'info must stay attached to selector');
+          assert.ok(info.y>=group.y&&info.y+info.height<=group.y+group.height+1);
+          const inputField=page.locator('#prompt-input');
+          await inputField.evaluate(e=>e.blur());assert.equal(await inputField.evaluate(e=>getComputedStyle(e).boxShadow),'none');
+          const rest=await inputField.boundingBox();await inputField.focus();
+          assert.ok((await inputField.evaluate(e=>getComputedStyle(e).boxShadow)).includes('1px'));
+          assert.equal(await inputField.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
+          assert.deepEqual(await inputField.boundingBox(),rest,'focus must not resize the textarea');
           await fits(page);
           await page.locator('#model-info-toggle').focus();await page.keyboard.press('Enter');
           assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-expanded'),'true');
@@ -112,20 +122,39 @@ async function main() {
         },{viewport:{width,height:844},reducedMotion:'reduce'});
       }
     }
-    await scenario('desktop greeting spacing and uncluttered control row',async(page,context)=>{
+    await scenario('desktop composition centers below unchanged toolbar and groups model info',async(page,context)=>{
       await open(page,context);
       const toolbar=await page.locator('.chat-toolbar').boundingBox();
       const greeting=await page.locator('.empty-state h2').boundingBox();
       const composer=await page.locator('.prompt-composer').boundingBox();
-      assert.ok(greeting.y-toolbar.y-toolbar.height>75,'greeting needs breathing room below toolbar');
+      const alignment=await page.evaluate(()=>{const main=document.querySelector('.chat-main'),bar=document.querySelector('.chat-toolbar'),chat=document.querySelector('.chat'),form=document.querySelector('#prompt-form');return {expected:(bar.getBoundingClientRect().bottom+parseFloat(getComputedStyle(bar).marginBottom)+innerHeight-parseFloat(getComputedStyle(main).paddingBottom))/2,actual:(chat.getBoundingClientRect().top+form.getBoundingClientRect().bottom)/2};});
+      assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composition is not centered in usable chat area');
+      assert.ok(toolbar.y<=32,'toolbar moved from its normal top position');
       assert.ok(composer.y+composer.height<768,'greeting and composer should remain comfortably visible');
       const model=await page.locator('#model-selector').boundingBox(),fallback=await page.locator('#fallback-settings-toggle').boundingBox();
-      assert.ok(Math.abs(model.y-fallback.y)<3);assert.ok(fallback.x>=model.x+model.width);
+      const group=await page.locator('.model-selector-group').boundingBox();
+      assert.ok(Math.abs(group.y-fallback.y)<3);assert.ok(fallback.x>=group.x+group.width);
       const info=await page.locator('#model-info-toggle').boundingBox();
-      assert.ok(info.y>=fallback.y+fallback.height,'details should be secondary to the control row');
+      assert.ok(Math.abs(info.y-model.y)<3,'info must align with model selector');
       await page.locator('#model-info-toggle').click();await fits(page);
       await page.locator('#fallback-settings-toggle').click();await fits(page);
     });
+    await scenario('short viewport keeps toolbar, expanded panels and Send reachable',async(page,context)=>{
+      await open(page,context);
+      const top=await page.locator('.chat-toolbar').boundingBox(),greeting=await page.locator('.empty-state').boundingBox();
+      assert.ok(greeting.y>=top.y+top.height,'greeting overlaps toolbar');
+      await page.locator('#model-info-toggle').click();
+      await page.locator('#fallback-settings-toggle').click();
+      await page.locator('#fallback-mode').selectOption('custom');await fits(page);
+      await page.locator('#prompt-input').fill('Synthetic short-window draft');
+      await page.locator('#send-button').scrollIntoViewIfNeeded();
+      const send=await page.locator('#send-button').boundingBox();
+      const toolbar=await page.locator('.chat-toolbar').boundingBox();
+      assert.ok(send.y>=toolbar.y+toolbar.height&&send.y+send.height<=360,'Send is clipped or hidden under toolbar');
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic short-window draft');
+      await page.locator('#prompt-input').evaluate(e=>{e.setSelectionRange(0,9);});
+      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.selectionEnd-e.selectionStart),9);
+    },{viewport:{width:390,height:360},reducedMotion:'reduce'});
     await scenario('first real fake-backed send returns to normal composer without reload',async(page,context)=>{
       await open(page,context);await page.evaluate(()=>{window.syntheticDocumentMarker='same-document';});
       await page.locator('#model-info-toggle').click();

@@ -587,28 +587,29 @@
 
                 <div class="model-picker">
                     <label for="model-selector">AI model</label>
-                    <select id="model-selector" name="model_id"
-                            aria-label="Select Gemini model">
-                        {% for model_id, model_name in gemini_models.items() %}
-                        <option value="{{ model_id }}"
-                                {% if model_id == selected_model %}selected{% endif %}>
-                            {{ model_name }}
-                        </option>
-                        {% endfor %}
-                    </select>
+                    <div class="model-selector-group">
+                        <select id="model-selector" name="model_id"
+                                aria-label="Select Gemini model">
+                            {% for model_id, model_name in gemini_models.items() %}
+                            <option value="{{ model_id }}"
+                                    {% if model_id == selected_model %}selected{% endif %}>
+                                {{ model_name }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <button type="button" id="model-info-toggle" class="model-info-toggle"
+                                aria-label="About the selected model" title="Model details"
+                                aria-controls="model-description" aria-expanded="false">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span class="model-info-label">Model details</span>
+                        </button>
+                    </div>
                     <button type="button" id="fallback-settings-toggle"
                             aria-controls="fallback-settings"
                             aria-expanded="false">
                         <span class="fallback-label-full">Fallback settings</span>
-                        <span class="fallback-label-compact"><span aria-hidden="true">⚙</span> Fallback</span>
+                        <span class="fallback-label-compact"><svg class="fallback-settings-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.5 2.4 1.4.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.4.8L14 21h-4l-.5-2.4-1.4-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.8 10l2-3.4 2.3.8 1.4-.8L10 3Z"/><circle cx="12" cy="12" r="3"/></svg> Fallback</span>
                     </button>
                 </div>
-
-                <button type="button" id="model-info-toggle" class="model-info-toggle"
-                        aria-label="About the selected model" title="Model details"
-                        aria-controls="model-description" aria-expanded="false">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span>Model details</span>
-                </button>
 
                 <p id="model-description" class="model-description"></p>
                 <p id="model-status" class="model-feedback"
