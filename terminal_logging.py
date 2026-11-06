@@ -53,6 +53,11 @@ def _color_supported(stream):
         if not stream.isatty():
             return False
         if os.name == 'nt':
+            # Git Bash / MSYS2 support ANSI colors even when the Windows
+            # console virtual-terminal mode check reports unsupported.
+            msystem = os.environ.get('MSYSTEM', '').upper()
+            if msystem.startswith(('MINGW', 'MSYS', 'UCRT', 'CLANG')):
+                return True
             # Do not alter the user's terminal settings. Plain text is safe when
             # the Windows console has not already enabled virtual-terminal output.
             import ctypes
