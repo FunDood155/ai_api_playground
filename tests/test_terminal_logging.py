@@ -79,6 +79,24 @@ class TerminalLoggingTests(unittest.TestCase):
             record = logging.makeLogRecord({'msg':msg,'levelno':getattr(logging, level, logging.INFO)})
             self.assertIn('\033['+color+'m',DevelopmentFormatter(True).format(record))
 
+    def test_git_bash_color_support_and_safe_fallbacks(self):
+        with patch('terminal_logging.os.name', 'nt'), patch.dict(
+            os.environ, {'MSYSTEM': 'MINGW64', 'TERM': 'xterm'}, clear=True
+        ):
+            colored = TTY()
+            self.setup(colored)
+            self.app_logger.info('Start watching changes')
+            self.assertIn('\\033[34m', colored.getvalue())
+            with patch.dict(os.environ, {'NO_COLOR': ''}):
+                opted_out = TTY()
+                self.setup(opted_out)
+                self.app_logger.warning('Message search failed')
+                self.assertNotIn('\\033', opted_out.getvalue())
+            redirected = io.StringIO()
+            self.setup(redirected)
+            self.app_logger.warning('Message search failed')
+            self.assertNotIn('\\033', redirected.getvalue())
+
     def test_windows_console_failure_falls_back(self):
         with patch('terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True):
             out = TTY();self.setup(out);self.app_logger.warning('private')
