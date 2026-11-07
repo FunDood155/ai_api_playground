@@ -83,7 +83,7 @@ migration activation remain **DEFERRED**. The initial testing implementation
 changed no migration, RPC selector, dependency, application source, template or
 static asset. The focused template correction below is separately authorized.
 
-## Optional browser smoke suite
+## Optional browser suites
 
 Use an already available Node.js, Playwright module and Chromium executable/cache.
 No framework, browser binary or runtime package was added to this repository.
@@ -118,7 +118,14 @@ cache. Specialized existing runtimes can supply `CHROMIUM_ARGS_JSON` (JSON array
 of launch arguments). Do not install extra dependencies solely to run this suite
 without separately reviewing that change.
 
-The script starts and stops its own ephemeral loopback server. Its fake password
+With the same environment, run a focused suite by choosing one of these scripts
+under `tests/browser/`: `new_chat.cjs` (composer and layout), `sidebar.cjs`
+(conversation navigation and controls), `dashboard_loading.cjs` (dashboard
+form feedback and profile saves), or `auth_smoke.cjs` (login and registration).
+`smoke.cjs` covers chat sending and recovery. The Python runner does not launch
+these browser suites.
+
+The chat smoke script starts and stops its own ephemeral loopback server. Its fake password
 is test-only, sessions stay local, requests outside the fake origin are blocked,
 and the two pinned browser assets are fulfilled locally. The server must not be
 exposed or used for normal accounts. Every scenario gets a new browser context;
