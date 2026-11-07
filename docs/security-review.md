@@ -446,7 +446,7 @@ No live credentials were inspected. Direct Python pins remain unchanged.
 **Dependency scans (2026-10-30):** pip-audit 2.10.1 resolved 52 packages from pinned
 requirements and exited 1, reporting 39 advisory records in Pillow 12.3.0 with fixes
 listed at 13.0.0; aliases may overlap and not all paths are reachable. Compact versions,
-IDs/aliases/fixes are saved in `dependency-audit-2026-10-30.json`. The major upgrade
+IDs/aliases/fixes are saved in [the dated dependency audit](archive/dependency-audit-2026-10-30.json). The major upgrade
 is outside authorization, so the advisories remain unresolved/release-blocking
 pending a separately approved upgrade and compatibility tests. An upstream Pillow
 advisory was also checked (GHSA-78g4-xqwv-q3g8). Avatar processing now passes
@@ -560,7 +560,7 @@ blockers are unchanged. No database connections or changes were made in this tas
 - Fresh `pip-audit 2.10.1 -r requirements.txt --format json`: exit **0**, **52 resolved
   packages, zero known vulnerabilities**, including Pillow 13.0.0. The prior 39
   Pillow advisory records are absent from this fresh scan. Actual output is appended
-  to `dependency-audit-2026-10-30.json`; the prior findings are not erased. This is
+  to [the dated dependency audit](archive/dependency-audit-2026-10-30.json); the prior findings are not erased. This is
   a point-in-time advisory check, not proof that unknown vulnerabilities do not exist.
 - Real Chromium / local Flask Profile checks: **13 passed**, zero JavaScript page
   errors. JPEG, PNG and WebP uploads become resized JPEGs, remain after refresh,

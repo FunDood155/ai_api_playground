@@ -1,5 +1,8 @@
 # Phase 3 — reliability and error recovery
 
+Historical Phase 3 implementation and verification record. For current test
+commands and acceptance, see the [testing guide](testing-infrastructure.md).
+
 Base main: d1b51e1bb60361d05841a0ed40d5f471247801cb.
 New branch: feature/reliability_error_recovery. No live DB/provider testing,
 migration, activation, dependency update or deployment is part of this change.
@@ -64,7 +67,7 @@ safe automatic stale-pending expiry/recovery flow would require separately appro
 lease/idempotency/transactional changes. The prepared Stage 6 migration and native
 multi-session concurrency blocker remain deferred and unactivated.
 
-## Checkpoint D — acceptance and scope
+## Historical checkpoint D — acceptance and scope
 
 Automated services are fake; real Supabase/Gemini and local user acceptance remain
 pending. Existing authorization, auth/CSRF, model/fallback, message metadata, titles,

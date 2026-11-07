@@ -1,0 +1,25 @@
+# AI API Playground documentation
+
+| Document | How to use it |
+| --- | --- |
+| [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
+| [Account themes](app-themes.md) | Current theme behavior and local checks; historical test results are labeled. |
+| [Automatic chat titles](ai-chat-titles.md) | Current naming behavior and its limits, earlier experiments, and live checks still needed. |
+| [Development terminal output](terminal-logging.md) | Current developer logging and privacy behavior. |
+| [Reliability and recovery](reliability-error-recovery.md) | Historical Phase 3 evidence and recovery safeguards; use the testing guide for current acceptance. |
+| [Security review](security-review.md) | Dated findings, fixes and verification history. |
+| [Database hardening proposal](database-security-proposal.md) | Stage 6 preparation and rollout gates. Review only; the proposed migration was not applied in this work. |
+| [Database concurrency verification](database-concurrency-verification.md) | Historical test blocker, independent-session test protocol, and missing rollout evidence. |
+| [October 30 dependency audit](archive/dependency-audit-2026-10-30.json) | Historical snapshot with 39 advisory records and Pillow 12.3.0. Current requirements pin Pillow 13.0.0; this snapshot is not a fresh audit. |
+
+## Manual database scripts
+
+The application does not run migrations. The repository does not establish
+whether the first three scripts have been applied to any specific database.
+
+| Script | Purpose and status |
+| --- | --- |
+| [Conversation model](../migrations/20261019_add_conversation_model.sql) | Adds the stored preferred model. Applied status unverified. |
+| [Fallback tracking](../migrations/20261019_model_fallback_tracking.sql) | Adds fallback preferences, message model metadata and the additive `complete_ai_prompt_with_model` RPC. Applied status unverified. |
+| [Dashboard profile](../migrations/20261020_dashboard_profile.sql) | Adds profile preferences, theme and account creation time fields. Applied status unverified. |
+| [Owner-checked completion](../migrations/20261030180938_prepare_owner_checked_completion.sql) | **Review only / not applied.** Prepares v2 completion and tightens database privileges behind preflight gates. Runtime role, independent-session verification and rollout approval are still required. |

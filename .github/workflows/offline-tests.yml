@@ -1,7 +1,7 @@
 name: Offline Python tests
 on:
   push:
-    branches: ['feature/testing_infrastructure']
+    branches: ['main']
   pull_request:
 permissions:
   contents: read

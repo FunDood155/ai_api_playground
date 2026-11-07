@@ -1,13 +1,12 @@
-# Testing infrastructure — Phase 4
+# Testing infrastructure
 
-Phase 4 adds testing infrastructure on unaccepted Phase 3. The focused follow-up
-fix below removes a duplicate recovery notice on Phase 4 only. Neither change
-approves a merge. All results below use synthetic data and fake
-Gemini/Supabase implementations; none establish real-service correctness.
+Use this guide for current test commands and local application acceptance.
+The [historical records below](#historical-records) describe earlier Phase 3/4
+branches and counts; they are not current merge or branch instructions.
 
 ## Run locally
 
-Use Python 3.12 (verified here: 3.12.14), with the application's existing
+Use Python 3.12, with the application's existing
 `requirements.txt`. No additional Python test framework is required. From the
 project folder in VS Code, one-time setup on Windows PowerShell:
 
@@ -40,6 +39,9 @@ application using mocked SDK constructors and a cleared environment populated
 with synthetic values. Explicit overrides remain available for startup-validation
 tests. Independent imports get independent configuration and throttle state.
 
+GitHub Actions runs the Python suite twice on pushes to `main` and on pull
+requests. The browser suites are optional local checks and are not run by CI.
+
 For the original direct entry points (without the runner's socket guard):
 
 ```sh
@@ -50,38 +52,6 @@ python -m unittest discover -s tests -p 'test_reliability.py' -v
 
 Always limit discovery to `tests/`. The root `test_gemini.py` is a live-provider
 script and is deliberately excluded. Do not run it as an offline test.
-
-## Initial Phase 4 inventory and changes
-
-The starting commit contains 13 `tests/test_*.py` modules and 168 passing unittest
-cases. They cover reliability outcome contracts, activation controls, model
-fallback, authentication/security, authorization, titles, sidebar, preferences,
-activity/dashboard, PDF badges and avatars. Route tests use real Flask sessions
-with in-memory database/provider fakes; helpers use deterministic mocks. These do
-not exercise PostgreSQL locking, RLS, real quotas, network transport or deployment.
-Phase 3's reported 72 temporary browser checks were not a committed suite and are
-not counted as reproducible coverage here.
-
-Changed/new files:
-
-| File | Purpose |
-| --- | --- |
-| `tests/support.py` | Shared isolated loader; no ambient credentials/configuration |
-| `tests/test_themes.py` | Re-export shared loader for existing fixtures |
-| `tests/test_completion_activation.py` | Explicit startup override, preserving invalid-selector assertion |
-| `tests/test_test_support.py` | Four tests for ambient configuration, invalid overrides, independent controls and the real runner rejecting an accidental connection |
-| `tests/test_reliability_boundaries.py` | Five tests covering insert failure, insert committed/response lost, RPC not executed, definitive provider failure contracts and foreign-message cleanup isolation |
-| `tools/run_tests.py` | Portable discovery, syntax checks, offline guard, quick/repeat modes |
-| `tests/browser/server.py` | Disposable loopback Flask server using synthetic users, messages and providers |
-| `tests/browser/smoke.cjs` | Six optional browser scenarios; external requests intercepted/blocked |
-| `.github/workflows/offline-tests.yml` | Read-only CI, pinned checkout action, existing requirements, repeated Python suite |
-| `docs/testing-infrastructure.md` | Setup, evidence, defects and acceptance limits |
-
-The existing `tests/test_database_rpc.cjs` embedded-PGlite checks remain separate
-and were not rerun in this phase. Native PostgreSQL concurrency checks and Stage 6
-migration activation remain **DEFERRED**. The initial testing implementation
-changed no migration, RPC selector, dependency, application source, template or
-static asset. The focused template correction below is separately authorized.
 
 ## Optional browser suites
 
@@ -133,6 +103,92 @@ a synthetic login cookie is reused to avoid exceeding the application's login
 throttle. Exit 2 means missing prerequisites, exit 1 means a failed assertion,
 exit 0 means all scenarios passed. Missing prerequisites must be recorded as
 **NOT RUN — BLOCKED**, not a passing check.
+
+## Final local application acceptance
+
+Offline tests use synthetic accounts and mocked services. For the final check,
+run the current app locally with your own configured test environment. Use
+disposable accounts and data. Verify the expected schema and existing completion
+RPC are already available before live model tests: see the
+[manual scripts and their status](README.md#manual-database-scripts).
+The fallback-tracking SQL adds fallback fields, model attribution and the current
+completion RPC without replacing the older RPC. Missing legacy model metadata
+should remain missing. Do not apply or activate the review-only v2 migration as
+part of acceptance.
+
+- Sign in, send a real prompt in a new chat, reload the saved reply, and verify
+  a separate account cannot see it. Check titles, sidebar rename/delete,
+  search result jumps and highlights, Markdown/code copy, and composer scrolling
+  in long and new chats at desktop and narrow widths.
+- Verify saved model preferences and Automatic, Custom and Off fallback modes
+  per conversation. Check primary-model precedence, ordered custom backups,
+  and reconciliation when a backup becomes the preferred model. Verify close-to-save
+  and manual Save, invalid settings or failed saves leaving the panel open,
+  and new-chat settings persisting with the first prompt. Check that feedback
+  stays below the controls and the reply label shows the model, with its
+  provider-reported version in the tooltip when available. Model availability metadata does not establish
+  generation quota or billing; live requests can consume quota or incur charges.
+- Confirm recovery preserves the draft where tab storage is available and does
+  not automatically replay an uncertain send. Review saved history before
+  acknowledging or retrying. Use offline cases for 429/503 and all-models-failed
+  behavior instead of forcing live failures. Confirm failed prompts keep
+  their text and attempts (one with fallback Off, up to three otherwise),
+  without an empty assistant reply. Check those attempts in Complete History
+  JSON.
+- Check all four export formats, selected messages, date boundaries, and Clean,
+  Complete History and Successful Only modes. Confirm JSON model ID, preferred
+  model, version, attempts and usage metadata where available; old values can
+  be null. Check PDF badge alignment visually: tracked AI replies show the
+  model (and “Backup response” when applicable); older unattributed replies
+  and user prompts do not get badges. Confirm TXT/Markdown still read normally.
+- Check dashboard/profile, avatar and saved themes. Verify login/logout and
+  repeat important interactions on a narrow screen.
+
+The [fallback implementation](../model_fallback.py) attempts the preferred
+model first, uses the configured automatic order or only the custom order,
+and attempts only the preferred model when Off. It caps attempts at three;
+SDK retries are disabled. Eligible provider statuses are 404, 429, 500, 502,
+503 and 504. Invalid input, authorization errors, ambiguous transport failures
+and blocked/no-text responses do not trigger fallback. On success the existing
+completion RPC saves the reply and attribution atomically.
+
+## Historical records
+
+The following sections preserve the original Phase 4 inventory, results and
+approval state. References to “unaccepted” work, old branches, old CI triggers,
+merge gates and commit-specific test counts apply only to those snapshots.
+
+## Initial Phase 4 inventory and changes
+
+The starting commit contains 13 `tests/test_*.py` modules and 168 passing unittest
+cases. They cover reliability outcome contracts, activation controls, model
+fallback, authentication/security, authorization, titles, sidebar, preferences,
+activity/dashboard, PDF badges and avatars. Route tests use real Flask sessions
+with in-memory database/provider fakes; helpers use deterministic mocks. These do
+not exercise PostgreSQL locking, RLS, real quotas, network transport or deployment.
+Phase 3's reported 72 temporary browser checks were not a committed suite and are
+not counted as reproducible coverage here.
+
+Changed/new files:
+
+| File | Purpose |
+| --- | --- |
+| `tests/support.py` | Shared isolated loader; no ambient credentials/configuration |
+| `tests/test_themes.py` | Re-export shared loader for existing fixtures |
+| `tests/test_completion_activation.py` | Explicit startup override, preserving invalid-selector assertion |
+| `tests/test_test_support.py` | Four tests for ambient configuration, invalid overrides, independent controls and the real runner rejecting an accidental connection |
+| `tests/test_reliability_boundaries.py` | Five tests covering insert failure, insert committed/response lost, RPC not executed, definitive provider failure contracts and foreign-message cleanup isolation |
+| `tools/run_tests.py` | Portable discovery, syntax checks, offline guard, quick/repeat modes |
+| `tests/browser/server.py` | Disposable loopback Flask server using synthetic users, messages and providers |
+| `tests/browser/smoke.cjs` | Six optional browser scenarios; external requests intercepted/blocked |
+| `.github/workflows/offline-tests.yml` | Read-only CI, pinned checkout action, existing requirements, repeated Python suite |
+| `docs/testing-infrastructure.md` | Setup, evidence, defects and acceptance limits |
+
+The existing `tests/test_database_rpc.cjs` embedded-PGlite checks remain separate
+and were not rerun in this phase. Native PostgreSQL concurrency checks and Stage 6
+migration activation remain **DEFERRED**. The initial testing implementation
+changed no migration, RPC selector, dependency, application source, template or
+static asset. The focused template correction below is separately authorized.
 
 ## Historical verification — initial Phase 4 (`d73531f`)
 
@@ -218,7 +274,7 @@ The earlier local commit is not claimed as pushed. Real Gemini/Supabase behavior
 and combined user manual acceptance remain unverified. No further defect was
 observed within these offline checks.
 
-## Repository and acceptance gates
+## Historical Phase 4 repository and acceptance gates
 
 Initial Phase 4 base branch: `feature/reliability_error_recovery`, exact parent
 `4ac0a10823a9a2cf2ff9a768def9024a8d1dd10a`.

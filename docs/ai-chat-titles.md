@@ -6,11 +6,13 @@ New conversations save a capitalized fallback of up to seven original words / 60
 
 - Model: `gemini-3.5-flash-lite`, independent of chat preferences and fallback.
 - Input: the proven short inline title instruction plus up to the first 400 characters of the original prompt. No separate system instruction is set.
-- Output: experimental `max_output_tokens=128` override is the **only new Gemini request setting**. It caps the combined visible output and thinking allowance; title text still must pass 3–7 words and 80 characters with existing validation. This combination has **not yet passed a live Gemini test**. If the model returns no visible title or rejects the request, the existing fallback stays in place.
+- Output: the current title request uses `max_output_tokens=128`. It caps the combined visible output and thinking allowance; title text still must pass 3–7 words and 80 characters with existing validation. This combination has **not yet passed a live Gemini test**. If the model returns no visible title or rejects the request, the existing fallback stays in place.
 - Timeout: titles reuse the existing Gemini client configured with a 90,000-millisecond HTTP timeout and one SDK attempt. There is no separate 8-second title timeout; the optional title request is not awaited by the chat UI. No tools are supplied. Flash-Lite defaults to `MINIMAL` thinking; this does not mean thinking is disabled.
 - No retries, alternate models, messages, usage records or background workers. Unavailable models, provider errors and invalid output quietly retain the fallback.
 
-The original multi-setting SDK request caused HTTP 400. The simple inline-instruction request without generation config successfully generated and saved a title during local live testing on October 25, 2026. The 128-token cap with a separate 8-second title client returned HTTP 400; subsequent testing with the dedicated client but no token cap also failed to generate a title. The exact simple request with no extra settings worked again after both were removed. This experiment adds **only** a 128-token output cap to the proven shared-client request. The separate 8-second title client remains removed; a new live naming test is required to establish compatibility.
+## Historical Gemini experiments
+
+The original multi-setting SDK request caused HTTP 400. The simple inline-instruction request without generation config successfully generated and saved a title during local live testing on October 25, 2026. The 128-token cap with a separate 8-second title client returned HTTP 400; subsequent testing with the dedicated client but no token cap also failed to generate a title. The exact simple request with no extra settings worked again after both were removed. The current shared-client request uses the 128-token cap without the dedicated client. A live naming check of that exact configuration remains unverified.
 
 ## Ownership, manual titles and replay limits
 
@@ -24,9 +26,9 @@ Tickets are not persisted or retried on refresh, navigation or later prompts. If
 
 ## Files and validation
 
-`conversation_titles.py` contains validation, bounded provider configuration, tickets and the guard. `app.py` integrates fallback creation and the authenticated endpoint. `static/chat_titles.js` handles safe asynchronous updates. `templates/index.html` supplies configuration and integrates completion/search. `tests/test_conversation_titles.py` adds offline coverage.
+`conversation_titles.py` contains validation, bounded provider configuration, tickets and the guard. `app.py` integrates fallback creation and the authenticated endpoint. `static/chat_titles.js` handles safe asynchronous updates. `templates/index.html` supplies configuration; `static/chat_page.js` integrates completion and search. `tests/test_conversation_titles.py` adds offline coverage.
 
-Earlier development reported 64 passing offline tests. Local user verification after the minimal live fix confirmed 24/24 title tests and 18/18 dashboard tests passed. The failed token-cap safeguard passed 25/25 mocked title tests but returned HTTP 400 in the real application. Offline assertions verify that no provider generation configuration is added and the tested inline prompt is preserved. The separate title-client test has been removed because titles again use the normal chat client. Rerun offline tests and perform a live naming test before merging this correction.
+Earlier development reported 64 passing offline tests. Local user verification after the minimal live fix confirmed 24/24 title tests and 18/18 dashboard tests passed. The failed token-cap safeguard passed 25/25 mocked title tests but returned HTTP 400 in the real application. Those are historical counts. Current offline title tests check the shared-client request and its token cap. See the [testing guide](testing-infrastructure.md) for current commands and acceptance.
 
 ## Local browser verification
 

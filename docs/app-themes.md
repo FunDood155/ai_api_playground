@@ -32,11 +32,11 @@ needed. `static/theme.js` handles previews and restoring cached pages.
 
 ## Verification
 
-Run `python -m unittest discover -s tests -v`. Theme route tests use real Flask
+Use the [offline runner](testing-infrastructure.md#run-locally). Theme route tests use real Flask
 sessions and a fake database; SDK constructors and dotenv loading are mocked
 before app import. They never require credentials or call live services.
 
-Implementation verification: 41 Python tests passed; Python compilation,
+Historical implementation verification: 41 Python tests passed; Python compilation,
 JavaScript syntax checks and `git diff --check` passed. Browser verification used
 a disposable local Flask fixture with in-memory accounts, not live Supabase:
 all six previews and saved chat palettes, unsaved-preview refresh, Save Theme,
@@ -48,11 +48,9 @@ Live Supabase persistence, production schema restrictions, live Gemini requests,
 and full end-to-end search/export flows still need local verification. No SQL
 was executed and no secrets were loaded for these checks.
 
-## Short local check before merging
+## Local theme checks
 
-1. Fetch and switch to `feature/app-themes` in your existing local checkout.
-   Keep your local `.env` private. Install requirements if needed, then run
-   `python app.py` and open http://127.0.0.1:5000.
+1. Start the current app locally with your existing private configuration.
 2. In Profile, preview each theme. Refresh before saving: the old saved theme
    should return. Save a new theme, then visit chat and all dashboard tabs.
 3. Save different themes in two accounts. Log out and back in to each and verify
@@ -61,4 +59,4 @@ was executed and no secrets were loaded for these checks.
 4. Restore Default and save. Check search/jump, export preview, account menu,
    code blocks, fallback expansion, and composer scrolling in light and dark
    themes. Check a narrow browser window and confirm Login/Register look as
-   before. Do not merge until local checks are satisfactory.
+   before.
