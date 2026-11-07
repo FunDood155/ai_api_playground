@@ -13,7 +13,7 @@ from conversation_titles import (
 )
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
-    validate_preferences, process_avatar, avatar_updates, profile_save_message, THEMES, validate_appearance,
+    validate_preferences, avatar_updates, profile_save_message, THEMES, validate_appearance,
 )
 from datetime import datetime, timezone
 from io import BytesIO
@@ -24,14 +24,12 @@ from model_fallback import (
     run_model_fallback, ModelAttemptsFailed,
     safe_usage_metadata, friendly_model_error,
 )
-#Passwd hashing
 from werkzeug.security import generate_password_hash, check_password_hash
 
-#Load env stuff
 from dotenv import load_dotenv
 load_dotenv()
 
-#Gemini api key and model
+# Gemini client configuration
 from google import genai
 from google.genai import errors, types
 api_key = os.getenv("GEMINI_API_KEY")
@@ -43,15 +41,20 @@ client = genai.Client(
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
-#Supabase Postgre SQL database
+
+# Supabase client configuration
 from supabase import create_client
 from postgrest.exceptions import APIError as PostgrestAPIError
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
 
-#Flask app
-from flask import Flask, render_template, request, session, redirect, jsonify, url_for, send_file, make_response, flash
+
+# Flask configuration
+from flask import (
+    Flask, render_template, request, session, redirect, jsonify, url_for,
+    send_file, make_response, flash,
+)
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
@@ -69,6 +72,7 @@ registration_throttle = RegistrationThrottle()
 unknown_user_hash = generate_password_hash(secrets.token_urlsafe(32))
 title_attempts = TitleAttempts()
 
+
 @app.after_request
 def private_authenticated_pages(response):
     if request.endpoint in {
@@ -85,6 +89,7 @@ def private_authenticated_pages(response):
 GEMINI_MODELS = {
     model_id: info["label"] for model_id, info in MODEL_CATALOG.items()
 }
+
 
 def filter_duplicate_failed_messages(messages):
     """Keep only the latest consecutive identical failed prompt."""
@@ -106,6 +111,7 @@ def filter_duplicate_failed_messages(messages):
             filtered.append(message)
 
     return filtered
+
 
 def require_owned_conversation(conversation_id, user_id):
     rows = supabase.table("conversations").select("id").eq(
@@ -142,7 +148,7 @@ def unknown_chat_outcome(conversation_id, title, is_new):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id):
-    # Confirm that this conversation belongs to the logged-in user
+    # Check ownership before rebuilding provider history from saved messages.
     conversation = (
         supabase
         .table("conversations")
@@ -164,7 +170,6 @@ def create_conversation_chat(conversation_id, user_id, model_id):
         .order("id")
         .execute()
     )
-
 
     history = []
     pending_user_message = None
@@ -208,6 +213,7 @@ def create_conversation_chat(conversation_id, user_id, model_id):
         history=history
     )
 
+
 def filter_successful_messages(messages):
     """Keep completed user/AI pairs, including successful retries."""
 
@@ -231,6 +237,7 @@ def filter_successful_messages(messages):
             index += 1
 
     return filtered
+
 
 @app.route("/", methods=["GET", "POST"])
 def home():
@@ -572,6 +579,7 @@ def home():
         error=error
     )
 
+
 @app.route("/conversation/<int:conversation_id>/title", methods=["POST"])
 def generate_conversation_title(conversation_id):
     if "user_id" not in session:
@@ -649,7 +657,6 @@ def generate_conversation_title(conversation_id):
 
 @app.route("/search-messages", methods=["GET"])
 def search_messages():
-
     if "user_id" not in session:
         return jsonify({"error": "Please log in again."}), 401
 
@@ -691,9 +698,6 @@ def search_messages():
             .replace("_", "\\_")
         )
 
-
-        # Search only messages belonging to owned conversations
-
         # Search only messages belonging to owned conversations.
         search_query = (
             supabase.table("messages")
@@ -712,7 +716,6 @@ def search_messages():
             .limit(1000)
             .execute()
         )
-
 
         matching_ids = set()
         previews = []
@@ -760,13 +763,13 @@ def search_messages():
             "matches": previews
         })
 
-
     except Exception:
         app.logger.warning("Message search failed")
 
         return jsonify({
             "error": "Message search is temporarily unavailable."
         }), 503
+
 
 def build_export_groups(messages, mode):
     """Filter first, then group matching user/AI exchanges."""
@@ -869,9 +872,34 @@ def build_dated_export_groups(messages, mode, start, end):
     return build_export_groups(dated_messages, mode)
 
 
-@app.route("/export-conversation/<int:conversation_id>/messages",methods=["GET"])
-def get_export_messages(conversation_id):
+def _load_export_messages(conversation_id, columns):
+    """Page through messages after the caller has checked conversation ownership."""
+    messages = []
+    page_size = 500
+    offset = 0
 
+    while True:
+        result = (
+            supabase.table("messages")
+            .select(columns)
+            .eq("conversation_id", conversation_id)
+            .order("id")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+
+        batch = result.data
+        messages.extend(batch)
+
+        if len(batch) < page_size:
+            break
+
+        offset += page_size
+    return messages
+
+
+@app.route("/export-conversation/<int:conversation_id>/messages", methods=["GET"])
+def get_export_messages(conversation_id):
     if "user_id" not in session:
         return jsonify({"error": "Please log in again."}), 401
 
@@ -883,7 +911,7 @@ def get_export_messages(conversation_id):
     try:
         start, end = parse_export_date_range()
     except ValueError as error:
-        return jsonify({"error": str(error)}), 400    
+        return jsonify({"error": str(error)}), 400
 
     try:
         ownership = (
@@ -899,27 +927,9 @@ def get_export_messages(conversation_id):
                 "error": "Conversation not found."
             }), 404
 
-        messages = []
-        page_size = 500
-        offset = 0
-
-        while True:
-            result = (
-                supabase.table("messages")
-                .select("id, role, content, status, created_at")
-                .eq("conversation_id", conversation_id)
-                .order("id")
-                .range(offset, offset + page_size - 1)
-                .execute()
-            )
-
-            batch = result.data
-            messages.extend(batch)
-
-            if len(batch) < page_size:
-                break
-
-            offset += page_size
+        messages = _load_export_messages(
+            conversation_id, "id, role, content, status, created_at"
+        )
 
         groups = build_dated_export_groups(
             messages, export_mode, start, end
@@ -963,9 +973,9 @@ def get_export_messages(conversation_id):
             "error": "Unable to load messages right now."
         }), 503
 
-@app.route("/export-conversation/<int:conversation_id>",methods=["GET", "POST"])
-def export_conversation(conversation_id):
 
+@app.route("/export-conversation/<int:conversation_id>", methods=["GET", "POST"])
+def export_conversation(conversation_id):
     if "user_id" not in session:
         if request.method == "POST":
             return "Please log in again.", 401
@@ -985,7 +995,7 @@ def export_conversation(conversation_id):
     try:
         start, end = parse_export_date_range()
     except ValueError as error:
-        return str(error), 400    
+        return str(error), 400
 
     # Confirm conversation ownership
     conversation_result = (
@@ -1001,28 +1011,11 @@ def export_conversation(conversation_id):
 
     conversation = conversation_result.data[0]
 
-    # Load all saved messages in chronological order
-    messages = []
-    page_size = 500
-    offset = 0
-
-    while True:
-        result = (
-            supabase.table("messages")
-            .select("id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, ai_model_version, ai_model_attempts, ai_model_usage")
-            .eq("conversation_id", conversation_id)
-            .order("id")
-            .range(offset, offset + page_size - 1)
-            .execute()
-        )
-
-        batch = result.data
-        messages.extend(batch)
-
-        if len(batch) < page_size:
-            break
-
-        offset += page_size
+    messages = _load_export_messages(
+        conversation_id,
+        "id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, "
+        "ai_model_version, ai_model_attempts, ai_model_usage",
+    )
 
     groups = build_dated_export_groups(
         messages, export_mode, start, end
@@ -1126,7 +1119,6 @@ def export_conversation(conversation_id):
 
     # Generate PDF using the same authenticated conversation data
     if export_format == "pdf":
-
         pdf_file = create_conversation_pdf(
             conversation["title"],
             messages,
@@ -1206,6 +1198,7 @@ def export_conversation(conversation_id):
 
     return response
 
+
 def build_export_filename(title, conversation_id, mode, selected=False):
     """Create a safe and readable filename for conversation exports."""
 
@@ -1226,6 +1219,7 @@ def build_export_filename(title, conversation_id, mode, selected=False):
         filename += "-selected"
 
     return filename
+
 
 @app.route("/dashboard", methods=["GET"])
 def dashboard():
@@ -1416,9 +1410,7 @@ def dashboard_profile_update():
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
-
     if request.method == "POST":
-
         if not registration_throttle.allow(request.remote_addr):
             return render_template("register.html", error="Too many registration attempts. Try again later."), 429
 
@@ -1448,7 +1440,6 @@ def register():
             }).execute()
 
         except PostgrestAPIError as e:
-
             if str(e.code) == "23505":
                 return render_template(
                     "register.html",
@@ -1464,11 +1455,10 @@ def register():
 
     return render_template("register.html")
 
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
-
     if request.method == "POST":
-
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         # REMOTE_ADDR only; arbitrary forwarded headers are not trusted.
@@ -1508,16 +1498,15 @@ def login():
 
     return render_template("login.html")
 
+
 @app.route("/logout", methods=["POST"])
 def logout():
-
     session.clear()
-
     return redirect("/login")
+
 
 @app.route("/conversation/<int:conversation_id>")
 def select_conversation(conversation_id):
-
     if "user_id" not in session:
         return redirect("/login")
 
@@ -1537,6 +1526,7 @@ def select_conversation(conversation_id):
         "home",
         conversation_id=conversation_id
     ))
+
 
 @app.route("/new-chat")
 def new_chat():
@@ -1703,7 +1693,6 @@ def model_availability():
 
 @app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
 def rename_conversation(conversation_id):
-
     if "user_id" not in session:
         return redirect("/login")
 
@@ -1731,9 +1720,9 @@ def rename_conversation(conversation_id):
         conversation_id=conversation_id
     ))
 
+
 @app.route("/delete-conversation/<int:conversation_id>", methods=["POST"])
 def delete_conversation(conversation_id):
-
     if "user_id" not in session:
         return redirect("/login")
 
