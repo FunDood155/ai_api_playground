@@ -1,0 +1,92 @@
+"""Read saved chat history for the chat page and provider context."""
+
+
+def load_provider_history(database, conversation_id, user_id, types):
+    # Check ownership before rebuilding provider history from saved messages.
+    conversation = (
+        database
+        .table("conversations")
+        .select("id")
+        .eq("id", conversation_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    if not conversation.data:
+        raise PermissionError("Conversation not found.")
+
+    # Load only this conversation's saved messages
+    result = (
+        database
+        .table("messages")
+        .select("role, content, status")
+        .eq("conversation_id", conversation_id)
+        .order("id")
+        .execute()
+    )
+
+    history = []
+    pending_user_message = None
+
+    for message in result.data:
+        if message["role"] == "user":
+            if message["status"] == "completed":
+                pending_user_message = message["content"]
+            else:
+                pending_user_message = None
+
+        elif message["role"] == "ai":
+            # Add only complete user/AI turns.
+            if pending_user_message is not None:
+                history.append(
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_text(
+                                text=pending_user_message
+                            )
+                        ]
+                    )
+                )
+
+                history.append(
+                    types.Content(
+                        role="model",
+                        parts=[
+                            types.Part.from_text(
+                                text=message["content"]
+                            )
+                        ]
+                    )
+                )
+
+                pending_user_message = None
+
+    return history
+
+
+def load_chat_page_history(database, user_id, conversation_id, filter_messages):
+    """Read the sidebar and messages after the route has checked ownership."""
+    conversations = (
+        database
+        .table("conversations")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
+    ).data
+
+    messages = []
+
+    if conversation_id is not None:
+        result = (
+            database
+            .table("messages")
+            .select("*")
+            .eq("conversation_id", conversation_id)
+            .order("created_at")
+            .execute()
+        )
+        messages = filter_messages(result.data)
+
+    return conversations, messages

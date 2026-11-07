@@ -216,3 +216,120 @@ def format_export_transcript(title, messages, export_format):
             lines.append("")
 
     return "\n".join(lines)
+
+
+def load_export_messages(database, conversation_id, columns):
+    """Page through messages after the caller has checked conversation ownership."""
+    messages = []
+    page_size = 500
+    offset = 0
+
+    while True:
+        result = (
+            database.table("messages")
+            .select(columns)
+            .eq("conversation_id", conversation_id)
+            .order("id")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+
+        batch = result.data
+        messages.extend(batch)
+
+        if len(batch) < page_size:
+            break
+
+        offset += page_size
+    return messages
+
+
+def build_export_previews(groups):
+    """Build compact previews from groups already filtered for this export."""
+    items = []
+
+    for group in groups:
+        previews = []
+
+        for message in group["messages"]:
+            content = message.get("content") or ""
+
+            previews.append({
+                "id": message["id"],
+                "role": message["role"],
+                "status": message.get("status"),
+                "created_at": message.get("created_at"),
+                "preview": " ".join(content.split())[:150]
+            })
+
+        items.append({
+            "id": group["id"],
+            "kind": group["kind"],
+            "messages": previews
+        })
+    return items
+
+
+class InvalidExportSelection(ValueError):
+    """A selected export cannot be fulfilled with the supplied IDs."""
+
+
+def select_export_groups(groups, raw_ids):
+    """Select from the authorized, filtered groups while retaining history order."""
+    if not raw_ids or len(raw_ids) > 5000:
+        raise InvalidExportSelection("Invalid number of selected entries.")
+
+    if any(
+        not value.isascii()
+        or not value.isdigit()
+        or len(value) > 18
+        for value in raw_ids
+    ):
+        raise InvalidExportSelection("Invalid selection IDs.")
+
+    selected_ids = {int(value) for value in raw_ids}
+
+    if len(selected_ids) != len(raw_ids):
+        raise InvalidExportSelection("Duplicate selection IDs.")
+
+    # Only IDs from the filtered, authorized conversation
+    # are permitted.
+    allowed_ids = {group["id"] for group in groups}
+
+    if not selected_ids.issubset(allowed_ids):
+        raise InvalidExportSelection("Invalid message selection.")
+
+    return [
+        group
+        for group in groups
+        if group["id"] in selected_ids
+    ]
+
+
+def build_export_payload(conversation_id, title, export_mode, selected, start, end, messages):
+    """Shape a JSON download without changing missing historical metadata."""
+    return {
+        "conversation_id": conversation_id,
+        "title": title,
+        "export_mode": export_mode,
+        "selected_messages_only": selected,
+        "date_range_utc": {
+            "start": start.isoformat() if start else None,
+            "end_exclusive": end.isoformat() if end else None
+        },
+        "messages": [
+            {
+                "id": message["id"],
+                "role": message["role"],
+                "content": message.get("content") or "",
+                "status": message.get("status"),
+                "created_at": message.get("created_at"),
+                "ai_model_id": message.get("ai_model_id"),
+                "ai_preferred_model_id": message.get("ai_preferred_model_id"),
+                "ai_model_version": message.get("ai_model_version"),
+                "ai_model_attempts": message.get("ai_model_attempts"),
+                "ai_model_usage": message.get("ai_model_usage"),
+            }
+            for message in messages
+        ]
+    }

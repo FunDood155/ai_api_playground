@@ -8,8 +8,10 @@ from dashboard_activity import activity_months
 from conversation_export import (
     build_dated_export_groups, build_export_filename, build_export_groups,
     filter_duplicate_failed_messages, filter_successful_messages,
-    format_export_transcript, parse_date_range,
+    build_export_payload, build_export_previews, format_export_transcript,
+    InvalidExportSelection, load_export_messages, parse_date_range, select_export_groups,
 )
+from conversation_history import load_chat_page_history, load_provider_history
 from conversation_titles import (
     fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, TitleAttempts, TITLE_LOG,
@@ -129,70 +131,8 @@ def unknown_chat_outcome(conversation_id, title, is_new):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id):
-    # Check ownership before rebuilding provider history from saved messages.
-    conversation = (
-        supabase
-        .table("conversations")
-        .select("id")
-        .eq("id", conversation_id)
-        .eq("user_id", user_id)
-        .execute()
-    )
-
-    if not conversation.data:
-        raise PermissionError("Conversation not found.")
-
-    # Load only this conversation's saved messages
-    result = (
-        supabase
-        .table("messages")
-        .select("role, content, status")
-        .eq("conversation_id", conversation_id)
-        .order("id")
-        .execute()
-    )
-
-    history = []
-    pending_user_message = None
-
-    for message in result.data:
-        if message["role"] == "user":
-            if message["status"] == "completed":
-                pending_user_message = message["content"]
-            else:
-                pending_user_message = None
-
-        elif message["role"] == "ai":
-            # Add only complete user/AI turns.
-            if pending_user_message is not None:
-                history.append(
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_text(
-                                text=pending_user_message
-                            )
-                        ]
-                    )
-                )
-
-                history.append(
-                    types.Content(
-                        role="model",
-                        parts=[
-                            types.Part.from_text(
-                                text=message["content"]
-                            )
-                        ]
-                    )
-                )
-
-                pending_user_message = None
-
-    return client.chats.create(
-        model=model_id,
-        history=history
-    )
+    history = load_provider_history(supabase, conversation_id, user_id, types)
+    return client.chats.create(model=model_id, history=history)
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -489,28 +429,9 @@ def home():
             app.logger.warning("Chat outcome could not be confirmed")
             return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
-    # GET: load the page and conversation history
-    conversations = (
-        supabase
-        .table("conversations")
-        .select("*")
-        .eq("user_id", session["user_id"])
-        .order("created_at", desc=True)
-        .execute()
-    ).data
-
-    messages = []
-
-    if conversation_id is not None:
-        result = (
-            supabase
-            .table("messages")
-            .select("*")
-            .eq("conversation_id", conversation_id)
-            .order("created_at")
-            .execute()
-        )
-        messages = filter_duplicate_failed_messages(result.data)
+    conversations, messages = load_chat_page_history(
+        supabase, session["user_id"], conversation_id, filter_duplicate_failed_messages
+    )
 
     error = session.pop("error", error)
 
@@ -733,29 +654,7 @@ def parse_export_date_range():
 
 
 def _load_export_messages(conversation_id, columns):
-    """Page through messages after the caller has checked conversation ownership."""
-    messages = []
-    page_size = 500
-    offset = 0
-
-    while True:
-        result = (
-            supabase.table("messages")
-            .select(columns)
-            .eq("conversation_id", conversation_id)
-            .order("id")
-            .range(offset, offset + page_size - 1)
-            .execute()
-        )
-
-        batch = result.data
-        messages.extend(batch)
-
-        if len(batch) < page_size:
-            break
-
-        offset += page_size
-    return messages
+    return load_export_messages(supabase, conversation_id, columns)
 
 
 @app.route("/export-conversation/<int:conversation_id>/messages", methods=["GET"])
@@ -795,27 +694,7 @@ def get_export_messages(conversation_id):
             messages, export_mode, start, end
         )
 
-        items = []
-
-        for group in groups:
-            previews = []
-
-            for message in group["messages"]:
-                content = message.get("content") or ""
-
-                previews.append({
-                    "id": message["id"],
-                    "role": message["role"],
-                    "status": message.get("status"),
-                    "created_at": message.get("created_at"),
-                    "preview": " ".join(content.split())[:150]
-                })
-
-            items.append({
-                "id": group["id"],
-                "kind": group["kind"],
-                "messages": previews
-            })
+        items = build_export_previews(groups)
 
         response = jsonify({
             "conversation_id": conversation_id,
@@ -881,42 +760,16 @@ def export_conversation(conversation_id):
         messages, export_mode, start, end
     )
 
-    selected_ids = None
+    selected = request.method == "POST"
 
-    if request.method == "POST":
+    if selected:
         if request.form.get("selection") != "selected":
             return "Invalid selection request.", 400
 
-        raw_ids = request.form.getlist("group_ids")
-
-        if not raw_ids or len(raw_ids) > 5000:
-            return "Invalid number of selected entries.", 400
-
-        if any(
-            not value.isascii()
-            or not value.isdigit()
-            or len(value) > 18
-            for value in raw_ids
-        ):
-            return "Invalid selection IDs.", 400
-
-        selected_ids = {int(value) for value in raw_ids}
-
-        if len(selected_ids) != len(raw_ids):
-            return "Duplicate selection IDs.", 400
-
-        # Only IDs from the filtered, authorized conversation
-        # are permitted.
-        allowed_ids = {group["id"] for group in groups}
-
-        if not selected_ids.issubset(allowed_ids):
-            return "Invalid message selection.", 400
-
-        groups = [
-            group
-            for group in groups
-            if group["id"] in selected_ids
-        ]
+        try:
+            groups = select_export_groups(groups, request.form.getlist("group_ids"))
+        except InvalidExportSelection as error:
+            return str(error), 400
 
     # Convert selected groups back into chronological messages.
     messages = [
@@ -925,43 +778,21 @@ def export_conversation(conversation_id):
         for message in group["messages"]
     ]
 
-    if selected_ids is not None and not messages:
+    if selected and not messages:
         return "No messages selected.", 400
 
     filename_base = build_export_filename(
         conversation["title"],
         conversation_id,
         export_mode,
-        selected=selected_ids is not None
+        selected=selected
     )
 
     # Structured export uses the same authorized, filtered messages.
     if export_format == "json":
-        export_data = {
-            "conversation_id": conversation_id,
-            "title": conversation["title"],
-            "export_mode": export_mode,
-            "selected_messages_only": selected_ids is not None,
-            "date_range_utc": {
-                "start": start.isoformat() if start else None,
-                "end_exclusive": end.isoformat() if end else None
-            },
-            "messages": [
-                {
-                    "id": message["id"],
-                    "role": message["role"],
-                    "content": message.get("content") or "",
-                    "status": message.get("status"),
-                    "created_at": message.get("created_at"),
-                    "ai_model_id": message.get("ai_model_id"),
-                    "ai_preferred_model_id": message.get("ai_preferred_model_id"),
-                    "ai_model_version": message.get("ai_model_version"),
-                    "ai_model_attempts": message.get("ai_model_attempts"),
-                    "ai_model_usage": message.get("ai_model_usage"),
-                }
-                for message in messages
-            ]
-        }
+        export_data = build_export_payload(
+            conversation_id, conversation["title"], export_mode, selected, start, end, messages
+        )
 
         file_data = BytesIO(
             (json.dumps(export_data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
