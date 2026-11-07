@@ -336,9 +336,10 @@ def build_dashboard(conversations, messages, window, model_labels, now=None):
         m.get("ai_model_id") for m in messages
         if m.get("role") == "ai" and m.get("ai_model_id")
     )
-    lifetime_most_model = (model_labels.get(lifetime_model_counts.most_common(1)[0][0],
-                          lifetime_model_counts.most_common(1)[0][0])
-                          if lifetime_model_counts else None)
+    lifetime_most_model = None
+    if lifetime_model_counts:
+        most_used_model_id = lifetime_model_counts.most_common(1)[0][0]
+        lifetime_most_model = model_labels.get(most_used_model_id, most_used_model_id)
     lifetime_tokens = Counter()
     for m in messages:
         if m.get("role") == "ai":

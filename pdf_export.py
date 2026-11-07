@@ -8,11 +8,11 @@ from io import BytesIO
 import reportlab
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import CondPageBreak
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
+    CondPageBreak,
     SimpleDocTemplate,
     Paragraph,
     Preformatted,
@@ -320,6 +320,23 @@ def create_conversation_pdf(title, messages, model_labels=None):
         story.append(Spacer(1, 9))
 
 
+    def add_code_block(code_lines):
+        """Add one formatted code block to the PDF."""
+
+        code_text = "\n".join(code_lines) or " "
+
+        story.append(
+            Preformatted(
+                code_text,
+                styles["code"],
+                maxLineLength=78,
+                splitChars=" /\\_-",
+                newLineChars="    "
+            )
+        )
+
+        story.append(Spacer(1, 6))
+
     for message_index, message in enumerate(messages):
 
         if message_index > 0:
@@ -338,23 +355,6 @@ def create_conversation_pdf(title, messages, model_labels=None):
 
         else:
             story.append(CondPageBreak(75))
-
-        def add_code_block(code_lines):
-            """Add one formatted code block to the PDF."""
-
-            code_text = "\n".join(code_lines) or " "
-
-            story.append(
-                Preformatted(
-                    code_text,
-                    styles["code"],
-                    maxLineLength=78,
-                    splitChars=" /\\_-",
-                    newLineChars="    "
-                )
-            )
-
-            story.append(Spacer(1, 6))        
 
         role = (
             "You"

@@ -83,14 +83,13 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
             if model in MODEL_CATALOG and model != primary
         ]
         backups = list(dict.fromkeys(backups))
-        return [primary] + backups[:MAX_MODEL_ATTEMPTS - 1]
-
-    backups = [
-        model for model in AUTO_BACKUP_ORDER
-        if model in MODEL_CATALOG
-        and MODEL_CATALOG[model]["free_tier"]
-        and model != primary
-    ]
+    else:
+        backups = [
+            model for model in AUTO_BACKUP_ORDER
+            if model in MODEL_CATALOG
+            and MODEL_CATALOG[model]["free_tier"]
+            and model != primary
+        ]
     return [primary] + backups[:MAX_MODEL_ATTEMPTS - 1]
 
 
