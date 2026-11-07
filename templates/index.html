@@ -1071,8 +1071,6 @@
         }
     }
 
-    // Open the selection window using the already-chosen mode.
-
     // Keep both date-picker pairs synchronized.
     function synchronizeExportDates(changedInSelection) {
         if (changedInSelection) {
@@ -1883,47 +1881,45 @@
         // Used to ignore outdated responses
         const currentVersion = ++searchVersion;
 
-        
-    // Restore cached results immediately when the query matches.
-    let cached = null;
+        // Restore cached results immediately when the query matches.
+        let cached = null;
 
-    try {
-        cached = JSON.parse(
-            sessionStorage.getItem(activeResultsKey) || "null"
-        );
-    } catch (error) {
-        cached = null;
-    }
-
-    const hasCache = (
-        cached &&
-        cached.query === query &&
-        Array.isArray(cached.conversation_ids) &&
-        Array.isArray(cached.matches)
-    );
-
-    const cachedIds = new Set(
-        hasCache ? cached.conversation_ids.map(String) : []
-    );
-
-    const cachedPreviews = new Map();
-
-    if (hasCache) {
-        cached.matches.forEach(function (match) {
-            cachedPreviews.set(
-                String(match.conversation_id),
-                match
+        try {
+            cached = JSON.parse(
+                sessionStorage.getItem(activeResultsKey) || "null"
             );
-        });
-    }
+        } catch (error) {
+            cached = null;
+        }
 
-    displaySearchResults(
-        query,
-        cachedIds,
-        cachedPreviews,
-        query.length >= 2 && !hasCache
-    );
+        const hasCache = (
+            cached &&
+            cached.query === query &&
+            Array.isArray(cached.conversation_ids) &&
+            Array.isArray(cached.matches)
+        );
 
+        const cachedIds = new Set(
+            hasCache ? cached.conversation_ids.map(String) : []
+        );
+
+        const cachedPreviews = new Map();
+
+        if (hasCache) {
+            cached.matches.forEach(function (match) {
+                cachedPreviews.set(
+                    String(match.conversation_id),
+                    match
+                );
+            });
+        }
+
+        displaySearchResults(
+            query,
+            cachedIds,
+            cachedPreviews,
+            query.length >= 2 && !hasCache
+        );
 
         if (query.length < 2) {
             return;

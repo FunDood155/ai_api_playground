@@ -22,9 +22,10 @@
         </div>
     </header>
 
+    {% set custom_date_suffix %}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}{% endset -%}
     <nav class="tabs" aria-label="Dashboard sections">
         {% for tab in tabs %}
-        <a class="tab" href="{{ url_for('dashboard', tab=tab|lower, range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}"
+        <a class="tab" href="{{ url_for('dashboard', tab=tab|lower, range=window.key) }}{{ custom_date_suffix }}"
             {% if active_tab == tab %}aria-current="page"{% endif %}>{{ tab }}</a>
         {% endfor %}
     </nav>
@@ -109,7 +110,7 @@
     </div>
     <div class="content-grid overview-content-grid">
         <section class="panel overview-chart-panel">
-            <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">Explore analytics →</a></div>
+            <div class="panel-header"><h3>Requests over time</h3><a class="small-link" href="{{ url_for('dashboard', tab='analytics', range=window.key) }}{{ custom_date_suffix }}">Explore analytics →</a></div>
             <p class="panel-intro">Daily user prompts · {{ window.label }} · dates in UTC</p>
             <svg class="line-chart overview-line-chart" id="chart-requests"></svg>
         </section>
@@ -252,8 +253,8 @@
         <div class="analytics-report-intro">
             <p class="panel-intro">Export your request metadata · prompts and replies are excluded.</p>
             <div class="header-actions analytics-export-actions">
-                <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ CSV report</a>
-                <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{% if window.key == 'custom' %}&amp;from={{ window['from'] }}&amp;to={{ window['to'] }}{% endif %}">↓ JSON report</a>
+                <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{{ custom_date_suffix }}">↓ CSV report</a>
+                <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{{ custom_date_suffix }}">↓ JSON report</a>
             </div>
         </div>
         <div class="analytics-coverage-area">
