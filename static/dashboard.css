@@ -307,7 +307,6 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 @keyframes profile-reveal { from { opacity:0; transform:translateY(-7px); } to { opacity:1; transform:translateY(0); } }
 @media (max-width:650px) {
     .profile-identity-head { gap:12px; padding-right:4px; }
-    .profile-identity-info { min-width:0; }
     .profile-photo-label { position:static; margin-top:12px; }
     .profile-avatar-fields { grid-template-columns:1fr; }
     .profile-account-lines > span { flex-wrap:wrap; gap:4px 8px; }

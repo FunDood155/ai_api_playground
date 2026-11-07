@@ -348,20 +348,20 @@ if (chartPayload) {
 const profileAccountPanel = document.getElementById("profile-account");
 let profileRestoringScroll = false;
 const profileScrollKey = "ai-playground:profile-save-scroll";
-if (profileAccountPanel) {
-    function rememberProfileScroll() {
-        try {
-            sessionStorage.setItem(profileScrollKey, JSON.stringify({
-                y: window.scrollY,
-                avatarOpen: !!document.querySelector(".profile-identity-details")?.open,
-                passwordOpen: !!document.querySelector(".profile-password-details")?.open,
-                at: Date.now()
-            }));
-        } catch (_) {
-            // Browser may disable session storage. Saving still works normally.
-        }
+const rememberProfileScroll = function () {
+    try {
+        sessionStorage.setItem(profileScrollKey, JSON.stringify({
+            y: window.scrollY,
+            avatarOpen: !!document.querySelector(".profile-identity-details")?.open,
+            passwordOpen: !!document.querySelector(".profile-password-details")?.open,
+            at: Date.now()
+        }));
+    } catch (_) {
+        // Browser may disable session storage. Saving still works normally.
     }
+};
 
+if (profileAccountPanel) {
     document.querySelectorAll('.dashboard form[method="POST"]').forEach(function (form) {
         form.addEventListener("submit", rememberProfileScroll);
     });
@@ -431,14 +431,7 @@ if (avatarForm) {
         if (avatarForm.requestSubmit) avatarForm.requestSubmit();
         else {
             // HTMLFormElement.submit bypasses submit events; save the location here too.
-            try {
-                sessionStorage.setItem(profileScrollKey, JSON.stringify({
-                    y: window.scrollY,
-                    avatarOpen: !!document.querySelector(".profile-identity-details")?.open,
-                    passwordOpen: !!document.querySelector(".profile-password-details")?.open,
-                    at: Date.now()
-                }));
-            } catch (_) {}
+            rememberProfileScroll();
             avatarForm.submit();
         }
     }
