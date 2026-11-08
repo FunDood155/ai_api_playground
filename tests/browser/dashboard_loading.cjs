@@ -240,6 +240,32 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#prompt-input').value==='');
       assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
     });
+    await scenario('avatar removal uses the themed confirmation and posts only once',async(page,context)=>{
+      await open(page,context);
+      await page.locator('#profile-avatar-trigger').click();
+      const select=page.locator('#avatar-preset');
+      const options=await select.locator('option').evaluateAll(es=>es.map(e=>e.value));
+      const saved=page.waitForNavigation();
+      await select.selectOption(options.find(v=>v&&v!=='initial'));await saved;
+      const details=page.locator('#profile-avatar');
+      if(!await details.evaluate(e=>e.open))await page.locator('#profile-avatar-trigger').click();
+      const remove=page.locator('#profile-avatar-remove');
+      const modal=page.getByRole('dialog',{name:'Remove avatar?'});
+      const requests=[],native=[];
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/dashboard/profile')requests.push(r.postData());});
+      page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
+      await remove.click();
+      await modal.getByRole('button',{name:'Cancel'}).click();
+      assert.equal(await remove.evaluate(e=>e===document.activeElement),true);
+      assert.equal(requests.length,0);
+      await remove.click();
+      const removed=page.waitForNavigation();
+      await modal.getByRole('button',{name:'Remove'}).click();await removed;
+      assert.equal(requests.length,1);
+      assert.match(requests[0],/name="avatar_action"\r?\n\r?\nremove/);
+      assert.equal(await remove.count(),0);
+      assert.deepEqual(native,[]);
+    });
     await scenario('login/register loading stays independent of dashboard feedback',async(page,context)=>{
       for(const route of ['login','register']){
         await page.goto(base+'/'+route);assert.equal(await page.locator('[data-loading-label]').count(),0);

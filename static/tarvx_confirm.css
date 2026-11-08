@@ -1,0 +1,45 @@
+#tarvx-confirm {
+    box-sizing: border-box;
+    width: min(420px, calc(100% - 24px));
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 12px 35px var(--shadow);
+}
+
+#tarvx-confirm::backdrop { background: var(--overlay); }
+.tarvx-confirm-body { padding: clamp(14px, 4vw, 22px); }
+.tarvx-confirm-heading,
+.tarvx-confirm-actions { display: flex; align-items: center; gap: 10px; }
+.tarvx-confirm-heading { justify-content: space-between; }
+.tarvx-confirm-heading h2 { margin: 0; font-size: 18px; }
+.tarvx-confirm-body p { margin: 10px 0 18px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.tarvx-confirm-actions { justify-content: flex-end; flex-wrap: wrap; }
+
+#tarvx-confirm button {
+    margin: 0;
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel-raised);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+#tarvx-confirm button:hover { border-color: var(--accent); }
+#tarvx-confirm button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#tarvx-confirm [data-confirm-close] { flex: none; padding: 2px 9px; font-size: 19px; }
+#tarvx-confirm [data-confirm-accept] { background: var(--accent); color: var(--on-accent); }
+#tarvx-confirm[data-danger] [data-confirm-accept] {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: var(--danger);
+}
+html[data-theme="tarvx"] #tarvx-confirm,
+html[data-theme="tarvx"] #tarvx-confirm button { border-radius: 4px; }

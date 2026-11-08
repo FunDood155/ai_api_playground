@@ -2,13 +2,29 @@
     "use strict";
 
     const input = document.getElementById("prompt-input");
-    document.querySelector(".starter-prompts")?.addEventListener("click", event => {
+    const starters = document.querySelector(".starter-prompts");
+    const examples = new Set(Array.from(starters?.querySelectorAll("[data-starter-prompt]") || [],
+        card => card.dataset.starterPrompt));
+    starters?.addEventListener("click", async event => {
         const card = event.target.closest("button[data-starter-prompt]");
-        if (!card) return;
+        if (!card || document.querySelector("dialog[open]")) return;
 
         const suggestion = card.dataset.starterPrompt;
-        if (input.value !== suggestion) {
-            if (input.value && !window.confirm("Replace your current draft with this example prompt?")) return;
+        const draft = input.value;
+        if (draft !== suggestion) {
+            if (draft && !examples.has(draft)) {
+                const replace = await window.tarvxConfirm({
+                    title: "Replace draft?",
+                    message: "Replace your current draft with this example prompt?",
+                    confirmLabel: "Replace",
+                    invoker: card
+                });
+                if (!card.isConnected || input.value !== draft) return;
+                if (!replace) {
+                    input.focus({ preventScroll: true });
+                    return;
+                }
+            }
             input.value = suggestion;
             input.dispatchEvent(new Event("input", { bubbles: true }));
         }

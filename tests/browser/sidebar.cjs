@@ -145,6 +145,30 @@ async function main() {
         assert.equal(await page.locator('.empty-state').count(),1);await noOverflow(page);
       },{viewport:{width,height:844},isMobile:true,hasTouch:true});
     }
+    async function checkDelete(page,row,id,returnId) {
+      const requests=[],native=[];
+      const url=base+'/delete-conversation/'+id;
+      const onRequest=r=>{if(r.method()==='POST'&&r.url()===url)requests.push(new URLSearchParams(r.postData()));};
+      const onDialog=d=>{native.push(d.type());return d.dismiss();};
+      page.on('request',onRequest);page.on('dialog',onDialog);
+      const modal=page.getByRole('dialog',{name:'Delete conversation?'});
+      const trigger=row.locator('.delete-button');
+      const csrf=await trigger.locator('..').locator('[name=csrf_token]').inputValue();
+      await row.hover();await trigger.click();
+      await modal.getByRole('button',{name:'Cancel'}).click();
+      assert.equal(requests.length,0);
+      assert.equal(await trigger.evaluate(e=>document.activeElement===e),true);
+      await row.hover();await trigger.click();
+      const response=page.waitForResponse(r=>r.url()===url&&r.request().method()==='POST');
+      await modal.getByRole('button',{name:'Delete'}).click();
+      assert.equal((await response).status(),302);
+      await row.waitFor({state:'detached'});
+      assert.equal(requests.length,1);
+      assert.equal(requests[0].get('csrf_token'),csrf);
+      assert.equal(requests[0].get('return_conversation_id'),returnId);
+      assert.deepEqual(native,[]);
+      page.off('request',onRequest);page.off('dialog',onDialog);
+    }
     await scenario('newly inserted row inherits desktop action layout and SVGs',async(page,context)=>{
       await open(page,context);
       await page.locator('#prompt-input').fill('Synthetic dynamic row');await page.locator('#prompt-input').press('Enter');
@@ -155,8 +179,7 @@ async function main() {
       assert.equal(await row.locator('.rename-button svg').getAttribute('stroke'),'currentColor');
       assert.equal(await row.locator('.delete-button svg').getAttribute('stroke'),'currentColor');
       await link.evaluate((e,text)=>{e.textContent=text;},longTitle);await desktopActions(page,link);
-      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
-      assert.equal((await page.request.post(base+'/delete-conversation/'+id,{form:{csrf_token:csrf}})).status(),200);
+      await checkDelete(page,row,id,id);
     });
     await scenario('sidebar search, restoration, jump, rename/delete and logout',async(page,context)=>{
       await open(page,context);
@@ -189,9 +212,7 @@ async function main() {
       await form.locator('[name=title]').fill(longTitle);await form.getByRole('button',{name:'Save',exact:true}).click();await page.waitForLoadState('domcontentloaded');
       assert.equal((await page.locator('.conversation-row > a').first().textContent()).trim(),longTitle);
       await page.locator('.conversation-row').first().hover();
-      page.once('dialog',dialog=>dialog.dismiss());await page.locator('.delete-button').first().click();assert.equal(await page.locator('.conversation-item').count(),1);
-      await page.locator('.conversation-row').first().hover();
-      page.once('dialog',dialog=>dialog.accept());await page.locator('.delete-button').first().click();await page.waitForFunction(()=>document.querySelectorAll('.conversation-item').length===0);
+      await checkDelete(page,page.locator('.conversation-row').first(),'1','1');
       await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');
     });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;

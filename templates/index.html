@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tarvx_confirm.css') }}">
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script id="chat-title-config" type="application/json">{{ {"csrf": session.get("dashboard_csrf"), "userId": session.get("user_id")}|tojson }}</script>
@@ -116,7 +117,7 @@
                         <form
                             method="POST"
                             action="/delete-conversation/{{ conversation.id }}"
-                            onsubmit="return confirm('Delete this conversation?');">
+                            data-confirm-delete>
                             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input
                             type="hidden"
@@ -124,7 +125,7 @@
                             value="{{ conversation_id if conversation_id is not none else '' }}">
                             <button
                                 type="submit"
-                                class="delete-button"
+                                class="delete-button" disabled
                                 aria-label="Delete conversation">
                                 <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
                             </button>
@@ -824,6 +825,8 @@
         "fallbackModels": fallback_models
     } | tojson }}
 </script>
+{% include "_tarvx_confirm.html" %}
+<script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>

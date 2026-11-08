@@ -252,7 +252,9 @@ async function main() {
         ['Compare ideas',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
         ['Plan my learning','Help me create a four-week learning plan. First ask which topic I want to study.']
       ];
-      let posts=0;
+      let posts=0;const native=[];
+      page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
+      const confirmation=page.getByRole('dialog',{name:'Replace draft?'});
       page.on('request',r=>{if(r.method()==='POST')posts++;});
       assert.equal(await cards.count(),4);
       const model=await page.locator('#model-selector').inputValue();
@@ -260,29 +262,36 @@ async function main() {
       for (const [i,[label,prompt]] of expected.entries()) {
         const card=page.getByRole('button',{name:new RegExp('^'+label)});
         assert.equal(await card.getAttribute('type'),'button');
-        await input.fill('');
         if(i===0){await card.focus();await page.keyboard.press('Enter');}
         else await card.click();
         assert.equal(await input.inputValue(),prompt);
         assert.equal(await input.evaluate(e=>e===document.activeElement),true);
         assert.equal(await send.isEnabled(),true);
+        assert.equal(await confirmation.isVisible(),false);
       }
-      const confirm=async (accept,action)=>{
-        const handled=page.waitForEvent('dialog').then(async dialog=>{
-          assert.equal(dialog.type(),'confirm');
-          assert.equal(dialog.message(),'Replace your current draft with this example prompt?');
-          if(accept)await dialog.accept();else await dialog.dismiss();
-        });
-        await action();await handled;
-      };
+      await page.reload();assert.equal(await input.inputValue(),expected[3][1]);
+      await cards.first().click();assert.equal(await input.inputValue(),expected[0][1]);
       // Clicking an identical suggestion shouldn't confirm.
-      await cards.last().click();
+      await cards.first().click();
       assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+      const edited=expected[0][1]+' ';
+      await input.fill(edited);
+      await cards.last().click();
+      await confirmation.waitFor();
+      assert.equal(await confirmation.getByRole('button',{name:'Cancel'}).evaluate(e=>e===document.activeElement),true);
+      await page.keyboard.press('Enter');
+      await confirmation.waitFor({state:'hidden'});
+      assert.equal(await input.inputValue(),edited);
+      await page.reload();assert.equal(await input.inputValue(),edited);
       const draft='  Restore my draft exactly\nincluding spaces.  ';
       await input.fill(draft);await page.reload();assert.equal(await input.inputValue(),draft);
-      await confirm(false,()=>cards.first().click());
+      await cards.first().click();
+      await confirmation.getByRole('button',{name:'Cancel'}).click();
       assert.equal(await input.inputValue(),draft);
-      await confirm(true,()=>cards.first().click());
+      await cards.first().click();
+      await confirmation.getByRole('button',{name:'Replace'}).click();
+      await page.waitForFunction(value=>document.querySelector('#prompt-input').value===value,expected[0][1]);
+      assert.deepEqual(native,[]);
       assert.equal(await page.locator('#model-selector').inputValue(),model);
       assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
       await page.goto(base+'/?conversation_id=1');assert.equal(await cards.count(),0);
@@ -311,6 +320,10 @@ async function main() {
           await account.click();
           await page.getByRole('button',{name:'Help & About',exact:true}).click();
           await dialog.waitFor();
+          assert.equal(await page.evaluate(()=>window.tarvxConfirm({
+            title:'Blocked test dialog',message:'Should not stack',confirmLabel:'Continue'
+          })),false);
+          assert.equal(await page.locator('dialog[open]').count(),1);
           assert.equal(await account.getAttribute('aria-expanded'),'false');
           assert.equal(await dialog.getByRole('button',{name:'Close'}).evaluate(e=>e===document.activeElement),true);
         };
@@ -330,6 +343,23 @@ async function main() {
           const send=await page.locator('#send-button').boundingBox();
           assert.ok(send.y>=0&&send.y+send.height<=height);
           await fits(page);
+          const confirm=page.getByRole('dialog',{name:'Replace draft?'});
+          const input=page.locator('#prompt-input');
+          await input.fill('Synthetic theme draft');
+          await cards.first().click();
+          const confirmBox=await confirm.boundingBox();
+          assert.ok(confirmBox.x>=0&&confirmBox.y>=0&&confirmBox.x+confirmBox.width<=width&&confirmBox.y+confirmBox.height<=height);
+          assert.equal(await confirm.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+          assert.equal(await confirm.evaluate(e=>getComputedStyle(e).backgroundColor),
+            await page.evaluate(()=>getComputedStyle(document.querySelector('#help-about-dialog')).backgroundColor));
+          const replace=await confirm.getByRole('button',{name:'Replace'}).boundingBox();
+          assert.ok(replace.y+replace.height<=height);
+          if(width>=700)await page.mouse.click(2,2);
+          else await page.keyboard.press('Escape');
+          await confirm.waitFor({state:'hidden'});
+          await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
+          assert.equal(await input.inputValue(),'Synthetic theme draft');
+          await input.fill('');
           if(width<700)await page.locator('#sidebar-toggle').click();
           await openHelp();
           const box=await dialog.boundingBox();

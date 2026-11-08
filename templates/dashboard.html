@@ -7,8 +7,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tarvx_confirm.css') }}">
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='tarvx_confirm.js') }}" defer></script>
     <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
 <body class="tarvx-dashboard-page">
@@ -558,5 +560,6 @@
     <script id="dashboard-weekly-data" type="application/json">{{ stats.weekly_chart|tojson }}</script>
     {% endif %}
 </main>
+{% include "_tarvx_confirm.html" %}
 </body>
 </html>

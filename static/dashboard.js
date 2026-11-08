@@ -448,10 +448,16 @@ if (avatarForm) {
     preset.addEventListener("change", function () {
         if (preset.value) saveAvatar("preset");
     });
-    if (remove) remove.addEventListener("click", function () {
-        if (window.confirm("Remove your current avatar and return to your initial?")) {
-            saveAvatar("remove");
-        }
+    if (remove) remove.addEventListener("click", async function () {
+        if (sending) return;
+        const confirmed = await window.tarvxConfirm({
+            title: "Remove avatar?",
+            message: "Remove your current avatar and return to your initial?",
+            confirmLabel: "Remove",
+            danger: true,
+            invoker: remove
+        });
+        if (confirmed && !sending && remove.isConnected) saveAvatar("remove");
     });
 }
 

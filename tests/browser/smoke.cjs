@@ -125,6 +125,8 @@ async function main() {
     for (const mode of ['unknown','failed','conflict','network','html']) {
       await scenario(mode+' outcome and recovery',async (page,context) => {
         let calls=0, retryUnknown=false;
+        const native=[];page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
+        const replacement=page.getByRole('dialog',{name:'Replace draft?'});
         const bodies=[];
         await page.route(base+'/',route => {
           // Recovery checks/navigation are GET-only and must never count as sends.
@@ -143,7 +145,11 @@ async function main() {
         if (mode==='failed') {
           const retry=page.locator('.retry-button');
           assert.equal(await retry.count(),1);assert.equal(await retry.isDisabled(),false);
-          retryUnknown=true;await retry.click();
+          const other='  A competing failed-retry draft  ';
+          await page.locator('#prompt-input').fill(other);
+          await retry.click();await replacement.getByRole('button',{name:'Cancel'}).click();
+          assert.equal(calls,1);assert.equal(await page.locator('#prompt-input').inputValue(),other);
+          retryUnknown=true;await retry.click();await replacement.getByRole('button',{name:'Replace'}).click();
           await page.waitForSelector('.recovery-notice');
           await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
           assert.equal(calls,2);assert.equal(await retry.isDisabled(),true);
@@ -151,6 +157,7 @@ async function main() {
           await refreshChat(page);assert.equal(calls,2);
           await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,2);
           assert.equal(await page.locator('#send-button').isDisabled(),false);
+          assert.deepEqual(native,[]);
           return;
         }
         assert.equal(await page.locator('.retry-button').count(),0);
@@ -193,8 +200,9 @@ async function main() {
         assert.equal(await page.getByRole('button',{name:'Refresh chat',exact:true}).count(),0);
         await page.reload();assert.equal(calls,1,'reload must not replay');
         assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
-        page.once('dialog',dialog => dialog.dismiss());
         await page.getByRole('button',{name:'Try again',exact:true}).click();
+        await replacement.getByRole('button',{name:'Cancel'}).click();
+        assert.equal(await page.locator('.recovery-notice').count(),1);
         assert.equal(calls,1,'declining draft replacement must not send');
         assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
         await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,1);
@@ -208,11 +216,13 @@ async function main() {
         await submit(page);assert.equal(calls,2);await stepOne(page);
         await page.locator('#prompt-input').fill('Another newer draft');
         await refreshChat(page);assert.equal(calls,2);
-        page.once('dialog',dialog => dialog.accept());
         await page.getByRole('button',{name:'Try again',exact:true}).evaluate(button => {button.click();button.click();});
+        assert.equal(await page.locator('dialog[open]').count(),1);
+        await replacement.getByRole('button',{name:'Replace'}).click();
         await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Connection interrupted');
         await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
         assert.equal(calls,3,'explicit retry must send once');
+        assert.deepEqual(native,[]);
         assert.ok(bodies[2].includes('Synthetic unsaved draft'));
         assert.ok(!bodies[2].includes('Another newer draft'));
         await stepOne(page);

@@ -62,7 +62,16 @@ class SidebarTests(unittest.TestCase):
         self.assertNotIn('<img src=x onerror=alert(1)>', html)
         self.assertIn('&lt;img src=x onerror=alert(1)&gt;', html)
         self.assertIn('Long title ' * 100, html)
-        self.assertIn("return confirm('Delete this conversation?');", html)
+
+
+    def test_delete_requires_confirmation_script(self):
+        parsed, response = self.parse('/?conversation_id=1')
+        delete_buttons = [b for b in parsed.buttons if b.get("aria-label") == "Delete conversation"]
+        self.assertTrue(delete_buttons)
+        self.assertTrue(all("disabled" in button for button in delete_buttons))
+        html = response.get_data(as_text=True)
+        self.assertIn("data-confirm-delete", html)
+        self.assertNotIn("onsubmit=", html)
 
 
 if __name__ == '__main__':

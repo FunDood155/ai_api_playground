@@ -2251,47 +2251,63 @@ if (
     // Retry failed prompts
     // -------------------------
 
-    chat.addEventListener("click", function (event) {
+    const canRetry = () => !isRequestInProgress && !modelSaving && !fallbackSaving && !fallbackDirty;
+    function confirmRetryReplacement(invoker) {
+        return window.tarvxConfirm({
+            title: "Replace draft?",
+            message: "Replace your current draft with this failed prompt?",
+            confirmLabel: "Replace",
+            invoker
+        });
+    }
+
+    chat.addEventListener("click", async function (event) {
         const retryButton = event.target.closest(".retry-button");
-
-        if (!retryButton || isRequestInProgress) {
+        if (!retryButton || retryButton.disabled || outcomeUnknown ||
+            document.querySelector("dialog[open]")) return;
+        if (!canRetry()) {
+            if (fallbackDirty) fallbackStatus.textContent = "Save your fallback settings before sending.";
             return;
         }
 
-        const failedMessage = retryButton.closest(".user-message");
-
-        if (!failedMessage) {
-            return;
-        }
-
-        const originalPrompt = failedMessage.querySelector("p")?.textContent;
-
-        if (!originalPrompt) {
-            return;
-        }
-
-        // Protect any different draft the user is currently typing.
-        const currentDraft = promptInput.value.trim();
-
-        if (currentDraft && currentDraft !== originalPrompt.trim()) {
-            const replaceDraft = confirm(
-                "Replace your current draft with this failed prompt?"
-            );
-
-            if (!replaceDraft) {
-                return;
-            }
+        const originalPrompt = retryButton.closest(".user-message")?.querySelector("p")?.textContent;
+        if (!originalPrompt) return;
+        const draft = promptInput.value;
+        if (draft && draft !== originalPrompt) {
+            if (!await confirmRetryReplacement(retryButton)) return;
+            if (!retryButton.isConnected || retryButton.disabled || !canRetry() ||
+                outcomeUnknown || promptInput.value !== draft) return;
         }
 
         // Reuse the existing form submission and backend protections.
         promptInput.value = originalPrompt;
-
-        promptInput.dispatchEvent(new Event("input", {
-            bubbles: true
-        }));
-
+        promptInput.dispatchEvent(new Event("input", { bubbles: true }));
         form.requestSubmit();
     });
+
+    // Static and newly inserted sidebar forms share the same confirmation.
+    // Static buttons remain disabled if the confirmation script cannot load.
+    if (window.tarvxConfirm) {
+        const confirmedDeletes = new WeakSet();
+        document.querySelectorAll("form[data-confirm-delete] .delete-button").forEach(button => { button.disabled = false; });
+        document.addEventListener("submit", async event => {
+            const deleteForm = event.target;
+            if (!deleteForm.matches("form[data-confirm-delete]")) return;
+            event.preventDefault();
+            if (confirmedDeletes.has(deleteForm)) return;
+            const confirmed = await window.tarvxConfirm({
+                title: "Delete conversation?",
+                message: "This will permanently delete this conversation.",
+                confirmLabel: "Delete",
+                danger: true,
+                invoker: event.submitter || deleteForm.querySelector("button")
+            });
+            if (!confirmed || !deleteForm.isConnected || confirmedDeletes.has(deleteForm)) return;
+            confirmedDeletes.add(deleteForm);
+            // Keep the existing POST fields and skip the confirmation handler on submission.
+            HTMLFormElement.prototype.submit.call(deleteForm);
+        });
+    }
 
     // Keep unsent text and any uncertain submission together in this tab.
     const draftPrefix = "chat-draft-v1:" + chatPageConfig.userId + ":";
@@ -2410,14 +2426,16 @@ if (
             const retry = document.createElement("button");
             retry.type = "button"; retry.textContent = "Try again";
             retry.disabled = !submittedDraft.trim();
-            retry.onclick = () => {
-                if (!outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) return;
+            retry.onclick = async () => {
+                if (!outcomeUnknown || !canRetry() || document.querySelector("dialog[open]")) return;
                 const original = submittedDraft;
                 if (!original.trim()) return;
-                const current = promptInput.value.trim();
-                if (current && current !== original.trim() && !confirm(
-                    "Replace your current draft with this failed prompt?"
-                )) return;
+                const draft = promptInput.value;
+                if (draft && draft !== original) {
+                    if (!await confirmRetryReplacement(retry)) return;
+                    if (!retry.isConnected || !outcomeUnknown || !canRetry() ||
+                        submittedDraft !== original || promptInput.value !== draft) return;
+                }
                 dismiss();
                 promptInput.value = original;
                 promptInput.dispatchEvent(new Event("input", {bubbles:true}));
@@ -2676,11 +2694,7 @@ if (
                 deleteForm.method = "POST";
                 deleteForm.action = "/delete-conversation/" + conversationId;
 
-                deleteForm.addEventListener("submit", function (event) {
-                    if (!confirm("Delete this conversation?")) {
-                        event.preventDefault();
-                    }
-                });
+                deleteForm.setAttribute("data-confirm-delete", "");
 
                 // Preserve current conversation after deletion
                 const returnInput = document.createElement("input");
@@ -2690,6 +2704,7 @@ if (
 
                 const deleteButton = document.createElement("button");
                 deleteButton.type = "submit";
+                deleteButton.disabled = !window.tarvxConfirm;
                 deleteButton.className = "delete-button";
                 deleteButton.innerHTML = '<svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
                 deleteButton.setAttribute("aria-label", "Delete conversation");
