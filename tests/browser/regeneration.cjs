@@ -160,11 +160,66 @@ async function main() {
         await control.waitFor();
         assert.equal(await control.evaluate(e=>getComputedStyle(e).opacity),'1');
         assert.ok((await control.boundingBox()).height>=44);
-        await sameActionRow(page.locator('.ai-message').last());
+        const reply=page.locator('.ai-message').last();
+        await sameActionRow(reply);
+        const navigator=reply.locator('.regeneration-controls');
+        assert.equal(await navigator.evaluate(e=>getComputedStyle(e).opacity),'1');
+        const previous=reply.getByRole('button',{name:'Previous response version'});
+        assert.ok((await previous.boundingBox()).height>=44);
         await control.focus();
         assert.equal(await control.evaluate(e=>e===document.activeElement),true);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       },{viewport:{width:320,height:700},hasTouch:true});
+    }
+    for(const theme of ['tarvx','light']) {
+      await scenario(theme+' desktop version navigation reveals with all reply actions',async(page,context)=>{
+        await open(page,context);
+        const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+        assert.equal((await page.request.post(base+'/dashboard/profile',{
+          form:{action:'appearance',appearance:theme,csrf_token:csrf}
+        })).status(),200);
+        await page.reload();
+        const reply=page.locator('.ai-message').last();
+        const navigator=reply.locator('.regeneration-controls');
+        const copy=reply.getByRole('button',{name:'Copy AI response'});
+        const regenerate=reply.getByRole('button',{name:'Regenerate',exact:true});
+        const previous=reply.getByRole('button',{name:'Previous response version'});
+        const next=reply.getByRole('button',{name:'Next response version'});
+        const opacity=()=>navigator.evaluate(e=>getComputedStyle(e).opacity);
+        await reply.getByText('2 / 2',{exact:true}).waitFor();
+        await reply.scrollIntoViewIfNeeded();
+        await page.mouse.move(0,0);
+        assert.equal(await opacity(),'0');
+        assert.equal(await previous.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+        const idle=await reply.boundingBox();
+        await reply.hover();
+        assert.equal(await opacity(),'1');
+        await sameActionRow(reply);
+        const regenBox=await regenerate.boundingBox(), navBox=await navigator.boundingBox();
+        assert.ok(Math.abs(regenBox.y+regenBox.height/2-navBox.y-navBox.height/2)<=1);
+        assert.deepEqual(await reply.boundingBox(),idle);
+        await page.mouse.move(0,0);
+        assert.equal(await opacity(),'0');
+        await copy.focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await regenerate.evaluate(e=>e===document.activeElement),true);
+        await page.keyboard.press('Tab');
+        assert.equal(await previous.evaluate(e=>e===document.activeElement),true);
+        assert.equal(await opacity(),'1');
+        assert.equal(await next.getAttribute('aria-disabled'),'true');
+        await page.keyboard.press('Enter');
+        await reply.getByText('1 / 2',{exact:true}).waitFor();
+        assert.equal(await previous.getAttribute('aria-disabled'),'true');
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await regenerate.evaluate(e=>e===document.activeElement),true);
+        assert.equal(await opacity(),'1');
+        await page.reload();
+        await reply.getByText('1 / 2',{exact:true}).waitFor();
+        assert.equal(await opacity(),'0');
+        await reply.hover();
+        await next.click();
+        await reply.getByText('2 / 2',{exact:true}).waitFor();
+      },{reducedMotion:'reduce'});
     }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {

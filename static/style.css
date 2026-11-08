@@ -2494,7 +2494,8 @@ html[data-theme="tarvx"] :is(.starter-prompts button, .help-about-dialog, .help-
 .regeneration-controls[hidden] { display: none; }
 
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-    .ai-message:not(:hover):not(:focus-within) .regenerate-response-button {
+    .ai-message:not(:hover):not(:focus-within) > .ai-message-actions >
+        :is(.regenerate-response-button, .regeneration-controls) {
         opacity: 0;
         pointer-events: none;
     }
