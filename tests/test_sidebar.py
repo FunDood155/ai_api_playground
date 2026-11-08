@@ -9,13 +9,22 @@ class SidebarParser(HTMLParser):
     def __init__(self):
         super().__init__()
         self.links, self.buttons = [], []
+        self.in_template = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == 'template':
+            self.in_template = True
+        if self.in_template:
+            return
         attrs = dict(attrs)
         if tag == 'a' and attrs.get('href', '').startswith('/conversation/'):
             self.links.append(attrs)
-        if tag == 'button' and attrs.get('class') in ('rename-button', 'delete-button'):
+        if tag == 'button' and attrs.get('class') == 'conversation-actions':
             self.buttons.append(attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "template":
+            self.in_template = False
 
 
 class SidebarTests(unittest.TestCase):
@@ -44,13 +53,13 @@ class SidebarTests(unittest.TestCase):
         return parsed, response
 
     def test_selection_and_named_buttons_in_all_themes(self):
-        for theme in ('dark', 'light', 'espresso', 'aqua', 'forest', 'plum'):
+        for theme in ('tarvx', 'dark', 'light', 'espresso', 'aqua', 'forest', 'plum'):
             self.db.records['users'][0]['appearance'] = theme
             parsed, _ = self.parse('/?conversation_id=2')
             self.assertEqual([a['href'] for a in parsed.links if a.get('aria-current') == 'page'], ['/conversation/2'])
-            self.assertEqual([(b['type'], b['aria-label']) for b in parsed.buttons],
-                             [('button', 'Rename conversation'), ('submit', 'Delete conversation')] * 2)
-            self.assertTrue(all('tabindex' not in b and 'hidden' not in b for b in parsed.buttons))
+            self.assertEqual(len(parsed.buttons), 2)
+            self.assertTrue(all(b["aria-label"].startswith("Actions for ") for b in parsed.buttons))
+            self.assertTrue(all(b["aria-expanded"] == "false" for b in parsed.buttons))
 
     def test_new_chat_has_no_false_current_link(self):
         parsed, _ = self.parse('/')
@@ -64,12 +73,26 @@ class SidebarTests(unittest.TestCase):
         self.assertIn('Long title ' * 100, html)
 
 
+    def test_groups_keep_creation_order_and_exclude_other_view(self):
+        def row(cid, day, pinned=False, archived=False):
+            return dict(id=cid, user_id=1, title=f"Conversation {cid}", created_at=f"2026-10-{day}T00:00:00Z",
+                        is_pinned=pinned, is_archived=archived)
+        self.db.records['conversations'] += [
+            row(3, 24, pinned=True), row(4, 28, pinned=True),
+            row(5, 27, archived=True), row(6, 29, archived=True),
+        ]
+        normal, response = self.parse('/?view=invalid')
+        self.assertEqual([a['href'] for a in normal.links], ['/conversation/4', '/conversation/3', '/conversation/1', '/conversation/2'])
+        self.assertIn(b'id="pinned-heading"', response.data)
+        archived, response = self.parse('/?view=archived')
+        self.assertEqual([a['href'] for a in archived.links], ['/conversation/6', '/conversation/5'])
+        self.assertNotIn(b'id="pinned-heading"', response.data)
+        self.assertIn(b'Back to conversations', response.data)
+
     def test_delete_requires_confirmation_script(self):
-        parsed, response = self.parse('/?conversation_id=1')
-        delete_buttons = [b for b in parsed.buttons if b.get("aria-label") == "Delete conversation"]
-        self.assertTrue(delete_buttons)
-        self.assertTrue(all("disabled" in button for button in delete_buttons))
+        _, response = self.parse('/?conversation_id=1')
         html = response.get_data(as_text=True)
+        self.assertNotIn('class="delete-button"', html)
         self.assertIn("data-confirm-delete", html)
         self.assertNotIn("onsubmit=", html)
 

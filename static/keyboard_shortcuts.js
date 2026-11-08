@@ -83,7 +83,7 @@
     };
 
     function overlayOpen() {
-        return !!document.querySelector('dialog[open], details.export-menu[open], #account-menu:not([hidden])') ||
+        return !!document.querySelector('dialog[open], details.export-menu[open], #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
             Array.from(sidebar.querySelectorAll(".rename-form")).some(available);
     }
 

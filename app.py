@@ -85,7 +85,7 @@ def private_authenticated_pages(response):
         "generate_conversation_title", "get_export_messages", "export_conversation",
         "dashboard", "dashboard_export", "dashboard_profile_update",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
-        "rename_conversation", "delete_conversation", "login", "register", "logout",
+        "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
     }:
         response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -135,6 +135,23 @@ def create_conversation_chat(conversation_id, user_id, model_id):
     return client.chats.create(model=model_id, history=history)
 
 
+def sidebar_view(source):
+    return "archived" if source.get("view") == "archived" else None
+
+
+def sidebar_redirect(conversation_id=None, view=None):
+    return redirect(url_for("home", conversation_id=conversation_id, view=view))
+
+
+def sidebar_return_id(excluding=None):
+    raw = request.form.get("return_conversation_id", "")
+    if raw.isascii() and raw.isdecimal() and len(raw) <= 19:
+        candidate = int(raw)
+        if 1 <= candidate <= 9223372036854775807 and candidate != excluding:
+            return candidate
+    return None
+
+
 @app.route("/", methods=["GET", "POST"])
 def home():
     if "user_id" not in session:
@@ -179,10 +196,11 @@ def home():
     fallback_mode = preferences["mode"] if conversation_id is None else "auto"
     fallback_models = preferences["backups"][:] if conversation_id is None else []
     conversation_title = None
+    view = sidebar_view(request.args)
     if conversation_id is not None:
         ownership = (
             supabase.table("conversations")
-            .select("id, title, model_id, fallback_mode, fallback_models")
+            .select("*" if request.method == "GET" else "id, title, model_id, fallback_mode, fallback_models")
             .eq("id", conversation_id)
             .eq("user_id", session["user_id"])
             .execute()
@@ -197,6 +215,14 @@ def home():
             return "Conversation not found.", 404
 
         saved_settings = ownership.data[0]
+        if request.method == "GET":
+            actual_view = "archived" if saved_settings.get("is_archived") else None
+            if actual_view != view:
+                # Old search links should not carry a cross-view highlight.
+                return redirect(url_for(
+                    "home", conversation_id=conversation_id, view=actual_view,
+                    _chat_recovery=request.args.get("_chat_recovery"),
+                ))
         conversation_title = saved_settings.get("title")
         saved_model = saved_settings.get("model_id")
         if saved_model in GEMINI_MODELS:
@@ -430,7 +456,8 @@ def home():
             return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
     conversations, messages = load_chat_page_history(
-        supabase, session["user_id"], conversation_id, filter_duplicate_failed_messages
+        supabase, session["user_id"], conversation_id, filter_duplicate_failed_messages,
+        archived=view == "archived"
     )
 
     error = session.pop("error", error)
@@ -442,6 +469,7 @@ def home():
         "index.html",
         messages=messages,
         conversations=conversations,
+        sidebar_view=view,
         conversation_id=conversation_id,
         selected_model=conversation_model,
         gemini_models=GEMINI_MODELS,
@@ -557,12 +585,13 @@ def search_messages():
         # Find conversations owned by the logged-in user
         owned = (
             supabase.table("conversations")
-            .select("id")
+            .select("id, is_archived")
             .eq("user_id", session["user_id"])
             .execute()
         )
 
-        owned_ids = [row["id"] for row in owned.data]
+        archived = sidebar_view(request.args) == "archived"
+        owned_ids = [row["id"] for row in owned.data if bool(row.get("is_archived")) == archived]
 
         if not owned_ids:
             return jsonify({"conversation_ids": []})
@@ -1158,7 +1187,7 @@ def select_conversation(conversation_id):
     result = (
         supabase
         .table("conversations")
-        .select("id")
+        .select("id, is_archived")
         .eq("id", conversation_id)
         .eq("user_id", session["user_id"])
         .execute()
@@ -1167,10 +1196,7 @@ def select_conversation(conversation_id):
     if not result.data:
         return "Conversation not found.", 404
 
-    return redirect(url_for(
-        "home",
-        conversation_id=conversation_id
-    ))
+    return sidebar_redirect(conversation_id, "archived" if result.data[0].get("is_archived") else None)
 
 
 @app.route("/new-chat")
@@ -1366,6 +1392,47 @@ def rename_conversation(conversation_id):
     ))
 
 
+@app.route("/conversation/<int:conversation_id>/state", methods=["POST"])
+def set_conversation_state(conversation_id):
+    if "user_id" not in session:
+        return redirect("/login")
+
+    action = request.form.get("action")
+    changes = {
+        "pin": {"is_pinned": True},
+        "unpin": {"is_pinned": False},
+        "archive": {"is_archived": True, "is_pinned": False},
+        "unarchive": {"is_archived": False, "is_pinned": False},
+    }
+    if action not in changes:
+        return "Unsupported conversation action.", 400
+
+    # The archive guard is part of the update, so a concurrent archive cannot
+    # leave a pinned, archived row. Archive changes both flags in one write.
+    update = supabase.table("conversations").update(changes[action]).eq(
+        "id", conversation_id
+    ).eq("user_id", session["user_id"])
+    update = update.eq("is_archived", action == "unarchive")
+    try:
+        rows = update.execute().data
+    except Exception:
+        app.logger.warning("Conversation state update could not be confirmed")
+        return "Conversation update could not be confirmed. Reload to check its current state.", 503
+
+    if not rows:
+        return "Conversation not found or action unavailable.", 404
+    if len(rows) != 1 or any(rows[0].get(key) is not value for key, value in changes[action].items()):
+        return "Conversation update could not be confirmed. Reload to check its current state.", 503
+
+    current = sidebar_return_id()
+    view = sidebar_view(request.form)
+    if action == "archive":
+        return sidebar_redirect(None if current == conversation_id else current)
+    if action == "unarchive":
+        return sidebar_redirect(current, None if current == conversation_id else "archived")
+    return sidebar_redirect(current, view)
+
+
 @app.route("/delete-conversation/<int:conversation_id>", methods=["POST"])
 def delete_conversation(conversation_id):
     if "user_id" not in session:
@@ -1381,17 +1448,7 @@ def delete_conversation(conversation_id):
     )
 
     # Keep the current chat open if a different chat was deleted.
-    return_id = request.form.get("return_conversation_id", "")
-
-    if (return_id.isascii() and return_id.isdecimal() and len(return_id) <= 19
-            and 1 <= int(return_id) <= 9223372036854775807
-            and int(return_id) != conversation_id):
-        return redirect(url_for(
-            "home",
-            conversation_id=int(return_id)
-        ))
-
-    return redirect(url_for("home"))
+    return sidebar_redirect(sidebar_return_id(excluding=conversation_id), sidebar_view(request.form))
 
 from livereload import Server
 if __name__ == "__main__":

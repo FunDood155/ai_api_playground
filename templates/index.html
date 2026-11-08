@@ -1,3 +1,4 @@
+{% from "_conversation_row.html" import conversation_row %}
 <!DOCTYPE html>
 <html lang="en" data-theme="{{ appearance }}">
 <head>
@@ -10,7 +11,7 @@
     // Hide the unfiltered conversation list during search restoration.
     try {
         const key =
-            "ai-playground-search-" + {{ session.get("user_id") | tojson }};
+            "ai-playground-search-" + {{ session.get("user_id") | tojson }} + {{ ("-archived" if sidebar_view else "") | tojson }};
 
         if (sessionStorage.getItem(key)) {
             document.documentElement.classList.add("restoring-search");
@@ -92,74 +93,44 @@
                 </div>
 
             <div class="conversation-list">
+                {% if sidebar_view == "archived" %}
+                    <section data-conversation-group aria-labelledby="archive-heading">
+                        <h4 id="archive-heading">Archived</h4>
+                        {% for conversation in conversations %}
+                            {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
+                        {% else %}
+                            <p class="conversation-list-note">No archived conversations.</p>
+                        {% endfor %}
+                    </section>
+                {% else %}
+                    {% set pinned = conversations | selectattr("is_pinned") | list %}
+                    {% if pinned %}
+                        <section data-conversation-group aria-labelledby="pinned-heading">
+                            <h4 id="pinned-heading">Pinned</h4>
+                            {% for conversation in pinned %}
+                                {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
+                            {% endfor %}
+                        </section>
+                    {% endif %}
+                    <section id="recent-conversations" data-conversation-group aria-labelledby="recent-heading">
+                        <h4 id="recent-heading">Recent</h4>
+                        {% for conversation in conversations | rejectattr("is_pinned") %}
+                            {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
+                        {% endfor %}
+                    </section>
+                {% endif %}
+                <p id="search-empty" hidden>No matching conversations.</p>
+            </div>
 
-            {% for conversation in conversations %}
-
-                <div class="conversation-item">
-
-                    <div class="conversation-row">
-
-                        <a
-                            href="/conversation/{{ conversation.id }}"
-                            class="{% if conversation.id == conversation_id %}active{% endif %}"
-                            {% if conversation.id == conversation_id %}aria-current="page"{% endif %}
-                        >
-                            {{ conversation.title }}
-                        </a>
-
-                        <button
-                            type="button"
-                            class="rename-button"
-                            aria-label="Rename conversation"
-                            onclick="showRenameForm({{ conversation.id }})">
-                            <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>
-                        </button>
-                        <form
-                            method="POST"
-                            action="/delete-conversation/{{ conversation.id }}"
-                            data-confirm-delete>
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <input
-                            type="hidden"
-                            name="return_conversation_id"
-                            value="{{ conversation_id if conversation_id is not none else '' }}">
-                            <button
-                                type="submit"
-                                class="delete-button" disabled
-                                aria-label="Delete conversation">
-                                <svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
-                            </button>
-                        </form>
-
-                    </div>
-
-                    <form
-                        id="rename-form-{{ conversation.id }}"
-                        class="rename-form"
-                        method="POST"
-                        action="/rename-conversation/{{ conversation.id }}">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <input
-                            type="text"
-                            name="title" maxlength="120"
-                            value="{{ conversation.title }}"
-                            required
-                        >
-
-                        <button type="submit">
-                            Save
-                        </button>
-                    </form>
-
-                </div>
-
-            {% endfor %}
-
-            <p id="search-empty" hidden>
-                No matching conversations.
-            </p>
-
-        </div>
+            <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
+                {% if sidebar_view %}
+                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
+                    Back to conversations
+                {% else %}
+                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v5H4zM6 9v11h12V9M10 13h4"/></svg>
+                    Archived conversations
+                {% endif %}
+            </a>
 
     <!-- Bottom user account section -->
     <div class="account-section">
@@ -815,9 +786,20 @@
     </p>
 </dialog>
 
+<div id="conversation-action-menu" role="group" aria-label="Conversation actions" hidden>
+    <button type="button" data-row-action="pin">Pin</button>
+    <button type="button" data-row-action="archive">Archive</button>
+    <button type="button" data-row-action="rename">Rename</button>
+    <button type="button" data-row-action="delete">Delete</button>
+</div>
+<template id="new-conversation-row">
+    {{ conversation_row({"id": 0, "title": "", "is_pinned": false}, 0, none, csrf_token) }}
+</template>
+
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
+        "sidebarView": sidebar_view,
         "csrfToken": csrf_token,
         "modelCatalog": model_catalog,
         "automaticBackupOrder": auto_backup_order,
@@ -828,6 +810,7 @@
 {% include "_tarvx_confirm.html" %}
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
+<script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
 

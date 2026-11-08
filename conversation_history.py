@@ -65,7 +65,7 @@ def load_provider_history(database, conversation_id, user_id, types):
     return history
 
 
-def load_chat_page_history(database, user_id, conversation_id, filter_messages):
+def load_chat_page_history(database, user_id, conversation_id, filter_messages, archived=False):
     """Read the sidebar and messages after the route has checked ownership."""
     conversations = (
         database
@@ -89,4 +89,5 @@ def load_chat_page_history(database, user_id, conversation_id, filter_messages):
         )
         messages = filter_messages(result.data)
 
-    return conversations, messages
+    visible = [row for row in conversations if bool(row.get("is_archived")) == archived]
+    return visible, messages

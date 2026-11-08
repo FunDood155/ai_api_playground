@@ -56,33 +56,54 @@ async function main() {
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
     }
     const longTitle='Synthetic conversation with a long readable title that must remain available in its full keyboard tooltip';
+    const popup=page=>page.locator('#conversation-action-menu');
+    async function openActions(page,row) {
+      await row.hover();await row.locator('.conversation-actions').click();
+      await popup(page).waitFor();
+    }
+    async function aligned(page) {
+      const geometry=await page.evaluate(()=>{
+        const search=document.querySelector('#conversation-search');
+        const box=search.getBoundingClientRect(),style=getComputedStyle(search);
+        return [
+          document.querySelector('.new-chat svg').getBoundingClientRect().left,
+          document.querySelector('.sidebar-search-icon').getBoundingClientRect().left,
+          document.querySelector('.new-chat span').getBoundingClientRect().left,
+          box.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
+        ];
+      });
+      assert.ok(Math.abs(geometry[0]-geometry[1])<=1&&Math.abs(geometry[2]-geometry[3])<=1,
+        'New Chat and search are not aligned: '+geometry);
+    }
     async function desktopActions(page,link) {
-      const row=link.locator('..'),rename=row.locator('.rename-button'),del=row.locator('.delete-button');
-      await link.evaluate(e=>e.blur());await page.mouse.move(1000,20);
+      const row=link.locator('..'),actions=row.locator('.conversation-actions');
+      await link.evaluate(e=>e.blur());await actions.evaluate(e=>e.blur());await page.mouse.move(1000,20);
       const textWidth=()=>link.evaluate(e=>{const s=getComputedStyle(e);return e.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight);});
       const rest=await textWidth(),bounds=await row.boundingBox();
-      assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'0');
-      assert.equal(await rename.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
-      assert.equal(await del.evaluate(e=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('a')===e.closest('.conversation-row').querySelector('a');}),true,'invisible delete form intercepts title click');
+      assert.equal(await actions.evaluate(e=>getComputedStyle(e).opacity),'0');
+      assert.equal(await actions.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
       assert.ok(rest>bounds.width-24,'idle title does not reclaim action width');
-      assert.equal(await rename.evaluate(e=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('a')===e.parentElement.querySelector('a');}),true,'invisible action intercepts title click');
-      await link.hover();assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'1');
-      const rb=await rename.boundingBox(),db=await del.boundingBox();
-      assert.ok(Math.abs(db.x-rb.x-rb.width-4)<1,'action gap must be 4px');
-      assert.ok(Math.abs(db.x+db.width-bounds.x-bounds.width)<1,'actions are not at right edge');
-      assert.ok(rest-await textWidth()>=60,'hover must reserve title space for actions');
-      assert.deepEqual(await row.boundingBox(),bounds,'hover moves or resizes row');
-      await page.mouse.move(1000,20);assert.ok(Math.abs(await textWidth()-rest)<1,'idle title width not restored');
-      await link.focus();assert.equal(await rename.evaluate(e=>getComputedStyle(e).opacity),'1');
-      await page.keyboard.press('Tab');assert.equal(await rename.evaluate(e=>document.activeElement===e),true);
-      assert.notEqual(await rename.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
-      await page.keyboard.press('Tab');assert.equal(await del.evaluate(e=>document.activeElement===e),true);
-      assert.equal(await del.evaluate(e=>getComputedStyle(e).opacity),'1');
+      await link.hover();assert.equal(await actions.evaluate(e=>getComputedStyle(e).opacity),'1');
+      assert.ok(rest-await textWidth()>=26,'hover reserves title space for one action');
+      assert.deepEqual(await row.boundingBox(),bounds);
+      await link.focus();await page.keyboard.press('Tab');
+      assert.equal(await actions.evaluate(e=>document.activeElement===e),true);
+      assert.notEqual(await actions.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await popup(page).getByRole('button').allTextContents(),['Pin','Archive','Rename','Delete']);
+      const menu=await popup(page).boundingBox();
+      assert.ok(menu.x>=0&&menu.y>=0&&menu.y+menu.height<768);
+      await page.keyboard.press('Alt+n');assert.equal(await popup(page).isVisible(),true);
+      await page.keyboard.press('Escape');
+      assert.equal(await actions.evaluate(e=>document.activeElement===e),true);
+      await openActions(page,row);
+      await page.locator('#conversation-search').click();
+      assert.equal(await popup(page).isVisible(),false);
     }
     async function noOverflow(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal page overflow');
     }
-    for(const theme of ['dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
       await scenario(theme+' desktop sidebar readability, icons, focus and menu',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
@@ -100,7 +121,8 @@ async function main() {
         await link.focus();await page.waitForSelector('.conversation-title-tooltip:not([hidden])');
         assert.equal((await page.locator('.conversation-title-tooltip > div').textContent()).trim(),longTitle);
         await link.hover();assert.equal(await page.locator('.conversation-title-tooltip').isVisible(),true);
-        for(const selector of ['.new-chat','.rename-button','.delete-button']) {
+        await page.keyboard.press('Tab'); // restore keyboard focus visibility after the pointer test
+        for(const selector of ['.new-chat']) {
           const control=page.locator(selector).first();
           assert.equal(await control.locator('svg').getAttribute('stroke'),'currentColor');
           assert.equal(await control.locator('svg').getAttribute('aria-hidden'),'true');
@@ -109,6 +131,7 @@ async function main() {
         }
         assert.equal(await page.locator('.new-chat').innerText(),'New Chat');
         assert.equal(await page.locator('.new-chat').getAttribute('href'),'/new-chat');
+        await aligned(page);
         const search=page.locator('#conversation-search');
         assert.ok((await search.boundingBox()).height<=36,'search not compact');
         assert.ok(parseFloat(await search.evaluate(e=>getComputedStyle(e).paddingLeft))>=30);
@@ -131,13 +154,19 @@ async function main() {
         await open(page,context);assert.equal(await page.locator('#conversation-sidebar').evaluate(e=>e.inert),true);
         await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'true');
         await page.waitForFunction(()=>Math.abs(document.querySelector('#conversation-sidebar').getBoundingClientRect().left)<0.5);
-        for(const selector of ['.new-chat','#conversation-search','.rename-button','.delete-button']) {
+        for(const selector of ['.new-chat','#conversation-search','.conversation-actions','.archive-navigation']) {
           const box=await page.locator(selector).first().boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'mobile control clipped: '+selector);
         }
-        for(const selector of ['.rename-button','.delete-button']) {
+        for(const selector of ['.conversation-actions']) {
           const box=await page.locator(selector).first().boundingBox();assert.ok(box.width>=44&&box.height>=44);
           assert.equal(await page.locator(selector).first().evaluate(e=>getComputedStyle(e).opacity),'1');
         }
+        await aligned(page);
+        await page.locator('.conversation-actions').first().tap();
+        const menu=await popup(page).boundingBox();
+        assert.ok(menu.x>=0&&menu.x+menu.width<=width&&menu.y>=0&&menu.y+menu.height<=844);
+        await page.keyboard.press('Escape');
+        assert.equal(await popup(page).isVisible(),false);
         await noOverflow(page);
         if(process.env.SIDEBAR_SCREENSHOTS)await page.screenshot({path:path.join(process.env.SIDEBAR_SCREENSHOTS,'sidebar-'+width+'.png')});
         await page.locator('#sidebar-close').click();assert.equal(await page.locator('#conversation-sidebar').evaluate(e=>e.inert),true);
@@ -145,20 +174,20 @@ async function main() {
         assert.equal(await page.locator('.empty-state').count(),1);await noOverflow(page);
       },{viewport:{width,height:844},isMobile:true,hasTouch:true});
     }
-    async function checkDelete(page,row,id,returnId) {
+    async function checkDelete(page,row,id,returnId,view="") {
       const requests=[],native=[];
       const url=base+'/delete-conversation/'+id;
       const onRequest=r=>{if(r.method()==='POST'&&r.url()===url)requests.push(new URLSearchParams(r.postData()));};
       const onDialog=d=>{native.push(d.type());return d.dismiss();};
       page.on('request',onRequest);page.on('dialog',onDialog);
       const modal=page.getByRole('dialog',{name:'Delete conversation?'});
-      const trigger=row.locator('.delete-button');
-      const csrf=await trigger.locator('..').locator('[name=csrf_token]').inputValue();
-      await row.hover();await trigger.click();
+      const trigger=row.locator('.conversation-actions');
+      const csrf=await row.locator('..').locator('[data-confirm-delete] [name=csrf_token]').inputValue();
+      await openActions(page,row);await popup(page).getByRole('button',{name:'Delete'}).click();
       await modal.getByRole('button',{name:'Cancel'}).click();
       assert.equal(requests.length,0);
       assert.equal(await trigger.evaluate(e=>document.activeElement===e),true);
-      await row.hover();await trigger.click();
+      await openActions(page,row);await popup(page).getByRole('button',{name:'Delete'}).click();
       const response=page.waitForResponse(r=>r.url()===url&&r.request().method()==='POST');
       await modal.getByRole('button',{name:'Delete'}).click();
       assert.equal((await response).status(),302);
@@ -166,6 +195,7 @@ async function main() {
       assert.equal(requests.length,1);
       assert.equal(requests[0].get('csrf_token'),csrf);
       assert.equal(requests[0].get('return_conversation_id'),returnId);
+      assert.equal(requests[0].get('view'),view);
       assert.deepEqual(native,[]);
       page.off('request',onRequest);page.off('dialog',onDialog);
     }
@@ -176,10 +206,84 @@ async function main() {
       const link=page.locator('.conversation-row > a[aria-current="page"]');
       await link.waitFor();const id=(await link.getAttribute('href')).split('/').pop();assert.notEqual(id,'1');
       const row=link.locator('..');
-      assert.equal(await row.locator('.rename-button svg').getAttribute('stroke'),'currentColor');
-      assert.equal(await row.locator('.delete-button svg').getAttribute('stroke'),'currentColor');
+      assert.equal(await row.locator('.conversation-actions').count(),1);
+      assert.equal(await row.evaluate(e=>e.closest('section').id),'recent-conversations');
       await link.evaluate((e,text)=>{e.textContent=text;},longTitle);await desktopActions(page,link);
       await checkDelete(page,row,id,id);
+    });
+    await scenario('pin/archive persist, search and navigation follow the view, drafts survive',async(page,context)=>{
+      await open(page,context);await page.goto(base+'/?conversation_id=1');
+      const row=page.locator('[data-conversation-id="1"] .conversation-row');
+      const prompt=page.locator('#prompt-input'),search=page.locator('#conversation-search');
+      const act=async(name)=>{
+        await openActions(page,row);
+        const nav=page.waitForNavigation();
+        await popup(page).getByRole('button',{name,exact:true}).click();
+        await nav;
+      };
+      await prompt.fill('Draft survives archive');
+      await act('Pin');
+      assert.equal(await row.evaluate(e=>e.closest('section').getAttribute('aria-labelledby')),'pinned-heading');
+      await page.reload();assert.equal(await prompt.inputValue(),'Draft survives archive');
+      await act('Unpin');assert.equal(await page.locator('#pinned-heading').count(),0);
+      await act('Pin');await act('Archive');
+      assert.equal(page.url(),base+'/');
+      assert.equal(await row.count(),0);
+      await search.fill('saved');
+      await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='No matching conversations.');
+      assert.equal(await page.locator('.search-match-preview:visible').count(),0);
+      await page.getByRole('link',{name:'Archived conversations'}).click();
+      await page.waitForURL(base+'/?view=archived');
+      assert.equal(await search.inputValue(),'');
+      await search.fill('saved');
+      const preview=page.locator('.search-match-preview:visible');
+      await preview.waitFor();
+      assert.match(await preview.getAttribute('href'),/view=archived/);
+      await preview.click();
+      await page.waitForSelector('.search-jump-target');
+      assert.match(page.url(),/view=archived/);
+      assert.equal(await prompt.inputValue(),'Draft survives archive');
+      await page.reload();assert.equal(await search.inputValue(),'saved');
+      await search.fill('');
+      await openActions(page,row);
+      assert.deepEqual(await popup(page).getByRole('button').allTextContents(),['Unarchive','Rename','Delete']);
+      await page.keyboard.press('Escape');
+      await act('Unarchive');
+      assert.equal(page.url(),base+'/?conversation_id=1');
+      assert.equal(await row.evaluate(e=>e.closest('section').id),'recent-conversations');
+      assert.equal(await prompt.inputValue(),'Draft survives archive');
+      await search.fill('');
+    });
+    await scenario('archive navigation keeps view and shortcuts follow only visible archived links',async(page,context)=>{
+      await open(page,context);
+      await page.locator('#prompt-input').fill('Archive navigation fixture');
+      await page.locator('#prompt-input').press('Enter');
+      await page.getByText('browser reply',{exact:true}).waitFor();
+      const id=await page.locator('#conversation-id').inputValue();
+      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      for(const cid of [id,'1']) {
+        const response=await page.request.post(base+'/conversation/'+cid+'/state',{
+          form:{csrf_token:csrf,action:'archive'},maxRedirects:0
+        });
+        assert.equal(response.status(),302);
+      }
+      await page.goto(base+'/conversation/'+id);
+      const first=page.url();assert.match(first,/view=archived/);
+      const links=page.locator('.conversation-row > a');
+      assert.deepEqual(await links.evaluateAll(es=>es.map(e=>e.getAttribute('href'))),['/conversation/'+id,'/conversation/1']);
+      await page.keyboard.press('Alt+j');await page.waitForURL(base+'/?conversation_id=1&view=archived');
+      await page.keyboard.press('Alt+k');await page.waitForURL(first);
+      await page.goBack();assert.match(page.url(),/conversation_id=1&view=archived/);
+      await page.goForward();assert.equal(page.url(),first);
+      await checkDelete(page,page.locator('[data-conversation-id="'+id+'"] .conversation-row'),id,id,'archived');
+      await page.waitForURL(base+'/?view=archived');
+      assert.equal(await links.count(),1);
+      await page.getByRole('link',{name:'Back to conversations'}).click();await page.waitForURL(base+'/');
+      assert.equal(await links.count(),0);
+      const response=await page.request.post(base+'/conversation/1/state',{
+        form:{csrf_token:csrf,action:'unarchive',view:'archived'},maxRedirects:0
+      });
+      assert.equal(response.status(),302);
     });
     await scenario('sidebar search, restoration, jump, rename/delete and logout',async(page,context)=>{
       await open(page,context);
@@ -208,7 +312,8 @@ async function main() {
       await search.fill('error');await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='Message search unavailable.');
       await search.fill('');await page.waitForFunction(()=>!document.querySelector('.conversation-item').hidden);
       await page.locator('.conversation-row').first().hover();
-      await page.locator('.rename-button').first().click();const form=page.locator('#rename-form-1');assert.equal(await form.isVisible(),true);
+      await openActions(page,page.locator('.conversation-row').first());
+      await popup(page).getByRole('button',{name:'Rename'}).click();const form=page.locator('#rename-form-1');assert.equal(await form.isVisible(),true);
       await form.locator('[name=title]').fill(longTitle);await form.getByRole('button',{name:'Save',exact:true}).click();await page.waitForLoadState('domcontentloaded');
       assert.equal((await page.locator('.conversation-row > a').first().textContent()).trim(),longTitle);
       await page.locator('.conversation-row').first().hover();

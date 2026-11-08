@@ -50,6 +50,7 @@
             if (!link || link.textContent.trim() !== fallback) return;
             link.textContent = result.title;
             link.dataset.searchOriginalTitle = result.title;
+            item.querySelector(".conversation-actions")?.setAttribute("aria-label", "Actions for " + result.title);
             const input = form.querySelector('[name="title"]');
             // Do not overwrite an in-progress manual edit, even before it is saved.
             if (input && input.value === fallback && document.activeElement !== input) {

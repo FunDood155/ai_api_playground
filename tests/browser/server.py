@@ -9,9 +9,21 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from support import load_test_app
-from test_security import SecurityDatabase
+from test_authorization import IsolationDatabase, SearchQuery
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server, WSGIRequestHandler
+
+
+class BrowserQuery(SearchQuery):
+    def insert(self, values):
+        if self.name == "conversations":
+            values = {"is_pinned": False, "is_archived": False, **values}
+        return super().insert(values)
+
+
+class BrowserDatabase(IsolationDatabase):
+    def table(self, name):
+        return BrowserQuery(self, name)
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -21,10 +33,10 @@ class QuietHandler(WSGIRequestHandler):
 
 def create_app():
     module = load_test_app()
-    db = SecurityDatabase()
+    db = BrowserDatabase()
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
     db.records['conversations'] = [dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',
-        model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[])]
+        model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]

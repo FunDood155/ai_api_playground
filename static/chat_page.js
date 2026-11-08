@@ -925,14 +925,16 @@ if (
     let searchTimer = null;
     let searchVersion = 0;
     // Remember this user's search within the current browser tab.
-    const searchStorageKey ="ai-playground-search-" + chatPageConfig.userId;
+    const archivedSidebar = chatPageConfig.sidebarView === "archived";
+    const sidebarSearchSuffix = archivedSidebar ? "-archived" : "";
+    const searchStorageKey = "ai-playground-search-" + chatPageConfig.userId + sidebarSearchSuffix;
 
     const searchResultsKey =
-    "ai-playground-results-" + chatPageConfig.userId;
+    "ai-playground-results-" + chatPageConfig.userId + sidebarSearchSuffix;
 
     // Remember the chosen sender filter for this browser tab.
     const searchRoleKey =
-        "ai-playground-role-" + chatPageConfig.userId;
+        "ai-playground-role-" + chatPageConfig.userId + sidebarSearchSuffix;
 
     const searchRoleButtons = document.querySelectorAll(
         ".search-role-button"
@@ -1047,9 +1049,7 @@ if (
             const originalTitle =
                 link.dataset.searchOriginalTitle;
 
-            const conversationId = link.getAttribute("href")
-                .split("/")
-                .pop();
+            const conversationId = item.dataset.conversationId;
 
             const matchesTitle = originalTitle
                 .toLowerCase()
@@ -1095,7 +1095,8 @@ if (
                         "&jump_message_id=" +
                         encodeURIComponent(match.message_id) +
                         "&jump_query=" +
-                        encodeURIComponent(query);
+                        encodeURIComponent(query) +
+                        (archivedSidebar ? "&view=archived" : "");
 
                     preview.setAttribute(
                         "aria-label",
@@ -1132,6 +1133,10 @@ if (
             if (matches) {
                 matchCount++;
             }
+        });
+
+        document.querySelectorAll("[data-conversation-group]").forEach(group => {
+            group.hidden = Boolean(query && !group.querySelector(".conversation-item:not([hidden])"));
         });
 
         if (!query || matchCount > 0) {
@@ -1251,7 +1256,8 @@ if (
                     "/search-messages?q=" +
                     encodeURIComponent(query) +
                     "&role=" +
-                    encodeURIComponent(searchRole)
+                    encodeURIComponent(searchRole) +
+                    (archivedSidebar ? "&view=archived" : "")
                 );
 
                 if (!response.ok) {
@@ -1700,13 +1706,6 @@ if (
     // Keep keyboard order aligned with the textarea-first empty-chat layout.
     if (chat.querySelector(".empty-state")) promptInput.parentNode.prepend(promptInput);
     const csrfToken = chatPageConfig.csrfToken;
-    function csrfInput() {
-        const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = "csrf_token";
-        input.value = csrfToken;
-        return input;
-    }
 
     // Manual navigation only: observing layout never initiates a scroll.
     const latestButton = document.getElementById("jump-to-latest");
@@ -2289,7 +2288,6 @@ if (
     // Static buttons remain disabled if the confirmation script cannot load.
     if (window.tarvxConfirm) {
         const confirmedDeletes = new WeakSet();
-        document.querySelectorAll("form[data-confirm-delete] .delete-button").forEach(button => { button.disabled = false; });
         document.addEventListener("submit", async event => {
             const deleteForm = event.target;
             if (!deleteForm.matches("form[data-confirm-delete]")) return;
@@ -2300,7 +2298,7 @@ if (
                 message: "This will permanently delete this conversation.",
                 confirmLabel: "Delete",
                 danger: true,
-                invoker: event.submitter || deleteForm.querySelector("button")
+                invoker: event.submitter || deleteForm.closest(".conversation-item")?.querySelector(".conversation-actions")
             });
             if (!confirmed || !deleteForm.isConnected || confirmedDeletes.has(deleteForm)) return;
             confirmedDeletes.add(deleteForm);
@@ -2544,6 +2542,7 @@ if (
         }
 
         const submittedRevision = draftRevision;
+        const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
         recoveryRefreshToken = "";
         rememberDraft(true); // An interruption from this point has an unknown outcome.
@@ -2660,87 +2659,32 @@ if (
                     );
                 }
 
-                // Main conversation container
-                const item = document.createElement("div");
-                item.className = "conversation-item";
-
-                const row = document.createElement("div");
-                row.className = "conversation-row";
-
-                // Conversation title
-                const link = document.createElement("a");
-                link.href = "/conversation/" + conversationId;
-                link.textContent = conversationTitle;
-                link.className = "active";
-                document.querySelectorAll(".conversation-row a.active").forEach(function (previous) {
-                    previous.classList.remove("active");
-                    previous.removeAttribute("aria-current");
-                });
-                link.setAttribute("aria-current", "page");
-
-                // Rename button
-                const renameButton = document.createElement("button");
-                renameButton.type = "button";
-                renameButton.className = "rename-button";
-                renameButton.innerHTML = '<svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';
-                renameButton.setAttribute("aria-label", "Rename conversation");
-
-                renameButton.addEventListener("click", function () {
-                    showRenameForm(conversationId);
-                });
-
-                // Delete form
-                const deleteForm = document.createElement("form");
-                deleteForm.method = "POST";
-                deleteForm.action = "/delete-conversation/" + conversationId;
-
-                deleteForm.setAttribute("data-confirm-delete", "");
-
-                // Preserve current conversation after deletion
-                const returnInput = document.createElement("input");
-                returnInput.type = "hidden";
-                returnInput.name = "return_conversation_id";
-                returnInput.value = conversationId;
-
-                const deleteButton = document.createElement("button");
-                deleteButton.type = "submit";
-                deleteButton.disabled = !window.tarvxConfirm;
-                deleteButton.className = "delete-button";
-                deleteButton.innerHTML = '<svg class="sidebar-control-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>';
-                deleteButton.setAttribute("aria-label", "Delete conversation");
-
-                deleteForm.append(csrfInput(), returnInput, deleteButton);
-
-                // Assemble conversation row
-                row.append(link, renameButton, deleteForm);
-
-                // Hidden rename form
-                const renameForm = document.createElement("form");
-                renameForm.id = "rename-form-" + conversationId;
-                renameForm.className = "rename-form";
-                renameForm.method = "POST";
-                renameForm.action = "/rename-conversation/" + conversationId;
-
-                const renameInput = document.createElement("input");
-                renameInput.type = "text";
-                renameInput.name = "title";
-                renameInput.maxLength = 120;
-                renameInput.value = conversationTitle;
-                renameInput.required = true;
-
-                const saveButton = document.createElement("button");
-                saveButton.type = "submit";
-                saveButton.textContent = "Save";
-
-                renameForm.append(csrfInput(), renameInput, saveButton);
-
-                // Assemble full conversation item
-                item.append(row, renameForm);
-
-                // Insert into the scrollable sidebar list
-                const conversationList = document.querySelector(".conversation-list");
-                conversationList.prepend(item);
-                updateConversationSearch();
+                const recent = document.getElementById("recent-conversations");
+                if (recent) {
+                    const item = document.getElementById("new-conversation-row").content.firstElementChild.cloneNode(true);
+                    item.dataset.conversationId = conversationId;
+                    const link = item.querySelector(".conversation-row > a");
+                    link.href = "/conversation/" + conversationId;
+                    link.textContent = conversationTitle;
+                    link.className = "active";
+                    link.setAttribute("aria-current", "page");
+                    document.querySelectorAll(".conversation-row > a.active").forEach(previous => {
+                        previous.classList.remove("active");
+                        previous.removeAttribute("aria-current");
+                    });
+                    item.querySelector(".conversation-actions").setAttribute("aria-label", "Actions for " + conversationTitle);
+                    item.querySelector("[data-conversation-state]").action = "/conversation/" + conversationId + "/state";
+                    item.querySelector("[data-confirm-delete]").action = "/delete-conversation/" + conversationId;
+                    const renameForm = item.querySelector(".rename-form");
+                    renameForm.id = "rename-form-" + conversationId;
+                    renameForm.action = "/rename-conversation/" + conversationId;
+                    renameForm.elements.title.defaultValue = conversationTitle;
+                    recent.querySelector("h4").after(item);
+                    document.querySelectorAll(".conversation-item [name=return_conversation_id]").forEach(input => {
+                        input.value = conversationId;
+                    });
+                    updateConversationSearch();
+                }
             }
 
             if (!response.ok) {
@@ -2888,6 +2832,8 @@ if (
             loading.style.display = "none";
             loadingModelStatus.textContent = "";
             promptInput.focus();
+            // A new conversation created from the empty Archive view belongs in Recent.
+            if (fromEmptyArchive && conversationIdInput.value) window.location.reload();
         }
     });
 
@@ -3164,7 +3110,7 @@ function showRenameForm(conversationId) {
 // Close rename forms when clicking outside
 document.addEventListener("click", function (event) {
 
-    if (event.target.closest(".rename-form, .rename-button")) {
+    if (event.target.closest(".rename-form, [data-row-action=rename]")) {
         return;
     }
 
@@ -3195,7 +3141,7 @@ document.addEventListener("keydown", function (event) {
 
     const renameButton = openForm
         .closest(".conversation-item")
-        ?.querySelector(".rename-button");
+        ?.querySelector(".conversation-actions");
 
     renameButton?.focus();
 

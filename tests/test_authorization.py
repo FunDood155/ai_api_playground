@@ -70,6 +70,68 @@ class AuthorizationTests(unittest.TestCase):
             self.assertEqual(self.post(f'/conversation/{cid}/fallback',dict(fallback_mode='off')).status_code,404)
         self.assertEqual(self.db.records,before)
 
+    def test_pin_archive_mutations_are_owner_scoped_and_csrf_protected(self):
+        for row in self.db.records['conversations']:
+            row.update(is_pinned=False, is_archived=False)
+        before = deepcopy(self.db.records)
+        for cid in (2, 999):
+            for action in ('pin', 'unpin', 'archive', 'unarchive'):
+                self.assertEqual(self.post(f'/conversation/{cid}/state', {'action': action}).status_code, 404)
+        self.assertEqual(self.post('/conversation/1/state', {'action': 'unsupported'}).status_code, 400)
+        self.assertEqual(self.client.post('/conversation/1/state', data={'action': 'pin'}).status_code, 403)
+        self.assertEqual(self.client.get('/conversation/1/state').status_code, 405)
+        self.assertEqual(self.module.app.test_client().post('/conversation/1/state', data={'action': 'pin'}).location, '/login')
+        self.assertEqual(self.db.records, before)
+
+    def test_pin_archive_transitions_and_stale_pin(self):
+        row = self.db.records['conversations'][0]
+        row.update(is_pinned=False, is_archived=False)
+        messages = deepcopy(self.db.records['messages'])
+        def change(action, view=''):
+            return self.post('/conversation/1/state', {
+                'action': action, 'return_conversation_id': '1', 'view': view,
+            })
+        self.assertEqual(change('pin').location, '/?conversation_id=1')
+        self.assertTrue(row['is_pinned'])
+        self.assertEqual(change('unpin').status_code, 302)
+        self.assertFalse(row['is_pinned'])
+        self.assertEqual(change('pin').status_code, 302)
+        self.assertEqual(change('archive').location, '/')
+        self.assertTrue(row['is_archived'])
+        self.assertFalse(row['is_pinned'])
+        self.assertEqual(change('pin').status_code, 404)
+        self.assertEqual(self.client.get('/conversation/1').location, '/?conversation_id=1&view=archived')
+        self.assertEqual(self.client.get('/?conversation_id=1').location, '/?conversation_id=1&view=archived')
+        self.assertIn(b'OWNER A', self.client.get('/?conversation_id=1&view=archived').data)
+        self.assertEqual(change('unarchive', 'archived').location, '/?conversation_id=1')
+        self.assertFalse(row['is_archived'])
+        self.assertFalse(row['is_pinned'])
+        self.assertEqual(self.db.records['messages'], messages)
+
+        def archive_before_update(query):
+            if query.updates == {'is_pinned': True}:
+                row.update(is_archived=True, is_pinned=False)
+        self.db.before_execute = archive_before_update
+        self.assertEqual(change('pin').status_code, 404)
+        self.assertFalse(row['is_pinned'])
+
+    def test_archived_search_sender_filter_and_direct_links_stay_owner_scoped(self):
+        for row in self.db.records['conversations']:
+            row.update(is_archived=True, is_pinned=False)
+        self.assertEqual(self.client.get('/search-messages?q=needle').json['conversation_ids'], [])
+        self.assertEqual(self.client.get('/search-messages?q=needle&view=invalid').json['conversation_ids'], [])
+        archived = self.client.get('/search-messages?q=needle&view=archived&role=user').json
+        self.assertEqual(archived['conversation_ids'], [1])
+        self.assertEqual([m['message_id'] for m in archived['matches']], [11])
+        self.assertNotIn('SECRET B', str(archived))
+        self.assertEqual(self.client.get('/?conversation_id=2&view=archived').status_code, 404)
+        old = self.client.get('/?conversation_id=1&jump_message_id=11&jump_query=needle&_external=1')
+        self.assertEqual(old.location, '/?conversation_id=1&view=archived')
+        with patch.object(self.module, 'create_conversation_chat', return_value=self.provider):
+            self.assertEqual(self.post('/', {'conversation_id': 1, 'prompt': 'archived reply'}).status_code, 200)
+        self.assertTrue(self.db.records['conversations'][0]['is_archived'])
+        self.assertEqual(self.client.get('/export-conversation/1?format=txt').status_code, 200)
+
     def test_exports_all_formats_modes_and_selection(self):
         for fmt in ['txt','md','pdf','json']:
             for mode in ['clean','complete','successful']:
