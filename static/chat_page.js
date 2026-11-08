@@ -1772,7 +1772,17 @@ if (
     const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
     function ensureMessageCopyButton(message) {
-        if (message.querySelector(":scope > .copy-message-button")) return;
+        const isAi = message.classList.contains("ai-message");
+        let actions = message;
+        if (isAi) {
+            actions = message.querySelector(":scope > .ai-message-actions");
+            if (!actions) {
+                actions = document.createElement("div");
+                actions.className = "ai-message-actions";
+                message.append(actions);
+            }
+        }
+        if (actions.querySelector(":scope > .copy-message-button")) return;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "copy-message-button";
@@ -1788,7 +1798,7 @@ if (
         feedback.className = "copy-message-feedback";
         feedback.setAttribute("aria-live", "polite");
         button.append(icon, feedback);
-        message.append(button);
+        actions.append(button);
     }
 
     chat.querySelectorAll(".message.user-message, .message.ai-message")

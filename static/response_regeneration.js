@@ -117,6 +117,7 @@
             const eligible = id === latest;
             let ui = controls.get(message);
             if (!eligible && !versions.length) {
+                ui?.regenerate.remove();
                 ui?.bar.remove();
                 controls.delete(message);
                 continue;
@@ -129,8 +130,9 @@
                 const previous = button("‹", () => switchVersion(id, -1), "Previous response version");
                 const next = button("›", () => switchVersion(id, 1), "Next response version");
                 const regenerate = button("Regenerate", () => start());
-                bar.append(previous, count, next, regenerate);
-                message.append(bar);
+                regenerate.className = "regenerate-response-button";
+                bar.append(previous, count, next);
+                message.querySelector(":scope > .ai-message-actions").append(regenerate, bar);
                 ui = {bar, count, previous, next, regenerate};
                 controls.set(message, ui);
             }
@@ -138,7 +140,7 @@
             const index = !eligible && previews.has(id) ? previews.get(id) : selected;
             if (versions[index]) display(message, versions[index]);
             ui.count.textContent = versions.length ? (index + 1) + " / " + versions.length : "";
-            ui.previous.hidden = ui.next.hidden = !versions.length;
+            ui.bar.hidden = !versions.length;
             const locked = busy || needsCheck || (eligible && snapshot.active?.conversation_id === conversationIdInput.value);
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));

@@ -55,12 +55,38 @@ async function main() {
       }
       await page.goto(base+'/?conversation_id=1');
     }
+    async function sameActionRow(reply) {
+      const copy=await reply.getByRole('button',{name:'Copy AI response'}).boundingBox();
+      const regenerate=await reply.getByRole('button',{name:'Regenerate',exact:true}).boundingBox();
+      assert.ok(Math.abs(copy.y+copy.height/2-regenerate.y-regenerate.height/2)<=1,'actions must share a centerline');
+      assert.ok(regenerate.x>=copy.x+copy.width&&regenerate.x-copy.x-copy.width<=10,'Regenerate must sit beside Copy');
+    }
+    await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{
+      await open(page,context);
+      const reply=page.locator('#message-2'),regenerate=reply.getByRole('button',{name:'Regenerate',exact:true});
+      await regenerate.waitFor();
+      const opacity=()=>regenerate.evaluate(e=>getComputedStyle(e).opacity);
+      await page.mouse.move(0,0);
+      assert.equal(await opacity(),'0');
+      assert.equal(await regenerate.evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+      await reply.hover();
+      assert.equal(await opacity(),'1');
+      await sameActionRow(reply);
+      await page.mouse.move(0,0);
+      assert.equal(await opacity(),'0');
+      await reply.getByRole('button',{name:'Copy AI response'}).focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await regenerate.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await opacity(),'1');
+    });
+
     await scenario('regeneration persists, browses and copies versions without duplicating a turn',async(page,context)=>{
       await open(page,context);
       const original=page.locator('#message-2'), input=page.locator('#prompt-input');
       await input.fill('draft survives regeneration');
-      await original.getByRole('button',{name:'Regenerate',exact:true}).click();
+      await original.getByRole('button',{name:'Regenerate',exact:true}).tap();
       await original.getByText('2 / 2',{exact:true}).waitFor();
+      await sameActionRow(original);
       assert.equal(await original.locator('.ai-response strong').textContent(),'browser reply');
       assert.match(await original.locator('.ai-model-label').getAttribute('title'),/offline/);
       assert.equal(await page.locator('.message').count(),2);
@@ -80,10 +106,18 @@ async function main() {
       await input.press('Enter');
       await page.waitForFunction(()=>document.querySelectorAll('.ai-message').length===2);
       await original.getByRole('button',{name:'Regenerate',exact:true}).waitFor({state:'hidden'});
+      const latest=page.locator('.ai-message').last();
+      await latest.getByRole('button',{name:'Regenerate',exact:true}).waitFor();
+      await sameActionRow(latest);
+      assert.equal(await original.getByText('3 / 3',{exact:true}).isVisible(),true);
       await original.getByRole('button',{name:'Previous response version'}).click();
       await original.getByText('2 / 3',{exact:true}).waitFor();
+      await page.reload();
+      await latest.getByRole('button',{name:'Regenerate',exact:true}).waitFor();
+      await sameActionRow(latest);
+      await original.getByText('3 / 3',{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-    },{viewport:{width:390,height:844}});
+    },{viewport:{width:390,height:844},hasTouch:true});
 
     await scenario('unknown regeneration never replays and cooldown retry requires explicit acknowledgment',async(page,context)=>{
       await open(page,context);
@@ -94,6 +128,7 @@ async function main() {
       await control({});
       let starts=0;
       page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration'))starts++;});
+      await page.locator('.ai-message').last().hover();
       await page.getByRole('button',{name:'Regenerate',exact:true}).click();
       await page.getByText(/result is unclear/).waitFor();
       await page.reload();await page.getByText(/result is unclear/).waitFor();
@@ -122,10 +157,14 @@ async function main() {
         await page.reload();
         assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
         const control=page.getByRole('button',{name:'Regenerate',exact:true});
+        await control.waitFor();
+        assert.equal(await control.evaluate(e=>getComputedStyle(e).opacity),'1');
+        assert.ok((await control.boundingBox()).height>=44);
+        await sameActionRow(page.locator('.ai-message').last());
         await control.focus();
         assert.equal(await control.evaluate(e=>e===document.activeElement),true);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-      },{viewport:{width:320,height:700}});
+      },{viewport:{width:320,height:700},hasTouch:true});
     }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {
