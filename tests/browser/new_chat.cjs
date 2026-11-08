@@ -189,18 +189,20 @@ async function main() {
     for(const mode of ['failed','unknown','network','html']) {
       await scenario('first '+mode+' send keeps draft, busy lock and recovery',async(page,context)=>{
         await open(page,context);let calls=0,release,arrived;
+        const prompt=mode==='network'?'Explain how APIs work in simple terms, using an everyday example.':'Synthetic unsaved first prompt';
         const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
         await page.route(base+'/',async route=>{
           if(route.request().method()!=='POST')return route.continue();
           calls++;arrived();await gate;
           if(mode==='network')return route.abort();
           if(mode==='html')return route.fulfill({status:502,contentType:'text/html',body:'Synthetic gateway error'});
-          const body=mode==='failed'?{outcome:'failed',retry_allowed:true,error:'Synthetic confirmed failure',user_message:'Synthetic unsaved first prompt',conversation_id:999,is_new_conversation:true,conversation_title:'Synthetic failed chat'}:
+          const body=mode==='failed'?{outcome:'failed',retry_allowed:true,error:'Synthetic confirmed failure',user_message:prompt,conversation_id:999,is_new_conversation:true,conversation_title:'Synthetic failed chat'}:
             {outcome:'unknown',retry_allowed:false,error:'Synthetic unknown'};
           return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify(body)});
         });
         try {
-          await page.locator('#prompt-input').fill('Synthetic unsaved first prompt');
+          if(mode==='network')await page.getByRole('button',{name:/^Explain a concept/}).click();
+          else await page.locator('#prompt-input').fill(prompt);
           await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});await started;
           assert.equal(calls,1);assert.equal(await page.locator('#send-button').isDisabled(),true);
           assert.equal(await page.locator('#model-selector').isDisabled(),true);
@@ -209,7 +211,7 @@ async function main() {
           assert.equal(await page.locator('#model-description').isVisible(),true);
           release();await page.waitForSelector('.error-message');
           await page.waitForFunction(()=>document.querySelector('#loading').style.display==='none');
-          assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved first prompt');
+          assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           assert.equal(await page.locator('#model-selector').isDisabled(),false);
           if(mode==='failed') {
             assert.equal(await page.locator('.retry-button').count(),1);
@@ -218,7 +220,7 @@ async function main() {
             assert.equal(await page.locator('.error-message').count(),1);
             assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
             await page.reload();assert.equal(calls,1);
-            assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved first prompt');
+            assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
             assert.equal(await page.locator('#send-button').isDisabled(),true);
             await fits(page);
             await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
@@ -226,7 +228,7 @@ async function main() {
             assert.equal(calls,1);assert.equal(await page.locator('.error-message').count(),1);
             await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,1);
             assert.equal(await page.locator('#send-button').isDisabled(),false);
-            assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic unsaved first prompt');
+            assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           }
         } finally {release();}
       },{viewport:{width:320,height:844},reducedMotion:'reduce'});
@@ -240,6 +242,134 @@ async function main() {
       assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'block');
       assert.ok((await page.locator('#fallback-settings-toggle').innerText()).includes('Fallback settings'));
     });
+    await scenario('four exact starter prompts fill and preserve drafts without sending',async(page,context)=>{
+      await open(page,context);
+      const cards=page.locator('.starter-prompts button'), input=page.locator('#prompt-input');
+      const send=page.locator('#send-button');
+      const expected=[
+        ['Explain a concept','Explain how APIs work in simple terms, using an everyday example.'],
+        ['Help with code','Help me debug a Python error. First ask me for the error message and relevant code.'],
+        ['Compare ideas',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
+        ['Plan my learning','Help me create a four-week learning plan. First ask which topic I want to study.']
+      ];
+      let posts=0;
+      page.on('request',r=>{if(r.method()==='POST')posts++;});
+      assert.equal(await cards.count(),4);
+      const model=await page.locator('#model-selector').inputValue();
+      const fallback=await page.locator('#fallback-mode').inputValue();
+      for (const [i,[label,prompt]] of expected.entries()) {
+        const card=page.getByRole('button',{name:new RegExp('^'+label)});
+        assert.equal(await card.getAttribute('type'),'button');
+        await input.fill('');
+        if(i===0){await card.focus();await page.keyboard.press('Enter');}
+        else await card.click();
+        assert.equal(await input.inputValue(),prompt);
+        assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+        assert.equal(await send.isEnabled(),true);
+      }
+      const confirm=async (accept,action)=>{
+        const handled=page.waitForEvent('dialog').then(async dialog=>{
+          assert.equal(dialog.type(),'confirm');
+          assert.equal(dialog.message(),'Replace your current draft with this example prompt?');
+          if(accept)await dialog.accept();else await dialog.dismiss();
+        });
+        await action();await handled;
+      };
+      // Clicking an identical suggestion shouldn't confirm.
+      await cards.last().click();
+      assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+      const draft='  Restore my draft exactly\nincluding spaces.  ';
+      await input.fill(draft);await page.reload();assert.equal(await input.inputValue(),draft);
+      await confirm(false,()=>cards.first().click());
+      assert.equal(await input.inputValue(),draft);
+      await confirm(true,()=>cards.first().click());
+      assert.equal(await page.locator('#model-selector').inputValue(),model);
+      assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
+      await page.goto(base+'/?conversation_id=1');assert.equal(await cards.count(),0);
+      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),expected[0][1]);
+      assert.equal(await page.locator('#conversation-id').inputValue(),'');
+      assert.equal(await page.locator('.message').count(),0);
+      assert.equal(posts,0);
+
+      await input.press('Enter');
+      await page.getByText('browser reply',{exact:true}).waitFor();
+      assert.equal(await cards.count(),0);
+      assert.equal(await input.inputValue(),'');
+      assert.equal(await page.locator('.user-message p').textContent(),expected[0][1]);
+      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+    });
+
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+      await scenario(theme+' starter cards and Help/About fit desktop and mobile',async(page,context)=>{
+        await open(page,context);
+        const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+        const saved=await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
+        assert.equal(saved.status(),200);
+        const dialog=page.getByRole('dialog',{name:'Help & About'});
+        const account=page.locator('#account-trigger');
+        const openHelp=async()=>{
+          await account.click();
+          await page.getByRole('button',{name:'Help & About',exact:true}).click();
+          await dialog.waitFor();
+          assert.equal(await account.getAttribute('aria-expanded'),'false');
+          assert.equal(await dialog.getByRole('button',{name:'Close'}).evaluate(e=>e===document.activeElement),true);
+        };
+        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844]]) {
+          await page.setViewportSize({width,height});
+          await page.goto(base+'/new-chat');
+          assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+          const cards=page.locator('.starter-prompts button');
+          assert.equal(await cards.count(),4);
+          const cardBounds=await cards.evaluateAll(es=>es.map(e=>[e.getBoundingClientRect().left,e.getBoundingClientRect().right,e.scrollWidth,e.clientWidth]));
+          const composer=await page.locator('#prompt-form').boundingBox();
+          for(const [left,right,scrollWidth,clientWidth] of cardBounds) {
+            assert.ok(left>=composer.x-1&&right<=composer.x+composer.width+1);
+            assert.ok(scrollWidth<=clientWidth+1,'starter card content clips');
+          }
+          await page.locator('#send-button').scrollIntoViewIfNeeded();
+          const send=await page.locator('#send-button').boundingBox();
+          assert.ok(send.y>=0&&send.y+send.height<=height);
+          await fits(page);
+          if(width<700)await page.locator('#sidebar-toggle').click();
+          await openHelp();
+          const box=await dialog.boundingBox();
+          assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height);
+          assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).getAttribute('aria-pressed'),'true');
+          assert.equal(await dialog.getByRole('listitem').count(),5);
+          assert.equal(await dialog.getByRole('heading',{name:'Chat and drafts'}).count(),1);
+          assert.match(await dialog.locator('#help-section').innerText(),/session storage/);
+          await page.keyboard.press('Tab');
+          assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).evaluate(e=>e===document.activeElement),true);
+          if(height===360){
+            const scroll=dialog.getByRole('region',{name:'Guide content'});
+            assert.ok(await scroll.evaluate(e=>e.scrollHeight>e.clientHeight));
+            await scroll.focus();await page.keyboard.press('End');
+            await page.waitForFunction(()=>document.querySelector('.help-about-content').scrollTop>0);
+            const close=await dialog.getByRole('button',{name:'Close'}).boundingBox();
+            assert.ok(close.y>=0&&close.y+close.height<=height);
+          }
+          const about=dialog.getByRole('button',{name:'About',exact:true});
+          await about.focus();await page.keyboard.press('Space');
+          assert.equal(await about.getAttribute('aria-pressed'),'true');
+          assert.equal(await dialog.getByRole('heading',{name:'TARVX — AI API Playground'}).isVisible(),true);
+          assert.match(await dialog.locator('#about-section').innerText(),/Python, Flask, Google Gemini API, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript/);
+          assert.equal(await dialog.getByRole('region',{name:'Guide content'}).evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+          await page.keyboard.press('Alt+/');
+          assert.equal(await page.locator('dialog[open]').count(),1);
+          await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+          await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
+          await openHelp();
+          assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).getAttribute('aria-pressed'),'true');
+          await dialog.getByRole('button',{name:'Close'}).click();await dialog.waitFor({state:'hidden'});
+          await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
+          if(width<700)await page.locator('#sidebar-close').click();
+          await page.keyboard.press('Alt+/');
+          await page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor();
+          assert.equal(await page.locator('dialog[open]').count(),1);
+          await page.keyboard.press('Escape');
+        }
+      });
+    }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {
     clearTimeout(timer);if(browser)await browser.close();server.kill();

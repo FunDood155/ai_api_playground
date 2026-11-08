@@ -3237,6 +3237,9 @@ window.addEventListener("load", function () {
         return;
     }
 
+    // On short New Chat views, start at the examples and let the page scroll naturally.
+    if (document.querySelector(".starter-prompts") && !promptInput.value) return;
+
     // Saved Markdown/code blocks can change page height during rendering.
     // Wait for layout, then show the composer with a 24px bottom gap.
     scheduleComposerAlignment({ instant: true });

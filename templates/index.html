@@ -181,6 +181,11 @@
                 Settings
             </button>
 
+            <button type="button" id="help-about-launcher" class="account-menu-item" aria-haspopup="dialog">
+                <span aria-hidden="true">ⓘ</span>
+                Help &amp; About
+            </button>
+
             <div class="account-menu-divider"></div>
 
             <form method="POST" action="{{ url_for('logout') }}" class="logout-form">
@@ -567,6 +572,26 @@
                 <div class="empty-state">
                     <h2>What can I help you with?</h2>
                     <p>Start a new conversation</p>
+                    {% if not conversation_id %}
+                        <div class="starter-prompts" role="group" aria-label="Example prompts">
+                            <button type="button" data-starter-prompt="Explain how APIs work in simple terms, using an everyday example.">
+                                <strong>Explain a concept</strong>
+                                <span>Make a topic easy to understand</span>
+                            </button>
+                            <button type="button" data-starter-prompt="Help me debug a Python error. First ask me for the error message and relevant code.">
+                                <strong>Help with code</strong>
+                                <span>Understand and debug code</span>
+                            </button>
+                            <button type="button" data-starter-prompt="Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs.">
+                                <strong>Compare ideas</strong>
+                                <span>Weigh the pros and cons</span>
+                            </button>
+                            <button type="button" data-starter-prompt="Help me create a four-week learning plan. First ask which topic I want to study.">
+                                <strong>Plan my learning</strong>
+                                <span>Make a practical study plan</span>
+                            </button>
+                        </div>
+                    {% endif %}
                 </div>
 
             {% endif %}
@@ -711,6 +736,52 @@
 
     </div>
 
+<dialog id="help-about-dialog" class="help-about-dialog" aria-labelledby="help-about-title">
+    <header class="help-about-heading">
+        <h2 id="help-about-title">Help &amp; About</h2>
+        <form method="dialog">
+            <button type="submit" autofocus>Close</button>
+        </form>
+    </header>
+    <div class="help-about-sections" role="group" aria-label="Help and About sections">
+        <button type="button" aria-pressed="true" aria-controls="help-section">Help</button>
+        <button type="button" aria-pressed="false" aria-controls="about-section">About</button>
+    </div>
+    <div class="help-about-content" role="region" aria-label="Guide content" tabindex="0">
+        <section id="help-section" aria-label="Help">
+            <h3>Getting started</h3>
+            <ol>
+                <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
+                <li>Select a Gemini model.</li>
+                <li>Optionally configure fallback choices.</li>
+                <li>Enter or edit your message, then send it.</li>
+                <li>Revisit, search, and export your conversations.</li>
+            </ol>
+            <h3>Chat and drafts</h3>
+            <p>Conversations are associated with your signed-in account. Unsent text is saved separately for each chat in this browser tab (session storage). Drafts do not sync across devices and may not survive closing the tab. Use Send when your message is ready.</p>
+            <h3>Models &amp; fallback</h3>
+            <p>Your preferred model is tried first. You can configure compatible backups for eligible errors. What works depends on model and API availability.</p>
+            <h3>Find and manage chats</h3>
+            <p>Sidebar search matches conversation titles and messages. Open a result to see the highlighted match, or use sidebar controls to manage your conversations.</p>
+            <h3>Export</h3>
+            <p>Once a conversation exists, use Export to choose the available content and format.</p>
+            <h3>Dashboard &amp; preferences</h3>
+            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance and new-chat defaults.</p>
+            <h3>Keyboard shortcuts</h3>
+            <p>Use the toolbar keyboard button or <kbd>Alt</kbd> + <kbd>/</kbd> to open the shortcuts guide. In the composer, <kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line.</p>
+            <h3>Use AI output with care</h3>
+            <p>AI output can contain errors. Verify important facts, and keep passwords, API keys, and other secrets out of prompts.</p>
+        </section>
+        <section id="about-section" aria-labelledby="about-title" hidden>
+            <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
+            <p>TARVX is an AI chat application for conversations with Google Gemini models. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
+            <h3>Technology</h3>
+            <p>Python, Flask, Google Gemini API, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
+            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
+        </section>
+    </div>
+</dialog>
+
 <dialog id="keyboard-shortcuts-guide" class="keyboard-shortcuts-guide"
         aria-labelledby="keyboard-shortcuts-title" aria-describedby="keyboard-shortcuts-description">
     <header class="keyboard-shortcuts-heading">
@@ -755,6 +826,7 @@
 </script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
+<script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
 
 </body>
 
