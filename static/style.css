@@ -38,7 +38,33 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
     width: fit-content;
     max-width: min(100%, 31rem);
     margin-inline-start: auto;
+    /* Reserve room for the outside action without growing the card. */
+    margin-bottom: calc(6px + 32px + 8px);
     overflow-wrap: anywhere;
+}
+
+html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
+        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message > .copy-message-button {
+    position: absolute;
+    /* Absolute offsets start inside the card's 1px border. */
+    inset-block-start: calc(100% + 7px);
+    inset-inline-end: -1px;
+    margin: 0;
+}
+
+/* Keep hover active while crossing the gap to the outside button. */
+html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
+        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message > .copy-message-button::before {
+    content: "";
+    position: absolute;
+    inset: -7px 0 100%;
+}
+
+@media (hover: none), (pointer: coarse), (any-pointer: coarse) {
+    html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
+            [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message {
+        margin-bottom: calc(6px + 44px + 8px);
+    }
 }
 
 html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
