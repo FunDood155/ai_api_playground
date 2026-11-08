@@ -368,12 +368,13 @@ def create_conversation_pdf(title, messages, model_labels=None):
             role += f" ({status})"
 
         story.append(
-            Paragraph(escape(role), styles["role"])
+            Paragraph(escape(role + (f" [Version {message['version_number']}]"
+                                     if message.get("version_number") else "")), styles["role"])
         )
 
         story.append(
             Paragraph(
-                escape(safe_text(message.get("created_at"))),
+                escape(safe_text(message.get("version_created_at") or message.get("created_at"))),
                 styles["time"]
             )
         )

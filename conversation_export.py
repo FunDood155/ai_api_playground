@@ -193,13 +193,18 @@ def format_export_transcript(title, messages, export_format):
 
     for message in messages:
         role = "You" if message["role"] == "user" else "AI"
-        timestamp = message.get("created_at", "")
+        timestamp = message.get("version_created_at") or message.get("created_at", "")
         status = message.get("status")
 
         status_label = ""
 
         if message["role"] == "user" and status in ("failed", "pending"):
             status_label = f" [{status}]"
+
+        if message.get("version_number"):
+            status_label = f" [Version {message['version_number']}]"
+            if message.get("ai_model_id"):
+                status_label += f" [{message['ai_model_id']}]"
 
         if export_format == "md":
             lines.append(f"## {role}{status_label} — {timestamp}")
@@ -329,6 +334,9 @@ def build_export_payload(conversation_id, title, export_mode, selected, start, e
                 "ai_model_version": message.get("ai_model_version"),
                 "ai_model_attempts": message.get("ai_model_attempts"),
                 "ai_model_usage": message.get("ai_model_usage"),
+                **({"version_number": message["version_number"], "version_id": message["version_id"],
+                    "version_created_at": message.get("version_created_at") or message.get("created_at"),
+                    "effective": message["selected"]} if "version_number" in message else {}),
             }
             for message in messages
         ]

@@ -517,9 +517,9 @@
 
                             <time
                                 class="message-time"
-                                datetime="{{ message.created_at }}"
+                                datetime="{{ message.version_created_at or message.created_at }}"
                             >
-                                {{ message.created_at }}
+                                {{ message.version_created_at or message.created_at }}
                             </time>
 
                             {% if message.ai_model_id %}
@@ -528,7 +528,7 @@
                                       title="API model version: {{ message.ai_model_version or 'Not reported' }}">
                                     {{ gemini_models.get(message.ai_model_id, message.ai_model_id) }}
                                 </span>
-                                {% if message.ai_preferred_model_id != message.ai_model_id %}
+                                {% if message.ai_preferred_model_id and message.ai_preferred_model_id != message.ai_model_id %}
                                 <span class="fallback-label">Backup response</span>
                                 {% endif %}
                             </div>
@@ -814,6 +814,7 @@
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
+<script src="{{ url_for('static', filename='response_regeneration.js') }}"></script>
 
 </body>
 

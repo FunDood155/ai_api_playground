@@ -2479,3 +2479,32 @@ html[data-theme] .jump-to-latest:focus-visible {
 html[data-theme="tarvx"] :is(.starter-prompts button, .help-about-dialog, .help-about-dialog button) {
     border-radius: 4px;
 }
+
+/* Keep response version controls close to the reply without moving the composer. */
+.regeneration-controls,
+.regeneration-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+.regeneration-status[hidden] { display: none; }
+.regeneration-status a { color: var(--accent); }
+.regeneration-controls button,
+.regeneration-status button {
+    margin: 0;
+    padding: 4px 8px;
+    min-height: 28px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+}
+.regeneration-controls button[aria-disabled="true"],
+.regeneration-status button:disabled { opacity: .55; cursor: default; }
+.regeneration-controls button:focus-visible,
+.regeneration-status :is(button,a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

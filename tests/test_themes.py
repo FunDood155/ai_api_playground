@@ -10,8 +10,15 @@ from dashboard_profile import APPEARANCES, safe_preferences, validate_appearance
 from support import load_test_app
 
 
+def check_regeneration_relation(db, name):
+    if name in {"tarvx_effective_messages", "tarvx_regenerations"} and name not in db.records:
+        from postgrest.exceptions import APIError
+        raise APIError({"code": "PGRST205", "message": "Missing synthetic relation"})
+
+
 class Query:
     def __init__(self, db, table):
+        check_regeneration_relation(db, table)
         self.db, self.name = db, table
         self.rows = list(db.records[table])
         self.updates = None

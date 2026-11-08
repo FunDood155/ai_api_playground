@@ -9,12 +9,13 @@ from conversation_titles import (
     read_title_ticket, validate_title,
 )
 from dashboard_metrics import build_dashboard, window_from_args
-from test_themes import Database, load_test_app
+from test_themes import Database, check_regeneration_relation, load_test_app
 
 
 class TitleQuery:
     """Evaluate predicates at execute time, including a concurrent-write hook."""
     def __init__(self, db, name):
+        check_regeneration_relation(db, name)
         self.db, self.name = db, name
         self.filters, self.sort, self.span = [], None, slice(None)
         self.updates = self.inserts = None
@@ -81,6 +82,9 @@ class TitleDatabase(Database):
         return TitleQuery(self, name)
 
     def rpc(self, name, params):
+        if name.startswith("tarvx_regen_"):
+            from postgrest.exceptions import APIError
+            raise APIError({"code": "PGRST202", "message": "Missing synthetic function"})
         self.rpc_calls.append((name, deepcopy(params)))
         def execute():
             if self.complete:

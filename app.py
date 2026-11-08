@@ -12,6 +12,9 @@ from conversation_export import (
     InvalidExportSelection, load_export_messages, parse_date_range, select_export_groups,
 )
 from conversation_history import load_chat_page_history, load_provider_history
+from response_regeneration import (
+    effective_query, install_regeneration_routes, read_versions, regeneration_usage, version_rows,
+)
 from conversation_titles import (
     fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, TitleAttempts, TITLE_LOG,
@@ -85,6 +88,7 @@ def private_authenticated_pages(response):
         "generate_conversation_title", "get_export_messages", "export_conversation",
         "dashboard", "dashboard_export", "dashboard_profile_update",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
+        "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
     }:
         response.headers["Cache-Control"] = "private, no-store"
@@ -130,9 +134,12 @@ def unknown_chat_outcome(conversation_id, title, is_new):
     }), 503
 
 
-def create_conversation_chat(conversation_id, user_id, model_id):
-    history = load_provider_history(supabase, conversation_id, user_id, types)
+def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
+    history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
     return client.chats.create(model=model_id, history=history)
+
+
+install_regeneration_routes(app, lambda: supabase, lambda *args, **kwargs: create_conversation_chat(*args, **kwargs))
 
 
 def sidebar_view(source):
@@ -319,6 +326,11 @@ def home():
             }).execute()
 
         except PostgrestAPIError as e:
+            if e.code == "P0001" and e.message == "tarvx_regeneration_in_progress":
+                return jsonify(
+                    error_code="request_in_progress",
+                    error="This conversation has a regeneration in progress or awaiting a status check."
+                ), 409
             if (
                 str(e.code) == "23505"
                 and "one_pending_prompt_per_conversation" in str(e)
@@ -404,6 +416,7 @@ def home():
                 "user_message": prompt,
                 "outcome": "saved",
                 "ai_message": response.text,
+                "user_message_id": str(message_id),
                 "model_used": used_model,
                 "model_used_label": GEMINI_MODELS[used_model],
                 "model_version": (
@@ -604,24 +617,15 @@ def search_messages():
             .replace("_", "\\_")
         )
 
-        # Search only messages belonging to owned conversations.
-        search_query = (
-            supabase.table("messages")
-            .select("id, conversation_id, role, content")
-            .in_("conversation_id", owned_ids)
-            .ilike("content", f"%{safe_query}%")
-        )
+        # Search the effective text while preserving the canonical jump ID.
+        def query_messages(table):
+            query = table.select("id, conversation_id, role, content").in_(
+                "conversation_id", owned_ids).ilike("content", f"%{safe_query}%")
+            if search_role != "all":
+                query = query.eq("role", search_role)
+            return query.order("id", desc=True).limit(1000)
 
-        # Apply sender filtering before retrieving results.
-        if search_role != "all":
-            search_query = search_query.eq("role", search_role)
-
-        result = (
-            search_query
-            .order("id", desc=True)
-            .limit(1000)
-            .execute()
-        )
+        result = effective_query(supabase, query_messages)
 
         matching_ids = set()
         previews = []
@@ -682,8 +686,14 @@ def parse_export_date_range():
     return parse_date_range(request.args.get("start_utc"), request.args.get("end_utc"))
 
 
-def _load_export_messages(conversation_id, columns):
-    return load_export_messages(supabase, conversation_id, columns)
+def _export_versions(conversation_id, mode):
+    originals = load_export_messages(supabase, conversation_id, "*")
+    variants = read_versions(supabase, session["user_id"], conversation_id)
+    versions = version_rows(originals, variants)
+    if mode != "complete":
+        originals = [next(row for row in versions[m["id"]] if row["selected"])
+                     if m["id"] in versions else m for m in originals]
+    return originals, versions
 
 
 @app.route("/export-conversation/<int:conversation_id>/messages", methods=["GET"])
@@ -715,9 +725,10 @@ def get_export_messages(conversation_id):
                 "error": "Conversation not found."
             }), 404
 
-        messages = _load_export_messages(
-            conversation_id, "id, role, content, status, created_at"
-        )
+        messages, versions = _export_versions(conversation_id, export_mode)
+        if export_mode == "complete":
+            messages = [next(row for row in versions[m["id"]] if row["selected"])
+                        if m["id"] in versions else m for m in messages]
 
         groups = build_dated_export_groups(
             messages, export_mode, start, end
@@ -779,11 +790,7 @@ def export_conversation(conversation_id):
 
     conversation = conversation_result.data[0]
 
-    messages = _load_export_messages(
-        conversation_id,
-        "id, role, content, created_at, status, ai_model_id, ai_preferred_model_id, "
-        "ai_model_version, ai_model_attempts, ai_model_usage",
-    )
+    messages, versions = _export_versions(conversation_id, export_mode)
 
     groups = build_dated_export_groups(
         messages, export_mode, start, end
@@ -806,6 +813,9 @@ def export_conversation(conversation_id):
         for group in groups
         for message in group["messages"]
     ]
+
+    if export_mode == "complete":
+        messages = [version for message in messages for version in versions.get(message["id"], [message])]
 
     if selected and not messages:
         return "No messages selected.", 400
@@ -900,9 +910,11 @@ def dashboard():
         return str(exc), 400
 
     stats = None
+    regeneration_stats = None
     if active_tab in ("Overview", "Analytics", "Activity"):
         conversations, messages = load_user_history(supabase, session["user_id"])
         stats = build_dashboard(conversations, messages, window, GEMINI_MODELS)
+        regeneration_stats = regeneration_usage(supabase, session["user_id"], window)
 
     # Session-bound token protects profile POSTs independently of SameSite cookies.
     if "dashboard_csrf" not in session:
@@ -914,7 +926,7 @@ def dashboard():
     }
     response = make_response(render_template(
         "dashboard.html", tabs=tabs, active_tab=active_tab,
-        stats=stats, window=window, account=public_account,
+        stats=stats, regeneration_stats=regeneration_stats, window=window, account=public_account,
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
@@ -947,6 +959,7 @@ def dashboard_export():
             "period": window["label"], "summary": data["summary"],
             "models": data["models"], "fallback": data["fallback"],
             "requests": data["report_rows"], "attempts": data["attempt_rows"],
+            **({"regeneration_usage": regen} if (regen := regeneration_usage(supabase, session["user_id"], window)) is not None else {}),
         }))
     else:
         from io import StringIO
@@ -1438,14 +1451,14 @@ def delete_conversation(conversation_id):
     if "user_id" not in session:
         return redirect("/login")
 
-    (
-        supabase
-        .table("conversations")
-        .delete()
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
+    try:
+        supabase.table("conversations").delete().eq("id", conversation_id).eq(
+            "user_id", session["user_id"]
+        ).execute()
+    except PostgrestAPIError as error:
+        if error.code == "P0001" and error.message == "tarvx_regeneration_in_progress":
+            return "Check the regeneration status before deleting this conversation.", 409
+        raise
 
     # Keep the current chat open if a different chat was deleted.
     return sidebar_redirect(sidebar_return_id(excluding=conversation_id), sidebar_view(request.form))

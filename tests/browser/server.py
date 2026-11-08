@@ -31,9 +31,13 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app():
+def create_app(regeneration=False):
     module = load_test_app()
-    db = BrowserDatabase()
+    if regeneration:
+        from regeneration_fixture import RegenerationDatabase
+        db = RegenerationDatabase()
+    else:
+        db = BrowserDatabase()
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
     db.records['conversations'] = [dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',
         model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
@@ -58,6 +62,24 @@ def create_app():
         return '', 204
 
     chat = Mock()
+    if regeneration:
+        db.timeout_next = False
+        @module.app.post('/__test__/regeneration')
+        def regeneration_control():
+            from flask import request
+            if request.form.get('advance'):
+                db.clock += 360
+            else:
+                db.timeout_next = True
+            return '', 204
+
+        def send(prompt):
+            if db.timeout_next:
+                db.timeout_next = False
+                raise TimeoutError("synthetic transport failure")
+            return SimpleNamespace(text='Synthetic **browser reply**', model_version='offline',
+                                   usage_metadata=SimpleNamespace(total_token_count=10))
+        chat.send_message.side_effect = send
     chat.send_message.return_value = SimpleNamespace(text='Synthetic **browser reply**',model_version='offline',usage_metadata=None)
     module.client.chats.create.return_value = chat
     module.client.models.generate_content.return_value = SimpleNamespace(text='Synthetic Browser Chat Title')
@@ -67,8 +89,9 @@ def create_app():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',type=int,default=0)
+    parser.add_argument('--regeneration', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -2774,6 +2774,7 @@ if (
             // Display the AI response
             const aiMessage = document.createElement("div");
             aiMessage.className = "message ai-message";
+            if (data.user_message_id) aiMessage.dataset.regenerationPrompt = data.user_message_id;
 
             const aiName = document.createElement("strong");
             aiName.textContent = "AI";
@@ -2847,6 +2848,7 @@ if (
             loading.style.display = "none";
             loadingModelStatus.textContent = "";
             promptInput.focus();
+            document.dispatchEvent(new Event("tarvx-chat-updated"));
             // A new conversation created from the empty Archive view belongs in Recent.
             if (fromEmptyArchive && conversationIdInput.value) window.location.reload();
         }

@@ -131,11 +131,12 @@ class SecurityRouteTests(unittest.TestCase):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
             'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
-            'set_conversation_state'})
+            'set_conversation_state', 'regenerate_response', 'select_response_version'})
 
     def test_missing_wrong_unicode_tokens_rejected_before_side_effects(self):
         urls = ['/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',
-                '/conversation/1/fallback', '/conversation/1/state', '/export-conversation/1', '/dashboard/profile', '/conversation/1/title', '/logout']
+                '/conversation/1/fallback', '/conversation/1/state', '/conversation/1/regeneration',
+                '/conversation/1/regeneration/selection', '/export-conversation/1', '/dashboard/profile', '/conversation/1/title', '/logout']
         for url in urls:
             for token in ['', 'wrong', '☃', 'x' * 129]:
                 with self.subTest(url=url, token=token[:10]):
