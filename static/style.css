@@ -32,6 +32,22 @@ h1 {
     padding-left: 12px;
 }
 
+/* Align classic-theme messages inside the existing chat track. */
+html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
+        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message {
+    width: fit-content;
+    max-width: min(100%, 31rem);
+    margin-inline-start: auto;
+    overflow-wrap: anywhere;
+}
+
+html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
+        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .ai-message {
+    background: transparent;
+    border: 0;
+    padding-inline: 0;
+}
+
 .message > strong {
     display: block;
     margin-bottom: 4px;
