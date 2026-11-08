@@ -112,10 +112,7 @@ html[data-theme="tarvx"] .chat-toolbar {
 html[data-theme="tarvx"] .export-menu summary { background: var(--tarvx-active); border-radius: 4px; }
 
 html[data-theme="tarvx"] .chat > .user-message {
-    width: fit-content;
-    max-width: min(100%, 31rem);
-    min-width: min(100%, 10rem);
-    margin-inline-start: auto;
+    --message-card-border: 0px;
     background: var(--tarvx-surface);
     border: 0;
     border-radius: 0;
@@ -145,8 +142,6 @@ html[data-theme="tarvx"] .chat > .ai-message::before {
     pointer-events: none;
     background: url("tarvx-mark.svg") center / contain no-repeat;
 }
-html[data-theme="tarvx"] .chat > .message > strong,
-html[data-theme="tarvx"] .chat > .message > .message-time { display: inline-block; margin: 0 8px 8px 0; }
 html[data-theme="tarvx"] .ai-model-label { border-radius: 4px; }
 html[data-theme="tarvx"] .prompt-composer {
     background: var(--tarvx-surface);

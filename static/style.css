@@ -32,9 +32,9 @@ h1 {
     padding-left: 12px;
 }
 
-/* Align classic-theme messages inside the existing chat track. */
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
-        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message {
+/* Shared user-card sizing and outside copy action for all account themes. */
+html[data-theme] .chat > .user-message {
+    --message-card-border: 1px;
     width: fit-content;
     max-width: min(100%, 31rem);
     margin-inline-start: auto;
@@ -43,26 +43,23 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
     overflow-wrap: anywhere;
 }
 
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
-        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message > .copy-message-button {
+html[data-theme] .chat > .user-message > .copy-message-button {
     position: absolute;
-    /* Absolute offsets start inside the card's 1px border. */
-    inset-block-start: calc(100% + 7px);
-    inset-inline-end: -1px;
+    /* Absolute offsets start at the inside edge of the card border. */
+    inset-block-start: calc(100% + 6px + var(--message-card-border));
+    inset-inline-end: calc(-1 * var(--message-card-border));
     margin: 0;
 }
 
 /* Keep hover active while crossing the gap to the outside button. */
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
-        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message > .copy-message-button::before {
+html[data-theme] .chat > .user-message > .copy-message-button::before {
     content: "";
     position: absolute;
-    inset: -7px 0 100%;
+    inset: calc(-6px - var(--message-card-border)) 0 100%;
 }
 
 @media (hover: none), (pointer: coarse), (any-pointer: coarse) {
-    html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
-            [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .user-message {
+    html[data-theme] .chat > .user-message {
         margin-bottom: calc(6px + 44px + 8px);
     }
 }
@@ -79,6 +76,23 @@ html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
     margin-bottom: 4px;
     font-size: 14px;
     font-weight: 600;
+}
+
+/* Saved and newly rendered messages share adjacent label and timestamp nodes. */
+html[data-theme] .chat > :is(.user-message, .ai-message) > strong {
+    display: inline-block;
+    margin: 0;
+}
+
+html[data-theme] .chat > :is(.user-message, .ai-message) > .message-time {
+    display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 6px;
+    margin-inline-start: 6px;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--border);
+    overflow-wrap: anywhere;
 }
 
 .message p {
