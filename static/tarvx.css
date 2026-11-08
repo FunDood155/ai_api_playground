@@ -1,0 +1,181 @@
+/* Shared identity: palette-specific presentation starts below. */
+.tarvx-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+.tarvx-mark { width: 36px; height: 36px; flex: none; }
+.tarvx-wordmark { display: block; width: 122px; height: auto; max-width: 100%; }
+html:is([data-theme="light"], [data-theme="aqua"]) .tarvx-wordmark {
+    filter: brightness(.38) saturate(.55);
+}
+.tarvx-subtitle {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: 13px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .15em;
+    text-transform: uppercase;
+}
+.tarvx-sidebar-brand { padding: 0 8px 10px; margin-bottom: 9px; border-bottom: 1px solid var(--border); }
+.tarvx-sidebar-brand .tarvx-mark { width: 31px; height: 31px; }
+.chat-toolbar .tarvx-mark { display: none; }
+.tarvx-dashboard-brand { margin-bottom: 10px; }
+
+@media (max-width: 560px) {
+    .chat-toolbar .tarvx-subtitle { display: none; }
+    .chat-toolbar .tarvx-wordmark { width: 97px; }
+    .tarvx-dashboard-brand .tarvx-subtitle { font-size: 9px; padding-inline-start: 8px; }
+}
+
+/* Public authentication uses the same identity for every account. */
+body.auth-page {
+    background:
+        linear-gradient(133deg, transparent 8%, #273e52 8.07%, #152432 8.16%, transparent 12%),
+        linear-gradient(313deg, transparent 9%, #2c465b 9.1%, #172835 9.2%, transparent 14%),
+        radial-gradient(ellipse at 22% 38%, #15212b, #080c10 58%);
+}
+.auth-page .auth-card {
+    --cut: 16px;
+    min-height: 420px;
+    position: relative;
+    border: 0;
+    border-radius: 0;
+    background: #10161c;
+    clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
+        100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
+        var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+.auth-page .auth-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: url("tarvx-frame.svg") center / 100% 100% no-repeat;
+}
+.auth-page .auth-art::after {
+    background: linear-gradient(90deg, transparent 66%, #10161c99);
+}
+.auth-page .auth-card--register .auth-art::after {
+    background: linear-gradient(270deg, transparent 66%, #10161c99);
+}
+.auth-page .auth-panel { padding-inline: 30px; }
+.auth-page .tarvx-brand { gap: 15px; margin-bottom: 18px; }
+.auth-page .tarvx-mark { width: 50px; height: 50px; }
+.auth-page .tarvx-wordmark { width: min(46%, 175px); }
+.auth-page .auth-submit,
+.auth-page .auth-submit:hover {
+    background: linear-gradient(180deg, #446781, #233f53);
+    color: #f5faff;
+    border: 1px solid #7396b3;
+    border-radius: 5px;
+}
+.auth-page .auth-spinner { border-color: #d7eaff50; border-top-color: #edf7ff; }
+.auth-page .auth-switch a { color: #a9d2ef; }
+.auth-page .auth-form input:not([type="hidden"]):focus-visible { outline: 2px solid #7ea6c9; outline-offset: 2px; }
+@media (max-width: 700px) {
+    .auth-page .auth-card, .auth-page .auth-card--register { min-height: 0; border-radius: 0; }
+}
+
+/* Authenticated landscape is isolated to the new theme. */
+html[data-theme="tarvx"] :is(.tarvx-chat-page, .tarvx-dashboard-page) {
+    background:
+        linear-gradient(180deg, #080d12ed 0%, #080d127a 56%, #080d1259 100%),
+        url("tarvx-landscape.webp") center bottom / cover fixed,
+        var(--bg);
+}
+html[data-theme="tarvx"] :is(.tarvx-chat-page, .tarvx-dashboard-page) {
+    --tarvx-surface: linear-gradient(140deg, #162534, #101923 45%, #0d151c);
+    --tarvx-active: linear-gradient(180deg, #304e66, #192e40);
+}
+
+html[data-theme="tarvx"] .conversation-menu {
+    background: #0b131b;
+}
+html[data-theme="tarvx"] .sidebar-header h3 {
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+}
+html[data-theme="tarvx"] .tarvx-sidebar-brand { border-image: linear-gradient(90deg, transparent, var(--border)) 1; }
+html[data-theme="tarvx"] .conversation-row:has(a[aria-current="page"]) {
+    background: var(--tarvx-active);
+    box-shadow: inset 2px 0 var(--accent), inset 0 0 0 1px var(--border);
+}
+html[data-theme="tarvx"] .chat-toolbar {
+    background: #0b131bef;
+    border-bottom: 1px solid var(--border);
+}
+html[data-theme="tarvx"] .export-menu summary { background: var(--tarvx-active); border-radius: 4px; }
+
+html[data-theme="tarvx"] .chat > .user-message {
+    width: fit-content;
+    max-width: min(100%, 31rem);
+    min-width: min(100%, 10rem);
+    margin-inline-start: auto;
+    background: var(--tarvx-surface);
+    border: 0;
+    border-radius: 0;
+    isolation: isolate;
+}
+html[data-theme="tarvx"] .chat > .user-message::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: url("tarvx-frame.svg") center / 100% 100% no-repeat;
+}
+html[data-theme="tarvx"] .chat > .ai-message {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding-inline-start: 49px;
+    max-width: 100%;
+}
+html[data-theme="tarvx"] .chat > .ai-message::before {
+    content: "";
+    position: absolute;
+    inset: 13px auto auto 3px;
+    width: 34px;
+    height: 34px;
+    pointer-events: none;
+    background: url("tarvx-mark.svg") center / contain no-repeat;
+}
+html[data-theme="tarvx"] .chat > .message > strong,
+html[data-theme="tarvx"] .chat > .message > .message-time { display: inline-block; margin: 0 8px 8px 0; }
+html[data-theme="tarvx"] .ai-model-label { border-radius: 4px; }
+html[data-theme="tarvx"] .prompt-composer {
+    background: var(--tarvx-surface);
+    border-radius: 5px;
+    box-shadow: 0 3px 18px var(--shadow);
+}
+html[data-theme="tarvx"] #send-button { border-radius: 4px; }
+@media (max-width: 560px) {
+    html[data-theme="tarvx"] .chat > .ai-message { padding-inline-start: 29px; padding-inline-end: 3px; }
+    html[data-theme="tarvx"] .chat > .ai-message::before { width: 22px; height: 22px; inset-inline-start: 1px; }
+    html[data-theme="tarvx"] .chat > .user-message { max-width: 94%; }
+}
+
+/* Dashboard styling keeps charts, cards and form content in their existing grid. */
+html[data-theme="tarvx"] .dashboard :is(.metric, .panel, .record) {
+    border-radius: 5px;
+    background: var(--tarvx-surface);
+}
+html[data-theme="tarvx"] .dashboard :is(.tab, .button, .period-form select, .period-form input) { border-radius: 4px; }
+html[data-theme="tarvx"] .dashboard :is(.tab[aria-current="page"], .button.primary) {
+    background: var(--tarvx-active);
+    color: var(--text);
+}
+html[data-theme="tarvx"] .dashboard .header h1 { letter-spacing: -.035em; }
+html[data-theme="tarvx"] .dashboard :is(.tab-heading h2, .panel-header h3) {
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    font-size: 15px;
+}
+html[data-theme="tarvx"] .dashboard :is(.overview-metrics .metric, .overview-chart-panel, .overview-model-panel) {
+    background-image: linear-gradient(137deg, transparent 0 89%, #45668055 89.5%, transparent 92%), var(--tarvx-surface);
+}

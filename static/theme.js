@@ -16,7 +16,7 @@ if (themeForm) {
     }
     radios.forEach(function (radio) { radio.addEventListener("change", preview); });
     document.getElementById("restore-theme").addEventListener("click", function () {
-        radios.find(function (radio) { return radio.value === "dark"; }).checked = true;
+        radios.find(function (radio) { return radio.value === themeForm.dataset.defaultTheme; }).checked = true;
         preview();
     });
     // Browsers may restore form state independently of the server-rendered page.

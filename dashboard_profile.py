@@ -19,8 +19,10 @@ THEMES = {
     "aqua": "Arctic Aqua",
     "forest": "Forest & Sage",
     "plum": "Velvet Plum",
+    "tarvx": "TARVX Stealth",
 }
 APPEARANCES = tuple(THEMES)
+DEFAULT_APPEARANCE = "tarvx"
 MAX_UPLOAD = 1024 * 1024
 SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_model_id",
                   "default_fallback_mode", "default_fallback_models", "appearance", "created_at")
@@ -28,7 +30,7 @@ SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_mode
 
 def validate_appearance(value):
     if value not in APPEARANCES:
-        raise ValueError("Choose one of the six supported themes.")
+        raise ValueError("Choose one of the seven supported themes.")
     return {"appearance": value}
 
 def get_account(db, user_id):

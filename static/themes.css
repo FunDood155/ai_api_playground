@@ -151,3 +151,26 @@ html[data-theme="forest"] .prompt-composer {
     background: #38594A;
     border-color: #739681;
 }
+
+/* Seventh palette. Landscape and component styles are scoped to the page root. */
+[data-theme="tarvx"] {
+    --bg: #090f15;
+    --panel: #101a23;
+    --accent: #7EA6C9;
+    --text: #edf3f8;
+    --muted: #b2c1ce;
+    --border: #4a647a;
+    --panel-raised: #1b2b3a;
+    --accent-soft: #1c3549;
+    --danger: #ffb6ba;
+    --danger-soft: #46262f;
+    --warning: #f3cd86;
+    --warning-soft: #3f3020;
+    --on-accent: #08121c;
+    --grid: #405568;
+    --highlight: #b7dbf5;
+    --highlight-text: #0c1824;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .7);
+    --shadow: rgba(0, 0, 0, .38);
+}

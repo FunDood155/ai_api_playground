@@ -18,7 +18,7 @@ from conversation_titles import (
 )
 from dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
-    validate_preferences, avatar_updates, profile_save_message, THEMES, validate_appearance,
+    validate_preferences, avatar_updates, profile_save_message, THEMES, DEFAULT_APPEARANCE, validate_appearance,
 )
 from datetime import datetime
 from io import BytesIO
@@ -889,7 +889,7 @@ def dashboard():
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
-        themes=THEMES, appearance_ready="appearance" in account,
+        themes=THEMES, default_appearance=DEFAULT_APPEARANCE, appearance_ready="appearance" in account,
         presets=PRESET_AVATARS, csrf_token=session["dashboard_csrf"]
     ))
     response.headers["Cache-Control"] = "private, no-store"
@@ -1065,10 +1065,24 @@ def register():
 
         try:
             password_hash = generate_password_hash(password)
-            supabase.table("users").insert({
-                "username": username,
-                "password_hash": password_hash
-            }).execute()
+            account = {"username": username, "password_hash": password_hash}
+            try:
+                supabase.table("users").insert({
+                    **account, "appearance": DEFAULT_APPEARANCE,
+                }).execute()
+            except PostgrestAPIError as error:
+                # Retry only when the database rejected this insert before writing
+                # because the optional users.appearance column is unavailable.
+                missing_appearance = (
+                    error.code == "PGRST204"
+                    and error.message == "Could not find the 'appearance' column of 'users' in the schema cache"
+                ) or (
+                    error.code == "42703"
+                    and error.message == 'column "appearance" of relation "users" does not exist'
+                )
+                if not missing_appearance:
+                    raise
+                supabase.table("users").insert(account).execute()
 
         except PostgrestAPIError as e:
             if str(e.code) == "23505":

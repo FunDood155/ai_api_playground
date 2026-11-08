@@ -4,17 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="dark">
-    <title>Login - AI API Playground</title>
+    <title>Login - TARVX</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
     <script src="{{ url_for('static', filename='auth_forms.js') }}" defer></script>
 </head>
 <body class="auth-page">
     <main class="auth-card auth-card--login">
         <div class="auth-art" aria-hidden="true">
-            <img src="{{ url_for('static', filename='auth_mountains_login.png') }}" alt="" width="553" height="390" fetchpriority="low">
+            <img src="{{ url_for('static', filename='tarvx-auth.webp') }}" alt="" width="553" height="390" fetchpriority="low">
         </div>
         <section class="auth-panel" aria-labelledby="auth-heading">
-            <p class="auth-brand"><span class="auth-brand-mark"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/><path d="m4 2 .8 2.2L7 5l-2.2.8L4 8l-.8-2.2L1 5l2.2-.8L4 2Z"/></svg></span>AI API Playground</p>
+            <p class="auth-brand tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"></p>
             <h1 id="auth-heading">Welcome back</h1>
             <p class="auth-subtitle">Log in to continue your conversations.</p>
             {% if error %}

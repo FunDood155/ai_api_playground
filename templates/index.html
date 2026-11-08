@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>AI API Playground</title>
+    <title>TARVX</title>
 
     <script>
     // Hide the unfiltered conversation list during search restoration.
@@ -22,6 +22,8 @@
 
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script id="chat-title-config" type="application/json">{{ {"csrf": session.get("dashboard_csrf"), "userId": session.get("user_id")}|tojson }}</script>
     <script src="{{ url_for('static', filename='chat_titles.js') }}" defer></script>
@@ -30,10 +32,12 @@
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous"></script>
 </head>
 
-<body>
+<body class="tarvx-chat-page">
     <div class="container">
 
         <div class="conversation-menu" id="conversation-sidebar">
+
+            <div class="tarvx-brand tarvx-sidebar-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"></div>
 
             <div class="sidebar-header">
                 <h3>Conversations</h3>
@@ -244,7 +248,7 @@
                 ☰
             </button>
 
-            <h1>AI API Playground</h1>
+            <h1 class="tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">AI API Playground</span></h1>
 
             <details
                 class="export-menu"

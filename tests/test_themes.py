@@ -90,8 +90,8 @@ class ThemeTests(unittest.TestCase):
             "action": "appearance", "appearance": theme, "csrf_token": "test-csrf", **extra,
         }, follow_redirects=True)
 
-    def test_all_six_themes_save_and_render_on_both_pages(self):
-        self.assertEqual(set(APPEARANCES), {"dark", "light", "espresso", "aqua", "forest", "plum"})
+    def test_all_seven_themes_save_and_render_on_both_pages(self):
+        self.assertEqual(set(APPEARANCES), {"dark", "light", "espresso", "aqua", "forest", "plum", "tarvx"})
         for theme in APPEARANCES:
             with self.subTest(theme=theme):
                 self.assertEqual(validate_appearance(theme), {"appearance": theme})
@@ -118,7 +118,7 @@ class ThemeTests(unittest.TestCase):
         before = dict(self.db.records["users"][0])
         for value in ("", "neon", 'dark" onclick="alert(1)', "DARK"):
             response = self.save(value)
-            self.assertIn(b"Choose one of the six supported themes", response.data)
+            self.assertIn(b"Choose one of the seven supported themes", response.data)
             self.assertEqual(self.db.records["users"][0], before)
 
     def test_accounts_and_ai_preferences_are_isolated(self):

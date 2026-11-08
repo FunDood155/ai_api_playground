@@ -343,12 +343,48 @@ class SecurityRouteTests(unittest.TestCase):
             response = self.post('/register', {'username': name, 'password': 'valid-password'})
             self.assertEqual(response.status_code, 302)
             self.assertEqual(self.db.records['users'][-1]['username'], name.strip())
+            self.assertEqual(self.db.records['users'][-1]['appearance'], 'tarvx')
             self.assertEqual(self.post('/login', {'username': name, 'password': 'valid-password'}).status_code, 302)
             self.anonymous()
         html = self.client.get('/register').get_data(as_text=True)
         parser = FormParser(); parser.feed(html)
         field = next(i for i in parser.forms[0]['inputs'] if i.get('name') == 'username')
         self.assertEqual(field['maxlength'], '50')
+
+    def test_register_retries_only_for_missing_users_appearance(self):
+        self.anonymous()
+        error_cases = (
+            ('PGRST204', "Could not find the 'appearance' column of 'users' in the schema cache", True),
+            ('42703', 'column "appearance" of relation "users" does not exist', True),
+            ('PGRST204', "Could not find the 'password_hash' column of 'users' in the schema cache", False),
+            ('42703', 'column "appearance" of relation "other" does not exist', False),
+        )
+        for index, (code, message, retry) in enumerate(error_cases):
+            with self.subTest(code=code, retry=retry):
+                inserts = []
+
+                def before_insert(query):
+                    if query.name == 'users' and query.inserts:
+                        inserts.append(dict(query.inserts))
+                        if 'appearance' in query.inserts:
+                            raise self.module.PostgrestAPIError({
+                                'code': code, 'message': message, 'details': None, 'hint': None,
+                            })
+
+                self.db.before_execute = before_insert
+                username = f'Legacy registration {index}'
+                response = self.post('/register', {'username': username, 'password': 'valid-password'})
+                self.assertEqual(response.status_code, 302 if retry else 503)
+                self.assertEqual(inserts[0]['appearance'], 'tarvx')
+                self.assertEqual(len(inserts), 2 if retry else 1)
+                rows = [row for row in self.db.records['users'] if row['username'] == username]
+                if retry:
+                    self.assertEqual(inserts[1], {k: v for k, v in inserts[0].items() if k != 'appearance'})
+                    self.assertEqual(len(rows), 1)
+                    self.assertNotIn('appearance', rows[0])
+                else:
+                    self.assertEqual(rows, [])
+                    self.assertNotIn(message.encode(), response.data)
 
     def test_historical_username_and_legacy_pbkdf2_hash_still_login(self):
         legacy = generate_password_hash('old', method='pbkdf2:sha256:1000')

@@ -3,17 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ active_tab }} · AI API Playground Dashboard</title>
+    <title>{{ active_tab }} · TARVX</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
-<body>
+<body class="tarvx-dashboard-page">
 <main class="dashboard">
     <header class="header">
         <div>
-            <div class="eyebrow">AI API Playground / Your space</div>
+            <div class="tarvx-brand tarvx-dashboard-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">Your space</span></div>
             <h1>Dashboard</h1>
             <p>Welcome back, {{ account.display_name or account.username }}. Explore your AI activity and preferences.</p>
         </div>
@@ -479,7 +481,7 @@
     <section class="panel" id="profile-appearance" aria-labelledby="appearance-heading">
         <h3 id="appearance-heading">Appearance</h3>
         <p class="panel-intro">Preview a theme, then save to apply it.</p>
-        <form id="theme-form" method="POST" action="{{ url_for('dashboard_profile_update') }}" data-saved-theme="{{ preferences.appearance }}">
+        <form id="theme-form" method="POST" action="{{ url_for('dashboard_profile_update') }}" data-saved-theme="{{ preferences.appearance }}" data-default-theme="{{ default_appearance }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="appearance">
             <fieldset class="theme-gallery">
@@ -496,7 +498,7 @@
             <p id="theme-preview-status" class="panel-intro profile-visually-hidden" role="status" aria-live="polite">Your saved theme is selected.</p>
             <div class="form-actions theme-actions">
                 <button data-loading-label="Saving..." class="button primary" type="submit" {% if not appearance_ready %}disabled{% endif %}><span class="dashboard-button-idle">Save Theme</span><span class="dashboard-button-loading" aria-hidden="true"><span class="dashboard-button-spinner"></span>Saving...</span></button>
-                <button class="button" id="restore-theme" type="button" title="Preview Midnight Dark; select Save Theme to keep it">Restore Default</button>
+                <button class="button" id="restore-theme" type="button" title="Preview TARVX Stealth; select Save Theme to keep it">Restore Default</button>
             </div>
         </form>
     </section>
