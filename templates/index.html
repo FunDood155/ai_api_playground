@@ -250,6 +250,16 @@
 
             <h1 class="tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">AI API Playground</span></h1>
 
+            <button type="button" id="keyboard-shortcuts-launcher" class="keyboard-shortcuts-launcher"
+                    aria-label="Keyboard shortcuts" title="Keyboard shortcuts" aria-haspopup="dialog"
+                    aria-controls="keyboard-shortcuts-guide">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false">
+                    <rect x="2" y="5" width="20" height="14" rx="3"/>
+                    <path d="M6 9h1m4 0h1m4 0h1M6 13h1m4 0h1m4 0h1M8 16h8"/>
+                </svg>
+            </button>
+
             <details
                 class="export-menu"
                 id="export-menu"
@@ -700,6 +710,38 @@
 
     </div>
 
+<dialog id="keyboard-shortcuts-guide" class="keyboard-shortcuts-guide"
+        aria-labelledby="keyboard-shortcuts-title" aria-describedby="keyboard-shortcuts-description">
+    <header class="keyboard-shortcuts-heading">
+        <h2 id="keyboard-shortcuts-title">Keyboard shortcuts</h2>
+        <form method="dialog">
+            <button type="submit" autofocus>Close</button>
+        </form>
+    </header>
+    <p id="keyboard-shortcuts-description">
+        Press and release <kbd>G</kbd>, then press the next key within 1.2 seconds.
+        Shortcuts pause while you type or a dialog or menu is open.
+    </p>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>New chat</dt><dd><kbd>G</kbd> → <kbd>N</kbd></dd></div>
+        <div><dt>Conversation search</dt><dd><kbd>G</kbd> → <kbd>S</kbd></dd></div>
+        <div><dt>Focus composer</dt><dd><kbd>G</kbd> → <kbd>C</kbd></dd></div>
+        <div><dt>Toggle sidebar</dt><dd><kbd>G</kbd> → <kbd>B</kbd></dd></div>
+        <div><dt>Jump to latest</dt><dd><kbd>G</kbd> → <kbd>L</kbd></dd></div>
+        <div><dt>Open this guide</dt><dd><kbd>?</kbd> or keyboard button</dd></div>
+        <div><dt>Conversation export</dt><dd><kbd>G</kbd> → <kbd>E</kbd></dd></div>
+        <div><dt>Model selection</dt><dd><kbd>G</kbd> → <kbd>M</kbd></dd></div>
+        <div><dt>Fallback settings</dt><dd><kbd>G</kbd> → <kbd>F</kbd></dd></div>
+        <div><dt>Dashboard</dt><dd><kbd>G</kbd> → <kbd>D</kbd></dd></div>
+        <div><dt>Next / previous conversation</dt><dd><kbd>G</kbd> → <kbd>J</kbd> / <kbd>K</kbd></dd></div>
+        <div><dt>Close guide / cancel sequence</dt><dd><kbd>Esc</kbd></dd></div>
+    </dl>
+    <p class="keyboard-shortcuts-existing">
+        <strong>Already available in the composer</strong><br>
+        <kbd>Enter</kbd> sends · <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line
+    </p>
+</dialog>
+
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
@@ -711,6 +753,7 @@
     } | tojson }}
 </script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
+<script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 
 </body>
 

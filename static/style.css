@@ -2306,3 +2306,73 @@ html[data-theme] .jump-to-latest:focus-visible {
 @media (prefers-reduced-motion:reduce) {
     .chat-main:has(.chat > .empty-state) .prompt-composer { transition:none; }
 }
+
+/* The shortcuts launcher sits alongside the existing Export control. */
+.keyboard-shortcuts-launcher {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    margin: 0 0 0 auto;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--text);
+}
+
+.keyboard-shortcuts-launcher:hover { background: var(--hover); }
+.keyboard-shortcuts-launcher + .export-menu { margin-left: 0; }
+
+.keyboard-shortcuts-guide {
+    box-sizing: border-box;
+    width: min(540px, calc(100% - 32px));
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    padding: clamp(14px, 4vw, 24px);
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 12px 35px var(--shadow);
+}
+
+.keyboard-shortcuts-guide::backdrop { background: var(--overlay); }
+.keyboard-shortcuts-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.keyboard-shortcuts-heading h2 { margin: 0; font-size: 19px; }
+.keyboard-shortcuts-heading button {
+    margin: 0;
+    padding: 7px 11px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-raised);
+    color: var(--text);
+}
+
+.keyboard-shortcuts-guide p { font-size: 13px; line-height: 1.6; color: var(--muted); }
+.keyboard-shortcuts-list { margin: 14px 0; font-size: 13px; }
+.keyboard-shortcuts-list > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.keyboard-shortcuts-list dd { margin: 0; }
+.keyboard-shortcuts-guide kbd {
+    display: inline-block;
+    padding: 1px 4px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--panel-raised);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.keyboard-shortcuts-guide .keyboard-shortcuts-existing { margin-bottom: 0; }
