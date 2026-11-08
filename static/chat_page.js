@@ -2293,22 +2293,83 @@ if (
         form.requestSubmit();
     });
 
-    // Per-account/tab drafts; only an explicit action may submit them again.
-    const recoveryKey = "chat-recovery-" + chatPageConfig.userId;
+    // Keep unsent text and any uncertain submission together in this tab.
+    const draftPrefix = "chat-draft-v1:" + chatPageConfig.userId + ":";
+    const legacyDraftKey = "chat-recovery-" + chatPageConfig.userId;
+    const draftKey = id => draftPrefix + (id || "new");
     let submittedDraft = "";
     let recoveryRefreshToken = "";
-    function rememberDraft(unknown = outcomeUnknown || isRequestInProgress) {
+    let draftRevision = 0;
+    let loggingOut = false;
+    let storedDraftId = conversationIdInput.value;
+    let legacyDraftId;
+
+    function warnBeforeLosingDraft(event) {
+        event.preventDefault();
+        event.returnValue = true;
+    }
+
+    function retireLegacyDraft(id) {
+        if (legacyDraftId !== id) return;
+        sessionStorage.removeItem(legacyDraftKey);
+        legacyDraftId = undefined;
+    }
+
+    function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
+        if (loggingOut) return false;
+        const id = conversationIdInput.value;
+        const text = promptInput.value;
+        const hasDraft = Boolean(text || unknown);
+        let stored = false;
         try {
-            sessionStorage.setItem(recoveryKey, JSON.stringify({
-                id: conversationIdInput.value, text: promptInput.value,
-                submitted: submittedDraft, unknown, refreshToken: recoveryRefreshToken
-            }));
-            return true;
-        } catch (_) { return false; /* Storage denial must not break the composer. */ }
+            if (firstSendSaved && storedDraftId !== id) {
+                // Free the sent New Chat slot even if a newer edit will not fit.
+                sessionStorage.removeItem(draftKey(storedDraftId));
+                retireLegacyDraft(storedDraftId);
+                storedDraftId = id;
+            }
+            // For unconfirmed sends, keep the original until the move succeeds.
+            if (hasDraft) {
+                sessionStorage.setItem(draftKey(id), JSON.stringify({
+                    id, text, submitted: unknown ? submittedDraft : "", unknown,
+                    refreshToken: unknown ? recoveryRefreshToken : ""
+                }));
+            } else {
+                sessionStorage.removeItem(draftKey(id));
+            }
+            if (storedDraftId !== id) sessionStorage.removeItem(draftKey(storedDraftId));
+            retireLegacyDraft(storedDraftId);
+            storedDraftId = id;
+            stored = true;
+        } catch (_) { /* Storage denial must not break the composer. */ }
+
+        // Use one native warning for links, shortcuts, reload and browser history.
+        window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+        if (!stored && hasDraft) window.addEventListener("beforeunload", warnBeforeLosingDraft);
+        return stored;
+    }
+
+    function readDraft(id) {
+        // Migrate by the record's own conversation, even if another chat is open.
+        let legacy;
+        try { legacy = JSON.parse(sessionStorage.getItem(legacyDraftKey)); } catch (_) {}
+        const legacyId = legacy && String(legacy.id);
+        if (legacy && /^(?:[1-9]\d*)?$/.test(legacyId)) {
+            legacyDraftId = legacyId;
+            try {
+                const key = draftKey(legacyId);
+                if (sessionStorage.getItem(key) === null) sessionStorage.setItem(key, JSON.stringify(legacy));
+                retireLegacyDraft(legacyId);
+            } catch (_) { /* Retain the old record if storage cannot migrate it. */ }
+        }
+        try {
+            const draft = JSON.parse(sessionStorage.getItem(draftKey(id)));
+            if (draft && String(draft.id) === id) return draft;
+        } catch (_) {}
+        return legacyId === id ? legacy : null;
     }
     function showRecovery(readyToReview = false) {
         outcomeUnknown = true;
-        if (!readyToReview) recoveryRefreshToken = "";
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
         rememberDraft(true);
@@ -2338,6 +2399,7 @@ if (
         }
         function dismiss() {
             outcomeUnknown = false;
+            submittedDraft = "";
             recoveryRefreshToken = "";
             rememberDraft(false);
             notice.remove();
@@ -2407,24 +2469,30 @@ if (
         }
         chat.appendChild(notice);
     }
-    try {
-        const draft = JSON.parse(sessionStorage.getItem(recoveryKey) || "null");
-        if (draft && String(draft.id) === conversationIdInput.value) {
-            promptInput.value = typeof draft.text === "string" ? draft.text : "";
-            submittedDraft = typeof draft.submitted === "string" ? draft.submitted : "";
-            recoveryRefreshToken = typeof draft.refreshToken === "string" ? draft.refreshToken : "";
-            if (draft.unknown) showRecovery(Boolean(recoveryRefreshToken) &&
-                form.dataset.recoveryCheck === recoveryRefreshToken);
-            promptInput.dispatchEvent(new Event("input", {bubbles:true}));
-        }
-    } catch (_) { /* Invalid/unavailable tab storage is ignored. */ }
+    const restoredDraft = readDraft(conversationIdInput.value);
+    if (restoredDraft) {
+        promptInput.value = typeof restoredDraft.text === "string" ? restoredDraft.text : "";
+        submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
+        recoveryRefreshToken = typeof restoredDraft.refreshToken === "string" ? restoredDraft.refreshToken : "";
+        if (restoredDraft.unknown) showRecovery(Boolean(recoveryRefreshToken) &&
+            form.dataset.recoveryCheck === recoveryRefreshToken);
+        else rememberDraft(false);
+        updatePromptInput();
+    }
     promptInput.addEventListener("input", () => {
+        draftRevision++;
         rememberDraft();
-        if (outcomeUnknown) sendButton.disabled = true;
     });
-    if (outcomeUnknown) sendButton.disabled = true;
     document.querySelector('form[action="/logout"]')?.addEventListener("submit", () => {
-        try { sessionStorage.removeItem(recoveryKey); } catch (_) {}
+        loggingOut = true;
+        window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+        try {
+            sessionStorage.removeItem(legacyDraftKey);
+            for (let index = sessionStorage.length - 1; index >= 0; index--) {
+                const key = sessionStorage.key(index);
+                if (key?.startsWith(draftPrefix)) sessionStorage.removeItem(key);
+            }
+        } catch (_) {}
     });
 
     form.addEventListener("submit", async function (event) {
@@ -2457,7 +2525,9 @@ if (
             return;
         }
 
+        const submittedRevision = draftRevision;
         submittedDraft = prompt;
+        recoveryRefreshToken = "";
         rememberDraft(true); // An interruption from this point has an unknown outcome.
         isRequestInProgress = true;
         sendButton.disabled = true;
@@ -2543,8 +2613,6 @@ if (
                 showRecovery();
                 return;
             }
-            rememberDraft(false);
-
 
             // Add a newly created conversation to the sidebar
             if (
@@ -2661,6 +2729,8 @@ if (
             }
 
             if (!response.ok) {
+                submittedDraft = "";
+                rememberDraft(false);
                 if (data.error_code === "models_exhausted") {
                     const tried = (data.attempted_models || []).map(modelName);
                     modelStatus.textContent =
@@ -2773,10 +2843,10 @@ if (
             chat.appendChild(aiMessage);
 
             // Clear the input after a successful response
-            if (promptInput.value.trim() === prompt) promptInput.value = "";
+            if (draftRevision === submittedRevision) promptInput.value = "";
             submittedDraft = "";
-            rememberDraft(false);
-            promptInput.style.height = "auto";
+            rememberDraft(false, true);
+            updatePromptInput();
 
             scrollToLatest();
             // Do not await optional naming: the response/spinner/focus finish normally.
@@ -3132,23 +3202,24 @@ document.addEventListener("keydown", function (event) {
 
     // Auto-resize textarea
 
-    promptInput.addEventListener("input", function () {
+    function updatePromptInput() {
 
         // Automatically resize the prompt box
-        this.style.height = "auto";
+        promptInput.style.height = "auto";
 
         const maxHeight = 200;
 
-        this.style.height =
-            Math.min(this.scrollHeight, maxHeight) + "px";
+        promptInput.style.height =
+            Math.min(promptInput.scrollHeight, maxHeight) + "px";
 
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
             outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
-            fallbackDirty || !this.value.trim();
+            fallbackDirty || !promptInput.value.trim();
 
-    });
+    }
+    promptInput.addEventListener("input", updatePromptInput);
 
 
 // -------------------------

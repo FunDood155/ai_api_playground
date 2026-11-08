@@ -92,6 +92,36 @@ async function main() {
       assert.equal(await page.locator('#send-button').isDisabled(),true);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
     }
+    await scenario('legacy recovery stays with its conversation across navigation',async page => {
+      let posts=0;
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.goto(base+'/new-chat');
+      const token='d8570c6b-539f-4996-ad85-2fe1fd9b8175';
+      await page.evaluate(token=>{
+        sessionStorage.setItem('chat-recovery-1',JSON.stringify({
+          id:'1',text:'Newer legacy draft',submitted:'Earlier legacy submission',unknown:true,refreshToken:token
+        }));
+      },token);
+      await page.reload();
+      const input=page.locator('#prompt-input');
+      assert.equal(await input.inputValue(),'');
+      await input.fill('Independent New Chat draft');
+      await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
+      assert.equal(await input.inputValue(),'Newer legacy draft');
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
+      assert.equal(await page.locator('.recovery-notice pre').textContent(),'Earlier legacy submission');
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-recovery-1')),null);
+      await page.goto(base+'/new-chat');
+      assert.equal(await input.inputValue(),'Independent New Chat draft');
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      await page.goto(base+'/?conversation_id=1');
+      await stepOne(page);
+      assert.equal(await input.inputValue(),'Newer legacy draft');
+      await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
+      assert.equal(posts,0);
+    });
     for (const mode of ['unknown','failed','conflict','network','html']) {
       await scenario(mode+' outcome and recovery',async (page,context) => {
         let calls=0, retryUnknown=false;

@@ -87,7 +87,7 @@ async function main() {
       await page.locator('#prompt-input').evaluate(e=>e.setSelectionRange(2,6));
       await chord(page,'m');
       assert.deepEqual(await page.locator('#prompt-input').evaluate(e=>[e.value,e.selectionStart,e.selectionEnd]),['existing draft',2,6]);
-      page.once('dialog',d=>d.accept());const newRequest=page.waitForRequest(base+'/new-chat');await chord(page,'n');await newRequest;await page.waitForURL(base+'/');
+      const newRequest=page.waitForRequest(base+'/new-chat');await chord(page,'n');await newRequest;await page.waitForURL(base+'/');
       await chord(page,'x');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
       await chord(page,'u');await page.waitForURL(base+'/dashboard');
       assert.equal(await launcher(page).count(),0);
@@ -245,34 +245,66 @@ async function main() {
       await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
       await page.keyboard.press('Escape');assert.equal(await page.locator('#selected-export-dialog').isVisible(),false);
     });
-    await scenario('navigation chords confirm drafts and refuse to interrupt in-flight sends',async(page,context)=>{
+    await scenario('sidebar, history and Alt navigation preserve independent drafts',async(page,context)=>{
       await open(page,context);
       const prompt=page.locator('#prompt-input');
-      await prompt.fill('Synthetic draft guard neighbor');
+      const chatA=base+'/?conversation_id=1';
+      const draftA='  first draft\nsecond line  ';
+      let posts=0, dialogs=0;
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      page.on('dialog',async d=>{dialogs++;await d.dismiss();});
+      await prompt.fill('Synthetic first message');
       await prompt.press('Enter');
       await page.getByText('browser reply',{exact:true}).waitFor();
-      const created=page.url();
-      const assertCanceled=async(key)=>{
-        const url=page.url();
-        await prompt.fill('  keep my unsent draft  ');
-        await prompt.focus();
-        await prompt.evaluate(e=>e.setSelectionRange(2,7,'backward'));
-        const dialog=page.waitForEvent('dialog').then(async d=>{
-          assert.equal(d.type(),'confirm');
-          assert.match(d.message(),/discard your unsent message/);
-          await d.dismiss();
-        });
-        await chord(page,key);
-        await dialog;
-        assert.equal(page.url(),url);
-        assert.equal(await focusId(page),'prompt-input');
-        assert.deepEqual(await prompt.evaluate(e=>[e.value,e.selectionStart,e.selectionEnd,e.selectionDirection]),
-          ['  keep my unsent draft  ',2,7,'backward']);
-      };
-      for(const key of ['n','u','j'])await assertCanceled(key);
-      await page.goto(base+'/?conversation_id=1');
-      await assertCanceled('k');
+      const chatB=page.url();
+      await page.locator('a.new-chat').click();await page.waitForURL(base+'/');
+      assert.equal(await prompt.inputValue(),'');
+      await prompt.fill('New Chat draft');
+      await page.locator('a[href="/conversation/1"]').click();await page.waitForURL(chatA);
+      assert.equal(await prompt.inputValue(),'');
+      await prompt.fill('  first draft');
+      await prompt.press('Shift+Enter');await page.keyboard.type('second line  ');
+      assert.equal(await prompt.inputValue(),draftA);
+      await page.reload();assert.equal(await prompt.inputValue(),draftA);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+      await chord(page,'k');await page.waitForURL(chatB);
+      assert.equal(await prompt.inputValue(),'');
+      await prompt.fill('Second chat draft');
+      await page.reload();assert.equal(await prompt.inputValue(),'Second chat draft');
+      await chord(page,'j');await page.waitForURL(chatA);
+      assert.equal(await prompt.inputValue(),draftA);
+      await page.goBack();assert.equal(await prompt.inputValue(),'Second chat draft');
+      await page.goForward();assert.equal(await prompt.inputValue(),draftA);
+      await chord(page,'n');await page.waitForURL(base+'/');
+      assert.equal(await prompt.inputValue(),'New Chat draft');
+      assert.equal(posts,1);assert.equal(dialogs,0);
+    });
 
+    await scenario('blocked storage warns once for shortcut and sidebar navigation',async(page,context)=>{
+      await open(page,context);
+      await page.goto(base+'/?conversation_id=1');
+      const prompt=page.locator('#prompt-input');
+      await page.evaluate(()=>{
+        Storage.prototype.setItem=()=>{throw new Error('Synthetic quota exceeded');};
+      });
+      await prompt.fill('Keep my unsaved draft');
+      // A real keystroke supplies the browser activation required by beforeunload.
+      await prompt.press('End');
+      const url=page.url();
+      const dialogs=[];
+      page.on('dialog',async dialog=>{dialogs.push(dialog.type());await dialog.dismiss();});
+      await chord(page,'n');
+      await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
+      await page.locator('a.new-chat').click();
+      assert.deepEqual(dialogs,['beforeunload','beforeunload']);
+      assert.equal(page.url(),url);
+      assert.equal(await prompt.inputValue(),'Keep my unsaved draft');
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+    });
+
+    await scenario('in-flight guard preserves newer drafts, including the first-send transition',async(page,context)=>{
+      await open(page,context);
+      const prompt=page.locator('#prompt-input');
       let release,arrived;
       const held=new Promise(r=>{release=r;});
       const started=new Promise(r=>{arrived=r;});
@@ -284,17 +316,56 @@ async function main() {
       await prompt.press('Enter');
       await started;
       try {
-        for(const key of ['n','u','k']){
+        await prompt.fill('Newer draft while sending');
+        for(const key of ['n','u','j']){
           const handled=await page.evaluate(key=>{
             const e=new KeyboardEvent('keydown',{key,altKey:true,bubbles:true,cancelable:true});
             document.activeElement.dispatchEvent(e);return e.defaultPrevented;
           },key);
           assert.equal(handled,false);
         }
-        assert.equal(page.url(),base+'/?conversation_id=1');
+        assert.equal(page.url(),base+'/');
       } finally {release();}
       await page.getByText('browser reply',{exact:true}).waitFor();
-      await chord(page,'k');await page.waitForURL(created);
+      const created=page.url();
+      assert.match(created,/conversation_id=/);
+      assert.equal(await prompt.inputValue(),'Newer draft while sending');
+      await page.reload();
+      assert.equal(await prompt.inputValue(),'Newer draft while sending');
+      await chord(page,'n');await page.waitForURL(base+'/');
+      assert.equal(await prompt.inputValue(),'');
+      await page.goto(created);
+      assert.equal(await prompt.inputValue(),'Newer draft while sending');
+    });
+    await scenario('account changes isolate drafts and logout removes only the active account',async(page,context)=>{
+      await open(page,context);
+      const prompt=page.locator('#prompt-input');
+      await prompt.fill('First account New Chat draft');
+      await page.goto(base+'/?conversation_id=1');
+      await prompt.fill('First account saved-chat draft');
+      await page.evaluate(()=>sessionStorage.setItem('chat-recovery-1','{}'));
+      await context.clearCookies();
+      await page.goto(base+'/register');
+      await page.locator('[name=username]').fill('Synthetic draft account');
+      await page.locator('[name=password]').fill('offline-browser-only');
+      await page.locator('.auth-submit').click();await page.waitForURL(base+'/login');
+      await page.locator('[name=username]').fill('Synthetic draft account');
+      await page.locator('[name=password]').fill('offline-browser-only');
+      await page.locator('.auth-submit').click();await page.waitForURL(base+'/');
+      assert.equal(await prompt.inputValue(),'');
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      const accountId=await page.locator('#prompt-form').getAttribute('data-recovery-user');
+      assert.notEqual(accountId,'1');
+      await prompt.fill('Second account draft');
+      await page.evaluate(id=>sessionStorage.setItem('chat-recovery-'+id,'{}'),accountId);
+      await page.locator('#account-trigger').click();
+      await page.locator('form[action="/logout"] button').click();await page.waitForURL(base+'/login');
+      assert.deepEqual(await page.evaluate(()=>Object.keys(sessionStorage).sort()),
+        ['chat-draft-v1:1:1','chat-draft-v1:1:new','chat-recovery-1']);
+      await page.locator('[name=username]').fill('Account 1');
+      await page.locator('[name=password]').fill('offline-browser-only');
+      await page.locator('.auth-submit').click();await page.waitForURL(base+'/');
+      assert.equal(await prompt.inputValue(),'First account New Chat draft');
     });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {

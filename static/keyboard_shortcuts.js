@@ -56,8 +56,6 @@
     function navigate(action) {
         // The chat script loads first and owns the live request state.
         if (isRequestInProgress) return false;
-        if (get("prompt-input").value.length > 0 &&
-            !window.confirm("Leave this chat and discard your unsent message?")) return true;
         action();
         return true;
     }
