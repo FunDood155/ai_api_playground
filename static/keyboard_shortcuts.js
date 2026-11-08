@@ -10,11 +10,8 @@
     const fallback = get("fallback-settings");
     const fallbackToggle = get("fallback-settings-toggle");
     const exportMenu = get("export-menu");
-    const leaderWindow = 1200;
     // With the mobile sidebar open, only its navigation controls are in front of the backdrop.
-    const sidebarCommands = new Set(["n", "s", "b", "d", "j", "k"]);
-    let leaderUntil = 0;
-    let leaderHeld = false;
+    const sidebarCommands = new Set(["n", "a", "q", "u", "j", "k"]);
 
     function available(control) {
         return control && !control.closest('[hidden], [inert], [aria-hidden="true"]') &&
@@ -38,7 +35,8 @@
         // Real conversation links are direct children of the row; search previews are not.
         const links = Array.from(sidebar.querySelectorAll(".conversation-row > a")).filter(available);
         const active = links.findIndex(link => link.matches('[aria-current="page"]'));
-        return active !== -1 && click(links[active + step]);
+        const neighbor = active === -1 ? null : links[active + step];
+        return !!neighbor && navigate(() => click(neighbor));
     }
 
     function openExport() {
@@ -55,51 +53,44 @@
         return !fallback.hidden && (focus(get("fallback-mode")) || focus(fallbackToggle));
     }
 
+    function navigate(action) {
+        // The chat script loads first and owns the live request state.
+        if (isRequestInProgress) return false;
+        if (get("prompt-input").value.length > 0 &&
+            !window.confirm("Leave this chat and discard your unsent message?")) return true;
+        action();
+        return true;
+    }
+
     const commands = {
-        n: () => click(sidebar.querySelector(".new-chat")) || navigateNewChat(),
-        s: () => {
+        n: () => navigate(() => {
+            const link = sidebar.querySelector(".new-chat");
+            // The link can be inert when the sidebar is collapsed.
+            if (!click(link)) location.assign(link.href);
+        }),
+        a: () => {
             if (sidebarToggle.getAttribute("aria-expanded") === "false") click(sidebarToggle);
             return focus(search);
         },
-        c: () => focus(get("prompt-input")),
-        b: () => click(sidebarToggle),
+        m: () => focus(get("prompt-input")),
+        q: () => click(sidebarToggle),
         l: () => click(get("jump-to-latest")),
-        e: openExport,
-        m: () => focus(get("model-selector")),
-        f: openFallback,
-        d: () => {
-            location.assign(get("account-menu").querySelector("a").href);
-            return true;
-        },
+        x: openExport,
+        p: () => focus(get("model-selector")),
+        r: openFallback,
+        u: () => navigate(() => location.assign(get("account-menu").querySelector("a").href)),
         j: () => adjacentConversation(1),
         k: () => adjacentConversation(-1),
+        "/": openGuide,
     };
-
-    function navigateNewChat() {
-        // The existing link can be inert when the sidebar is collapsed.
-        location.assign(sidebar.querySelector(".new-chat").href);
-        return true;
-    }
 
     function overlayOpen() {
         return !!document.querySelector('dialog[open], details.export-menu[open], #account-menu:not([hidden])') ||
             Array.from(sidebar.querySelectorAll(".rename-form")).some(available);
     }
 
-    function typing(target) {
-        return target instanceof Element &&
-            (target.isContentEditable ||
-                target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])'));
-    }
-
-    function resetLeader() {
-        leaderUntil = 0;
-        leaderHeld = false;
-    }
-
     function openGuide() {
         if (guide.open || overlayOpen() || document.body.classList.contains("sidebar-open")) return false;
-        resetLeader();
         guide.showModal();
         return true;
     }
@@ -114,50 +105,21 @@
             event.clientY < rect.top || event.clientY > rect.bottom) guide.close();
     });
 
-    window.addEventListener("blur", resetLeader);
-    document.addEventListener("pointerdown", resetLeader);
-    document.addEventListener("compositionstart", resetLeader);
-    document.addEventListener("focusin", resetLeader);
-    window.addEventListener("keyup", event => {
-        if (event.key.toLowerCase() === "g") leaderHeld = false;
-    });
-
     // Capture only the Escape we own before existing document-level handlers.
     window.addEventListener("keydown", event => {
-        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-            event.ctrlKey || event.altKey || event.metaKey) {
-            resetLeader();
-            return;
-        }
-        if (event.repeat) return;
+        if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.getModifierState("AltGraph")) return;
 
-        const pending = performance.now() < leaderUntil;
-        if (event.key === "Escape" && (guide.open || (pending && !overlayOpen()))) {
+        if (event.key === "Escape" && !event.altKey && guide.open) {
             event.preventDefault();
             event.stopPropagation();
-            resetLeader();
-            if (guide.open) guide.close();
+            guide.close();
             return;
         }
-        if (typing(event.target) || overlayOpen()) {
-            resetLeader();
-            return;
-        }
-        if (event.key === "?") {
-            if (openGuide()) event.preventDefault();
-            return;
-        }
-        const key = event.key.toLowerCase();
-        if (!event.shiftKey && key === "g" && !pending) {
-            leaderUntil = performance.now() + leaderWindow;
-            leaderHeld = true;
-            event.preventDefault();
-            return;
-        }
-        const behindSidebar = document.body.classList.contains("sidebar-open") && !sidebarCommands.has(key);
-        const command = pending && !leaderHeld && !event.shiftKey && !behindSidebar && Object.hasOwn(commands, key)
-            ? commands[key] : null;
-        resetLeader();
-        if (command && command()) event.preventDefault();
+        if (!event.altKey || overlayOpen()) return;
+
+        const key = event.code === "Slash" ? "/" : event.key.toLowerCase();
+        if (document.body.classList.contains("sidebar-open") && !sidebarCommands.has(key)) return;
+        if (Object.hasOwn(commands, key) && commands[key]()) event.preventDefault();
     }, true);
 })();

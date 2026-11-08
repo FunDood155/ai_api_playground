@@ -56,7 +56,7 @@ async function main() {
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
     }
 
-    const seq=async(page,key)=>{await page.keyboard.press('g');await page.keyboard.press(key);};
+    const chord=(page,key)=>page.keyboard.press('Alt+'+key);
     const blur=page=>page.evaluate(()=>document.activeElement.blur());
     const focusId=page=>page.evaluate(()=>document.activeElement.id);
     const guide=page=>page.locator('#keyboard-shortcuts-guide');
@@ -67,70 +67,68 @@ async function main() {
       await open(page,context);
       await page.goto(base+'/?conversation_id=1');
       const model=page.locator('#model-selector'), original=await model.inputValue();
-      await seq(page,'m');assert.equal(await focusId(page),'model-selector');
+      await chord(page,'p');assert.equal(await focusId(page),'model-selector');
       assert.equal(await model.inputValue(),original);
       await blur(page);
-      await seq(page,'f');assert.equal(await focusId(page),'fallback-mode');
+      await chord(page,'r');assert.equal(await focusId(page),'fallback-mode');
       await page.locator('#fallback-mode').selectOption('auto');
       let saves=0;
       page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/fallback'))saves++;});
-      await blur(page);await seq(page,'f');
+      await chord(page,'r');
       assert.equal(await focusId(page),'fallback-mode');assert.equal(saves,0);
       assert.equal(await page.locator('#fallback-mode').inputValue(),'auto');
-      await blur(page);await seq(page,'e');
+      await blur(page);await chord(page,'x');
       assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),true);
       assert.equal(await page.evaluate(()=>document.activeElement.tagName),'SUMMARY');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
-      await seq(page,'c');assert.equal(await focusId(page),'prompt-input');
+      await chord(page,'m');assert.equal(await focusId(page),'prompt-input');
       await page.locator('#prompt-input').fill('existing draft');
       await page.locator('#prompt-input').evaluate(e=>e.setSelectionRange(2,6));
-      await blur(page);await seq(page,'c');
+      await chord(page,'m');
       assert.deepEqual(await page.locator('#prompt-input').evaluate(e=>[e.value,e.selectionStart,e.selectionEnd]),['existing draft',2,6]);
-      await blur(page);const newRequest=page.waitForRequest(base+'/new-chat');await seq(page,'n');await newRequest;await page.waitForURL(base+'/');
-      await seq(page,'e');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
-      await seq(page,'d');await page.waitForURL(base+'/dashboard');
+      page.once('dialog',d=>d.accept());const newRequest=page.waitForRequest(base+'/new-chat');await chord(page,'n');await newRequest;await page.waitForURL(base+'/');
+      await chord(page,'x');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
+      await chord(page,'u');await page.waitForURL(base+'/dashboard');
       assert.equal(await launcher(page).count(),0);
     });
 
     await scenario('sidebar search opens collapsed sidebar and latest jumps only when available',async(page,context)=>{
       await open(page,context);
       const toggle=page.locator('#sidebar-toggle'),search=page.locator('#conversation-search');
-      await seq(page,'b');assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-      await seq(page,'s');assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      await chord(page,'q');assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      await chord(page,'a');assert.equal(await toggle.getAttribute('aria-expanded'),'true');
       assert.equal(await focusId(page),'conversation-search');
       await search.fill('Synthetic');
-      await blur(page);await seq(page,'s');assert.equal(await search.inputValue(),'Synthetic');
+      await chord(page,'a');assert.equal(await search.inputValue(),'Synthetic');
       await page.keyboard.press('Escape');assert.equal(await search.inputValue(),'');
       await page.goto(base+'/?conversation_id=1');
-      await seq(page,'l');assert.equal(await page.locator('#jump-to-latest').isVisible(),false);
+      await chord(page,'l');assert.equal(await page.locator('#jump-to-latest').isVisible(),false);
       await page.locator('.ai-response').evaluate(el=>{el.style.minHeight='2200px';});
       await page.evaluate(()=>window.scrollTo(0,0));
       await page.locator('#jump-to-latest').waitFor();
-      await seq(page,'l');
+      await chord(page,'l');
       await page.waitForFunction(()=>window.scrollY>1000);
     });
 
-    await scenario('mobile sidebar search, sequence cancel and existing Escape priority',async(page,context)=>{
+    await scenario('mobile sidebar search, backdrop and existing Escape priority',async(page,context)=>{
       await open(page,context);
-      await seq(page,'s');assert.equal(await focusId(page),'conversation-search');
+      await chord(page,'a');assert.equal(await focusId(page),'conversation-search');
       await page.locator('#conversation-search').fill('Synthetic');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#conversation-search').inputValue(),'');
       assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'true');
-      await blur(page);await seq(page,'c');assert.notEqual(await focusId(page),'prompt-input');
-      await page.keyboard.press('?');assert.equal(await guide(page).isVisible(),false);
-      await page.keyboard.press('g');await page.keyboard.press('Escape');
-      assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'true');
+      await chord(page,'m');assert.notEqual(await focusId(page),'prompt-input');
+      await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'false');
-      await seq(page,'b');assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'true');
-      await seq(page,'b');assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'false');
+      await chord(page,'q');assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'true');
+      await chord(page,'q');assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'),'false');
     },{viewport:{width:390,height:740},hasTouch:true,isMobile:true});
 
     await scenario('next and previous use actual conversation links, skipping hidden rows and previews',async(page,context)=>{
       await open(page,context);
-      await seq(page,'j');await seq(page,'k');assert.equal(page.url(),base+'/');
+      await chord(page,'j');await chord(page,'k');assert.equal(page.url(),base+'/');
       await page.locator('#prompt-input').fill('Synthetic keyboard neighbor');
       await page.locator('#prompt-input').press('Enter');
       await page.locator('.ai-message').waitFor();
@@ -138,8 +136,8 @@ async function main() {
       assert.match(current,/conversation_id=/);
       await blur(page);
       const original=page.waitForURL(base+'/?conversation_id=1');
-      await seq(page,'j');await original;
-      await seq(page,'j');assert.equal(page.url(),base+'/?conversation_id=1');
+      await chord(page,'j');await original;
+      await chord(page,'j');assert.equal(page.url(),base+'/?conversation_id=1');
       const neighbor=page.locator('.conversation-row > a').first();
       await neighbor.locator('../..').evaluate(e=>e.hidden=true);
       await page.locator('.conversation-row').last().evaluate(e=>{
@@ -147,11 +145,11 @@ async function main() {
         link.className='search-match-preview';link.href='/new-chat';link.textContent='Not a conversation';
         e.after(link);
       });
-      await seq(page,'k');assert.equal(page.url(),base+'/?conversation_id=1');
+      await chord(page,'k');assert.equal(page.url(),base+'/?conversation_id=1');
       await neighbor.locator('../..').evaluate(e=>e.hidden=false);
       const previous=page.waitForURL(current);
-      await seq(page,'k');await previous;
-      await seq(page,'k');assert.equal(page.url(),current);
+      await chord(page,'k');await previous;
+      await chord(page,'k');assert.equal(page.url(),current);
     });
 
     for(const width of [1366,390]){
@@ -164,6 +162,10 @@ async function main() {
           await launcher(page).click();
           await guide(page).waitFor();
           assert.equal(await guide(page).getByRole('term').count(),12);
+          assert.deepEqual(await guide(page).locator('dd').allTextContents(),[
+            'Alt + N','Alt + A','Alt + M','Alt + Q','Alt + L','Alt + / or keyboard button',
+            'Alt + X','Alt + P','Alt + R','Alt + U','Alt + J / Alt + K','Esc',
+          ]);
           assert.equal(await guide(page).evaluate(e=>e.matches(':modal')&&e.contains(document.activeElement)),true);
           const box=await guide(page).boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=740);
@@ -174,7 +176,7 @@ async function main() {
           await guide(page).waitFor({state:'hidden'});
           await page.waitForFunction(()=>document.activeElement.id==='keyboard-shortcuts-launcher');
         }
-        await page.keyboard.press('?');
+        await chord(page,'/');
         await guide(page).waitFor();
         await guide(page).getByRole('button',{name:'Close'}).click();
         await guide(page).waitFor({state:'hidden'});
@@ -184,7 +186,7 @@ async function main() {
       },{viewport:{width,height:740},isMobile:width<700,hasTouch:width<700});
     }
 
-    await scenario('typing, browser modifiers, repeats, IME, invalid and expired leaders, and overlays',async(page,context)=>{
+    await scenario('typing, browser modifiers, repeats, IME, slash variants and overlays',async(page,context)=>{
       await open(page,context);
       await page.goto(base+'/?conversation_id=1');
       const prompt=page.locator('#prompt-input');
@@ -203,19 +205,28 @@ async function main() {
         },key);
         assert.equal(intercepted,false,key);
       }
-      await page.keyboard.press('g');await page.keyboard.press('x');await page.keyboard.press('c');
-      assert.notEqual(await focusId(page),'prompt-input');
-      await page.keyboard.press('g');await page.waitForTimeout(1250);await page.keyboard.press('c');
-      assert.notEqual(await focusId(page),'prompt-input');
-      await page.keyboard.down('g');await page.keyboard.press('c');await page.keyboard.up('g');
-      assert.notEqual(await focusId(page),'prompt-input');
-      for(const options of [{key:'g',repeat:true},{key:'g',isComposing:true}]){
-        assert.equal(await page.evaluate(opts=>{
+      await page.keyboard.press('g');await page.keyboard.press('n');await page.keyboard.press('?');
+      assert.match(page.url(),/conversation_id=1/);
+      assert.equal(await guide(page).isVisible(),false);
+      for(const options of [
+        {key:'m',altKey:true,repeat:true},{key:'m',altKey:true,isComposing:true},
+        {key:'m',altKey:true,ctrlKey:true},{key:'m',altKey:true,shiftKey:true},
+        {key:'m',altKey:true,metaKey:true},{key:'m',altKey:true,altGraph:true},
+        {key:'s',altKey:true},{key:'b',altKey:true},{key:'g',altKey:true},
+      ]){
+        assert.equal(await page.evaluate(({altGraph,...opts})=>{
           const e=new KeyboardEvent('keydown',{...opts,cancelable:true,bubbles:true});
+          if(altGraph)e.getModifierState=key=>key==='AltGraph';
           document.body.dispatchEvent(e);return e.defaultPrevented;
         },options),false);
       }
-      await page.keyboard.press('c');assert.notEqual(await focusId(page),'prompt-input');
+      assert.notEqual(await focusId(page),'prompt-input');
+      const slashHandled=await page.evaluate(()=>{
+        const e=new KeyboardEvent('keydown',{key:'÷',code:'Slash',altKey:true,cancelable:true,bubbles:true});
+        document.body.dispatchEvent(e);return e.defaultPrevented;
+      });
+      assert.equal(slashHandled,true);await guide(page).waitFor();
+      await page.keyboard.press('Escape');await guide(page).waitFor({state:'hidden'});
       await page.evaluate(()=>{
         const editor=document.createElement('div');editor.id='shortcut-test-editor';
         editor.contentEditable='true';document.querySelector('.chat').prepend(editor);editor.focus();
@@ -225,14 +236,65 @@ async function main() {
       assert.equal(await guide(page).isVisible(),false);
       await page.locator('#shortcut-test-editor').evaluate(e=>e.remove());
       await page.locator('#model-selector').evaluate(e=>e.disabled=true);
-      await seq(page,'m');assert.notEqual(await focusId(page),'model-selector');
+      await chord(page,'p');assert.notEqual(await focusId(page),'model-selector');
       await page.locator('#export-menu summary').click();
-      await page.keyboard.press('?');assert.equal(await guide(page).isVisible(),false);
-      await seq(page,'n');assert.match(page.url(),/conversation_id=1/);
+      await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
+      await chord(page,'n');assert.match(page.url(),/conversation_id=1/);
       await page.keyboard.press('Escape');
       await page.locator('#selected-export-dialog').evaluate(e=>e.showModal());
-      await page.keyboard.press('?');assert.equal(await guide(page).isVisible(),false);
+      await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
       await page.keyboard.press('Escape');assert.equal(await page.locator('#selected-export-dialog').isVisible(),false);
+    });
+    await scenario('navigation chords confirm drafts and refuse to interrupt in-flight sends',async(page,context)=>{
+      await open(page,context);
+      const prompt=page.locator('#prompt-input');
+      await prompt.fill('Synthetic draft guard neighbor');
+      await prompt.press('Enter');
+      await page.getByText('browser reply',{exact:true}).waitFor();
+      const created=page.url();
+      const assertCanceled=async(key)=>{
+        const url=page.url();
+        await prompt.fill('  keep my unsent draft  ');
+        await prompt.focus();
+        await prompt.evaluate(e=>e.setSelectionRange(2,7,'backward'));
+        const dialog=page.waitForEvent('dialog').then(async d=>{
+          assert.equal(d.type(),'confirm');
+          assert.match(d.message(),/discard your unsent message/);
+          await d.dismiss();
+        });
+        await chord(page,key);
+        await dialog;
+        assert.equal(page.url(),url);
+        assert.equal(await focusId(page),'prompt-input');
+        assert.deepEqual(await prompt.evaluate(e=>[e.value,e.selectionStart,e.selectionEnd,e.selectionDirection]),
+          ['  keep my unsent draft  ',2,7,'backward']);
+      };
+      for(const key of ['n','u','j'])await assertCanceled(key);
+      await page.goto(base+'/?conversation_id=1');
+      await assertCanceled('k');
+
+      let release,arrived;
+      const held=new Promise(r=>{release=r;});
+      const started=new Promise(r=>{arrived=r;});
+      await page.route(base+'/',async r=>{
+        if(r.request().method()!=='POST')return r.continue();
+        arrived();await held;await r.continue();
+      });
+      await prompt.fill('Synthetic in-flight prompt');
+      await prompt.press('Enter');
+      await started;
+      try {
+        for(const key of ['n','u','k']){
+          const handled=await page.evaluate(key=>{
+            const e=new KeyboardEvent('keydown',{key,altKey:true,bubbles:true,cancelable:true});
+            document.activeElement.dispatchEvent(e);return e.defaultPrevented;
+          },key);
+          assert.equal(handled,false);
+        }
+        assert.equal(page.url(),base+'/?conversation_id=1');
+      } finally {release();}
+      await page.getByText('browser reply',{exact:true}).waitFor();
+      await chord(page,'k');await page.waitForURL(created);
     });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {
