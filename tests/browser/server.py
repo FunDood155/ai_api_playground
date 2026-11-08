@@ -41,6 +41,22 @@ def create_app():
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]
     module.supabase = db
+
+    @module.app.post('/__test__/long-sidebar')
+    def long_sidebar():
+        for start, pinned, archived in [(100, False, False), (200, False, True), (300, True, False)]:
+            for offset in range(60):
+                db.records['conversations'].append(dict(
+                    id=start+offset, user_id=1, title=f'Scroll fixture {start+offset}',
+                    created_at=f'2026-10-22T10:{offset:02d}:00Z',
+                    is_pinned=pinned, is_archived=archived,
+                ))
+        db.records['conversations'].append(dict(
+            id=500, user_id=1, title='Scroll fixture target', created_at='2026-10-20T10:00:00Z',
+            is_pinned=False, is_archived=False,
+        ))
+        return '', 204
+
     chat = Mock()
     chat.send_message.return_value = SimpleNamespace(text='Synthetic **browser reply**',model_version='offline',usage_metadata=None)
     module.client.chats.create.return_value = chat

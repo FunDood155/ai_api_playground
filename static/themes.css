@@ -174,3 +174,9 @@ html[data-theme="forest"] .prompt-composer {
     --overlay: rgba(0, 0, 0, .7);
     --shadow: rgba(0, 0, 0, .38);
 }
+
+/* A readable, quieter thumb derived from each authenticated palette. */
+:root[data-theme] {
+    --scrollbar-thumb: color-mix(in srgb, var(--muted) 76%, transparent);
+    --scrollbar-thumb-hover: var(--muted);
+}

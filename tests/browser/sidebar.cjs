@@ -132,6 +132,39 @@ async function main() {
         assert.equal(await page.locator('.new-chat').innerText(),'New Chat');
         assert.equal(await page.locator('.new-chat').getAttribute('href'),'/new-chat');
         await aligned(page);
+        const styles=await page.evaluate(()=>{
+          const root=document.documentElement,list=document.querySelector('.conversation-list');
+          const webkit=CSS.supports('selector(::-webkit-scrollbar)');
+          const style=(e,p)=>getComputedStyle(e,p);
+          const thumb=webkit?style(list,'::-webkit-scrollbar-thumb').backgroundColor:style(list).scrollbarColor;
+          const ctx=document.createElement('canvas').getContext('2d');
+          function luminance(pixel) {
+            return Array.from(pixel).slice(0,3).map(v=>v/255)
+              .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+              .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+          }
+          ctx.fillStyle=style(root).getPropertyValue('--panel');ctx.fillRect(0,0,1,1);
+          const panel=luminance(ctx.getImageData(0,0,1,1).data);
+          ctx.fillStyle=webkit?thumb:style(root).getPropertyValue('--scrollbar-thumb');ctx.fillRect(0,0,1,1);
+          const foreground=luminance(ctx.getImageData(0,0,1,1).data);
+          return {
+            root:webkit?style(root,'::-webkit-scrollbar-thumb').backgroundColor:style(root).scrollbarColor,
+            thumb, track:webkit?style(list,'::-webkit-scrollbar-track').backgroundColor:null,
+            width:webkit?style(list,'::-webkit-scrollbar').width:style(list).scrollbarWidth,
+            rounded:webkit?style(list,'::-webkit-scrollbar-thumb').borderTopLeftRadius:null,
+            contrast:(Math.max(panel,foreground)+.05)/(Math.min(panel,foreground)+.05)
+          };
+        });
+        assert.equal(styles.root,styles.thumb);
+        assert.ok(styles.contrast>=3,'scroll thumb contrast on sidebar panel: '+styles.contrast);
+        if(styles.track!==null) {
+          assert.equal(styles.track,'rgba(0, 0, 0, 0)');
+          assert.equal(styles.width,'7px');
+          assert.equal(styles.rounded,'999px');
+        } else {
+          assert.match(styles.thumb,/rgba\(0, 0, 0, 0\)$|transparent$/);
+          assert.equal(styles.width,'thin');
+        }
         const search=page.locator('#conversation-search');
         assert.ok((await search.boundingBox()).height<=36,'search not compact');
         assert.ok(parseFloat(await search.evaluate(e=>getComputedStyle(e).paddingLeft))>=30);
@@ -319,6 +352,70 @@ async function main() {
       await page.locator('.conversation-row').first().hover();
       await checkDelete(page,page.locator('.conversation-row').first(),'1','1');
       await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');
+    });
+    await scenario('long sidebars retain a one-shot, view-specific offset through state redirects',async(page,context)=>{
+      await open(page,context);
+      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      assert.equal((await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}})).status(),204);
+      const list=page.locator('.conversation-list');
+      const row=page.locator('[data-conversation-id="500"] .conversation-row');
+      async function action(name,restore=true) {
+        await row.evaluate(e=>e.scrollIntoView({block:'center'}));
+        await openActions(page,row);
+        const before=await list.evaluate(e=>e.scrollTop);
+        const nav=page.waitForNavigation();
+        await popup(page).getByRole('button',{name,exact:true}).click();
+        await nav;
+        const expected=await list.evaluate((e,p)=>p.restore?Math.min(p.before,e.scrollHeight-e.clientHeight):0,{before,restore});
+        await page.waitForFunction(expected=>Math.abs(document.querySelector('.conversation-list').scrollTop-expected)<=2,expected,{timeout:3000});
+        return before;
+      }
+      await page.goto(base+'/?conversation_id=500');
+      assert.ok(await action('Archive')>500);
+      await page.reload();
+      assert.equal(await list.evaluate(e=>e.scrollTop),0,'refresh must not replay an action offset');
+      await page.getByRole('link',{name:'Archived conversations'}).click();
+      assert.equal(await list.evaluate(e=>e.scrollTop),0,'Archive must not inherit the regular view offset');
+      assert.ok(await action('Unarchive')>500);
+      await page.getByRole('link',{name:'Back to conversations'}).click();
+      assert.equal(await list.evaluate(e=>e.scrollTop),0);
+      assert.ok(await action('Pin')>500);
+      assert.ok(await action('Unpin')>500);
+      await action('Archive');
+      await page.goto(base+'/?conversation_id=500&view=archived');
+      assert.ok(await action('Unarchive',false)>500,'selected Unarchive must leave the Archived view');
+      assert.equal(page.url(),base+'/?conversation_id=500');
+      await page.route(base+'/search-messages?**',route=>{
+        const ids=[500,...Array.from({length:60},(_,i)=>100+i),...Array.from({length:60},(_,i)=>300+i)];
+        return route.fulfill({json:{conversation_ids:ids,matches:[]}});
+      });
+      await page.locator('#conversation-search').fill('scrollmatch');
+      await row.waitFor();
+      await page.evaluate(()=>window.addEventListener('pagehide',()=>{
+        sessionStorage.removeItem('ai-playground-results-1-all');
+      },{once:true}));
+      await row.evaluate(e=>e.scrollIntoView({block:'center'}));
+      await openActions(page,row);
+      const before=await list.evaluate(e=>e.scrollTop);
+      assert.ok(before>500);
+      const nav=page.waitForNavigation();
+      await popup(page).getByRole('button',{name:'Pin',exact:true}).click();await nav;
+      await row.waitFor();
+      await page.waitForFunction(before=>{
+        const list=document.querySelector('.conversation-list');
+        return Math.abs(list.scrollTop-Math.min(before,list.scrollHeight-list.clientHeight))<=2;
+      },before);
+      await page.locator('#conversation-search').fill('');
+      await page.evaluate(()=>{
+        const set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(key,value){
+          if(key.startsWith('tarvx-sidebar-action-scroll-'))throw new Error('Storage unavailable');
+          return set.call(this,key,value);
+        };
+      });
+      assert.ok(await action('Unpin',false)>500);
+      assert.equal(await row.evaluate(e=>e.closest('section').id),'recent-conversations');
+
     });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {

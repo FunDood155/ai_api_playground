@@ -940,7 +940,18 @@ if (
         ".search-role-button"
     );
 
-    let searchRole = sessionStorage.getItem(searchRoleKey) || "all";
+    function readSidebarSearch(key) {
+        try { return sessionStorage.getItem(key); } catch (_) { return null; }
+    }
+
+    function storeSidebarSearch(key, value) {
+        try {
+            if (value === undefined) sessionStorage.removeItem(key);
+            else sessionStorage.setItem(key, value);
+        } catch (_) { /* Keep search usable when tab storage is unavailable. */ }
+    }
+
+    let searchRole = readSidebarSearch(searchRoleKey) || "all";
 
     if (!["all", "user", "ai"].includes(searchRole)) {
         searchRole = "all";
@@ -968,7 +979,7 @@ if (
 
             searchRole = nextRole;
 
-            sessionStorage.setItem(searchRoleKey, searchRole);
+            storeSidebarSearch(searchRoleKey, searchRole);
 
             updateSearchRoleButtons();
 
@@ -1177,25 +1188,25 @@ if (
 
         // Keep the current search across conversation navigation.
         if (query) {
-            sessionStorage.setItem(
+            storeSidebarSearch(
                 searchStorageKey,
                 conversationSearch.value
             );
         } else {
-            sessionStorage.removeItem(searchStorageKey);
+            storeSidebarSearch(searchStorageKey);
 
             // Reset the sender filter when search is cleared.
             searchRole = "all";
-            sessionStorage.removeItem(searchRoleKey);
+            storeSidebarSearch(searchRoleKey);
             updateSearchRoleButtons();
 
             // Clear results for every role when search is cleared.
             ["all", "user", "ai"].forEach(function (role) {
-                sessionStorage.removeItem(searchResultsKey + "-" + role);
+                storeSidebarSearch(searchResultsKey + "-" + role);
             });
 
             // Remove any cache stored by the older implementation.
-            sessionStorage.removeItem(searchResultsKey);
+            storeSidebarSearch(searchResultsKey);
         }
 
         // Cancel the previous scheduled search
@@ -1324,6 +1335,10 @@ if (
                     false,
                     true
                 );
+            } finally {
+                if (currentVersion === searchVersion) {
+                    document.dispatchEvent(new Event("sidebar-search-settled"));
+                }
             }
 
         }, immediate === true ? 0 : 300);
@@ -1364,7 +1379,7 @@ if (
 
     // Restore the previous search after page navigation.
     const savedConversationSearch =
-        sessionStorage.getItem(searchStorageKey);
+        readSidebarSearch(searchStorageKey);
 
     if (savedConversationSearch) {
         conversationSearch.value = savedConversationSearch;

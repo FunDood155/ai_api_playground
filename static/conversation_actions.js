@@ -8,6 +8,65 @@
     const archive = popup.querySelector('[data-row-action="archive"]');
     const archived = chatPageConfig.sidebarView === "archived";
     let trigger = null;
+    const scrollKey = "tarvx-sidebar-action-scroll-" + chatPageConfig.userId;
+    const scrollLifetime = 20000;
+    let nextScroll = null;
+
+    function restoreActionScroll() {
+        let saved;
+        try {
+            const raw = sessionStorage.getItem(scrollKey);
+            sessionStorage.removeItem(scrollKey);
+            saved = JSON.parse(raw);
+        } catch (_) { return; }
+
+        const params = new URLSearchParams(location.search);
+        const age = Date.now() - saved?.at;
+        const navigation = performance.getEntriesByType("navigation")[0]?.type;
+        if (navigation === "reload" || navigation === "back_forward") return;
+        if (location.pathname !== "/" || params.has("jump_message_id") ||
+            saved?.archived !== archived || saved?.selected !== (params.get("conversation_id") || "") ||
+            !Number.isFinite(saved?.top) || saved.top <= 0 ||
+            !Number.isFinite(age) || age < 0 || age > scrollLifetime) return;
+
+        const apply = () => {
+            list.scrollTop = Math.min(saved.top, Math.max(0, list.scrollHeight - list.clientHeight));
+        };
+
+        // Cached search results may already provide enough height. Otherwise
+        // let the first fresh result render, but yield immediately to user input.
+        if (document.getElementById("conversation-search").value.trim().length < 2 ||
+            list.scrollHeight - list.clientHeight >= saved.top) {
+            apply();
+            return;
+        }
+        const listeners = new AbortController();
+        const options = { signal: listeners.signal, capture: true };
+        const finish = () => {
+            clearTimeout(deadline);
+            listeners.abort();
+        };
+        const restore = () => { finish(); apply(); };
+        const deadline = setTimeout(restore, 1500);
+        document.addEventListener("sidebar-search-settled", restore, options);
+        for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) {
+            window.addEventListener(type, finish, { ...options, passive: true });
+        }
+    }
+
+    restoreActionScroll();
+
+    // Commit the bridge only when the current document actually leaves.
+    // If a browser draft warning cancels navigation, the next gesture drops it.
+    for (const type of ["pointerdown", "keydown"]) {
+        window.addEventListener(type, () => { nextScroll = null; }, true);
+    }
+    window.addEventListener("pagehide", () => {
+        if (!nextScroll || Date.now() - nextScroll.at > scrollLifetime) return;
+        try { sessionStorage.setItem(scrollKey, JSON.stringify(nextScroll)); } catch (_) {}
+        nextScroll = null;
+    });
+
 
     function close(restoreFocus = false) {
         if (!trigger) return;
@@ -71,6 +130,16 @@
         const form = item.querySelector("[data-conversation-state]");
         form.elements.action.value = action === "archive" && archived ? "unarchive"
             : action === "pin" && item.dataset.pinned === "true" ? "unpin" : action;
+        const selected = form.elements.return_conversation_id.value;
+        const affectsSelected = selected === item.dataset.conversationId;
+        if (list.scrollTop > 0 && !(archived && affectsSelected && form.elements.action.value === "unarchive")) {
+            nextScroll = {
+                top: list.scrollTop,
+                archived,
+                selected: affectsSelected && form.elements.action.value === "archive" ? "" : selected,
+                at: Date.now()
+            };
+        }
         form.requestSubmit();
     });
 

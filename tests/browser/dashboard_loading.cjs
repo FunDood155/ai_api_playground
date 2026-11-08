@@ -266,6 +266,42 @@ async function main() {
       assert.equal(await remove.count(),0);
       assert.deepEqual(native,[]);
     });
+    await scenario('dashboard and auth use the shared transparent scrollbar design',async(page,context)=>{
+      await open(page,context,'activity');
+      const inspect=selector=>page.locator(selector).evaluate(e=>{
+        const webkit=CSS.supports('selector(::-webkit-scrollbar)');
+        return webkit?{
+          width:getComputedStyle(e,'::-webkit-scrollbar').width,
+          height:getComputedStyle(e,'::-webkit-scrollbar').height,
+          thumb:getComputedStyle(e).getPropertyValue('--scrollbar-thumb').trim(),
+          visible:getComputedStyle(e,'::-webkit-scrollbar-thumb').backgroundColor!=='rgba(0, 0, 0, 0)',
+          track:getComputedStyle(e,'::-webkit-scrollbar-track').backgroundColor
+        }:{width:getComputedStyle(e).scrollbarWidth,thumb:getComputedStyle(e).scrollbarColor};
+      });
+      const root=await inspect('html');
+      assert.deepEqual(await inspect('.heatmap-scroller'),root);
+      assert.deepEqual(await inspect('.tabs'),root);
+      if(root.track!==undefined) {
+        assert.equal(root.track,'rgba(0, 0, 0, 0)');
+        assert.equal(root.width,'7px');assert.equal(root.height,'7px');
+        assert.equal(root.visible,true);
+      } else {
+        assert.equal(root.width,'thin');
+        assert.match(root.thumb,/rgba\(0, 0, 0, 0\)$|transparent$/);
+      }
+      for(const tab of ['overview','analytics','profile','admin']) {
+        await page.goto(base+'/dashboard?tab='+tab);assert.deepEqual(await inspect('html'),root);
+      }
+      await context.clearCookies();
+      for(const route of ['login','register']) {
+        await page.goto(base+'/'+route);
+        assert.equal(await page.locator('html').getAttribute('data-theme'),null);
+        const auth=await inspect('html');
+        assert.equal(auth.width,root.width);
+        assert.notEqual(auth.thumb,root.thumb);
+        assert.equal(auth.track,root.track);
+      }
+    },{viewport:{width:390,height:500}});
     await scenario('login/register loading stays independent of dashboard feedback',async(page,context)=>{
       for(const route of ['login','register']){
         await page.goto(base+'/'+route);assert.equal(await page.locator('[data-loading-label]').count(),0);
