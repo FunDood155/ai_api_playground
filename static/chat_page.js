@@ -1801,6 +1801,11 @@ if (
         actions.append(button);
     }
 
+    document.addEventListener("tarvx-effective-history-changed", () => {
+        for (const role of ["all", "user", "ai"]) storeSidebarSearch(searchResultsKey + "-" + role);
+        updateConversationSearch(true);
+    });
+
     chat.querySelectorAll(".message.user-message, .message.ai-message")
         .forEach(ensureMessageCopyButton);
 
@@ -2531,7 +2536,9 @@ if (
             sessionStorage.removeItem(legacyDraftKey);
             for (let index = sessionStorage.length - 1; index >= 0; index--) {
                 const key = sessionStorage.key(index);
-                if (key?.startsWith(draftPrefix)) sessionStorage.removeItem(key);
+                if (key?.startsWith(draftPrefix) || key?.startsWith("tarvx-edit-draft-" + chatPageConfig.userId + "-")) {
+                    sessionStorage.removeItem(key);
+                }
             }
         } catch (_) {}
     });
@@ -2751,6 +2758,8 @@ if (
                         retryButton.textContent = "↻ Retry";
 
                         userMessage.append(failedStatus, retryButton);
+                        if (data.user_message_id) userMessage.id = "message-" + data.user_message_id;
+                        document.dispatchEvent(new Event("tarvx-chat-updated"));
 
                         // Hide older consecutive identical failed messages
                         const allMessages = Array.from(
@@ -2784,7 +2793,10 @@ if (
             // Display the AI response
             const aiMessage = document.createElement("div");
             aiMessage.className = "message ai-message";
-            if (data.user_message_id) aiMessage.dataset.regenerationPrompt = data.user_message_id;
+            if (data.user_message_id) {
+                userMessage.id = "message-" + data.user_message_id;
+                aiMessage.dataset.regenerationPrompt = data.user_message_id;
+            }
 
             const aiName = document.createElement("strong");
             aiName.textContent = "AI";

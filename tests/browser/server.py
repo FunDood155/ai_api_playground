@@ -31,9 +31,12 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False):
+def create_app(regeneration=False, exchanges=False):
     module = load_test_app()
-    if regeneration:
+    if exchanges:
+        from exchange_fixture import ExchangeDatabase
+        db = ExchangeDatabase()
+    elif regeneration:
         from regeneration_fixture import RegenerationDatabase
         db = RegenerationDatabase()
     else:
@@ -44,6 +47,9 @@ def create_app(regeneration=False):
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]
+    if exchanges:
+        db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
+        db.records["messages"][1]["reply_to_message_id"] = 1
     module.supabase = db
 
     @module.app.post('/__test__/long-sidebar')
@@ -62,7 +68,7 @@ def create_app(regeneration=False):
         return '', 204
 
     chat = Mock()
-    if regeneration:
+    if regeneration or exchanges:
         db.timeout_next = False
         @module.app.post('/__test__/regeneration')
         def regeneration_control():
@@ -90,8 +96,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',type=int,default=0)
     parser.add_argument('--regeneration', action='store_true')
+    parser.add_argument('--exchanges', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(args.regeneration), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

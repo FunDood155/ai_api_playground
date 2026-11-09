@@ -1,0 +1,236 @@
+"""Exercise the real Flask routes with an offline exchange database contract."""
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from threading import Event
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock
+from uuid import uuid4
+
+from exchange_fixture import ExchangeDatabase
+from support import load_test_app
+
+
+class ExchangeEditTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_test_app()
+
+    def setUp(self):
+        self.db = self.module.supabase = ExchangeDatabase()
+        self.module.client = Mock()
+        self.module.client.chats.create.side_effect = self.provider
+        self.calls = []
+        for cid, uid in [(1, 1), (2, 1), (3, 2)]:
+            self.db.records["conversations"].append(dict(
+                id=cid, user_id=uid, title=f"Chat {cid}", model_id="gemini-3.6-flash",
+                fallback_mode="off", fallback_models=[], is_pinned=cid == 1, is_archived=cid == 2,
+                created_at="2026-11-09T01:00:00Z"))
+        self.user = self.client(1)
+
+    def client(self, uid):
+        client = self.module.app.test_client()
+        with client.session_transaction() as session:
+            session.update(user_id=uid, dashboard_csrf="test-token")
+        return client
+
+    def provider(self, model, history):
+        def send(prompt):
+            self.calls.append((prompt, [(row.role, row.parts[0].text) for row in history]))
+            return SimpleNamespace(text=f"Answer to {prompt}", model_version="offline",
+                                   usage_metadata=SimpleNamespace(total_token_count=12))
+        return SimpleNamespace(send_message=send)
+
+    def post(self, action="", cid=1, client=None, **payload):
+        return (client or self.user).post(f"/conversation/{cid}/regeneration{action}",
+                                         json=payload, headers={"X-CSRF-Token": "test-token"})
+
+    def send(self, prompt, cid=1, client=None):
+        response = (client or self.user).post("/", data={"conversation_id": cid, "prompt": prompt,
+            "csrf_token": "test-token", "model_id": "gemini-3.6-flash"})
+        self.assertEqual(response.status_code, 200, response.json)
+        pid = int(response.json["user_message_id"])
+        answer = next(row for row in self.db.records["messages"] if row.get("reply_to_message_id") == pid)
+        self.assertEqual(answer["ai_model_version"], "offline")
+        return pid, answer["id"]
+
+    def edit(self, pid, prompt, revision=None, cid=1, rid=None, client=None, **extra):
+        return self.post("/edit", cid, client, prompt_id=str(pid), prompt=prompt, revision_id=revision,
+                         request_id=rid or str(uuid4()), **extra)
+
+    def status(self, cid=1):
+        return self.user.get(f"/conversation/{cid}/regeneration",
+                             headers={"X-CSRF-Token": "test-token"}).json
+
+    def test_effective_pair_versions_exports_search_and_usage(self):
+        self.send("earlier")
+        pid, aid = self.send("original")
+        original_variant, edited, edited_variant = (str(uuid4()) for _ in range(3))
+        self.assertEqual(self.post(answer_id=aid, request_id=original_variant).json["state"], "saved")
+        self.assertEqual(self.edit(pid, "edited keyword", rid=edited).json["state"], "saved")
+        self.assertEqual(self.calls[-1], ("edited keyword", [("user","earlier"), ("model","Answer to earlier")]))
+        self.assertEqual(self.post(answer_id=aid, request_id=edited_variant, revision_id=edited).json["state"], "saved")
+        self.assertEqual(self.calls[-1][0], "edited keyword")
+        pair = self.status()["exchanges"][str(aid)]
+        self.assertEqual([[v["version_id"] for v in r["answers"]] for r in pair["revisions"]],
+                         [[None, original_variant], [None, edited_variant]])
+        self.assertEqual(len(self.db.records["messages"]), 4)
+        self.assertIn(b"edited keyword", self.user.get("/?conversation_id=1").data)
+        self.assertEqual(self.user.get("/search-messages?q=edited%20keyword&role=user").json["matches"][0]["message_id"], pid)
+        self.assertFalse(self.user.get("/search-messages?q=original").json["matches"])
+        root = "/export-conversation/1?format="
+        for mode in ("clean", "successful", "complete"):
+            for fmt in ("txt", "md", "pdf", "json"):
+                result = self.user.get(root+fmt+"&mode="+mode)
+                self.assertEqual(result.status_code, 200)
+                if fmt == "pdf":
+                    self.assertTrue(result.data.startswith(b"%PDF"))
+                elif fmt == "json":
+                    contents = [row["content"] for row in result.json["messages"]]
+                    self.assertEqual(contents.count("edited keyword"), 1)
+                    self.assertEqual("original" in contents, mode == "complete")
+                elif mode == "complete":
+                    self.assertIn(b"Exchange revision 2", result.data)
+        selected = self.user.post(root+"json&mode=complete", data={
+            "csrf_token":"test-token", "selection":"selected", "group_ids":str(pid)}).json["messages"]
+        self.assertEqual([row["content"] for row in selected],
+                         ["original", "Answer to original", "Answer to original",
+                          "edited keyword", "Answer to edited keyword", "Answer to edited keyword"])
+        self.assertEqual([row["exchange_revision"] for row in selected], [1,1,1,2,2,2])
+        report = self.user.get("/dashboard/export?format=json&period=all").json
+        self.assertEqual(report["edit_usage"]["known_tokens"], 12)
+        self.assertEqual(report["regeneration_usage"]["known_tokens"], 24)
+        self.assertIn(b"Edited prompt generation usage", self.user.get("/dashboard?tab=analytics&period=all").data)
+
+    def test_followup_freezes_pair_even_if_followup_is_deleted(self):
+        pid, aid = self.send("first")
+        edit = str(uuid4())
+        self.assertEqual(self.edit(pid, "first edited", rid=edit).status_code, 200)
+        self.assertEqual(self.post("/selection", answer_id=aid, version_id=None, revision_id=edit,
+                                   pick_revision=True).status_code, 200)
+        self.assertEqual(self.edit(pid, "stale", revision=edit).status_code, 409)
+        self.assertEqual(self.post("/selection", answer_id=aid, version_id=edit, revision_id=None,
+                                   pick_revision=True).status_code, 200)
+        followup, _ = self.send("second")
+        self.assertEqual(self.calls[-1][1], [("user","first edited"), ("model","Answer to first edited")])
+        self.assertEqual(self.post("/selection", answer_id=aid, version_id=None, revision_id=edit,
+                                   pick_revision=True).status_code, 409)
+        self.assertEqual(self.post("/delete", prompt_id=followup).status_code, 200)
+        self.assertEqual(self.edit(pid, "still frozen", revision=edit).status_code, 409)
+        self.assertTrue(self.status()["exchanges"][str(aid)]["frozen"])
+
+    def test_deletion_uses_only_verified_link_and_cascades(self):
+        self.db.records["messages"].extend([
+            dict(id=i,conversation_id=1,role=role,status=status,content=f"legacy {i}",
+                 created_at="2026-11-08T01:00:00Z")
+            for i, role, status in [(1,"user","completed"), (2,"user","failed"), (3,"ai",None)]])
+        before = deepcopy(self.db.records["messages"])
+        for pid in (1,2,3):
+            self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 404)
+            self.assertEqual(self.edit(pid, "change legacy").status_code, 404)
+        self.assertEqual(before, self.db.records["messages"])
+        first, first_ai = self.send("first linked")
+        middle, middle_ai = self.send("middle linked")
+        edit = str(uuid4())
+        self.assertEqual(self.edit(middle, "middle edited", rid=edit).status_code, 200)
+        self.assertEqual(self.post(answer_id=middle_ai, request_id=str(uuid4()), revision_id=edit).status_code, 200)
+        last, last_ai = self.send("last linked")
+        snapshot = deepcopy(self.db.records["messages"])
+        self.db.fail_delete = True
+        self.assertEqual(self.post("/delete", prompt_id=middle).status_code, 503)
+        self.assertEqual(snapshot, self.db.records["messages"])
+        self.db.fail_delete = False
+        self.assertEqual(self.post("/delete", prompt_id=middle, answer_id=last_ai).status_code, 200)
+        self.assertEqual([r["id"] for r in self.db.records["messages"]], [1,2,3,first,first_ai,last,last_ai])
+        self.assertEqual(self.post("/delete", prompt_id=middle).status_code, 404)
+        self.assertEqual(self.db.claims, [])
+        self.assertEqual(self.post(answer_id=last_ai, request_id=edit).json["state"], "duplicate")
+        self.assertFalse(self.user.get("/search-messages?q=middle").json["matches"])
+        self.assertEqual(self.post("/delete", prompt_id=first).status_code, 200)
+        self.assertEqual(self.post("/delete", prompt_id=last).status_code, 200)
+        self.assertTrue(self.db.records["conversations"][0]["is_pinned"])
+
+    def test_confirmed_new_standalone_failure_can_be_deleted_without_neighbors(self):
+        pid, aid = self.send("keep this pair")
+        self.module.client.chats.create.side_effect = None
+        self.module.client.chats.create.return_value.send_message.return_value = SimpleNamespace(text="")
+        failure = self.user.post("/", data={"conversation_id": 1, "prompt":"failed standalone",
+            "csrf_token":"test-token", "model_id":"gemini-3.6-flash"}).json
+        self.assertEqual(failure["outcome"], "failed")
+        failed = failure["user_message_id"]
+        self.assertEqual(self.status()["failed_prompts"], [failed])
+        self.assertEqual(self.edit(failed, "forbidden edit").status_code, 404)
+        result = self.post("/delete", prompt_id=failed)
+        self.assertEqual(result.json, {"state":"deleted", "answer_id":None})
+        self.assertEqual([row["id"] for row in self.db.records["messages"]], [pid, aid])
+        self.assertEqual(self.status()["failed_prompts"], [])
+
+    def test_optional_owner_checked_completion_stays_supported(self):
+        previous = self.module.app.config["AI_COMPLETION_RPC"]
+        try:
+            self.module.app.config["AI_COMPLETION_RPC"] = "complete_ai_prompt_with_model_v2"
+            pid, aid = self.send("v2 verified turn")
+            self.assertEqual(self.status()["exchanges"][str(aid)]["prompt_id"], str(pid))
+        finally:
+            self.module.app.config["AI_COMPLETION_RPC"] = previous
+
+    def test_validation_and_ownership(self):
+        pid, aid = self.send("same text")
+        foreign, _ = self.send("private", 3, self.client(2))
+        for value in ("", "   ", "same text", "x"*32001, "\x00", 99):
+            self.assertEqual(self.edit(pid, value).status_code, 400)
+        self.assertEqual(self.edit(foreign, "attack", cid=3).status_code, 404)
+        self.assertEqual(self.post("/delete", 3, prompt_id=foreign).status_code, 404)
+        self.assertEqual(self.post("/delete", prompt_id=foreign).status_code, 404)
+        self.assertEqual(self.post("/delete", prompt_id=aid).status_code, 404)
+        self.assertEqual(self.user.post("/conversation/1/regeneration/edit", json={}).status_code, 403)
+        self.assertEqual(self.user.post("/conversation/1/regeneration/delete", json={}).status_code, 403)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_concurrent_edit_blocks_chat_mutations_and_account_generation(self):
+        pid, aid = self.send("base")
+        _, other_ai = self.send("other chat", 2)
+        started, release = Event(), Event()
+        def provider(model, history):
+            real = self.provider(model, history)
+            def send(prompt):
+                if prompt == "working edit":
+                    started.set()
+                    if not release.wait(8):
+                        raise RuntimeError("fixture expired")
+                return real.send_message(prompt)
+            return SimpleNamespace(send_message=send)
+        self.module.client.chats.create.side_effect = provider
+        with ThreadPoolExecutor() as workers:
+            future = workers.submit(self.edit, pid, "working edit", client=self.client(1))
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 409)
+                self.assertEqual(self.post(answer_id=aid, request_id=str(uuid4())).status_code, 409)
+                self.assertEqual(self.post(cid=2, answer_id=other_ai, request_id=str(uuid4())).status_code, 409)
+                self.assertEqual(self.user.post("/", data={"conversation_id": 1, "prompt":"blocked",
+                    "csrf_token":"test-token"}).json["error_code"], "request_in_progress")
+                self.send("allowed other chat", 2)
+            finally:
+                release.set()
+            self.assertEqual(future.result().status_code, 200)
+
+    def test_ambiguous_edit_checks_status_and_fences_late_finish(self):
+        pid, aid = self.send("base")
+        old, new = str(uuid4()), str(uuid4())
+        self.module.client.chats.create.side_effect = None
+        self.module.client.chats.create.return_value.send_message.side_effect = TimeoutError("private")
+        self.assertEqual(self.edit(pid, "uncertain edit", rid=old).json["state"], "unknown")
+        self.assertEqual(self.edit(pid, "retry", replace=old, acknowledged=True).status_code, 409)
+        self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 409)
+        self.db.clock = 360
+        self.assertTrue(self.status()["active"]["can_retry"])
+        self.assertEqual(self.status()["active"]["edit_prompt"], "uncertain edit")
+        self.assertEqual(self.status()["exchanges"][str(aid)]["revisions"][0]["prompt"]["content"], "base")
+        self.module.client.chats.create.side_effect = self.provider
+        self.assertEqual(self.edit(pid, "recovered", rid=new, replace=old, acknowledged=True).status_code, 200)
+        self.assertEqual(self.db.operation("finish", 1, rid=old, outcome="saved",
+                                           payload={"content":"late"}), {"state":"superseded"})
+        self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 200)
+        self.assertEqual(self.db.operation("finish", 1, rid=old, outcome="saved",
+                                           payload={"content":"late"}), {"state":"missing"})

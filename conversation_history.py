@@ -2,6 +2,7 @@
 
 
 from response_regeneration import effective_query
+from dashboard_metrics import PAGE_SIZE
 
 
 def load_provider_history(database, conversation_id, user_id, types, before_id=None):
@@ -18,52 +19,38 @@ def load_provider_history(database, conversation_id, user_id, types, before_id=N
     if not conversation.data:
         raise PermissionError("Conversation not found.")
 
-    # Load only this conversation's saved messages
     def query(table):
-        rows = table.select("role, content, status").eq("conversation_id", conversation_id)
+        rows = table.select("*").eq("conversation_id", conversation_id)
         if before_id is not None:
             rows = rows.lt("id", before_id)
         return rows.order("id")
 
-    result = effective_query(database, query)
-
+    # Page before pairing so a pair spanning two pages remains intact.
+    messages = []
+    while True:
+        start = len(messages)
+        batch = effective_query(database, lambda table: query(table).range(start, start + PAGE_SIZE - 1)).data or []
+        messages.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            break
+    replies = {row["reply_to_message_id"]: row for row in messages
+               if row["role"] == "ai" and row.get("reply_to_message_id") is not None}
     history = []
-    pending_user_message = None
 
-    for message in result.data:
-        if message["role"] == "user":
-            if message["status"] == "completed":
-                pending_user_message = message["content"]
-            else:
-                pending_user_message = None
+    def append_pair(prompt, answer):
+        for role, row in (("user", prompt), ("model", answer)):
+            history.append(types.Content(role=role, parts=[types.Part.from_text(text=row["content"])]))
 
-        elif message["role"] == "ai":
-            # Add only complete user/AI turns.
-            if pending_user_message is not None:
-                history.append(
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_text(
-                                text=pending_user_message
-                            )
-                        ]
-                    )
-                )
-
-                history.append(
-                    types.Content(
-                        role="model",
-                        parts=[
-                            types.Part.from_text(
-                                text=message["content"]
-                            )
-                        ]
-                    )
-                )
-
-                pending_user_message = None
-
+    pending = None
+    for row in messages:
+        if row["role"] == "user":
+            pending = row if row.get("status") == "completed" else None
+            if pending and row["id"] in replies:
+                append_pair(row, replies[row["id"]])
+                pending = None
+        elif row["role"] == "ai" and not row.get("reply_to_message_id") and pending:
+            append_pair(pending, row)
+            pending = None
     return history
 
 

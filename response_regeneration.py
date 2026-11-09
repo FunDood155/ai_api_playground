@@ -34,7 +34,7 @@ def effective_query(database, query):
 def read_versions(database, user_id, conversation_id):
     try:
         return fetch_pages(lambda: database.table(REQUESTS).select(
-            "request_id,answer_id,version_number,selected,finished_at," + ",".join(VERSION_FIELDS)
+            "*"
         ).eq("user_id", user_id).eq("conversation_id", conversation_id).eq("state", "saved")
           .order("answer_id").order("version_number"))
     except APIError as error:
@@ -47,6 +47,8 @@ def version_rows(originals, variants):
     """Keep canonical IDs and timestamps for grouping and date filtering."""
     grouped = {}
     for row in variants:
+        if row.get("edit_prompt") is not None or row.get("revision_id") is not None:
+            continue
         grouped.setdefault(row["answer_id"], []).append(row)
     result = {}
     for message in originals:
@@ -65,16 +67,86 @@ def version_rows(originals, variants):
     return result
 
 
-def regeneration_usage(database, user_id, window):
+def exchange_rows(originals, variants):
+    """Project saved edits and per-prompt answers without changing canonical IDs."""
+    variants = sorted(variants, key=lambda row: row["version_number"])
+    messages = {row["id"]: row for row in originals}
+    by_answer = {}
+    for row in variants:
+        by_answer.setdefault(row["answer_id"], []).append(row)
+    result = {}
+    for answer in originals:
+        prompt = messages.get(answer.get("reply_to_message_id"))
+        if answer["role"] != "ai" or not prompt or prompt["role"] != "user":
+            continue
+        rows = by_answer.get(answer["id"], [])
+        edits = [row for row in rows if row.get("edit_prompt") is not None]
+        revisions = []
+        for index, edit in enumerate([None, *edits], 1):
+            revision_id = edit["request_id"] if edit else None
+            alternatives = [row for row in rows if row.get("revision_id") == revision_id
+                            and row.get("edit_prompt") is None]
+            prompt_row = {**prompt, "content": edit["edit_prompt"] if edit else prompt["content"]}
+            base = {**answer, "version_number": 1, "version_id": None,
+                    "selected": not any(row["selected"] for row in alternatives)}
+            if edit:
+                base.update({key: edit.get(key) for key in VERSION_FIELDS},
+                            version_created_at=edit["finished_at"])
+                prompt_row["version_created_at"] = edit["finished_at"]
+            options = [base]
+            for number, row in enumerate(alternatives, 2):
+                options.append({**base, **{key: row.get(key) for key in VERSION_FIELDS},
+                                "version_number": number, "version_id": row["request_id"],
+                                "selected": row["selected"], "version_created_at": row["finished_at"]})
+            revisions.append({
+                "id": revision_id, "number": index,
+                "selected": edit["exchange_selected"] if edit else not any(
+                    row["exchange_selected"] for row in edits
+                ),
+                "prompt": prompt_row, "answers": options,
+            })
+        result[answer["id"]] = {
+            "prompt_id": str(prompt["id"]), "frozen": bool(prompt.get("exchange_frozen")),
+            "revisions": revisions,
+        }
+    return result
+
+
+def selected_exchange(exchange):
+    revision = next(row for row in exchange["revisions"] if row["selected"])
+    return revision["prompt"], next(row for row in revision["answers"] if row["selected"])
+
+
+def expand_complete_history(groups, versions, exchanges):
+    """Keep each edited prompt immediately before its own answers in exports."""
+    result = []
+    for group in groups:
+        exchange = next((exchanges[m["id"]] for m in group["messages"] if m["id"] in exchanges), None)
+        if exchange and len(group["messages"]) == 2:
+            for revision in exchange["revisions"]:
+                label = {"exchange_revision": revision["number"], "exchange_revision_id": revision["id"],
+                         "exchange_effective": revision["selected"]}
+                result.append({**revision["prompt"], **label})
+                result.extend({**answer, **label} for answer in revision["answers"])
+        else:
+            for message in group["messages"]:
+                result.extend(versions.get(message["id"], [message]))
+    return result
+
+
+def regeneration_usage(database, user_id, window, *, edits=False):
     try:
         rows = fetch_pages(lambda: database.table(REQUESTS).select(
-            "request_id,state,started_at,ai_model_attempts,ai_model_usage"
+            "*"
         ).eq("user_id", user_id).order("request_id"))
     except APIError as error:
         if not schema_missing(error):
             raise
         return None
-    rows = [row for row in rows if in_window(row["started_at"], window)]
+    if edits and not any("edit_prompt" in row for row in rows):
+        return None
+    rows = [row for row in rows if in_window(row["started_at"], window)
+            and (row.get("edit_prompt") is not None) == edits]
     return {
         "requests": len(rows), "saved": sum(row["state"] == "saved" for row in rows),
         "known_attempts": sum(len(attempts_for(row)) for row in rows),
@@ -110,7 +182,8 @@ def install_regeneration_routes(app, database, provider_chat):
         errors = {
             "missing": (404, "Conversation or response version not found."),
             "ineligible": (409, "Only the latest completed reply can be changed. Check status."),
-            "busy": (409, "A regeneration is already active or unresolved. Check its status."),
+            "busy": (409, "A generation is already active or unresolved. Check its status."),
+            "invalid_edit": (400, "Enter a changed prompt of at most 32,000 characters."),
             "duplicate": (409, "This request has already been received. Check status."),
             "changed": (409, "The previous request has changed. Check status before retrying."),
             "unknown": (503, "The outcome is unclear. Check saved status before trying again."),
@@ -120,7 +193,9 @@ def install_regeneration_routes(app, database, provider_chat):
         if state in errors:
             code, error = errors[state]
             return jsonify(**result, error=error), code
-        return jsonify(result)
+        response = jsonify(result)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/conversation/<int:conversation_id>/regeneration")
     def regeneration_status(conversation_id):
@@ -139,15 +214,22 @@ def install_regeneration_routes(app, database, provider_chat):
             if state["state"] != "ready":
                 return reply(state)
             rows = read_versions(database(), uid, conversation_id)
-            originals = []
-            if rows:
-                ids = sorted({row["answer_id"] for row in rows})
-                for offset in range(0, len(ids), 80):
-                    group = ids[offset:offset + 80]
-                    originals.extend(fetch_pages(lambda: database().table("messages").select(
-                        "id,role,created_at," + ",".join(VERSION_FIELDS)
-                    ).eq("conversation_id", conversation_id).in_("id", group).order("id")))
+            originals = fetch_pages(lambda: database().table("messages").select("*")
+                                    .eq("conversation_id", conversation_id).order("id"))
             state["versions"] = version_rows(originals, rows)
+            exchanges = exchange_rows(originals, rows)
+            if exchanges:
+                state["exchanges"] = exchanges
+            state["failed_prompts"] = [str(row["id"]) for row in originals if row["role"] == "user"
+                                       and row.get("managed_prompt") and row.get("status") == "failed"]
+            state["pending_send"] = any(row["role"] == "user" and row.get("status") == "pending"
+                                        for row in originals)
+            active = state.get("active")
+            if active and active["conversation_id"] == conversation_id:
+                operations = database().table(REQUESTS).select("*").eq("user_id", uid).eq(
+                    "conversation_id", conversation_id).eq("request_id", active["id"]).execute().data
+                if operations and operations[0].get("edit_prompt") is not None:
+                    active["edit_prompt"] = operations[0]["edit_prompt"]
             if requested is not None:
                 results = database().table(REQUESTS).select("request_id,state").eq("user_id", uid).eq(
                     "conversation_id", conversation_id).eq("request_id", requested).execute().data
@@ -166,16 +248,36 @@ def install_regeneration_routes(app, database, provider_chat):
         except Exception:
             return unavailable()
 
+    def owned_prompt_target(uid, cid, pid):
+        db = database()
+        if not db.table("conversations").select("id").eq("id", cid).eq("user_id", uid).execute().data:
+            return None
+        prompts = db.table("messages").select("*").eq("conversation_id", cid).eq("id", pid).eq("role", "user").execute().data
+        if not prompts:
+            return None
+        prompt = prompts[0]
+        if not prompt.get("verified_prompt") and not prompt.get("managed_prompt"):
+            return None
+        rows = db.table("messages").select("id").eq("conversation_id", cid).eq("role", "ai").eq(
+            "reply_to_message_id", pid).execute().data
+        if prompt.get("verified_prompt") and prompt.get("status") == "completed" and len(rows) == 1:
+            return {"answer_id": rows[0]["id"]}
+        if prompt.get("managed_prompt") and prompt.get("status") == "failed" and not rows:
+            return {"answer_id": None}
+        return None
+
     @app.post("/conversation/<int:conversation_id>/regeneration")
+    @app.post("/conversation/<int:conversation_id>/regeneration/edit")
     def regenerate_response(conversation_id):
+        editing = request.path.endswith("/edit")
         if "user_id" not in session:
             return jsonify(error="Please log in again."), 401
-        if request.content_length is None or request.content_length > 1024:
+        if request.content_length is None or request.content_length > (400000 if editing else 1024):
             return jsonify(error="Invalid request size."), 400
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify(error="Invalid regeneration request."), 400
-        aid = answer_id(data.get("answer_id"))
+        aid = answer_id(data.get("prompt_id" if editing else "answer_id"))
         if aid is None:
             return jsonify(error="Invalid reply ID."), 400
         uid = session["user_id"]
@@ -189,8 +291,27 @@ def install_regeneration_routes(app, database, provider_chat):
         except ValueError:
             return jsonify(error="Invalid request ID or missing recovery acknowledgment."), 400
 
+        edited = data.get("prompt") if editing else None
+        if editing:
+            if not isinstance(edited, str) or not edited.strip() or len(edited.strip()) > 32000 or "\x00" in edited:
+                return reply({"state": "invalid_edit"})
+            edited = edited.strip()
         try:
-            result = rpc("claim", uid=uid, cid=conversation_id, aid=aid, rid=rid, replace_id=replace)
+            revision = None if data.get("revision_id") is None else request_uuid(data["revision_id"])
+        except ValueError:
+            return jsonify(error="Invalid revision ID."), 400
+        try:
+            if editing:
+                target = owned_prompt_target(uid, conversation_id, aid)
+                aid = target and target["answer_id"]
+                if aid is None:
+                    return reply({"state": "missing"})
+            params = dict(uid=uid, cid=conversation_id, aid=aid, rid=rid, replace_id=replace)
+            if editing or "revision_id" in data:
+                result = rpc("exchange_claim", **params, edited=edited,
+                             expected_revision=revision, check_revision=True)
+            else:
+                result = rpc("claim", **params)
         except Exception:
             return unavailable()
         if result["state"] != "claimed":
@@ -201,8 +322,10 @@ def install_regeneration_routes(app, database, provider_chat):
         try:
             config = database().table("conversations").select("model_id,fallback_mode,fallback_models").eq(
                 "id", conversation_id).eq("user_id", uid).execute().data[0]
-            prompt = database().table("messages").select("content").eq(
-                "id", result["prompt_id"]).eq("conversation_id", conversation_id).execute().data[0]["content"]
+            prompt = result.get("prompt")
+            if prompt is None:  # Pre-upgrade Feature 6 RPC
+                prompt = database().table("messages").select("content").eq(
+                    "id", result["prompt_id"]).eq("conversation_id", conversation_id).execute().data[0]["content"]
             preferred = config.get("model_id")
             mode = config.get("fallback_mode")
             order = resolve_model_attempts(
@@ -265,6 +388,32 @@ def install_regeneration_routes(app, database, provider_chat):
         if aid is None:
             return jsonify(error="Invalid reply ID."), 400
         try:
-            return reply(rpc("select", uid=session["user_id"], cid=conversation_id, aid=aid, rid=rid))
+            expected = None if data.get("revision_id") is None else request_uuid(data["revision_id"])
+        except ValueError:
+            return jsonify(error="Invalid revision ID."), 400
+        try:
+            params = dict(uid=session["user_id"], cid=conversation_id, aid=aid, rid=rid)
+            if "revision_id" in data or data.get("pick_revision") is True:
+                return reply(rpc("exchange_select", **params, expected_revision=expected,
+                                 pick_revision=data.get("pick_revision") is True, check_revision=True))
+            return reply(rpc("select", **params))
+        except Exception:
+            return unavailable()
+
+    @app.post("/conversation/<int:conversation_id>/regeneration/delete")
+    def delete_exchange(conversation_id):
+        if "user_id" not in session:
+            return jsonify(error="Please log in again."), 401
+        if request.content_length is None or request.content_length > 1024:
+            return jsonify(error="Invalid request size."), 400
+        data = request.get_json(silent=True)
+        pid = answer_id(data.get("prompt_id")) if isinstance(data, dict) else None
+        if pid is None:
+            return jsonify(error="Invalid prompt ID."), 400
+        uid = session["user_id"]
+        try:
+            if owned_prompt_target(uid, conversation_id, pid) is None:
+                return reply({"state": "missing"})
+            return reply(rpc("delete_exchange", uid=uid, cid=conversation_id, pid=pid))
         except Exception:
             return unavailable()

@@ -7,12 +7,12 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
-async function main() {
+async function main(exchangeScenarios) {
   let chromium;
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),'--regeneration'],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),exchangeScenarios?'--exchanges':'--regeneration'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -61,6 +61,9 @@ async function main() {
       assert.ok(Math.abs(copy.y+copy.height/2-regenerate.y-regenerate.height/2)<=1,'actions must share a centerline');
       assert.ok(regenerate.x>=copy.x+copy.width&&regenerate.x-copy.x-copy.width<=10,'Regenerate must sit beside Copy');
     }
+    if (exchangeScenarios) {
+      await exchangeScenarios({scenario,open,base});
+    } else {
     await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{
       await open(page,context);
       const reply=page.locator('#message-2'),regenerate=reply.getByRole('button',{name:'Regenerate',exact:true});
@@ -221,10 +224,12 @@ async function main() {
         await reply.getByText('2 / 2',{exact:true}).waitFor();
       },{reducedMotion:'reduce'});
     }
+    }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {
     clearTimeout(timer);if(browser)await browser.close();server.kill();
     await new Promise(resolve=>{if(server.exitCode!==null)return resolve();server.once('exit',resolve);setTimeout(resolve,2000).unref();});
   }
 }
-main().then(code=>{process.exitCode=code;}).catch(e=>{console.error(e.message);process.exitCode=1;});
+module.exports = main;
+if (require.main === module) main().then(code=>{process.exitCode=code;}).catch(e=>{console.error(e.message);process.exitCode=1;});

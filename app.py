@@ -13,7 +13,8 @@ from conversation_export import (
 )
 from conversation_history import load_chat_page_history, load_provider_history
 from response_regeneration import (
-    effective_query, install_regeneration_routes, read_versions, regeneration_usage, version_rows,
+    effective_query, exchange_rows, expand_complete_history, install_regeneration_routes, read_versions,
+    regeneration_usage, selected_exchange, version_rows,
 )
 from conversation_titles import (
     fallback_title, generate_title, issue_title_ticket,
@@ -329,7 +330,7 @@ def home():
             if e.code == "P0001" and e.message == "tarvx_regeneration_in_progress":
                 return jsonify(
                     error_code="request_in_progress",
-                    error="This conversation has a regeneration in progress or awaiting a status check."
+                    error="This conversation has another message or generation in progress, or needs a status check."
                 ), 409
             if (
                 str(e.code) == "23505"
@@ -382,7 +383,19 @@ def home():
             if rpc_name == "complete_ai_prompt_with_model_v2":
                 completion_params["p_user_id"] = session["user_id"]
             completion_started = True
-            completion = supabase.rpc(rpc_name, completion_params).execute()
+            if rpc_name == "complete_ai_prompt_with_model":
+                try:
+                    completion = supabase.rpc("tarvx_regen_complete_linked", {
+                        **completion_params, "p_user_id": session["user_id"],
+                    }).execute()
+                except PostgrestAPIError as error:
+                    # PostgREST did not dispatch the absent RPC. Never fall back
+                    # after an ambiguous write or when v2 was explicitly chosen.
+                    if error.code != "PGRST202":
+                        raise
+                    completion = supabase.rpc(rpc_name, completion_params).execute()
+            else:
+                completion = supabase.rpc(rpc_name, completion_params).execute()
 
             if completion.data is not True:
                 return jsonify({
@@ -457,6 +470,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
+                "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,
                 "attempted_models": [a["model_id"] for a in e.attempts],
@@ -690,10 +704,17 @@ def _export_versions(conversation_id, mode):
     originals = load_export_messages(supabase, conversation_id, "*")
     variants = read_versions(supabase, session["user_id"], conversation_id)
     versions = version_rows(originals, variants)
+    exchanges = exchange_rows(originals, variants)
     if mode != "complete":
-        originals = [next(row for row in versions[m["id"]] if row["selected"])
-                     if m["id"] in versions else m for m in originals]
-    return originals, versions
+        originals = effective_export_rows(originals, versions, exchanges)
+    return originals, versions, exchanges
+
+
+def effective_export_rows(originals, versions, exchanges):
+    selected = {row["id"]: row for exchange in exchanges.values() for row in selected_exchange(exchange)}
+    return [selected[m["id"]] if m["id"] in selected else
+            next(row for row in versions[m["id"]] if row["selected"]) if m["id"] in versions else m
+            for m in originals]
 
 
 @app.route("/export-conversation/<int:conversation_id>/messages", methods=["GET"])
@@ -725,10 +746,9 @@ def get_export_messages(conversation_id):
                 "error": "Conversation not found."
             }), 404
 
-        messages, versions = _export_versions(conversation_id, export_mode)
+        messages, versions, exchanges = _export_versions(conversation_id, export_mode)
         if export_mode == "complete":
-            messages = [next(row for row in versions[m["id"]] if row["selected"])
-                        if m["id"] in versions else m for m in messages]
+            messages = effective_export_rows(messages, versions, exchanges)
 
         groups = build_dated_export_groups(
             messages, export_mode, start, end
@@ -790,7 +810,7 @@ def export_conversation(conversation_id):
 
     conversation = conversation_result.data[0]
 
-    messages, versions = _export_versions(conversation_id, export_mode)
+    messages, versions, exchanges = _export_versions(conversation_id, export_mode)
 
     groups = build_dated_export_groups(
         messages, export_mode, start, end
@@ -815,7 +835,7 @@ def export_conversation(conversation_id):
     ]
 
     if export_mode == "complete":
-        messages = [version for message in messages for version in versions.get(message["id"], [message])]
+        messages = expand_complete_history(groups, versions, exchanges)
 
     if selected and not messages:
         return "No messages selected.", 400
@@ -911,10 +931,12 @@ def dashboard():
 
     stats = None
     regeneration_stats = None
+    edit_stats = None
     if active_tab in ("Overview", "Analytics", "Activity"):
         conversations, messages = load_user_history(supabase, session["user_id"])
         stats = build_dashboard(conversations, messages, window, GEMINI_MODELS)
         regeneration_stats = regeneration_usage(supabase, session["user_id"], window)
+        edit_stats = regeneration_usage(supabase, session["user_id"], window, edits=True)
 
     # Session-bound token protects profile POSTs independently of SameSite cookies.
     if "dashboard_csrf" not in session:
@@ -926,7 +948,7 @@ def dashboard():
     }
     response = make_response(render_template(
         "dashboard.html", tabs=tabs, active_tab=active_tab,
-        stats=stats, regeneration_stats=regeneration_stats, window=window, account=public_account,
+        stats=stats, regeneration_stats=regeneration_stats, edit_stats=edit_stats, window=window, account=public_account,
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
@@ -959,6 +981,7 @@ def dashboard_export():
             "period": window["label"], "summary": data["summary"],
             "models": data["models"], "fallback": data["fallback"],
             "requests": data["report_rows"], "attempts": data["attempt_rows"],
+            **({"edit_usage": edits} if (edits := regeneration_usage(supabase, session["user_id"], window, edits=True)) is not None else {}),
             **({"regeneration_usage": regen} if (regen := regeneration_usage(supabase, session["user_id"], window)) is not None else {}),
         }))
     else:

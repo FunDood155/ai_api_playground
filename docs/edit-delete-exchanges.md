@@ -1,0 +1,72 @@
+# Edit and delete sent prompts
+
+New completed exchanges store the canonical user message ID on the canonical
+AI reply (`messages.reply_to_message_id`). A unique index allows one canonical
+answer per prompt. The completion transaction marks the prompt verified and
+inserts the linked reply together. Database checks enforce roles, conversation,
+status, and immutable canonical content for the verified pair. No historical
+rows are paired or backfilled. Legacy unlinked rows do not offer Edit/Delete;
+their existing regeneration keeps its original rules. A new standalone prompt
+can be deleted only after a trusted send is definitively marked failed and has
+no linked reply. Pending and unknown outcomes are protected.
+
+The Feature 6 operation table holds edit requests and response regenerations.
+A saved edit is one prompt/reply revision with attribution, and regeneration rows
+refer to that revision or the original. The effective view retains canonical IDs
+and picks one pair and one answer together. When a follow-up is accepted, earlier
+verified pairs are frozen even if that follow-up is later deleted. Historical
+navigation previews only. The original texts stay available in Complete History;
+other exports and search use the selected content. Dashboard canonical activity
+and model use retain original send records; edits and regenerations appear in
+separate usage totals.
+
+Edit and regeneration share the account-wide operation slot. Sends in another
+conversation still work. A status check after the cooldown can allow an explicit
+retry of an uncertain operation; the earlier Gemini request could still run and
+both may use quota. No request is automatically replayed. Deleting a pair removes
+its content and all versions in one transaction, with no modification to later
+messages. The server retains an opaque one-way request digest without content,
+user IDs or message IDs so a late worker cannot reuse a deleted request ID.
+External Gemini records and independently retained backups are outside deletion.
+
+## Manual Supabase preparation
+
+1. Back up and review first. Use PostgreSQL 15+ with the existing Feature 6
+   migration (`20261109_ai_response_regeneration.sql`) installed and the trusted
+   Flask `service_role` configuration. Verify completion callers use server roles.
+   Stop if the migration preflight rejects the current setup. Pause app writes
+   and wait for active generation before the schema change.
+2. In Supabase SQL Editor, run
+   `migrations/20261109_link_edit_delete_exchanges.sql` as one script. Do not run
+   the optional review-only owner-check migration. If v2 was previously installed
+   and deliberately selected, this migration keeps its signature and reviewed
+   trusted grants. The normal Flask default uses the new owner-checked entry point
+   when available. The old server-only RPC still works for pre-upgrade callers.
+3. Restart locally, open Firefox and send a new prompt in an existing conversation.
+   Use the numeric conversation ID in the read-only query below. Verify the new
+   reply points at the expected completed user row and old replies remain NULL.
+   The query deliberately omits prompt text.
+
+```sql
+SELECT a.id AS ai_message_id, a.reply_to_message_id, p.id AS user_message_id,
+       p.status AS prompt_status, p.verified_prompt, a.created_at
+FROM public.messages AS a
+LEFT JOIN public.messages AS p
+  ON p.id = a.reply_to_message_id AND p.conversation_id = a.conversation_id
+WHERE a.role = 'ai' AND a.conversation_id = 123
+ORDER BY a.id DESC
+LIMIT 20;
+```
+
+Then edit the new prompt, switch prompt/reply versions, regenerate an edited
+revision, and send a follow-up. Confirm older choices are preview-only. Delete
+the older linked exchange, keeping the follow-up and any composer draft. Check
+search, Complete History vs Clean exports, dashboard usage, and that a separate
+account cannot reach the data. Try an older unlinked exchange and verify it has
+no Edit/Delete actions.
+
+The SQL transaction rolls back if a migration statement fails. After a successful
+apply, reverting only the application does not undo schema or deleted content.
+Do not drop link/revision columns to roll back after users create edits. Pause
+writes and plan any schema rollback with a database backup and a review of
+versions to preserve. A successful Delete cannot be undone from TARVX.

@@ -368,7 +368,8 @@ def create_conversation_pdf(title, messages, model_labels=None):
             role += f" ({status})"
 
         story.append(
-            Paragraph(escape(role + (f" [Version {message['version_number']}]"
+            Paragraph(escape(role + (f" [Exchange revision {message['exchange_revision']}]"
+                                     if message.get("exchange_revision") else "") + (f" [Version {message['version_number']}]"
                                      if message.get("version_number") else "")), styles["role"])
         )
 
