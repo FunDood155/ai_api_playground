@@ -102,15 +102,18 @@ class ExchangeDatabase(RegenerationDatabase):
                 return {"state": row["state"]}
             if row["state"] == "superseded":
                 outcome = "superseded"
+            if row.get("cancel_result") == "discarded" and outcome != "unknown":
+                outcome = "superseded"
             if outcome == "saved":
                 versions = [r for r in self.claims if r["answer_id"] == row["answer_id"] and r["state"] == "saved"]
                 for existing in versions:
+                    existing["cancel_restorable"] = False
                     if row["edit_prompt"] is not None:
                         existing["exchange_selected"] = False
                     elif existing["revision_id"] == row["revision_id"]:
                         existing["selected"] = False
                 row.update(selected=row["edit_prompt"] is None, exchange_selected=row["edit_prompt"] is not None,
-                           version_number=len(versions)+2)
+                           version_number=len(versions)+2, cancel_restorable=row["edit_prompt"] is not None)
             row.update(payload, state=outcome)
             if outcome != "unknown":
                 row["finished_at"] = datetime.now(timezone.utc).isoformat()
@@ -141,6 +144,25 @@ class ExchangeDatabase(RegenerationDatabase):
             recent = next((r for r in reversed(self.claims) if r["answer_id"] == latest_id), None)
             return {"state": "ready", "answer_id": latest_id, "prompt_id": prior["id"] if eligible else None,
                     "active": visible, "recent": {"state": recent["state"]} if recent else None}
+        if name == "cancel_edit":
+            row = next((r for r in self.claims if (r["user_id"],r["conversation_id"],r["answer_id"],r["request_id"])
+                        == (uid,cid,aid,rid) and r.get("edit_prompt")), None)
+            if not row or not by_id.get(aid, {}).get("reply_to_message_id"):
+                return {"state":"missing"}
+            if row.get("cancel_result"):
+                return {"state":row["cancel_result"]}
+            if row["state"] in ("running","unknown"):
+                row["cancel_result"] = "discarded"
+                return {"state":"discarded"}
+            if row["state"] == "saved":
+                if not row.get("cancel_restorable") or not row["exchange_selected"] or aid != latest_id or self.active(cid=cid):
+                    return {"state":"saved_unchanged"}
+                row.update(cancel_result="restored", cancel_restorable=False, exchange_selected=False)
+                for old in self.claims:
+                    if old["request_id"] == row["previous_edit_id"] and old["answer_id"] == aid:
+                        old["exchange_selected"] = True
+                return {"state":"restored"}
+            return {"state":"ended"}
         if name == "delete_exchange":
             reply = next((m for m in messages if m.get("reply_to_message_id") == pid), None)
             prompt = by_id.get(pid, {})
@@ -170,6 +192,9 @@ class ExchangeDatabase(RegenerationDatabase):
                         r["edit_prompt"] is None and r["revision_id"] == revision)]
             if rid and not any(r["request_id"] == rid for r in choices):
                 return {"state": "missing"}
+            for old in self.claims:
+                if old["answer_id"] == aid:
+                    old["cancel_restorable"] = False
             for r in choices:
                 r["exchange_selected" if pick_revision else "selected"] = r["request_id"] == rid
             return {"state": "selected"}
@@ -188,5 +213,5 @@ class ExchangeDatabase(RegenerationDatabase):
         self.claims.append(dict(request_id=rid, user_id=uid, conversation_id=cid, answer_id=aid,
                                 state="running", deadline=self.clock+360, checked=False, selected=False,
                                 revision_id=revision if edited is None else None, edit_prompt=edited,
-                                exchange_selected=False, started_at=datetime.now(timezone.utc).isoformat()))
+                                exchange_selected=False, previous_edit_id=revision if edited is not None else None, started_at=datetime.now(timezone.utc).isoformat()))
         return {"state": "claimed", "prompt_id": prior["id"], "prompt": edited if edited is not None else prompt}

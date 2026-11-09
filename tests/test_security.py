@@ -131,7 +131,7 @@ class SecurityRouteTests(unittest.TestCase):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
             'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
-            'set_conversation_state', 'regenerate_response', 'delete_exchange', 'select_response_version'})
+            'set_conversation_state', 'regenerate_response', 'delete_exchange', 'cancel_edited_generation', 'select_response_version'})
 
     def test_missing_wrong_unicode_tokens_rejected_before_side_effects(self):
         urls = ['/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',

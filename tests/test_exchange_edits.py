@@ -234,3 +234,75 @@ class ExchangeEditTests(TestCase):
         self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 200)
         self.assertEqual(self.db.operation("finish", 1, rid=old, outcome="saved",
                                            payload={"content":"late"}), {"state":"missing"})
+
+    def cancel(self, aid, rid, cid=1, client=None):
+        return self.post("/edit/cancel", cid, client, answer_id=aid, request_id=rid)
+
+    def test_cancel_running_edit_retains_account_slot_until_worker_finishes(self):
+        pid, aid = self.send("keep selected")
+        _, other = self.send("other conversation", 2)
+        rid = str(uuid4())
+        entered, release = Event(), Event()
+        def provider(model, history):
+            chat = self.provider(model, history)
+            def send(prompt):
+                entered.set()
+                if not release.wait(8):
+                    raise RuntimeError("fixture expired")
+                return chat.send_message(prompt)
+            return SimpleNamespace(send_message=send)
+        self.module.client.chats.create.side_effect = provider
+        with ThreadPoolExecutor() as workers:
+            work = workers.submit(self.edit, pid, "discard me", rid=rid, client=self.client(1))
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.cancel(aid, rid, cid=2).status_code, 404)
+                self.assertEqual(self.cancel(aid, rid, client=self.client(2)).status_code, 404)
+                self.assertEqual(self.cancel(aid, str(uuid4())).status_code, 404)
+                self.assertEqual(self.user.post("/conversation/1/regeneration/edit/cancel",json={}).status_code,403)
+                self.assertEqual(self.module.app.test_client().post("/conversation/1/regeneration/edit/cancel",json={}).status_code,401)
+                self.assertEqual(self.cancel(aid, rid).json["state"], "discarded")
+                self.assertEqual(self.cancel(aid, rid).json["state"], "discarded")
+                self.assertEqual(self.status()["active"]["cancel_result"], "discarded")
+                self.assertEqual(self.post(cid=2, answer_id=other, request_id=str(uuid4())).status_code,409)
+            finally:
+                release.set()
+            self.assertEqual(work.result().json["state"], "superseded")
+        self.assertIsNone(self.status()["active"])
+        self.assertEqual(len(self.status()["exchanges"][str(aid)]["revisions"]),1)
+        self.assertEqual(len(self.db.records["messages"]),4)
+        report = self.user.get("/dashboard/export?format=json&period=all").json
+        self.assertEqual(report["edit_usage"]["known_tokens"],12)
+
+    def test_completion_wins_restore_only_without_intervening_selection_or_followup(self):
+        pid, aid = self.send("original")
+        first, second, third, fourth = (str(uuid4()) for _ in range(4))
+        self.assertEqual(self.edit(pid,"previous revision",rid=first).status_code,200)
+        self.assertEqual(self.edit(pid,"completed first",revision=first,rid=second).status_code,200)
+        self.assertEqual(self.cancel(aid,second).json["state"],"restored")
+        self.assertEqual(self.cancel(aid,second).json["state"],"restored")
+        revisions = self.status()["exchanges"][str(aid)]["revisions"]
+        self.assertEqual([r["id"] for r in revisions if r["selected"]],[first])
+        self.assertEqual([r["id"] for r in revisions],[None,first,second])
+        self.assertEqual(self.edit(pid,"tab switch",revision=first,rid=third).status_code,200)
+        for target, expected in [(first,third),(third,first)]:
+            self.assertEqual(self.post("/selection",answer_id=aid,version_id=target,
+                                       revision_id=expected,pick_revision=True).status_code,200)
+        self.assertEqual(self.cancel(aid,third).json["state"],"saved_unchanged")
+        self.assertEqual(self.edit(pid,"freeze me",revision=third,rid=fourth).status_code,200)
+        self.send("follow-up")
+        self.assertEqual(self.cancel(aid,fourth).json["state"],"saved_unchanged")
+        self.assertEqual(self.post("/delete",prompt_id=pid).status_code,200)
+        self.assertEqual(self.cancel(aid,fourth).status_code,404)
+
+    def test_cancel_unknown_keeps_slot_and_cooldown(self):
+        pid, aid = self.send("original")
+        rid = str(uuid4())
+        self.module.client.chats.create.side_effect = None
+        self.module.client.chats.create.return_value.send_message.side_effect = TimeoutError("private")
+        self.assertEqual(self.edit(pid,"uncertain",rid=rid).json["state"],"unknown")
+        self.assertEqual(self.cancel(aid,rid).json["state"],"discarded")
+        self.assertFalse(self.status()["active"]["can_retry"])
+        self.assertEqual(self.edit(pid,"retry",replace=rid,acknowledged=True).status_code,409)
+        self.db.clock=360
+        self.assertTrue(self.status()["active"]["can_retry"])

@@ -100,6 +100,62 @@ main(async ({scenario, open, base}) => {
     assert.equal(edits,2);
     assert.equal(await composer.inputValue(),draft);
   }, {viewport:{width:320,height:720},hasTouch:true,isMobile:true});
+  await scenario('icon-only actions and cancel with a lost reply preserve the selected pair', async (page, context) => {
+    await open(page, context);
+    const user = page.locator('.user-message').last(), reply = page.locator('.ai-message').last();
+    const actions = user.locator('.user-message-actions');
+    const composer = page.locator('#prompt-input');
+    const csrf = await page.locator('#prompt-form [name=csrf_token]').inputValue();
+    const control = async form => assert.equal((await context.request.post(base+'/__test__/regeneration',{
+      form:{...form,csrf_token:csrf}
+    })).status(),204);
+    const before = await user.locator(':scope > p').textContent();
+    const previousReply = await reply.locator('.ai-response').textContent();
+    await user.hover();
+    const buttons = actions.locator('button');
+    assert.deepEqual(await buttons.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),
+      ['Copy user message','Edit sent prompt','Delete sent prompt']);
+    for (const item of await buttons.all()) {
+      assert.equal(await item.locator('svg').count(),1);
+      assert.equal(await item.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+      assert.equal(await item.evaluate(n=>n.textContent.trim()),'');
+    }
+    await buttons.nth(1).click();
+    await user.getByRole('button',{name:'Cancel',exact:true}).click();
+    await buttons.nth(1).click();
+    await composer.fill(draft);
+    await user.getByRole('textbox',{name:editName}).fill('This response must never publish');
+    await control({delay:'1'});
+    const route = '**/regeneration/edit/cancel';
+    await page.route(route,async r=>{
+      const response = await r.fetch();
+      assert.equal((await response.json()).state,'discarded');
+      await r.abort();
+    });
+    try {
+      await user.getByRole('button',{name:'Save & Resend'}).click();
+      await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
+      await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+      assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
+      assert.equal(await user.locator(':scope > p').textContent(),before);
+      assert.equal(await reply.locator('.ai-response').textContent(),previousReply);
+      assert.equal(await composer.inputValue(),draft);
+      const other = await context.newPage();
+      await other.goto(base+'/?conversation_id=1');
+      await other.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+      assert.equal(await other.locator('.user-message > p').last().textContent(),before);
+      await other.close();
+    } finally {
+      await control({release:'1'});
+      await page.unroute(route);
+    }
+    await page.getByText('Edit canceled. The previous exchange is unchanged.').waitFor();
+    await page.reload();
+    assert.equal(await user.locator(':scope > p').textContent(),before);
+    assert.equal(await reply.locator('.ai-response').textContent(),previousReply);
+    assert.equal(await composer.inputValue(),draft);
+  });
+
   await scenario('verified actions fit seven themes in archived chats and retain the empty conversation', async (page, context) => {
     await open(page, context);
     const csrf = await page.locator('#prompt-form [name=csrf_token]').inputValue();

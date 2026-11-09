@@ -230,10 +230,12 @@ def install_regeneration_routes(app, database, provider_chat):
                     "conversation_id", conversation_id).eq("request_id", active["id"]).execute().data
                 if operations and operations[0].get("edit_prompt") is not None:
                     active["edit_prompt"] = operations[0]["edit_prompt"]
+                    active["cancel_result"] = operations[0].get("cancel_result")
             if requested is not None:
-                results = database().table(REQUESTS).select("request_id,state").eq("user_id", uid).eq(
+                results = database().table(REQUESTS).select("*").eq("user_id", uid).eq(
                     "conversation_id", conversation_id).eq("request_id", requested).execute().data
                 state["requested"] = results[0]["state"] if results else "not_found"
+                state["requested_cancel"] = results[0].get("cancel_result") if results else None
             for field in ("answer_id", "prompt_id"):
                 if state.get(field) is not None:
                     state[field] = str(state[field])
@@ -397,6 +399,31 @@ def install_regeneration_routes(app, database, provider_chat):
                 return reply(rpc("exchange_select", **params, expected_revision=expected,
                                  pick_revision=data.get("pick_revision") is True, check_revision=True))
             return reply(rpc("select", **params))
+        except Exception:
+            return unavailable()
+
+    @app.post("/conversation/<int:conversation_id>/regeneration/edit/cancel")
+    def cancel_edited_generation(conversation_id):
+        if "user_id" not in session:
+            return jsonify(error="Please log in again."), 401
+        if not valid_csrf(session.get("dashboard_csrf"), request.headers.get("X-CSRF-Token")):
+            return jsonify(error="Invalid security token."), 403
+        if request.content_length is None or request.content_length > 1024:
+            return jsonify(error="Invalid request size."), 400
+        data = request.get_json(silent=True)
+        aid = answer_id(data.get("answer_id")) if isinstance(data, dict) else None
+        if aid is None:
+            return jsonify(error="Invalid reply ID."), 400
+        try:
+            rid = request_uuid(data.get("request_id"))
+        except ValueError:
+            return jsonify(error="Invalid request ID."), 400
+        try:
+            return reply(rpc("cancel_edit", uid=session["user_id"], cid=conversation_id, aid=aid, rid=rid))
+        except APIError as error:
+            if schema_missing(error):
+                return jsonify(error="Install the edit cancellation migration before using Cancel generation."), 503
+            return unavailable()
         except Exception:
             return unavailable()
 

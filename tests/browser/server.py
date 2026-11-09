@@ -69,17 +69,32 @@ def create_app(regeneration=False, exchanges=False):
 
     chat = Mock()
     if regeneration or exchanges:
+        from threading import Event
         db.timeout_next = False
+        release = Event()
+        delayed = False
+
         @module.app.post('/__test__/regeneration')
         def regeneration_control():
             from flask import request
-            if request.form.get('advance'):
+            nonlocal delayed
+            if request.form.get('delay'):
+                release.clear()
+                delayed = True
+            elif request.form.get('release'):
+                release.set()
+            elif request.form.get('advance'):
                 db.clock += 360
             else:
                 db.timeout_next = True
             return '', 204
 
         def send(prompt):
+            nonlocal delayed
+            if delayed:
+                delayed = False
+                if not release.wait(12):
+                    raise TimeoutError("synthetic delayed provider")
             if db.timeout_next:
                 db.timeout_next = False
                 raise TimeoutError("synthetic transport failure")

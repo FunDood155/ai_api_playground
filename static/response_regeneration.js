@@ -11,7 +11,11 @@
     const other = document.createElement("a");
     other.textContent = "Open that conversation";
     other.hidden = true;
-    banner.append(note, check, recover, other);
+    const cancelActive = button("Cancel generation", () => {
+        const active = snapshot?.active;
+        if (active?.edit_prompt) cancelGeneration(active.answer_id, active.id);
+    });
+    banner.append(note, check, recover, cancelActive, other);
 
     let snapshot;
     let busy = false;
@@ -23,6 +27,84 @@
     const exchangeControls = new Map();
     const exchangePreviews = new Map();
     let editor;
+    let cancelAttempt;
+    let cancellationMessage;
+
+    function cancelKey() { return editDraftKey() + "-cancellation"; }
+
+    function rememberCancellation() {
+        try {
+            if (cancelAttempt) sessionStorage.setItem(cancelKey(), JSON.stringify(cancelAttempt));
+            else sessionStorage.removeItem(cancelKey());
+        } catch (_) { /* The status endpoint still exposes confirmed cancellation. */ }
+    }
+
+    function cancelNotice(result) {
+        if (result === "restored") return "The edit had already saved. The previous exchange was restored; the edit remains in history.";
+        if (result === "saved_unchanged") return "The edit had already saved. The selection or conversation changed, so it was left as saved.";
+        if (result === "ended") return "This generation already ended. Review the saved exchange.";
+        return snapshot?.active?.cancel_result === "discarded"
+            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
+            : "Edit canceled. The previous exchange is unchanged.";
+    }
+
+    async function cancelGeneration(id, request) {
+        if (!request || cancelAttempt || isRequestInProgress) return;
+        cancellationMessage = null;
+        cancelAttempt = {id, request, sending: true};
+        lastRequest = request;
+        rememberCancellation();
+        render();
+        showStatus();
+        try {
+            // Read-only checks let the Save request claim its ID before the
+            // cancel mutation. Never repeat the mutation after a lost reply.
+            for (let n = 0; n < 10; n++) {
+                const status = await api(endpoint() + "?request_id=" + encodeURIComponent(request));
+                if (!status.ok) throw new Error("Status unavailable");
+                if (status.data.requested !== "not_found") break;
+                if (n === 9) throw new Error("The edit is not yet visible");
+                await new Promise(resolve => setTimeout(resolve, 125));
+            }
+            const {ok, data} = await api(endpoint() + "/edit/cancel", {answer_id: id, request_id: request});
+            if (!ok) throw new Error(data.error || "Cancellation unconfirmed");
+            cancelAttempt.result = data.state;
+        } catch (_) {
+            // The server may have committed the cancellation despite a lost reply.
+        }
+        cancelAttempt.sending = false;
+        rememberCancellation();
+        needsCheck = true;
+        await refresh();
+        render();
+    }
+
+    function reconcileCancellation(data) {
+        if (!cancelAttempt || cancelAttempt.sending) return;
+        const result = data.requested_cancel || cancelAttempt.result;
+        if (!result) {
+            // The status check itself succeeded. Keep the draft; permit an
+            // explicit cancel again only if the same request is known.
+            if (data.requested !== "not_found" || !busy) {
+                cancelAttempt = null;
+                rememberCancellation();
+                cancellationMessage = "Cancellation was not confirmed. Review saved status before trying again.";
+                return cancellationMessage;
+            }
+            return;
+        }
+        const id = cancelAttempt.id;
+        cancelAttempt = null;
+        rememberCancellation();
+        if (editor?.id === id && ["discarded", "restored", "saved_unchanged", "ended"].includes(result)) {
+            clearEditor();
+            const edit = exchangeControls.get(id)?.edit;
+            (edit && !edit.hidden && !edit.disabled ? edit : promptInput).focus({preventScroll: true});
+        }
+        document.dispatchEvent(new Event("tarvx-effective-history-changed"));
+        if (result === "saved_unchanged" || result === "ended") cancellationMessage = cancelNotice(result);
+        return cancelNotice(result);
+    }
 
     function editDraftKey() {
         return "tarvx-edit-draft-" + chatPageConfig.userId + "-" + conversationIdInput.value;
@@ -31,7 +113,7 @@
     function keepEditDraft() {
         try {
             if (editor) sessionStorage.setItem(editDraftKey(), JSON.stringify({
-                id: editor.id, revision: editor.revision, text: editor.input.value
+                id: editor.id, revision: editor.revision, text: editor.input.value, request: editor.request
             }));
             else sessionStorage.removeItem(editDraftKey());
         } catch (_) { /* An active editor still retains its draft in memory. */ }
@@ -67,6 +149,10 @@
         input.rows = 4;
         input.value = draft ?? pair.selected.prompt.content;
         const cancel = button("Cancel", () => {
+            if (editor?.request || (snapshot?.active?.edit_prompt && snapshot.active.answer_id === id)) {
+                cancelGeneration(id, editor.request || snapshot.active.id);
+                return;
+            }
             clearEditor();
             exchangeControls.get(id)?.edit.focus();
         });
@@ -78,7 +164,7 @@
             if (event.key === "Escape" && !busy) {
                 event.preventDefault();
                 event.stopPropagation();
-                cancel.click();
+                if (!editor?.request) cancel.click();
             }
         });
         form.addEventListener("submit", event => {
@@ -105,6 +191,7 @@
             return;
         }
         editing.request = crypto.randomUUID();
+        keepEditDraft();
         await perform(endpoint() + "/edit", {prompt_id: pair.exchange.prompt_id, prompt,
             revision_id: pair.selected.id, request_id: editing.request,
             ...(replace ? {replace, acknowledged: true} : {})});
@@ -190,12 +277,24 @@
         }
     }
 
-    function userActions(message, remove) {
+    function iconButton(icon, handler, label) {
+        const node = button("", handler, label);
+        node.title = label;
+        node.className = "prompt-action-icon";
+        const paths = icon === "edit"
+            ? '<path d="m16 4 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12z"/>'
+            : '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"/>';
+        node.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+        return node;
+    }
+
+    function userActions(message, remove, edit) {
         const actions = document.createElement("div");
         actions.className = "user-message-actions";
         const copy = message.querySelector(":scope > .copy-message-button");
-        actions.append(remove);
         if (copy) actions.append(copy);
+        if (edit) actions.append(edit);
+        actions.append(remove);
         message.append(actions);
         return actions;
     }
@@ -209,10 +308,9 @@
             const pair = currentExchange(id);
             let ui = exchangeControls.get(id);
             if (!ui || !ui.actions.isConnected) {
-                const edit = button("Edit", () => openEditor(id), "Edit sent prompt");
-                const remove = button("Delete", () => removeExchange(id), "Delete sent prompt");
-                const actions = userActions(message, remove);
-                actions.prepend(edit);
+                const edit = iconButton("edit", () => openEditor(id), "Edit sent prompt");
+                const remove = iconButton("delete", () => removeExchange(id), "Delete sent prompt");
+                const actions = userActions(message, remove, edit);
                 const bar = document.createElement("div");
                 bar.className = "exchange-revision-controls regeneration-controls";
                 const count = document.createElement("span");
@@ -252,8 +350,8 @@
             if (!message) continue;
             let remove = message.querySelector(".delete-failed-prompt");
             if (!remove) {
-                remove = button("Delete", () => removeExchange(null, pid), "Delete failed prompt");
-                remove.className = "delete-failed-prompt";
+                remove = iconButton("delete", () => removeExchange(null, pid), "Delete failed prompt");
+                remove.classList.add("delete-failed-prompt");
                 userActions(message, remove);
             }
             remove.disabled = locked;
@@ -261,7 +359,10 @@
         if (editor) {
             const active = snapshot.active;
             editor.input.disabled = busy;
-            editor.cancel.disabled = busy;
+            const canCancelGeneration = Boolean(editor.request || (active?.edit_prompt && active.answer_id === editor.id));
+            editor.cancel.disabled = Boolean(cancelAttempt) || (busy && !canCancelGeneration);
+            editor.cancel.textContent = canCancelGeneration ? "Cancel generation" : "Cancel";
+            editor.cancel.setAttribute("aria-label", editor.cancel.textContent);
             editor.save.disabled = locked || Boolean(active) || editor.id !== snapshot.answer_id ||
                 editor.revision !== currentExchange(editor.id)?.selected.id;
             editor.save.textContent = busy ? "Saving…" : "Save & Resend";
@@ -298,17 +399,25 @@
         const active = snapshot?.active;
         const isHere = active?.conversation_id === conversationIdInput.value;
         const recent = snapshot?.recent?.state;
-        const stateText = active?.state === "running"
+        const stateText = active?.cancel_result === "discarded"
+            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
+            : active?.state === "running"
             ? (active.edit_prompt ? "An edited prompt is being sent." : "A response is being regenerated.")
             : active?.state === "unknown"
                 ? "The result is unclear. Check saved status before trying again."
                 : recent === "failed" ? "Generation failed. Your saved exchange is unchanged." : "";
         const retryTime = active?.state === "unknown" && isHere && !active.can_retry
             ? " If unresolved, check again after " + new Date(active.retry_after).toLocaleTimeString() + "." : "";
-        const textToShow = text || (busy ? "Working on the generation request…" : stateText + retryTime);
+        const textToShow = text || (cancelAttempt
+            ? (cancelAttempt.sending ? "Checking the edit before cancellation…" : "Cancellation is unconfirmed. Check saved status.")
+            : stateText ? stateText + retryTime
+            : snapshot?.requested_cancel ? cancelNotice(snapshot.requested_cancel)
+            : cancellationMessage || (busy ? "Working on the generation request…" : ""));
         note.textContent = textToShow;
         banner.hidden = !textToShow;
-        check.disabled = busy;
+        check.disabled = Boolean(cancelAttempt?.sending) || (busy && !editor?.request && !active?.cancel_result);
+        cancelActive.hidden = !(isHere && active?.edit_prompt && !active.cancel_result && !editor);
+        cancelActive.disabled = Boolean(cancelAttempt);
         recover.hidden = !(isHere && active?.can_retry);
         recover.disabled = busy;
         recover.textContent = active?.edit_prompt ? "Retry edit" : "Retry regeneration";
@@ -402,6 +511,15 @@
     async function refresh() {
         if (!conversationIdInput.value) return false;
         const ticket = ++revision;
+        if (!snapshot && !cancelAttempt) {
+            try {
+                const stored = JSON.parse(sessionStorage.getItem(cancelKey()));
+                if (stored?.id && stored?.request) {
+                    cancelAttempt = {...stored, sending: false};
+                    lastRequest = stored.request;
+                }
+            } catch (_) { /* Tab storage may be unavailable. */ }
+        }
         try {
             const {ok, data} = await api(endpoint() + (lastRequest ? "?request_id=" + encodeURIComponent(lastRequest) : ""));
             if (ticket !== revision) return false;
@@ -412,18 +530,26 @@
             const first = !snapshot;
             snapshot = data;
             needsCheck = false;
-            if (editor?.request && editor.request === lastRequest && data.requested === "saved") clearEditor();
+            const wasCanceling = Boolean(cancelAttempt);
+            const cancellationNote = reconcileCancellation(data);
+            if (cancelAttempt) needsCheck = true;
+            if (!wasCanceling && editor?.request && (editor.request === lastRequest &&
+                (data.requested === "saved" || data.requested_cancel) ||
+                editor.request === data.active?.id && data.active.cancel_result)) clearEditor();
             render();
             if (first && !editor) {
                 try {
                     const draft = JSON.parse(sessionStorage.getItem(editDraftKey()));
-                    if (draft?.id === snapshot.answer_id &&
+                    if (!data.requested_cancel && !(draft?.request === data.active?.id && data.active?.cancel_result) &&
+                        draft?.id === snapshot.answer_id &&
                         draft.revision === currentExchange(draft.id)?.selected.id && typeof draft.text === "string") {
                         openEditor(draft.id, draft.text, false);
+                        if (editor && data.active?.id === draft.request && !data.active.cancel_result) editor.request = draft.request;
+                        render();
                     } else if (draft) keepEditDraft();
                 } catch (_) { /* Tab storage may be unavailable. */ }
             }
-            showStatus();
+            showStatus(cancellationNote);
             return true;
         } catch (_) {
             if (ticket === revision) showStatus("Unable to check regeneration status.");
@@ -449,6 +575,7 @@
     }
 
     async function perform(url, payload) {
+        cancellationMessage = null;
         busy = true;
         needsCheck = true;
         if (payload.request_id) lastRequest = payload.request_id;
@@ -461,15 +588,20 @@
         } catch (_) {
             error = "The result is unclear. Check saved status before trying again.";
         } finally {
+            busy = false;
             const found = await refresh();
-            if (found && url.endsWith("/edit") && snapshot?.requested === "saved") clearEditor();
+            if (found && !cancelAttempt && url.endsWith("/edit") && snapshot?.requested === "saved") clearEditor();
+            if (found && editor?.request === payload.request_id && !cancelAttempt &&
+                snapshot?.requested !== "running" && snapshot?.requested !== "unknown") {
+                if (editor) { delete editor.request; keepEditDraft(); }
+            }
             if (found && (snapshot?.requested === "saved" || url.endsWith("/selection"))) {
                 document.dispatchEvent(new Event("tarvx-effective-history-changed"));
             }
-            busy = false;
             render();
             showStatus();
-            if (!found || (error && !snapshot?.active && snapshot?.recent?.state !== "saved")) showStatus(error || "Check saved status.");
+            if (!cancelAttempt && !cancellationMessage && !snapshot?.requested_cancel &&
+                (!found || (error && !snapshot?.active && snapshot?.recent?.state !== "saved"))) showStatus(error || "Check saved status.");
         }
     }
 

@@ -70,3 +70,32 @@ apply, reverting only the application does not undo schema or deleted content.
 Do not drop link/revision columns to roll back after users create edits. Pause
 writes and plan any schema rollback with a database backup and a review of
 versions to preserve. A successful Delete cannot be undone from TARVX.
+
+## Cancel an edited generation
+
+After the exchange-link migration above, apply
+`migrations/20261109_cancel_edited_generation.sql` manually. This adds the
+cancellation state to the existing generation table and replaces the RPC
+bodies in one transaction. It does not change historical selections or require
+a backfill. Pause app writes and let active edits settle before applying it.
+Only edits claimed after this migration have a captured selection for
+restoration if their save wins the race.
+
+Cancel generation discards the incoming edit if it is still running. It leaves
+the previously selected exchange effective and preserves any recorded provider
+usage. It does not stop Gemini or free the account slot while a request may
+still be running. The slot releases when the worker confirms a terminal result;
+an unknown outcome keeps the existing cooldown, status check and explicit
+recovery rules. A cancel that arrives just as the request starts waits briefly
+for its ID to become visible. If cancellation cannot be confirmed, check saved
+status before taking further action.
+
+If saving wins first, Cancel restores the prior selection only while the saved
+edit is still eligible and no other selection, regeneration, or follow-up has
+changed it. The saved edit stays in version history. A failed connection during
+Cancel does not trigger another cancellation or another Gemini request.
+
+For a local Firefox check, submit an edit, click Cancel generation while it is
+working, then refresh and compare both messages with the prior exchange. Keep
+an unsent composer draft to verify it survives. Confirm that the prompt action
+icons reveal together on hover and keyboard focus, and stay visible on touch.
