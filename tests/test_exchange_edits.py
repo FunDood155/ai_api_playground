@@ -283,12 +283,17 @@ class ExchangeEditTests(TestCase):
         self.assertEqual(self.cancel(aid,second).json["state"],"restored")
         revisions = self.status()["exchanges"][str(aid)]["revisions"]
         self.assertEqual([r["id"] for r in revisions if r["selected"]],[first])
-        self.assertEqual([r["id"] for r in revisions],[None,first,second])
+        self.assertEqual([r["id"] for r in revisions],[None,first])
+        self.assertEqual([r["number"] for r in revisions],[1,2])
+        self.assertEqual(self.post("/selection",answer_id=aid,version_id=second,
+                                   revision_id=first,pick_revision=True).status_code,404)
         self.assertEqual(self.edit(pid,"tab switch",revision=first,rid=third).status_code,200)
         for target, expected in [(first,third),(third,first)]:
             self.assertEqual(self.post("/selection",answer_id=aid,version_id=target,
                                        revision_id=expected,pick_revision=True).status_code,200)
         self.assertEqual(self.cancel(aid,third).json["state"],"saved_unchanged")
+        self.assertEqual([r["id"] for r in self.status()["exchanges"][str(aid)]["revisions"]],
+                         [None,first,third])
         self.assertEqual(self.edit(pid,"freeze me",revision=third,rid=fourth).status_code,200)
         self.send("follow-up")
         self.assertEqual(self.cancel(aid,fourth).json["state"],"saved_unchanged")
@@ -306,3 +311,54 @@ class ExchangeEditTests(TestCase):
         self.assertEqual(self.edit(pid,"retry",replace=rid,acknowledged=True).status_code,409)
         self.db.clock=360
         self.assertTrue(self.status()["active"]["can_retry"])
+
+    def test_restored_edit_is_absent_from_history_exports_and_context_but_usage_remains(self):
+        pid, aid = self.send("keep original")
+        rid = str(uuid4())
+        self.assertEqual(self.edit(pid,"canceled needle",rid=rid).status_code,200)
+        self.assertEqual(self.cancel(aid,rid).json["state"],"restored")
+        pair = self.status()["exchanges"][str(aid)]
+        self.assertEqual([r["id"] for r in pair["revisions"]],[None])
+        self.assertEqual(self.post("/selection",answer_id=aid,version_id=rid,
+                                   revision_id=None,pick_revision=True).status_code,404)
+        self.assertFalse(self.user.get("/search-messages?q=canceled%20needle").json["matches"])
+        for mode in ("clean","successful","complete"):
+            for fmt in ("json","md","txt","pdf"):
+                export = self.user.get(f"/export-conversation/1?format={fmt}&mode={mode}")
+                self.assertEqual(export.status_code,200)
+                self.assertNotIn(b"canceled needle",export.data)
+                if fmt=="json":
+                    self.assertEqual([m["content"] for m in export.json["messages"]],
+                                     ["keep original","Answer to keep original"])
+        chosen=self.user.post("/export-conversation/1?format=json&mode=complete",data={
+            "csrf_token":"test-token","selection":"selected","group_ids":str(pid)}).json["messages"]
+        self.assertEqual(len(chosen),2)
+        self.assertEqual(self.db.claims[0]["state"],"saved")
+        self.assertEqual(self.db.claims[0]["ai_model_usage"]["total_token_count"],12)
+        report=self.user.get("/dashboard/export?format=json&period=all").json
+        self.assertEqual(report["edit_usage"]["known_tokens"],12)
+        self.assertEqual(self.post("/selection",1,self.client(2),answer_id=aid,version_id=rid,
+                                   revision_id=None,pick_revision=True).status_code,404)
+        self.send("next")
+        self.assertEqual(self.calls[-1][1],[("user","keep original"),("model","Answer to keep original")])
+
+    def test_hidden_edit_children_are_excluded_and_rejected(self):
+        from copy import deepcopy
+        from response_regeneration import exchange_rows, version_rows
+        pid, aid=self.send("base")
+        rid=str(uuid4())
+        self.assertEqual(self.edit(pid,"hidden edit",rid=rid).status_code,200)
+        self.assertEqual(self.cancel(aid,rid).json["state"],"restored")
+        # Compatibility fixture for child variants left by the old selection path.
+        child=deepcopy(self.db.claims[0])
+        child.update(request_id=str(uuid4()),revision_id=rid,edit_prompt=None,
+                     cancel_result=None,exchange_selected=False,selected=True,
+                     content="hidden child",version_number=3)
+        self.db.claims.append(child)
+        self.assertEqual(len(self.status()["exchanges"][str(aid)]["revisions"]),1)
+        self.assertEqual(self.post("/selection",answer_id=aid,version_id=child["request_id"],
+                                   revision_id=None).status_code,404)
+        self.assertEqual(len(exchange_rows(self.db.records["messages"],self.db.claims)[aid]["revisions"]),1)
+        self.assertEqual(version_rows(self.db.records["messages"],self.db.claims),{})
+        self.assertEqual(self.user.get("/dashboard/export?format=json&period=all").json[
+            "regeneration_usage"]["known_tokens"],12)

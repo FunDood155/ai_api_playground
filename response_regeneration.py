@@ -33,20 +33,29 @@ def effective_query(database, query):
 
 def read_versions(database, user_id, conversation_id):
     try:
-        return fetch_pages(lambda: database.table(REQUESTS).select(
+        rows = fetch_pages(lambda: database.table(REQUESTS).select(
             "*"
         ).eq("user_id", user_id).eq("conversation_id", conversation_id).eq("state", "saved")
           .order("answer_id").order("version_number"))
+        return conversation_versions(rows)
     except APIError as error:
         if not schema_missing(error):
             raise
         return []
 
 
+def conversation_versions(rows):
+    """Keep canceled edits and their children in accounting, outside history."""
+    canceled = {(row["answer_id"], row["request_id"]) for row in rows
+                if row.get("edit_prompt") is not None and row.get("cancel_result") == "restored"}
+    return [row for row in rows if (row["answer_id"], row["request_id"]) not in canceled
+            and (row["answer_id"], row.get("revision_id")) not in canceled]
+
+
 def version_rows(originals, variants):
     """Keep canonical IDs and timestamps for grouping and date filtering."""
     grouped = {}
-    for row in variants:
+    for row in conversation_versions(variants):
         if row.get("edit_prompt") is not None or row.get("revision_id") is not None:
             continue
         grouped.setdefault(row["answer_id"], []).append(row)
@@ -69,7 +78,7 @@ def version_rows(originals, variants):
 
 def exchange_rows(originals, variants):
     """Project saved edits and per-prompt answers without changing canonical IDs."""
-    variants = sorted(variants, key=lambda row: row["version_number"])
+    variants = sorted(conversation_versions(variants), key=lambda row: row["version_number"])
     messages = {row["id"]: row for row in originals}
     by_answer = {}
     for row in variants:

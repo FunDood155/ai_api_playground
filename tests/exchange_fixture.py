@@ -155,7 +155,11 @@ class ExchangeDatabase(RegenerationDatabase):
                 row["cancel_result"] = "discarded"
                 return {"state":"discarded"}
             if row["state"] == "saved":
-                if not row.get("cancel_restorable") or not row["exchange_selected"] or aid != latest_id or self.active(cid=cid):
+                invalid_prior = row.get("previous_edit_id") is not None and not any(
+                    prior["request_id"] == row["previous_edit_id"] and prior["answer_id"] == aid
+                    and prior["state"] == "saved" and prior.get("edit_prompt") is not None
+                    and prior.get("cancel_result") != "restored" for prior in self.claims)
+                if invalid_prior or not row.get("cancel_restorable") or not row["exchange_selected"] or aid != latest_id or self.active(cid=cid):
                     return {"state":"saved_unchanged"}
                 row.update(cancel_result="restored", cancel_restorable=False, exchange_selected=False)
                 for old in self.claims:
@@ -187,7 +191,9 @@ class ExchangeDatabase(RegenerationDatabase):
         if name in ("select", "exchange_select"):
             if self.active(cid=cid):
                 return {"state": "ineligible"}
-            choices = [r for r in self.claims if r["answer_id"] == aid and r["state"] == "saved" and
+            choices = [r for r in self.claims if r["answer_id"] == aid and r["state"] == "saved" and r.get("cancel_result") != "restored" and
+                       not any(parent["request_id"] == r.get("revision_id") and parent["answer_id"] == aid
+                               and parent.get("cancel_result") == "restored" for parent in self.claims) and
                        (r["edit_prompt"] is not None if pick_revision else
                         r["edit_prompt"] is None and r["revision_id"] == revision)]
             if rid and not any(r["request_id"] == rid for r in choices):

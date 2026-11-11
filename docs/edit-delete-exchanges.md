@@ -15,7 +15,7 @@ A saved edit is one prompt/reply revision with attribution, and regeneration row
 refer to that revision or the original. The effective view retains canonical IDs
 and picks one pair and one answer together. When a follow-up is accepted, earlier
 verified pairs are frozen even if that follow-up is later deleted. Historical
-navigation previews only. The original texts stay available in Complete History;
+navigation previews only. The original texts and successful, uncanceled edits stay available in Complete History;
 other exports and search use the selected content. Dashboard canonical activity
 and model use retain original send records; edits and regenerations appear in
 separate usage totals.
@@ -92,10 +92,48 @@ status before taking further action.
 
 If saving wins first, Cancel restores the prior selection only while the saved
 edit is still eligible and no other selection, regeneration, or follow-up has
-changed it. The saved edit stays in version history. A failed connection during
+changed it. A successfully restored/canceled edit is excluded from selectable
+version history and all conversation exports; its operation and known usage
+remain recorded internally. If Cancel returns `saved_unchanged`, the successful
+edit remains available because restoration was not accepted. A failed connection during
 Cancel does not trigger another cancellation or another Gemini request.
 
 For a local Firefox check, submit an edit, click Cancel generation while it is
 working, then refresh and compare both messages with the prior exchange. Keep
 an unsent composer draft to verify it survives. Confirm that the prompt action
 icons reveal together on hover and keyboard focus, and stay visible on touch.
+
+
+## Hide successfully canceled edits from history
+
+After the two edit/link and cancellation migrations above, manually apply
+`migrations/20261111_hide_canceled_edit_revisions.sql`. This preserves operation
+rows and usage, rejects selecting a `cancel_result='restored'` edit (or its child
+answer versions), and prevents a later cancellation from restoring another
+canceled edit. It does not delete data or renumber stored version numbers.
+Visible exchange numbering is continuous after filtering.
+
+Pause writes before applying. The migration stops and rolls back if a previously
+canceled edit was reselected using the old code. Do not clear that condition by
+guessing: review any frozen follow-up context before changing its selection.
+No automatic repair of those pre-existing selections is included.
+
+Read-only verification, omitting prompt/answer content:
+
+```sql
+SELECT answer_id, request_id, state, cancel_result, exchange_selected,
+       ai_model_usage IS NOT NULL AS has_recorded_usage
+FROM public.tarvx_regenerations
+WHERE cancel_result = 'restored'
+ORDER BY started_at DESC;
+```
+
+For Firefox acceptance, submit a new edit and cancel it. After confirmation,
+refresh and reopen the conversation: if only the original revision remains,
+there should be no exchange arrows or counter. Repeat with an earlier successful
+edit: it must remain navigable, with no count for the canceled attempt. Check
+Complete History exports and usage totals. Cancellation still cannot promise
+that Gemini stopped processing or that no quota was consumed.
+
+Application rollback alone does not undo the SQL guard. Retain the guard and
+operation rows; review any rollback before exposing canceled versions again.

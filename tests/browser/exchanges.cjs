@@ -189,4 +189,87 @@ main(async ({scenario, open, base}) => {
     assert.match(page.url(),/view=archived/);
     assert.equal(await composer.inputValue(),draft);
   }, {viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  await scenario('save-race cancellations disappear while legitimate revisions keep continuous numbering', async (page, context) => {
+    await open(page, context);
+    const composer=page.locator('#prompt-input');
+    await composer.fill('Fresh exchange for canceled-history checks');
+    await composer.press('Enter');
+    await page.locator('.user-message').last().getByRole('button',{name:editName}).waitFor();
+    await page.reload();
+    const user=page.locator('.user-message').last(), reply=page.locator('.ai-message').last();
+    const original=await user.locator(':scope > p').textContent();
+    await composer.fill(draft);
+    async function startEditor(text) {
+      await user.hover();
+      await user.getByRole('button',{name:editName}).click();
+      await user.getByRole('textbox',{name:editName}).fill(text);
+    }
+    async function canceledSave(text) {
+      await startEditor(text);
+      let release, saved, rejectSaved, finish, routeError, previewTab;
+      const gate=new Promise(resolve=>{release=resolve;});
+      const reached=new Promise((resolve,reject)=>{saved=resolve;rejectSaved=reject;});
+      const done=new Promise(resolve=>{finish=resolve;});
+      const pattern='**/regeneration/edit';
+      const route=async r=>{
+        try {
+          const response=await r.fetch();
+          assert.equal((await response.json()).state,'saved');
+          saved();
+          await gate;
+          await r.fulfill({response});
+        } catch(error) { routeError=error;rejectSaved(error); }
+        finally { finish(); }
+      };
+      await page.route(pattern,route);
+      try {
+        await user.getByRole('button',{name:'Save & Resend'}).click();
+        await reached;
+        previewTab=await context.newPage();
+        await previewTab.goto(page.url());
+        await previewTab.locator('.user-message').last().locator(':scope > p').getByText(text,{exact:true}).waitFor();
+        await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
+        await page.getByText(/canceled edit is excluded from history/).waitFor();
+        await previewTab.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        const previousText=await user.locator(':scope > p').textContent();
+        await previewTab.locator('.user-message').last().locator(':scope > p').getByText(previousText,{exact:true}).waitFor();
+      } finally {
+        release();
+        await done;
+        await page.unroute(pattern,route);
+        if(previewTab)await previewTab.close();
+      }
+      if (routeError) throw routeError;
+      await user.getByRole('textbox',{name:editName}).waitFor({state:'detached'});
+    }
+    await canceledSave('Canceled revision must not count');
+    assert.equal(await user.locator(':scope > p').textContent(),original);
+    assert.equal(await user.locator('.exchange-revision-controls').isVisible(),false);
+    await page.reload();
+    await user.getByRole('button',{name:editName}).waitFor();
+    assert.equal(await user.locator('.exchange-revision-controls').isVisible(),false);
+    assert.equal(await composer.inputValue(),draft);
+    await startEditor('Legitimate earlier edit');
+    await user.getByRole('button',{name:'Save & Resend'}).click();
+    await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();
+    await canceledSave('Another canceled revision');
+    await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();
+    assert.equal(await user.locator(':scope > p').textContent(),'Legitimate earlier edit');
+    await page.reload();
+    await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();
+    await user.getByRole('button',{name:'Previous exchange revision'}).click();
+    await user.locator(':scope > p').getByText(original,{exact:true}).waitFor();
+    assert.equal(await user.locator(':scope > p').textContent(),original);
+    await user.getByRole('button',{name:'Next exchange revision'}).click();
+    await user.locator(':scope > p').getByText('Legitimate earlier edit',{exact:true}).waitFor();
+    await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();
+    const other=await context.newPage();
+    await other.goto(page.url());
+    await other.locator('.user-message').last().getByText('Exchange 2 / 2',{exact:true}).waitFor();
+    assert.equal(await other.locator('.user-message > p').last().textContent(),'Legitimate earlier edit');
+    await other.close();
+    assert.equal(await composer.inputValue(),draft);
+    assert.ok(await reply.locator('.ai-response').textContent());
+  });
+
 }).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error.message);process.exitCode=1;});

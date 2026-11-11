@@ -40,7 +40,7 @@
     }
 
     function cancelNotice(result) {
-        if (result === "restored") return "The edit had already saved. The previous exchange was restored; the edit remains in history.";
+        if (result === "restored") return "The edit had already saved. The previous exchange was restored; the canceled edit is excluded from history.";
         if (result === "saved_unchanged") return "The edit had already saved. The selection or conversation changed, so it was left as saved.";
         if (result === "ended") return "This generation already ended. Review the saved exchange.";
         return snapshot?.active?.cancel_result === "discarded"
@@ -528,6 +528,19 @@
                 return false;
             }
             const first = !snapshot;
+            // A different tab may have canceled the revision being previewed.
+            // Clear only previews whose prompt revision is no longer displayed.
+            for (const id of Object.keys(snapshot?.exchanges || {})) {
+                const previous = currentExchange(id)?.shown;
+                const available = data.exchanges?.[id]?.revisions || [];
+                if (exchangePreviews.has(id) && !available.some(row => row.id === exchangePreviews.get(id))) {
+                    exchangePreviews.delete(id);
+                }
+                const next = id !== data.answer_id && exchangePreviews.has(id)
+                    ? available.find(row => row.id === exchangePreviews.get(id))
+                    : available.find(row => row.selected);
+                if (previous?.id !== next?.id) previews.delete(id);
+            }
             snapshot = data;
             needsCheck = false;
             const wasCanceling = Boolean(cancelAttempt);
