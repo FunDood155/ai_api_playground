@@ -272,4 +272,196 @@ main(async ({scenario, open, base}) => {
     assert.ok(await reply.locator('.ai-response').textContent());
   });
 
+
+  await scenario('Cancel closes the editor before held status and provider requests finish', async (page, context) => {
+    await open(page, context);
+    const composer=page.locator('#prompt-input');
+    await composer.fill('Immediate cancellation fixture');
+    await composer.press('Enter');
+    const user=page.locator('.user-message').last(), reply=page.locator('.ai-message').last();
+    await user.getByRole('button',{name:editName}).waitFor();
+    const original=await user.locator(':scope > p').textContent();
+    const answer=await reply.locator('.ai-response').textContent();
+    const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+    const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{
+      form:{...form,csrf_token:csrf}
+    })).status(),204);
+    const probe=async()=> (await (await context.request.get(base+'/__test__/regeneration-state')).json()).provider_waiting;
+    await composer.fill(draft);
+    await user.hover();
+    await user.getByRole('button',{name:editName}).click();
+    await user.getByRole('textbox',{name:editName}).fill('Retain this edited text until cancel is confirmed');
+    await control({delay:'1'});
+    await user.getByRole('button',{name:'Save & Resend'}).click();
+    await page.waitForFunction(async()=>{
+      const response=await fetch('/__test__/regeneration-state');
+      return (await response.json()).provider_waiting;
+    });
+    let releaseStatus, queuedStatus=false, cancellationPosts=0, editedPosts=0;
+    const statusGate=new Promise(resolve=>{releaseStatus=resolve;});
+    page.on('request',r=>{
+      if(r.method()==='POST'&&r.url().endsWith('/edit/cancel'))cancellationPosts++;
+      if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))editedPosts++;
+    });
+    const pattern='**/conversation/1/regeneration**';
+    const handler=async r=>{
+      try {
+        if(r.request().method()==='GET') {queuedStatus=true;await statusGate;}
+        await r.continue();
+      } catch (_) { /* Reload can discard a queued request. */ }
+    };
+    await page.route(pattern,handler);
+    await page.evaluate(()=>{
+      const form=document.querySelector('.exchange-editor');
+      const cancel=form.querySelector('button[type=button]');
+      window.cancelTiming={};
+      cancel.addEventListener('click',()=>{window.cancelTiming.clicked=performance.now();},{once:true,capture:true});
+      const observer=new MutationObserver(()=>{
+        if(!form.isConnected) {
+          window.cancelTiming.closed=performance.now();
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.querySelector('.chat'),{childList:true,subtree:true});
+    });
+    try {
+      await user.getByRole('button',{name:'Cancel generation',exact:true}).focus();
+      await page.keyboard.press('Enter');
+      await user.getByRole('textbox',{name:editName}).waitFor({state:'detached',timeout:1000});
+      await page.getByText('Cancellation requested — confirming status.',{exact:true}).waitFor({timeout:1000});
+      const elapsed=await page.evaluate(()=>window.cancelTiming.closed-window.cancelTiming.clicked);
+      assert.ok(elapsed>=0 && elapsed<500,'editor must close without a server round trip');
+      console.log('TIMING Cancel click to editor removal: '+elapsed.toFixed(1)+'ms');
+      assert.equal(await probe(),true);
+      assert.equal(await user.locator(':scope > p').textContent(),original);
+      assert.equal(await reply.locator('.ai-response').textContent(),answer);
+      assert.equal(await composer.inputValue(),draft);
+      assert.equal(await user.locator('.exchange-revision-controls').isVisible(),false);
+      assert.equal(cancellationPosts,0,'status is still held, so no cancellation is confirmed');
+      const aid=(await reply.getAttribute('id')).slice('message-'.length);
+      const blocked=await context.request.post(base+'/conversation/1/regeneration',{
+        headers:{'X-CSRF-Token':csrf},data:{answer_id:aid,request_id:require('node:crypto').randomUUID()}
+      });
+      assert.equal(blocked.status(),409,'the account slot must remain reserved');
+      // Persisted pending state must survive navigation without sending again.
+      await page.goto(base+'/');
+      await page.goto(base+'/?conversation_id=1');
+      await page.getByText('Cancellation is unconfirmed. Check saved status.',{exact:true}).waitFor({timeout:1000});
+      assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
+      assert.equal(await user.locator(':scope > p').textContent(),original);
+      assert.equal(await composer.inputValue(),draft);
+    } finally {
+      releaseStatus();
+      await page.unroute(pattern,handler);
+    }
+    // Navigation abandoned the first mutation, so status must not invent success.
+    await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
+    assert.equal(cancellationPosts,0);
+    assert.equal(await probe(),true);
+    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
+    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    assert.equal(await probe(),true);
+    assert.equal(cancellationPosts,1);
+    assert.equal(editedPosts,0,'no extra Save request may be created');
+    await control({release:'1'});
+    await page.waitForFunction(async token=>{
+      const response=await fetch('/conversation/1/regeneration',{headers:{'X-CSRF-Token':token}});
+      return (await response.json()).active===null;
+    },csrf);
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.reload();
+    await user.getByRole('button',{name:editName}).waitFor();
+    assert.equal(await user.locator(':scope > p').textContent(),original);
+    assert.equal(await reply.locator('.ai-response').textContent(),answer);
+    assert.equal(await user.locator('.exchange-revision-controls').isVisible(),false);
+    assert.equal(await composer.inputValue(),draft);
+    assert.equal(queuedStatus,true);
+  },{viewport:{width:390,height:844},hasTouch:true});
+
+  await scenario('failed cancellation keeps the edited draft recoverable after the Save callback', async (page, context) => {
+    await open(page, context);
+    const user=page.locator('.user-message').last();
+    const composer=page.locator('#prompt-input');
+    const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+    const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{
+      form:{...form,csrf_token:csrf}
+    })).status(),204);
+    await composer.fill(draft);
+    await user.hover();
+    await user.getByRole('button',{name:editName}).click();
+    await user.getByRole('textbox',{name:editName}).fill('Recovery draft after failed Cancel');
+    await control({delay:'1'});
+    await user.getByRole('button',{name:'Save & Resend'}).click();
+    await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
+    const pattern='**/regeneration/edit/cancel';
+    await page.route(pattern,r=>r.abort());
+    await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
+    await user.getByRole('textbox',{name:editName}).waitFor({state:'detached',timeout:1000});
+    await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
+    await control({release:'1'});
+    await page.unroute(pattern);
+    const restore=page.getByRole('button',{name:'Restore edited draft',exact:true});
+    await restore.waitFor();
+    await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Restore edited draft')?.disabled);
+    await restore.click();
+    assert.equal(await user.getByRole('textbox',{name:editName}).inputValue(),'Recovery draft after failed Cancel');
+    assert.equal(await composer.inputValue(),draft);
+    await user.getByRole('button',{name:'Cancel',exact:true}).click();
+  });
+
+
+  await scenario('status failure keeps a pending local return without losing the edit or replaying it', async (page, context) => {
+    await open(page, context);
+    const user=page.locator('.user-message').last(), reply=page.locator('.ai-message').last();
+    const composer=page.locator('#prompt-input');
+    const before=await user.locator(':scope > p').textContent();
+    const answer=await reply.locator('.ai-response').textContent();
+    const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+    const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{
+      form:{...form,csrf_token:csrf}
+    })).status(),204);
+    await composer.fill(draft);
+    await user.hover();
+    await user.getByRole('button',{name:editName}).click();
+    await user.getByRole('textbox',{name:editName}).fill('Preserve this edit after a status outage');
+    await control({delay:'1'});
+    await user.getByRole('button',{name:'Save & Resend'}).click();
+    await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
+    let cancels=0;
+    page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/edit/cancel'))cancels++;});
+    const pattern='**/conversation/1/regeneration**';
+    const handler=r=>r.request().method()==='GET'?r.abort():r.continue();
+    await page.route(pattern,handler);
+    try {
+      await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
+      await user.getByRole('textbox',{name:editName}).waitFor({state:'detached',timeout:1000});
+      await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+      assert.equal(await user.locator(':scope > p').textContent(),before);
+      assert.equal(await reply.locator('.ai-response').textContent(),answer);
+      assert.equal(await composer.inputValue(),draft);
+      assert.equal(cancels,0);
+      await page.reload();
+      await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+      assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
+      assert.equal(await user.locator(':scope > p').textContent(),before);
+      assert.equal(await composer.inputValue(),draft);
+    } finally {
+      await page.unroute(pattern,handler);
+    }
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
+    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    assert.equal(cancels,1);
+    await control({release:'1'});
+    await page.waitForFunction(async token=>{
+      const response=await fetch('/conversation/1/regeneration',{headers:{'X-CSRF-Token':token}});
+      return (await response.json()).active===null;
+    },csrf);
+    await page.reload();
+    await user.getByRole('button',{name:editName}).waitFor();
+    assert.equal(await user.locator(':scope > p').textContent(),before);
+    assert.equal(await composer.inputValue(),draft);
+  },{viewport:{width:320,height:720},hasTouch:true});
+
 }).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error.message);process.exitCode=1;});

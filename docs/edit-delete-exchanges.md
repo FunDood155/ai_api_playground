@@ -137,3 +137,71 @@ that Gemini stopped processing or that no quota was consumed.
 
 Application rollback alone does not undo the SQL guard. Retain the guard and
 operation rows; review any rollback before exposing canceled versions again.
+
+## Immediate visual return on Cancel
+
+Cancel generation now closes the inline editor in the click handler, returns
+visually to the last confirmed successful exchange, and shows
+**Cancellation requested — confirming status.** This is a local display while
+the existing cancellation request and status checks run. It does not announce
+success, change database selection, or release the account operation slot.
+
+The prior prompt, selected answer and edited draft are retained until the server
+resolves cancellation. A late Save callback cannot replace this pending display.
+If confirmation fails, **Check status** remains available; **Restore edited draft**
+offers the retained text once the saved state permits editing. The separate
+composer draft is unchanged. Tab recovery uses the existing account/conversation
+session storage; if storage is unavailable or full, in-memory recovery still
+works until navigation. No cancellation or generation is automatically retried.
+
+No migration, dependency, provider, server configuration or backend change is
+part of this UI correction.
+
+## Provider cancellation investigation — 12 November 2026
+
+**Verdict for TARVX's current path: no documented in-flight provider cancellation.**
+Both the requirement pin and inspected runtime are `google-genai==2.33.0`.
+`response_regeneration.py` calls synchronous `chat.send_message(prompt)`;
+`app.py:create_conversation_chat` creates that chat. The inspected SDK paths
+below are relative to its installed `google/genai/` package:
+
+| Path / symbol | Finding |
+| --- | --- |
+| `chats.py:Chat.send_message` | Returns a `GenerateContentResponse` by calling `Models.generate_content`; no cancellation handle is returned before it completes. |
+| `models.py:Models._generate_content` | Sends an HTTP POST to `{model}:generateContent`. |
+| `chats.py:Chat.send_message_stream`, `AsyncChat.send_message` | Streaming or async local execution is available, but neither supplies a documented generateContent cancel endpoint. |
+| `_gaos/interactions.py:Interactions.cancel` | Accepts an interaction ID and applies to running background interactions; posts to `/interactions/{id}/cancel`. This is a separate workflow. |
+
+[Google's generateContent reference](https://ai.google.dev/api/generate-content)
+documents generation and streaming requests. Its output response ID is not a
+documented active-operation cancellation handle. Stopping a browser fetch only
+ends browser-side waiting; it does not terminate a synchronous Flask worker.
+Closing a local stream or canceling a Python async task likewise is not evidence
+that Gemini stopped or that billing ceased. TARVX's database fence prevents a
+canceled result from becoming effective; it is not provider termination.
+
+[Google's background execution guide](https://ai.google.dev/gemini-api/docs/background-execution)
+does document provider cancellation through `client.interactions.cancel(id=...)`
+and a `cancelled` status. Adopting that requires a separately approved
+Interactions/background workflow: persistent interaction IDs, status retrieval,
+model/fallback compatibility, recovery, and a review of its server-side storage
+requirements. It is not a cancellation call that can be added to the current
+`chat.send_message` request. No such integration was implemented; no live
+Gemini or Supabase calls were made.
+
+### Why server confirmation may still take time
+
+The inspected development runtime uses `livereload==2.7.1`, `tornado==6.6`.
+`app.py` starts `livereload.Server(app)`. In that installed version,
+`livereload/server.py:LiveScriptContainer.__call__` directly invokes the WSGI
+application on the event-loop thread. A synchronous Gemini call can therefore
+queue cancellation/status requests until the call returns. This is a plausible
+source of the reported wait for users running `python app.py`; it is source
+inspection, not a timing measurement of the user's local setup.
+[Tornado's WSGI documentation](https://www.tornadoweb.org/en/stable/wsgi.html)
+describes the single-request default and an executor option. Changing that server
+setup requires a separate concurrency review and was not implemented here.
+
+The smallest safe current step is this immediate local return plus the existing
+server cancellation fence and recovery controls. A genuine upstream-cancellation
+project would require Main Chat approval and live-provider verification.

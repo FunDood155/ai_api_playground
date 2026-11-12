@@ -72,6 +72,7 @@ def create_app(regeneration=False, exchanges=False):
         from threading import Event
         db.timeout_next = False
         release = Event()
+        provider_started = Event()
         delayed = False
 
         @module.app.post('/__test__/regeneration')
@@ -80,6 +81,7 @@ def create_app(regeneration=False, exchanges=False):
             nonlocal delayed
             if request.form.get('delay'):
                 release.clear()
+                provider_started.clear()
                 delayed = True
             elif request.form.get('release'):
                 release.set()
@@ -89,11 +91,17 @@ def create_app(regeneration=False, exchanges=False):
                 db.timeout_next = True
             return '', 204
 
+        @module.app.get('/__test__/regeneration-state')
+        def regeneration_state():
+            from flask import jsonify
+            return jsonify(provider_waiting=provider_started.is_set() and not release.is_set())
+
         def send(prompt):
             nonlocal delayed
             if delayed:
                 delayed = False
-                if not release.wait(12):
+                provider_started.set()
+                if not release.wait(30):
                     raise TimeoutError("synthetic delayed provider")
             if db.timeout_next:
                 db.timeout_next = False
