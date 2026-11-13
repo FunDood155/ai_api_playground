@@ -3,6 +3,7 @@ import json
 import csv
 import secrets
 from walkthrough import install_walkthrough_routes, tour_preferences
+from prompt_assistance import install_prompt_assistance_routes
 from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
@@ -90,7 +91,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -154,6 +155,7 @@ install_regeneration_routes(app, lambda: supabase,
                             lambda *args, **kwargs: create_conversation_chat(*args, **kwargs),
                             capture_response_tone)
 install_walkthrough_routes(app, lambda: supabase)
+install_prompt_assistance_routes(app, lambda: supabase, lambda: client)
 
 
 def sidebar_view(source):

@@ -104,6 +104,8 @@ async function main() {
       await page.keyboard.press('Escape');assert.equal(await search.inputValue(),'');
       await page.goto(base+'/?conversation_id=1');
       await chord(page,'l');assert.equal(await page.locator('#jump-to-latest').isVisible(),false);
+      // Let the existing two-frame load alignment finish before growing the fixture.
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       await page.locator('.ai-response').evaluate(el=>{el.style.minHeight='2200px';});
       await page.evaluate(()=>window.scrollTo(0,0));
       await page.locator('#jump-to-latest').waitFor();
@@ -232,6 +234,7 @@ async function main() {
         editor.contentEditable='true';document.querySelector('.chat').prepend(editor);editor.focus();
       });
       await page.keyboard.type('gn?');
+      await page.waitForFunction(()=>document.querySelector('#shortcut-test-editor').textContent==='gn?');
       assert.equal(await page.locator('#shortcut-test-editor').textContent(),'gn?');
       assert.equal(await guide(page).isVisible(),false);
       await page.locator('#shortcut-test-editor').evaluate(e=>e.remove());

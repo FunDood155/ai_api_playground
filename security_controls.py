@@ -44,7 +44,7 @@ def configure_security(app, environment):
             return render_template(request.endpoint + ".html", error=message), 503
         if request.endpoint in {"home", "generate_conversation_title", "search_messages",
                                 "get_export_messages", "set_conversation_model",
-                                "set_conversation_fallback", "model_availability"}:
+                                "set_conversation_fallback", "model_availability", "improve_prompt"}:
             return jsonify(error=message), 500
         return message, 500
 
@@ -73,7 +73,7 @@ def configure_security(app, environment):
         error = "Invalid or expired security token. Refresh the page and try again."
         if request.endpoint in {"login", "register"}:
             return render_template(request.endpoint + ".html", error=error), 403
-        if request.endpoint in {"home", "generate_conversation_title", "set_conversation_model", "set_conversation_fallback"}:
+        if request.endpoint in {"home", "generate_conversation_title", "set_conversation_model", "set_conversation_fallback", "improve_prompt"}:
             return jsonify(error=error), 403
         return error, 403
 

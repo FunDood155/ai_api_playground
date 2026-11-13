@@ -602,6 +602,19 @@
 
             <div class="prompt-composer">
 
+                <div class="prompt-assistance" aria-label="Prompt assistance">
+                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
+                        <span aria-hidden="true">✧</span> Make Good Prompt
+                    </button>
+                    <div class="prompt-suggestions">
+                        <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
+                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
+                        <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
+                    </div>
+                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
+                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
+                </div>
+
                 <div class="model-picker">
                     <label for="model-selector">AI model</label>
                     <div class="model-selector-group">
@@ -816,7 +829,8 @@
         "fallbackModels": fallback_models,
         "tour": tour,
         "tourEndpoint": url_for("walkthrough_status"),
-        "welcomeMessages": welcome_messages
+        "welcomeMessages": welcome_messages,
+        "rewriteEndpoint": url_for("improve_prompt")
     } | tojson }}
 </script>
 {% include "_walkthrough.html" %}
@@ -830,6 +844,8 @@
 <script src="{{ url_for('static', filename='response_regeneration.js') }}"></script>
 <script src="{{ url_for('static', filename='walkthrough_steps.js') }}"></script>
 <script src="{{ url_for('static', filename='walkthrough.js') }}"></script>
+
+<script src="{{ url_for('static', filename='prompt_assistance.js') }}"></script>
 
 </body>
 

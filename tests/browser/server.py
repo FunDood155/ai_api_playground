@@ -158,7 +158,12 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         chat.send_message.side_effect = send
     chat.send_message.return_value = SimpleNamespace(text='Synthetic **browser reply**',model_version='offline',usage_metadata=None)
     module.client.chats.create.return_value = chat
-    module.client.models.generate_content.return_value = SimpleNamespace(text='Synthetic Browser Chat Title')
+    def generate_content(**kwargs):
+        from prompt_assistance import REWRITE_INSTRUCTION
+        if getattr(kwargs.get('config'), 'system_instruction', None) == REWRITE_INSTRUCTION:
+            return SimpleNamespace(text='Explain clearly, preserving the original requirements: ' + kwargs['contents'])
+        return SimpleNamespace(text='Synthetic Browser Chat Title')
+    module.client.models.generate_content.side_effect = generate_content
     return module.app
 
 
