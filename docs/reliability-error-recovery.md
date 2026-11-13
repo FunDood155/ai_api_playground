@@ -107,9 +107,11 @@ PostgreSQL concurrency are NOT verified by these checks. No live database operat
 was performed. Stale pending cleanup, database idempotency/leases and Stage 6 rollout
 remain deliberately deferred. No existing records or migration files were changed.
 
-## Current correction — interrupted first New Chat: Start fresh (2026-11-13)
+## Historical correction — interrupted first New Chat: Start fresh (2026-11-13)
 
-This section supersedes only the empty-ID New Chat abandonment UX; the preceding
+The minimal recovery correction below supersedes this section's empty-ID notice
+and refresh/review controls. Its Start fresh safety behavior is retained.
+This historical section superseded only the empty-ID New Chat abandonment UX; the preceding
 checkpoint results remain historical evidence. Ordinary unsent drafts continue
 surviving same-tab navigation/reload. A failed network fetch, HTML/non-JSON result
 or explicit unknown outcome still preserves the submitted text and locks sending
@@ -167,3 +169,62 @@ checks; this does not establish every native Chrome back/forward-cache behavior.
 No live Gemini/Supabase call or migration was made. User-run local Chrome
 acceptance, including real connectivity interruptions and browser navigation,
 remains pending. Starting fresh cannot stop or undo an earlier provider request.
+
+
+## Current correction — minimal interrupted New Chat recovery (2026-11-13)
+
+For interrupted/unknown first sends with no server-confirmed conversation ID,
+the recovery notice now contains exactly:
+
+**Message interrupted**
+
+Your message may have been saved. Check Recent conversations before sending it again.
+
+**Start fresh**
+
+There is no Refresh chat, Try again, Close, Check Recent button, submitted-text
+expander or secondary review hint for this state. This remains true after reload
+and when an old local recovery record contains a server-echoed review token.
+Submitted text and newer composer text remain in account/tab-scoped draft storage
+until explicitly abandoned; ordinary unsent drafts still survive navigation and
+reload. Enter, keyboard submission, requestSubmit, stale enabled Send and Retry
+controls cannot submit while uncertainty is active. No saved-chat matching or
+new server API was added.
+
+The existing Start fresh confirmation and verified cleanup are unchanged: Cancel
+keeps the state; confirmation clears only the abandoned empty-ID slot and its
+matching legacy record, then opens an empty New Chat. Cleanup denial or failure
+keeps the text/recovery visible. It cannot delete a saved conversation, stop
+Gemini or undo usage. Review Recent manually; opening a saved conversation works
+normally, and that server record survives local abandonment. An already supplied
+conversation ID continues using the existing owner-scoped refresh/review flow.
+Confirmed failure Retry and the edit-cancellation Send/Retry guard are unchanged.
+
+### Verified automated results
+
+On 2026-11-13, based on merged main `9261c6243ff53a05c1a9c48bd5ea62564bbe0fab`
+(which contains `bd1bb912201ee28203da81a35bef63a67883e68e`):
+
+- `python tools/run_tests.py`: **223 passed**, no failures.
+- `node tests/browser/new_chat.cjs`: **36 passed**, no failures or skips.
+- `node tests/browser/smoke.cjs`: **7 passed**, no failures or skips.
+- `node tests/browser/exchanges.cjs`: **9 passed**, no failures or skips.
+- `node --check static/chat_page.js` and
+  `node --check tests/browser/new_chat.cjs`: passed.
+
+The 52 browser scenarios use existing Playwright/Chromium, pinned local assets
+and synthetic offline services, with no uncaught page JavaScript errors. Focused
+assertions cover exact copy and one action, network/HTML/unknown outcomes, old
+review tokens, blocked resubmission, Cancel/Confirm, other drafts, storage failure,
+known conversation recovery and confirmed failure Retry. A new case lets the
+fake backend save the first conversation while holding its POST reply, reloads
+the browser during that send, opens the saved chat from Recent, then abandons
+local recovery: exactly one POST reaches the fake backend, and the saved messages
+remain unchanged. Existing late-callback, cached-document lifecycle, narrow/touch,
+keyboard, seven-theme layout and edit-cancellation guard checks also pass.
+
+These are mocked service checks, not live Gemini/Supabase verification. Native
+Chrome acceptance, including real connectivity interruptions and browser cache
+behavior, remains pending. No backend, SQL, migration, dependency, stylesheet,
+matching endpoint or provider behavior was changed. The original interrupted
+provider request may still complete and use quota; Start fresh is local only.

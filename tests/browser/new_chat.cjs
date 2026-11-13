@@ -55,6 +55,21 @@ async function main() {
       }
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
     }
+    async function minimalRecovery(page) {
+      const notice=page.locator('.recovery-notice');
+      await notice.getByRole('button',{name:'Start fresh',exact:true}).waitFor();
+      assert.equal(await page.locator('.error-message').count(),1);
+      assert.equal(await notice.locator('strong').textContent(),'Message interrupted');
+      assert.equal(await notice.locator('p').first().textContent(),
+        'Your message may have been saved. Check Recent conversations before sending it again.');
+      assert.deepEqual(await notice.getByRole('button').allTextContents(),['Start fresh']);
+      assert.equal(await notice.locator('details').count(),0);
+      for(const name of ['Refresh chat','Try again','Close','Check Recent']) {
+        assert.equal(await notice.getByRole('button',{name,exact:true}).count(),0);
+      }
+      assert.equal(await page.locator('#conversation-id').inputValue(),'');
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+    }
     async function fits(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page has horizontal overflow');
       for(const selector of ['#prompt-form','#prompt-input','#model-selector','#fallback-settings-toggle','#send-button']) {
@@ -218,16 +233,18 @@ async function main() {
             assert.equal(await page.locator('#send-button').isDisabled(),false);
           } else {
             assert.equal(await page.locator('.error-message').count(),1);
-            assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
+            await minimalRecovery(page);
             await page.reload();assert.equal(calls,1);
             assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
             assert.equal(await page.locator('#send-button').isDisabled(),true);
             await fits(page);
-            await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
-            await page.waitForFunction(()=>document.querySelector('.recovery-notice strong')?.textContent==='Check your message');
-            assert.equal(calls,1);assert.equal(await page.locator('.error-message').count(),1);
-            await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,1);
-            assert.equal(await page.locator('#send-button').isDisabled(),false);
+            await minimalRecovery(page);
+            await page.locator('#prompt-input').press('Enter');
+            await page.keyboard.press('Alt+Enter');
+            await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});
+            await page.locator('#send-button').evaluate(b=>{b.disabled=false;b.click();});
+            await page.waitForTimeout(75);
+            assert.equal(calls,1,'uncertain New Chat must not be resubmitted');
             assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           }
         } finally {release();}
@@ -268,7 +285,8 @@ async function main() {
         await page.goto(base+'/new-chat');
         await fresh.waitFor();
         assert.equal(await input.inputValue(),'A newer local draft');
-        assert.equal(await page.locator('.recovery-notice pre').textContent(),original);
+        await minimalRecovery(page);
+        assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')).submitted),original);
         assert.equal(await page.locator('#send-button').isDisabled(),true);
         const stored=await page.evaluate(()=>sessionStorage.getItem('chat-draft-v1:1:new'));
         if(mode==='network'){await fresh.focus();await page.keyboard.press('Enter');}
@@ -372,38 +390,80 @@ async function main() {
       assert.equal(posts,1);
     });
 
-    await scenario('pending refresh and Start fresh cannot race or replay the first send',async(page,context)=>{
+    await scenario('legacy New Chat review tokens cannot expose resubmission controls',async(page,context)=>{
       await open(page,context);
-      await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({
-        id:'',text:'Synthetic refresh recovery',submitted:'Synthetic refresh recovery',unknown:true
-      })));
-      await page.reload();
-      const fresh=page.getByRole('button',{name:'Start fresh',exact:true});
-      const refresh=page.getByRole('button',{name:'Refresh chat',exact:true});
-      const dialog=page.getByRole('dialog',{name:'Start fresh?'});
-      let checks=0,posts=0,release;
-      const gate=new Promise(r=>{release=r;});
+      let posts=0;
       page.on('request',r=>{if(r.method()==='POST')posts++;});
-      await page.route(base+'/?_chat_recovery=*',async route=>{
-        checks++;await gate;
-        await route.fulfill({status:502,contentType:'text/html',body:'Synthetic refresh outage'});
+      const token='d8570c6b-539f-4996-ad85-2fe1fd9b8175';
+      for(const key of ['chat-draft-v1:1:new','chat-recovery-1']) {
+        await page.evaluate(({key,token})=>sessionStorage.setItem(key,JSON.stringify({
+          id:'',text:'Synthetic legacy recovery',submitted:'Original uncertain submission',unknown:true,refreshToken:token
+        })),{key,token});
+        await page.goto(base+'/?_chat_recovery='+token);
+        await minimalRecovery(page);
+        await page.locator('#prompt-input').press('Enter');
+        await page.keyboard.press('Alt+Enter');
+        await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});
+        await page.locator('#send-button').evaluate(b=>{b.disabled=false;b.click();});
+        await page.evaluate(()=>{
+          const user=document.createElement('div');user.className='user-message';
+          const text=document.createElement('p');text.textContent='Stale failed prompt';
+          const retry=document.createElement('button');retry.type='button';retry.className='retry-button';
+          user.append(text,retry);document.querySelector('.chat').append(user);retry.click();
+        });
+        await page.waitForTimeout(75);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic legacy recovery');
+        assert.equal(posts,0);
+        await page.reload();await minimalRecovery(page);
+        await page.getByRole('button',{name:'Start fresh',exact:true}).click();
+        await Promise.all([page.waitForEvent('load'),page.getByRole('dialog',{name:'Start fresh?'}).getByRole('button',{name:'Start fresh',exact:true}).click()]);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+      }
+      assert.equal(posts,0);
+    });
+
+    await scenario('refresh during first send preserves the saved Recent conversation without duplication',async(page,context)=>{
+      await open(page,context);
+      let release,arrived,finished,posts=0,forwards=0,saved;
+      const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;}),done=new Promise(r=>{finished=r;});
+      const prompt='Synthetic saved first send with a lost response';
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.route(base+'/',async route=>{
+        if(route.request().method()!=='POST')return route.continue();
+        forwards++;
+        const response=await route.fetch();
+        saved=await response.json();arrived();await gate;
+        try {await route.fulfill({response});} catch (_) { /* Reload abandoned this browser fetch. */ }
+        finally {finished();}
       });
-      await fresh.click();await dialog.waitFor();
-      await refresh.evaluate(b=>b.click());
-      assert.equal(checks,0);
-      await dialog.getByRole('button',{name:'Cancel'}).click();
-      await refresh.click();
-      await fresh.waitFor({state:'hidden'});
-      await page.locator('.recovery-start-fresh').evaluate(b=>b.click());
-      assert.equal(await dialog.isVisible(),false);
-      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic refresh recovery');
-      release();
-      await page.getByText("Couldn't refresh the chat. Check your connection and try again.",{exact:true}).waitFor();
-      await fresh.waitFor();await fresh.click();
-      await Promise.all([page.waitForEvent('load'),dialog.getByRole('button',{name:'Start fresh',exact:true}).click()]);
-      assert.equal(await page.locator('.recovery-notice').count(),0);
-      assert.equal(await page.locator('#prompt-input').inputValue(),'');
-      assert.equal(posts,0);assert.equal(checks,1);
+      try {
+        await page.locator('#prompt-input').fill(prompt);
+        await page.locator('#prompt-input').press('Enter');await started;
+        assert.equal(saved.outcome,'saved');assert.ok(saved.conversation_id);
+        assert.equal(await page.locator('#conversation-id').inputValue(),'');
+        await page.reload();await minimalRecovery(page);
+        assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
+        const row=page.locator('#recent-conversations .conversation-item[data-conversation-id="'+saved.conversation_id+'"]');
+        assert.equal(await row.count(),1);
+        await row.locator('.conversation-row > a').click();
+        await page.waitForURL(url=>url.searchParams.get('conversation_id')===String(saved.conversation_id));
+        assert.equal(await page.locator('.user-message p').textContent(),prompt);
+        assert.ok((await page.locator('.ai-message').textContent()).includes('browser reply'));
+        const originalMessages=await page.locator('.message').allTextContents();
+        await page.goto(base+'/new-chat');await minimalRecovery(page);
+        await page.getByRole('button',{name:'Start fresh',exact:true}).click();
+        await Promise.all([page.waitForEvent('load'),page.getByRole('dialog',{name:'Start fresh?'}).getByRole('button',{name:'Start fresh',exact:true}).click()]);
+        release();await done;
+        await page.reload();
+        assert.equal(await page.locator('#prompt-input').inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(await row.count(),1,'the saved conversation must survive local abandonment');
+        await row.locator('.conversation-row > a').click();
+        await page.waitForURL(url=>url.searchParams.get('conversation_id')===String(saved.conversation_id));
+        assert.deepEqual(await page.locator('.message').allTextContents(),originalMessages);
+        assert.equal(posts,1);assert.equal(forwards,1);
+      } finally {release();}
     });
 
     await scenario('a departed New Chat ignores a late first-send success before restoring recovery',async(page,context)=>{

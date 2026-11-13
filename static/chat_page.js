@@ -2446,11 +2446,15 @@ if (
         const notice = document.createElement("div");
         notice.className = "error-message recovery-notice";
         notice.setAttribute("role", "status");
+        const newChatRecovery = !conversationIdInput.value;
         const heading = document.createElement("strong");
-        heading.textContent = readyToReview ? "Check your message" : "Connection interrupted";
+        heading.textContent = newChatRecovery ? "Message interrupted" :
+            readyToReview ? "Check your message" : "Connection interrupted";
         const description = document.createElement("p");
         description.style.margin = ".35rem 0";
-        description.textContent = readyToReview
+        description.textContent = newChatRecovery
+            ? "Your message may have been saved. Check Recent conversations before sending it again."
+            : readyToReview
             ? "If your message isn't in the chat, you can try sending it again."
             : "We're not sure if your message went through. Refresh the chat to check before trying again.";
         notice.append(heading, description);
@@ -2508,13 +2512,13 @@ if (
             // Replace this recovery page, with no resend or server mutation.
             location.replace("/new-chat");
         };
-        if (readyToReview) {
+        if (!newChatRecovery && readyToReview) {
             const hint = document.createElement("p");
             hint.style.margin = ".35rem 0";
             hint.textContent = "If you can see it already, choose Close.";
             notice.append(hint);
         }
-        if (submittedDraft) {
+        if (!newChatRecovery && submittedDraft) {
             const details = document.createElement("details");
             const label = document.createElement("summary"); label.textContent = "Your message";
             const text = document.createElement("pre"); text.textContent = submittedDraft;
@@ -2529,7 +2533,7 @@ if (
             chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = !canRetry(); });
             promptInput.dispatchEvent(new Event("input", {bubbles:true}));
         }
-        if (readyToReview) {
+        if (!newChatRecovery && readyToReview) {
             const retry = document.createElement("button");
             retry.type = "button"; retry.textContent = "Try again";
             retry.disabled = !submittedDraft.trim();
@@ -2552,7 +2556,7 @@ if (
             close.type = "button"; close.textContent = "Close";
             close.onclick = () => { if (outcomeUnknown) dismiss(); };
             notice.append(retry, close);
-        } else {
+        } else if (!newChatRecovery) {
             const refresh = document.createElement("button");
             refresh.type = "button"; refresh.textContent = "Refresh chat";
             const status = document.createElement("p");
