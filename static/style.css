@@ -1036,6 +1036,13 @@ body.sidebar-collapsed .conversation-menu {
     border-radius: 8px;
     font-size: 12px;
     cursor: pointer;
+    color-scheme: var(--scheme, dark);
+}
+
+/* Native popup options need their own colors in Chrome on desktop. */
+#model-selector option {
+    color: var(--text, #eee);
+    background-color: var(--panel, #202020);
 }
 
 #model-selector:focus-visible {

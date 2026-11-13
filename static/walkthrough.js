@@ -56,7 +56,7 @@
     function interaction() { return steps[index]?.interaction; }
     function targets() { return (interactionTargets[interaction()]?.() || []).filter(Boolean); }
     function readRegions() {
-        if (interaction() === "scroll") return [scrollList];
+        if (interaction() === "scroll" || interaction() === "search") return [scrollList];
         if (interaction() === "fallback" && !fallback.hidden) return [fallback];
         if (interaction() === "account" && !menu.hidden) return [menu];
         return [];
@@ -114,10 +114,12 @@
         clearAccess();
         if (!stepState) return;
         if (stepState.kind === "search") {
+            scrollList.classList.remove("tour-search-results");
             search.value = stepState.query;
             searchRole = stepState.role;
             updateSearchRoleButtons();
             updateConversationSearch(true);
+            scrollList.scrollTop = stepState.scroll;
         }
         if (stepState.kind === "model") model.value = stepState.model;
         if (stepState.kind === "fallback") {
@@ -138,7 +140,10 @@
             cleanStep();
             stepIndex = index;
             stepState = {kind: interaction()};
-            if (interaction() === "search") Object.assign(stepState, {query:search.value, role:searchRole});
+            if (interaction() === "search") {
+                Object.assign(stepState, {query:search.value, role:searchRole, scroll:scrollList.scrollTop});
+                scrollList.classList.add("tour-search-results");
+            }
             if (interaction() === "model") stepState.model = model.value;
             if (interaction() === "fallback") {
                 Object.assign(stepState, {values:Array.from(fallback.querySelectorAll("select"), select => select.value), open:!fallback.hidden});
@@ -207,7 +212,7 @@
     const changes = new MutationObserver(schedulePosition);
     changes.observe(document.querySelector(".container"), {childList:true, subtree:true});
     const sizes = new ResizeObserver(schedulePosition);
-    [card, sidebar, document.querySelector(".chat-main")].forEach(node => sizes.observe(node));
+    [card, sidebar, scrollList, document.querySelector(".chat-main")].forEach(node => sizes.observe(node));
     sidebar.addEventListener("transitionend", schedulePosition);
 
     function busyChat() {
@@ -343,6 +348,21 @@
         dialog.style.background = "";
         text.textContent = steps[index].text;
         let rect = target.getBoundingClientRect();
+        if (interaction() === "search") {
+            // Reveal only the visible result content, including async previews or
+            // empty-state feedback. The list keeps its own clipped scrolling area.
+            const listBox = scrollList.getBoundingClientRect();
+            let bottom = listBox.top;
+            for (const result of scrollList.querySelectorAll(".conversation-item, #search-empty, .conversation-list-note")) {
+                if (result.closest("[hidden]") || !result.getClientRects().length) continue;
+                const box = result.getBoundingClientRect();
+                if (box.bottom > listBox.top && box.top < listBox.bottom) bottom = Math.max(bottom, Math.min(box.bottom, listBox.bottom));
+            }
+            if (bottom > listBox.top) rect = {
+                left:Math.min(rect.left, listBox.left), right:Math.max(rect.right, listBox.right),
+                top:rect.top, bottom:Math.max(rect.bottom, bottom)
+            };
+        }
         const exposedPanel = interaction() === "account" && !menu.hidden ? menu
             : interaction() === "fallback" && !fallback.hidden ? fallback : null;
         if (exposedPanel) {

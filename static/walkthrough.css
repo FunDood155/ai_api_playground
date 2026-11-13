@@ -60,3 +60,12 @@
 #walkthrough-dialog { z-index: 20000; }
 
 @media (max-height: 480px) { #walkthrough-dialog[data-mode="step"] #walkthrough-progress { margin-bottom: 4px; } }
+
+/* Keep search previews readable without a sidebar-sized hole over empty space. */
+.conversation-list.tour-search-results { max-height: min(26dvh, 200px); }
+@media (max-height: 480px) {
+    /* Prioritize the input and result text over inactive filters/group headings. */
+    .sidebar-search:has(+ .tour-search-results) .search-role-filters,
+    .tour-search-results h4 { display: none; }
+    .conversation-list.tour-search-results { min-height: min(26dvh, 200px); margin-top: 8px; }
+}

@@ -94,7 +94,7 @@ attributes, sidebar scroll/menu state and focus.
 | --- | --- | --- |
 | Conversations | Wheel/touch/keyboard scroll in the conversation list | Nested links/actions stay inactive; original scroll restored |
 | New Chat | Focus/click the actual link for a demo acknowledgement | Navigation and draft clearing blocked |
-| Search | Focus/type and see ordinary read-only search feedback | Results cannot navigate; original query/role restored; demo cache writes suppressed |
+| Search | Focus/type, read undimmed matching rows/previews or empty feedback, and scroll the result list | Results cannot navigate; original query/role/scroll restored; demo cache writes suppressed |
 | Composer | Type a retained draft, including Shift+Enter | Send, Enter, form submits and shortcuts cannot generate |
 | Model | Focus/open the real selector and inspect temporary choices | Change handlers cannot persist; original value restored on step exit |
 | Fallback | Open/close the real panel and inspect selectors | Save/availability actions blocked; temporary values/panel state restored |
@@ -105,6 +105,9 @@ Getting started. Profile retains its existing relaunch link. Cards use existing
 theme variables, viewport clamping and internal scrolling for short screens.
 The positioning code prefers space beside/above/below the actual control and
 uses tighter cards in short windows. Missing targets keep usable navigation.
+The search spotlight includes only visible result content inside a temporarily
+height-limited, scrollable list, keeping the card usable without lighting unrelated
+chat areas. Leaving Search removes this layout limit.
 Resize, scrolling and dynamically rendered search results update the spotlight
 and access policy. Page exit removes guards/overlays and cancels pending work.
 No tour library, dependency, schema or eligibility changes are introduced.
@@ -207,3 +210,57 @@ status behavior. The original manual migration requirement above remains
 unchanged; no SQL was executed. Local Chrome acceptance, hosted Supabase and real
 provider behavior remain unverified. Very short windows use a scrollable compact
 card; acceptance should include the user's actual window size and browser zoom.
+
+### Search visibility and native model contrast refinement
+
+Search now exposes the input and visible result titles/message previews (including
+loading, unavailable and zero-match feedback) through the same spotlight. The list
+remains read-only to navigation/actions, while wheel/touch scrolling works. The
+spotlight follows asynchronous results, list scrolling and viewport changes; its
+result viewport is capped at the smaller of 26dvh and 200px during this step only.
+In windows at most 480px tall, inactive role filters and group headings are
+temporarily hidden to leave room for the actual result text. This applies only
+to Search; filters remain read-only during the tour as before.
+Original query, role, list layout and scroll restore on leaving Search. The seven
+steps, outside-click behavior and account lifecycle remain unchanged.
+
+The permanent native `#model-selector` uses the active theme's `--scheme` plus
+explicit option `--text`/`--panel` colors. This applies outside and inside the tour
+without changing the native select, catalog, values, responsive size or model
+handlers. No fallback selector rules were changed.
+
+Native popup rendering depends on the browser and operating system. Computed
+option styles and contrast checks are regression evidence, not proof of every
+Chrome popup. Final Windows/local Chrome acceptance remains with the user in
+Stealth/dark and Light, both outside and inside the tour. Check fallback controls
+and ordinary sidebar search/jump navigation alongside the corrected visuals.
+
+Refinement checks:
+
+| Check | Actual result |
+| --- | --- |
+| `python tools/run_tests.py` | 242 passed, 0 failed |
+| Walkthrough browser suite | 38 passed, 0 failed, 0 skipped |
+| New Chat browser suite | 36 passed, 0 failed, 0 skipped |
+| Sidebar browser suite | 14 passed, 0 failed, 0 skipped |
+| Smoke browser suite | 7 passed, 0 failed, 0 skipped |
+| Keyboard shortcuts browser suite | 11 passed, 0 failed, 0 skipped |
+| Changed JavaScript syntax and added-line whitespace | Passed |
+
+The 106 browser scenarios use synthetic accounts/services and check uncaught
+page errors. Added cases cover delayed matching previews, zero matches, read-only
+result clicks, scrolling, resize to 320×300, Next/Back/Skip restoration, and native
+model styles/contrast in Stealth and Light. Existing New Chat tests exercise normal
+sends; model checks also verify ordinary selection and temporary tour selection.
+Rendered headless Chromium screenshots were reviewed for desktop/mobile search,
+short search layout and real opened native model popups in both themes, outside
+and inside the tour. These show readable option labels in this runtime; they do
+not replace Windows Chrome acceptance. A scrolling regression fixture now waits
+for native PageDown animation to settle before checking exit restoration.
+
+Only existing pinned Python requirements and temporary browser test assets were
+installed in the execution environment; repository dependencies were unchanged.
+No migration, backend or Feature 6 changes were made. The branch remains based on
+its pre-Feature-6 history. Current main also edits `static/style.css`, and the
+previously documented overlapping files still need separately authorized
+integration review; main was not merged, rebased or cherry-picked here.

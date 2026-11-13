@@ -27,6 +27,7 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER)) return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
       try {
@@ -42,7 +43,9 @@ async function main() {
         });
         const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
         await run(page,context);assert.deepEqual(errors,[]);passed++;console.log('PASS '+name);
-      } catch(e) {failed++;console.error('FAIL '+name+': '+e.message);}
+      } catch(e) {failed++;console.error('FAIL '+name+': '+e.stack);
+        if(process.env.TOUR_SCREENSHOT_DIR&&context.pages()[0]) await context.pages()[0].screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'failure-'+name.replace(/[^a-z0-9]+/gi,'-')+'.png')});
+      }
       finally {await context.close();}
     }
     let cookies;
@@ -284,6 +287,11 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('.conversation-list').scrollTop>100);
       await list.focus();const before=await list.evaluate(node=>node.scrollTop);
       await page.keyboard.press('PageDown');await page.waitForFunction(value=>document.querySelector('.conversation-list').scrollTop>value,before);
+      await list.evaluate(node=>new Promise(resolve=>{
+        let last=node.scrollTop,stable=0;
+        function settled(){const top=node.scrollTop;stable=top===last?stable+1:0;last=top;if(stable>=10)resolve();else requestAnimationFrame(settled);}
+        requestAnimationFrame(settled);
+      }));
       await page.locator('.conversation-row > a').first().evaluate(node=>node.click());
       await page.keyboard.press('Alt+n');assert.equal(page.url(),url);assert.deepEqual(mutations,[]);
       await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
@@ -301,6 +309,7 @@ async function main() {
       await login(page);await control(page);await page.reload();
       await page.locator('#conversation-search').fill('Synthetic');
       await page.waitForFunction(()=>sessionStorage.getItem('ai-playground-search-1')==='Synthetic');
+      await page.locator('[data-search-role="user"]').click();
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
       await page.locator('#guided-tour-launcher').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       await nextTo(page,3);const mutations=watchMutations(page),url=page.url();
@@ -310,6 +319,7 @@ async function main() {
       await page.keyboard.press('Enter');await page.keyboard.press('Alt+j');
       assert.equal(page.url(),url);assert.deepEqual(mutations,[]);
       await action(page,'Next').click();assert.equal(await page.locator('#conversation-search').inputValue(),'Synthetic');
+      assert.equal(await page.locator('[data-search-role="user"]').getAttribute('aria-pressed'),'true');
       await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
       assert.equal(await page.evaluate(()=>sessionStorage.getItem('ai-playground-search-1')),'Synthetic');
     });
@@ -401,6 +411,116 @@ async function main() {
       assert.equal(await dialog(page).getAttribute('data-mode'),'step');
       await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
     },{viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+    async function searchHighlight(page) {
+      await page.waitForFunction(()=>{
+        const spot=document.querySelector('#walkthrough-spotlight').getBoundingClientRect();
+        const list=document.querySelector('.conversation-list').getBoundingClientRect();
+        const input=document.querySelector('#conversation-search').getBoundingClientRect();
+        const results=[...document.querySelectorAll('.conversation-item,#search-empty')].filter(node=>
+          !node.closest('[hidden]')&&node.getBoundingClientRect().bottom>list.top&&node.getBoundingClientRect().top<list.bottom);
+        return results.length&&spot.top<=input.top&&spot.left<=list.left&&spot.right>=list.right&&
+          results.every(node=>Math.min(node.getBoundingClientRect().bottom,list.bottom)<=spot.bottom+1);
+      });
+      assert.equal(await page.locator('.conversation-list').evaluate(node=>!!node.closest('[inert]')),false);
+      assert.equal(await page.locator('.chat-main').evaluate(node=>!!node.closest('[inert]')),true);
+      const hole=await page.locator('#walkthrough-spotlight').boundingBox();
+      assert.ok(hole.width<320,'search hole must stay within the sidebar');
+      const shadow=await page.locator('#walkthrough-spotlight').evaluate(node=>getComputedStyle(node).boxShadow);
+      assert.ok(shadow.includes('0.65'),'outside dimming remains active');
+    }
+    for(const viewport of [{width:1366,height:768},{width:390,height:844}]) {
+      await scenario('search spotlight includes async previews and empty feedback at '+viewport.width,async(page)=>{
+        await manual(page);
+        if(!await page.locator('[data-conversation-id="100"]').count()) {
+          const csrf=await page.locator('[name=csrf_token]').first().inputValue();
+          await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}});
+          await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+        }
+        await nextTo(page,3);
+        const requests=watchMutations(page),url=page.url();let reads=0;
+        await page.route(base+'/search-messages?*',async route=>{
+          reads++;await new Promise(resolve=>setTimeout(resolve,120));
+          const q=new URL(route.request().url()).searchParams.get('q');
+          const ids=q==='needle'?Array.from({length:20},(_,i)=>100+i):[];
+          await route.fulfill({json:{conversation_ids:ids,matches:ids.map(id=>({conversation_id:id,message_id:id,
+            role:'user',preview:'A needle matching preview for the guided search'}))}});
+        });
+        await page.locator('#conversation-search').fill('needle');
+        await page.locator('.search-match-preview:not([hidden])').first().waitFor();
+        await searchHighlight(page);
+        const list=page.locator('.conversation-list');await list.evaluate(node=>{node.scrollTop=0;});
+        await page.evaluate(()=>new Promise(requestAnimationFrame));
+        const preview=page.locator('.search-match-preview:not([hidden])').first();
+        assert.equal(await preview.getAttribute('tabindex'),'-1');
+        const p=await preview.boundingBox(),area=await list.boundingBox();
+        await page.mouse.click(p.x+20,Math.min(p.y+8,area.y+area.height-4));
+        await preview.evaluate(node=>node.click());
+        await page.locator('.conversation-row > a').first().evaluate(node=>node.click());
+        assert.equal(page.url(),url);assert.deepEqual(requests,[]);
+        await page.mouse.move(area.x+30,area.y+25);await page.mouse.wheel(0,160);
+        await page.waitForFunction(()=>document.querySelector('.conversation-list').scrollTop>0);
+        await searchHighlight(page);
+        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'search-'+viewport.width+'.png')});
+        await page.locator('#conversation-search').fill('zero matches');
+        await page.waitForFunction(()=>document.querySelector('#search-empty').textContent.includes('No matching'));
+        await searchHighlight(page);assert.ok(reads>=2);
+        const original=await page.evaluate(()=>sessionStorage.getItem('ai-playground-search-1')||'');
+        await action(page,'Next').click();assert.equal(await page.locator('#conversation-search').inputValue(),original);
+        assert.equal(await list.evaluate(node=>node.classList.contains('tour-search-results')),false);
+        await action(page,'Back').click();await page.locator('#conversation-search').fill('needle');
+        await page.locator('.search-match-preview:not([hidden])').first().waitFor();await searchHighlight(page);
+        await page.setViewportSize({width:320,height:300});await searchHighlight(page);
+        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'search-short-'+viewport.width+'.png')});
+        await action(page,'Skip').click();await action(page,'Cancel').click();await searchHighlight(page);
+        await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+        assert.equal(await page.locator('#conversation-search').inputValue(),original);
+        assert.equal(await list.evaluate(node=>node.classList.contains('tour-search-results')),false);
+        assert.equal(page.url(),url);assert.deepEqual(requests,[]);
+      },{viewport,reducedMotion:'reduce'});
+    }
+    for(const theme of ['tarvx','light']) {
+      await scenario(theme+' native model options retain contrast in ordinary chat and tour',async(page)=>{
+        await login(page);await control(page);await page.reload();
+        await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
+        const model=page.locator('#model-selector'),fallback=page.locator('#fallback-mode');
+        const fallbackStyle=await fallback.evaluate(node=>({color:getComputedStyle(node).color,background:getComputedStyle(node).backgroundColor}));
+        const catalog=await model.locator('option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent})));
+        async function contrast() {
+          const styles=await model.evaluate(node=>({scheme:getComputedStyle(node).colorScheme,
+            color:getComputedStyle(node).color,background:getComputedStyle(node.closest(".model-selector-group")).backgroundColor,
+            options:[...node.options].map(option=>({color:getComputedStyle(option).color,background:getComputedStyle(option).backgroundColor}))}));
+          assert.equal(styles.scheme,theme==='light'?'light':'dark');
+          function luminance(rgb) {return rgb.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);}
+          for(const option of styles.options) {
+            assert.equal(option.color,styles.color);assert.equal(option.background,styles.background);
+            const values=[luminance(option.color),luminance(option.background)].sort((a,b)=>b-a);
+            assert.ok((values[0]+.05)/(values[1]+.05)>=4.5,'option contrast below 4.5:1');
+          }
+        }
+        await contrast();await model.click();
+        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'model-normal-'+theme+'.png')});
+        await page.keyboard.press('Escape');
+        const initial=await model.inputValue();const chosen=catalog.find(option=>option.value!==initial);
+        await model.selectOption(chosen.value);
+        assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
+        await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
+        await page.locator('#guided-tour-launcher').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+        await nextTo(page,5);const requests=watchMutations(page);await contrast();await model.click();
+        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'model-tour-'+theme+'.png')});
+        // Escape in the tour opens the unchanged Skip confirmation.
+        await page.keyboard.press('Escape');
+        if(await dialog(page).getAttribute('data-mode')==='confirm') await action(page,'Cancel').click();
+        await model.selectOption(initial);await action(page,'Next').click();
+        assert.equal(await model.inputValue(),chosen.value);
+        await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+        assert.deepEqual(requests,[]);await model.selectOption(initial);
+        assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
+        await page.locator('#prompt-input').fill('Normal send remains available');assert.equal(await page.locator('#send-button').isEnabled(),true);
+        assert.deepEqual(await model.locator('option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent}))),catalog);
+        assert.deepEqual(await fallback.evaluate(node=>({color:getComputedStyle(node).color,background:getComputedStyle(node).backgroundColor})),fallbackStyle);
+      });
+    }
+
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
       await scenario(theme+' mobile spotlight, keyboard focus, short viewport and sidebar cleanup',async(page)=>{
         await login(page);await control(page);
