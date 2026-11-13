@@ -189,9 +189,9 @@ requirements. It is not a cancellation call that can be added to the current
 `chat.send_message` request. No such integration was implemented; no live
 Gemini or Supabase calls were made.
 
-### Why server confirmation may still take time
+### Historical server diagnosis (before threaded-server correction)
 
-The inspected development runtime uses `livereload==2.7.1`, `tornado==6.6`.
+The previously inspected development runtime used `livereload==2.7.1`, `tornado==6.6`.
 `app.py` starts `livereload.Server(app)`. In that installed version,
 `livereload/server.py:LiveScriptContainer.__call__` directly invokes the WSGI
 application on the event-loop thread. A synchronous Gemini call can therefore
@@ -199,9 +199,79 @@ queue cancellation/status requests until the call returns. This is a plausible
 source of the reported wait for users running `python app.py`; it is source
 inspection, not a timing measurement of the user's local setup.
 [Tornado's WSGI documentation](https://www.tornadoweb.org/en/stable/wsgi.html)
-describes the single-request default and an executor option. Changing that server
-setup requires a separate concurrency review and was not implemented here.
+describes the single-request default and an executor option. That diagnosis motivated the separately approved threaded-server correction below.
 
 The smallest safe current step is this immediate local return plus the existing
 server cancellation fence and recovery controls. A genuine upstream-cancellation
 project would require Main Chat approval and live-provider verification.
+
+
+## Threaded development server and cancellation Send guard
+
+The development entry point now uses threaded Flask/Werkzeug on
+`127.0.0.1:5000`, with no reload watcher or interactive debugger. It remains a
+local development server, not a production deployment. Manually refresh after
+HTML/CSS/JavaScript edits and restart after Python edits.
+
+Normal Send (including Enter, requestSubmit and stale enabled controls) and
+failed-prompt Retry consult a shared per-conversation gate before replacing the
+draft, adding optimistic messages or starting fetch. Cancellation starts the
+gate immediately. An editor closing or a successful Cancel POST alone does not
+unlock it: status must confirm that the operation no longer blocks the current
+conversation. A discarded operation still running at the provider remains
+blocked. Failed status checks retain the gate; initial checks also fail closed.
+Session storage retains the pending cancellation across reload when available;
+server status remains authoritative across reload/focus and other tabs. Missing
+migration support preserves legacy sending only when no local or known active
+operation needs reconciliation. Other conversations can still send normally.
+The existing explicit uncertain-outcome recovery policy is unchanged; there is
+no automatic replay and provider overlap after acknowledged recovery remains
+possible. Database locks, leases, ownership checks and migrations are unchanged.
+
+### Thread-safety review
+
+Each model attempt constructs its own chat and history. Supabase queries/RPC
+builders and their user/conversation arguments are request-local; application
+login uses Flask sessions, without mutating shared SDK auth or headers. The
+Supabase lazy PostgREST transport is initialized before accepting worker threads.
+Existing throttle/title-attempt locks and database operation fences remain in
+place. Python logging handlers serialize writes and configuration happens before
+serving. Mocked concurrency tests check application boundaries; they do not prove
+real provider transport behavior, deployed database locking or absence of every
+possible thread race. Live Gemini/Supabase verification is still required locally.
+
+No new migration is required or applied. Genuine provider cancellation is not
+introduced: a canceled synchronous Gemini request may keep running and consume
+quota; its late result is fenced from the effective exchange.
+
+### Verified offline results for the threaded-server correction
+
+On 2026-11-13, `python tools/run_tests.py` passed **223/223** tests. A separate
+`python tools/run_tests.py --repeat 2` run also passed **223/223** in each pass
+(**446 test executions across two runs**, not 446 distinct tests). The
+existing Chromium harnesses passed **9/9** exchange scenarios (including the new
+Send/Retry guard regression), **12/12** regeneration scenarios, and **7/7** general
+smoke scenarios. No scenario was skipped and no uncaught browser JavaScript
+error was observed. Earlier counts elsewhere in this document are historical.
+
+`python tests/development_startup_smoke.py` passed **18/18** assertions using the
+actual `python app.py` subprocess with fake SDK/database constructors. While an
+edit's mocked provider call remained held, status took **2.35 ms** and cancellation
+**1.56 ms**; same-conversation Send returned 409, another conversation sent
+successfully, and the late edit was superseded without adding a selectable
+revision. The test also checks loopback/threaded binding, no reloader/debugger,
+no LiveReload script/service, and safe 404 logging. These timings are controlled
+local measurements, not live-service latency guarantees. Port 5000 must be free;
+the smoke reports BLOCKED rather than replacing an existing server.
+
+The new browser regression checks Enter, requestSubmit, stale enabled Send and
+Retry controls, unchanged composer/DOM during rejection, status failure, focus,
+reload, a discarded active provider, sending in another conversation, and explicit
+status confirmation followed by working Retry/Send. Cancellation-to-editor
+removal in the existing immediate-return scenario measured **2.9 ms** in the final
+run. Browser checks used Chromium and offline fixtures, not local Chrome or Firefox.
+
+Local acceptance remains pending: verify the sequence in Chrome with the user's
+already-applied migrations and actual services, including switching conversations,
+a failed status/cancel response, and eventual status reconciliation. Do not merge
+before that review. No live service, user data or migration was touched here.

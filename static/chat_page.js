@@ -1717,6 +1717,23 @@ if (
     const promptInput = document.getElementById("prompt-input");
     const conversationIdInput = document.getElementById("conversation-id");
     
+    // Shared per-conversation UI gate. Server ownership and operation locks
+    // remain authoritative; this prevents local sends before reconciliation.
+    const conversationSendGuards = new Set(conversationIdInput.value ? [conversationIdInput.value] : []);
+    window.tarvxConversationSendGuard = Object.freeze({
+        blocked: id => conversationSendGuards.has(String(id)),
+        update(id, blocked) {
+            id = String(id);
+            if (!id || conversationSendGuards.has(id) === blocked) return;
+            if (blocked) conversationSendGuards.add(id);
+            else conversationSendGuards.delete(id);
+            document.dispatchEvent(new Event("tarvx-conversation-send-state"));
+        }
+    });
+    function conversationSendBlocked() {
+        return window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
+    }
+
     const chat = document.querySelector(".chat");
     // Keep keyboard order aligned with the textarea-first empty-chat layout.
     if (chat.querySelector(".empty-state")) promptInput.parentNode.prepend(promptInput);
@@ -2007,7 +2024,7 @@ if (
         }
 
         sendButton.disabled =
-            outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
         modelSelector.disabled =
             isRequestInProgress || modelSaving || fallbackSaving ||
@@ -2151,7 +2168,7 @@ if (
             modelSelector.disabled =
                 isRequestInProgress || modelSaving || fallbackDirty;
             sendButton.disabled =
-                outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     }
@@ -2271,7 +2288,7 @@ if (
             modelSaving = false;
             modelSelector.disabled = fallbackSaving || isRequestInProgress;
             sendButton.disabled =
-                outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     });
@@ -2280,7 +2297,7 @@ if (
     // Retry failed prompts
     // -------------------------
 
-    const canRetry = () => !isRequestInProgress && !modelSaving && !fallbackSaving && !fallbackDirty;
+    const canRetry = () => !conversationSendBlocked() && !isRequestInProgress && !modelSaving && !fallbackSaving && !fallbackDirty;
     function confirmRetryReplacement(invoker) {
         return window.tarvxConfirm({
             title: "Replace draft?",
@@ -2305,7 +2322,7 @@ if (
         if (draft && draft !== originalPrompt) {
             if (!await confirmRetryReplacement(retryButton)) return;
             if (!retryButton.isConnected || retryButton.disabled || !canRetry() ||
-                outcomeUnknown || promptInput.value !== draft) return;
+                conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
         }
 
         // Reuse the existing form submission and backend protections.
@@ -2447,7 +2464,7 @@ if (
             recoveryRefreshToken = "";
             rememberDraft(false);
             notice.remove();
-            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = isRequestInProgress; });
+            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = !canRetry(); });
             promptInput.dispatchEvent(new Event("input", {bubbles:true}));
         }
         if (readyToReview) {
@@ -2546,7 +2563,7 @@ if (
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
 
-        if (outcomeUnknown) return;
+        if (outcomeUnknown || conversationSendBlocked()) return;
         if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
             if (fallbackDirty) {
                 fallbackStatus.textContent =
@@ -2860,11 +2877,11 @@ if (
             modelSelector.disabled =
                 modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
-                outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
-                button.disabled = outcomeUnknown;
+                button.disabled = outcomeUnknown || !canRetry();
             });
             sendButton.textContent = "Send";
             loading.style.display = "none";
@@ -3215,11 +3232,19 @@ document.addEventListener("keydown", function (event) {
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
-            outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
 
     }
+    function updateConversationSendControls() {
+        updatePromptInput();
+        chat.querySelectorAll(".retry-button").forEach(button => {
+            button.disabled = outcomeUnknown || !canRetry();
+        });
+    }
+    document.addEventListener("tarvx-conversation-send-state", updateConversationSendControls);
     promptInput.addEventListener("input", updatePromptInput);
+    updateConversationSendControls();
 
 
 // -------------------------

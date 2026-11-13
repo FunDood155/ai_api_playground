@@ -74,17 +74,20 @@ def create_app(regeneration=False, exchanges=False):
         release = Event()
         provider_started = Event()
         delayed = False
+        failed_next = False
 
         @module.app.post('/__test__/regeneration')
         def regeneration_control():
             from flask import request
-            nonlocal delayed
+            nonlocal delayed, failed_next
             if request.form.get('delay'):
                 release.clear()
                 provider_started.clear()
                 delayed = True
             elif request.form.get('release'):
                 release.set()
+            elif request.form.get('failed'):
+                failed_next = True
             elif request.form.get('advance'):
                 db.clock += 360
             else:
@@ -97,7 +100,10 @@ def create_app(regeneration=False, exchanges=False):
             return jsonify(provider_waiting=provider_started.is_set() and not release.is_set())
 
         def send(prompt):
-            nonlocal delayed
+            nonlocal delayed, failed_next
+            if failed_next:
+                failed_next = False
+                return SimpleNamespace(text="", usage_metadata=None)
             if delayed:
                 delayed = False
                 provider_started.set()

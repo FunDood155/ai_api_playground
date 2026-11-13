@@ -138,7 +138,7 @@ class RemainingSecurityTests(unittest.TestCase):
     def test_production_refuses_development_debug_server(self):
         import os, runpy
         from pathlib import Path
-        with patch('dotenv.load_dotenv'), patch('google.genai.Client'), patch('supabase.create_client'), patch('livereload.Server') as server, patch.dict(os.environ, {'APP_ENV':'production','FLASK_SECRET_KEY':'offline-test-only','GEMINI_API_KEY':'offline','SUPABASE_URL':'https://offline.invalid','SUPABASE_KEY':'offline'}):
+        with patch('dotenv.load_dotenv'), patch('google.genai.Client'), patch('supabase.create_client'), patch('flask.Flask.run') as server, patch.dict(os.environ, {'APP_ENV':'production','FLASK_SECRET_KEY':'offline-test-only','GEMINI_API_KEY':'offline','SUPABASE_URL':'https://offline.invalid','SUPABASE_KEY':'offline'}):
             with self.assertRaisesRegex(RuntimeError,'development server is disabled'):
                 runpy.run_path(str(Path(self.module.__file__)),run_name='__main__')
             server.assert_not_called()

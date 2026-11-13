@@ -28,7 +28,7 @@
 
     let snapshot;
     let busy = false;
-    let needsCheck = false;
+    let needsCheck = Boolean(conversationIdInput.value);
     let lastRequest;
     let revision = 0;
     const previews = new Map();
@@ -39,6 +39,14 @@
     let cancelAttempt;
     let cancellationMessage;
     let recoveryDraft;
+
+    function syncSendGuard() {
+        const here = conversationIdInput.value;
+        const activeHere = snapshot?.active?.conversation_id === here;
+        const terminal = ["saved", "failed", "superseded"].includes(snapshot?.requested);
+        window.tarvxConversationSendGuard.update(here,
+            Boolean(cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
+    }
 
     function forgetRecoveryDraft() {
         recoveryDraft = null;
@@ -451,6 +459,7 @@
     }
 
     function showStatus(text = "") {
+        syncSendGuard();
         const active = snapshot?.active;
         const isHere = active?.conversation_id === conversationIdInput.value;
         const recent = snapshot?.recent?.state;
@@ -519,6 +528,7 @@
     }
 
     function render() {
+        syncSendGuard();
         if (!snapshot) return;
         const latest = snapshot.answer_id;
         if (latest && !document.getElementById("message-" + latest)) {
@@ -568,6 +578,8 @@
     async function refresh() {
         if (!conversationIdInput.value) return false;
         const ticket = ++revision;
+        needsCheck = true;
+        syncSendGuard();
         if (!snapshot && !cancelAttempt) {
             try {
                 const stored = JSON.parse(sessionStorage.getItem(cancelKey()));
@@ -585,6 +597,12 @@
             const {ok, data} = await api(endpoint() + (lastRequest ? "?request_id=" + encodeURIComponent(lastRequest) : ""));
             if (ticket !== revision) return false;
             if (!ok) {
+                // An absent migration must not disable the legacy chat.
+                // Never downgrade a known active or unresolved operation.
+                if (data.state === "unavailable" && !cancelAttempt && !busy && !snapshot?.active) {
+                    needsCheck = false;
+                    syncSendGuard();
+                }
                 if (data.state !== "unavailable") showStatus(data.error || "Unable to check regeneration status.");
                 return false;
             }
@@ -633,6 +651,7 @@
             showStatus(cancellationNote);
             return true;
         } catch (_) {
+            syncSendGuard();
             if (ticket === revision) showStatus("Unable to check regeneration status.");
             return false;
         }

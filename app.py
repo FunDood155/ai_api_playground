@@ -1486,13 +1486,14 @@ def delete_conversation(conversation_id):
     # Keep the current chat open if a different chat was deleted.
     return sidebar_redirect(sidebar_return_id(excluding=conversation_id), sidebar_view(request.form))
 
-from livereload import Server
 if __name__ == "__main__":
     if app.config["APP_ENV"] == "production":
         raise RuntimeError("Use a production WSGI server; the development server is disabled in production.")
-    from terminal_logging import setup_development_logging
+    from terminal_logging import SafeDevelopmentRequestHandler, setup_development_logging
+    # Initialize Supabase's lazy service transport before accepting worker threads.
+    # Authentication remains Flask-session based; never mutate shared SDK auth.
+    _ = supabase.postgrest
     setup_development_logging(app.logger)
-    server = Server(app)
-    server.watch("templates/")
-    server.watch("static/")
-    server.serve(port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, threaded=True, debug=True,
+            use_reloader=False, use_debugger=False, load_dotenv=False,
+            request_handler=SafeDevelopmentRequestHandler)
