@@ -1,0 +1,44 @@
+#walkthrough-dialog {
+    position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+    width: 100vw; height: 100dvh; max-width: none; max-height: none;
+    overflow: hidden; background: transparent; color: var(--text);
+}
+#walkthrough-dialog::backdrop { background: transparent; }
+#walkthrough-spotlight {
+    position: fixed; pointer-events: none; border: 2px solid var(--accent);
+    border-radius: 10px; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .65);
+}
+#walkthrough-dialog[data-mode="invite"], #walkthrough-dialog[data-mode="confirm"] {
+    background: rgb(0 0 0 / .65);
+}
+#walkthrough-card {
+    box-sizing: border-box; position: fixed; display: flex; flex-direction: column;
+    width: min(350px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
+    padding: 16px; border: 1px solid var(--border); border-radius: 14px;
+    background: var(--panel); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .3);
+    overflow: hidden;
+}
+#walkthrough-card h2 { font-size: 18px; line-height: 1.3; margin: 0 0 10px; flex-shrink: 0; }
+#walkthrough-progress { color: var(--muted); font-size: 12px; margin: 0 0 8px; flex-shrink: 0; }
+.walkthrough-copy { overflow: auto; min-height: 0; line-height: 1.5; font-size: 14px; }
+.walkthrough-copy p { margin: 0 0 12px; overflow-wrap: anywhere; }
+#walkthrough-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; flex-shrink: 0; }
+#walkthrough-actions button {
+    font: inherit; min-height: 40px; padding: 8px 12px; border-radius: 8px;
+    background: var(--panel-raised); color: var(--text); border: 1px solid var(--border); cursor: pointer;
+}
+#walkthrough-actions button[data-primary] { background: var(--accent); color: var(--on-accent); }
+#walkthrough-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#walkthrough-actions button:disabled { opacity: .55; cursor: wait; }
+#walkthrough-error { color: var(--muted); }
+#walkthrough-error:empty { display: none; }
+#walkthrough-feedback {
+    position: fixed; bottom: 12px; left: 12px; z-index: 100;
+    max-width: min(460px, calc(100vw - 48px)); padding: 12px;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+}
+#walkthrough-feedback button {
+    display: block; margin-top: 8px; min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel-raised); color: var(--text); cursor: pointer;
+}

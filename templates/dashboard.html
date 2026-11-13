@@ -546,6 +546,12 @@
         </form>
     </section>
 
+    <section class="panel" id="profile-guided-tour">
+        <h3>Guided tour</h3>
+        <p class="panel-intro">Explore the chat controls again whenever you need a refresher.</p>
+        <a class="button" href="{{ url_for('home', tour=1) }}">Start guided tour</a>
+    </section>
+
     {% else %}
     <section class="panel admin-door">
         <div class="emoji" aria-hidden="true">🚪</div>

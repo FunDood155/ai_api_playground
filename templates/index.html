@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='scrollbars.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tarvx_confirm.css') }}">
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='walkthrough.css') }}">
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script id="chat-title-config" type="application/json">{{ {"csrf": session.get("dashboard_csrf"), "userId": session.get("user_id")}|tojson }}</script>
     <script src="{{ url_for('static', filename='chat_titles.js') }}" defer></script>
@@ -723,6 +724,8 @@
     <div class="help-about-content" role="region" aria-label="Guide content" tabindex="0">
         <section id="help-section" aria-label="Help">
             <h3>Getting started</h3>
+            <button type="button" id="guided-tour-launcher">Start guided tour</button>
+            <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
                 <li>Select a Gemini model.</li>
@@ -805,9 +808,12 @@
         "modelCatalog": model_catalog,
         "automaticBackupOrder": auto_backup_order,
         "fallbackMode": fallback_mode,
-        "fallbackModels": fallback_models
+        "fallbackModels": fallback_models,
+        "tour": tour,
+        "tourEndpoint": url_for("walkthrough_status")
     } | tojson }}
 </script>
+{% include "_walkthrough.html" %}
 {% include "_tarvx_confirm.html" %}
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
@@ -815,6 +821,8 @@
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
 <script src="{{ url_for('static', filename='response_regeneration.js') }}"></script>
+<script src="{{ url_for('static', filename='walkthrough_steps.js') }}"></script>
+<script src="{{ url_for('static', filename='walkthrough.js') }}"></script>
 
 </body>
 

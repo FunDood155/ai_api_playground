@@ -2,6 +2,7 @@ import os
 import json
 import csv
 import secrets
+from walkthrough import install_walkthrough_routes, tour_preferences
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
@@ -87,7 +88,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -141,6 +142,7 @@ def create_conversation_chat(conversation_id, user_id, model_id, before_id=None)
 
 
 install_regeneration_routes(app, lambda: supabase, lambda *args, **kwargs: create_conversation_chat(*args, **kwargs))
+install_walkthrough_routes(app, lambda: supabase)
 
 
 def sidebar_view(source):
@@ -504,6 +506,7 @@ def home():
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
+        tour=tour_preferences(user_account),
         appearance=preferences["appearance"],
         profile_avatar_image=(user_account or {}).get("avatar_image"),
         profile_avatar_preset=(user_account or {}).get("avatar_preset", "initial"),

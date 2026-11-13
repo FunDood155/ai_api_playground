@@ -1,0 +1,16 @@
+<dialog id="walkthrough-dialog" aria-labelledby="walkthrough-title" aria-describedby="walkthrough-text">
+    <div id="walkthrough-spotlight" aria-hidden="true" hidden></div>
+    <section id="walkthrough-card" tabindex="-1">
+        <p id="walkthrough-progress" aria-live="polite"></p>
+        <h2 id="walkthrough-title"></h2>
+        <div class="walkthrough-copy">
+            <p id="walkthrough-text"></p>
+            <p id="walkthrough-error" role="status"></p>
+        </div>
+        <div id="walkthrough-actions"></div>
+    </section>
+</dialog>
+<div id="walkthrough-feedback" role="status" hidden>
+    <span id="walkthrough-feedback-text"></span>
+    <button type="button" id="walkthrough-feedback-dismiss" aria-label="Dismiss tour notification">Dismiss</button>
+</div>

@@ -16,6 +16,8 @@ from werkzeug.serving import make_server, WSGIRequestHandler
 
 class BrowserQuery(SearchQuery):
     def insert(self, values):
+        if self.name == "users" and getattr(self.db, "tour_migrated", False):
+            values = {"tour_status": "pending", **values}
         if self.name == "conversations":
             values = {"is_pinned": False, "is_archived": False, **values}
         return super().insert(values)
@@ -31,7 +33,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -51,6 +53,23 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False):
         db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
         db.records["messages"][1]["reply_to_message_id"] = 1
     module.supabase = db
+    if walkthrough:
+        db.tour_migrated = True
+        for account in db.records['users']:
+            account['tour_status'] = None
+        @module.app.post('/__test__/tour')
+        def tour_control():
+            from flask import request
+            account = db.records['users'][int(request.form.get('account', '1')) - 1]
+            if request.form.get('schema') == 'missing':
+                account.pop('tour_status', None)
+            else:
+                account['tour_status'] = request.form.get('status') or None
+            def fail_tour_writes(query):
+                if query.updates and 'tour_status' in query.updates:
+                    raise RuntimeError('synthetic tour write failure')
+            db.before_execute = fail_tour_writes if request.form.get('fail') else None
+            return '', 204
     if final_regressions:
         db.empty_delete_migrated = True
 
@@ -145,8 +164,9 @@ if __name__ == '__main__':
     parser.add_argument('--regeneration', action='store_true')
     parser.add_argument('--exchanges', action='store_true')
     parser.add_argument('--final-regressions', action='store_true')
+    parser.add_argument('--walkthrough', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges,args.final_regressions), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges,args.final_regressions,args.walkthrough), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

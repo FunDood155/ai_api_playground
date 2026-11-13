@@ -1,0 +1,162 @@
+# First-time guided tour
+
+Custom Feature 11 adds a guided tour to the chat page. It is independent of
+Custom Feature 6 and uses no welcome-message or response-tone fields or modules.
+The implementation branch starts from main `9c3b1fe7a725f519794df2d6e90080ee27be8ab4`.
+
+## Activation and durable account state
+
+Review and manually apply `migrations/20261113180926_first_time_walkthrough.sql`
+in the intended Supabase project. **Work has not applied this migration.** It
+requires only the existing `public.users` table, with the application's existing
+server-owned account access. It adds one nullable `tour_status` text column,
+then sets a default of `pending` for subsequent inserts. Adding the column and
+setting its default are deliberately separate statements in one transaction.
+
+| State | Meaning |
+| --- | --- |
+| NULL | Historical/exempt account; manual tours remain available |
+| `pending` | Registered after activation; eligible for the first-time invitation |
+| `started` | Start consumed the automatic invitation, including unfinished tours |
+| `skipped` | Skip confirmed; automatic invitation stays off |
+| `completed` | Done confirmed; automatic invitation stays off |
+
+There is no historical-user backfill, inferred eligibility from conversation
+counts, content-version reset, new RPC or privilege/RLS change. Registration
+continues inserting its existing account fields and redirecting to login. The
+PostgreSQL default assigns pending after activation, so registration never needs
+to name an optional tour column. Accounts created before applying SQL remain
+legacy/exempt, even if the application code was deployed earlier.
+
+GET `/walkthrough` reads only the signed-in account's readiness and status.
+CSRF-protected POST accepts exactly one `action` (`start`, `skip`, `complete`).
+Conditional owner-and-current-status updates prevent a racing tab from replacing
+terminal history. Completion requires a successful Start. Exempt, skipped and
+completed accounts retain that history through manual tours. Browser-submitted
+account IDs, status values, resets and extra fields are rejected. All responses
+are private/no-store; errors contain no database details or user content.
+
+## Invitation, navigation and failure behavior
+
+An eligible account receives the invitation on an empty New Chat after a fresh
+status check. Existing conversations, composer drafts, active messages, open
+edit/recovery UI, unsaved fallback settings and other dialogs defer the tour.
+No account is deemed new merely because its chat list is empty.
+
+Start persists `started` before presenting the steps. Refresh or later login
+therefore does not automatically replay an unfinished tour. Skip from either
+invitation or a step opens a confirmation in the same modal. Cancel returns to
+the same invitation/step; Escape opens confirmation and Escape within confirmation
+returns to the previous view. Backdrop clicks never silently skip. Done/confirmed
+Skip ends in ordinary New Chat without creating or sending anything.
+
+Manual entry points are Help & About's **Start guided tour** button and Profile's
+**Start guided tour** link. Profile links to `/?tour=1`; the browser consumes that
+flag without keeping it on reload. From an existing conversation, Help uses the
+same New Chat entry, preserving normal per-conversation draft storage. Existing
+started/skipped/completed/exempt history is never reset by relaunching.
+
+Missing schema suppresses automatic invitations, while manual exploration works
+with a clear migration notice. Unconfirmed writes leave a friendly dismissible
+notification and allow the user to return to chat. Expired sessions prompt login.
+Requests time out after eight seconds; an interrupted write may have committed,
+so a later status read is authoritative. The client never claims a permanent
+skip/completion from a failed response or automatically retries a write. A failed
+Start may allow exploration, but completing that unsaved tour cannot falsely
+advance a still-pending account. Reopen the tour after resolving persistence.
+
+Two tabs share server state, not a browser-only eligibility flag. Auto invitation
+preflight and focus checks re-read state. An already-started tour can stay open
+in another tab, while server transitions preserve whichever terminal state won.
+No localStorage or sessionStorage is needed for durable tour eligibility.
+
+## Editable content and presentation
+
+`static/walkthrough_steps.js` defines titles, concise text, target selectors and
+whether a step needs the sidebar. The engine derives count, Back/Next and Done
+from this list. The initial seven topics follow the handoff order: sidebar,
+New Chat, search, composer, model selector, fallback toggle, account/help.
+Fallback only highlights its toggle; its panel/settings are never changed.
+Exports are mentioned contextually in the final card because they are unavailable
+in an empty chat. No sample conversations are inserted.
+
+One native modal owns the dimming spotlight, card and Skip confirmation. Actual
+controls remain protected from accidental activation. Cards use existing theme
+variables, viewport clamping and internal scrolling for short screens. Sidebar
+controls are temporarily revealed using existing sidebar behavior; exit restores
+the initial sidebar, scroll and focus. Missing/hidden targets get an explanatory
+card with working navigation. Resize and scrolling update the spotlight. Page
+exit clears overlays, animation frames and requests; browser Back does not restore
+an active focus lock. There are no tour animations, satisfying reduced motion.
+
+## Verification and local acceptance
+
+Automated checks use synthetic accounts and providers. SQL was statically reviewed,
+not executed or PL/pgSQL-compiled. They do not establish hosted Supabase behavior
+or replace local Chrome acceptance.
+
+1. Before migration, register/log in and manually launch from Help/Profile. Confirm
+   existing settings/chat work and progress tracking gives the migration notice.
+   Review and apply the whole additive SQL transaction manually when approved.
+2. Confirm an existing account never auto-prompts. Register a new disposable
+   account after activation, log in, and check invitation Skip → Cancel and
+   Skip → Proceed with Skip. Reload and log in again to check persistence.
+3. On another new account, Start, use Next/Back, cancel a middle-step Skip, then
+   finish with Done. Refresh mid-tour separately and verify Start consumed the
+   invitation. Confirm no conversations/prompts were created by the tour.
+4. Relaunch from Help and Profile with a composer draft. Check manual tours keep
+   completed/skipped history, draft text, model/fallback values and sidebar state.
+5. Test keyboard/Escape, touch, 320–390px and a short window in your themes. Check
+   target highlights, card/buttons, focus return, existing Help/shortcuts and
+   cancellation/recovery behavior.
+6. Try two tabs and a temporary offline interruption. Confirm failures are truthful,
+   notifications dismiss, chat remains accessible, and later status reflects the
+   actual saved account state.
+
+### Executed verification
+
+| Command | Actual result |
+| --- | --- |
+| `python tools/run_tests.py` | 242 passed, 0 failed |
+| `node tests/browser/walkthrough.cjs` | 23 passed, 0 failed, 0 skipped |
+| `node tests/browser/new_chat.cjs` | 36 passed, 0 failed, 0 skipped |
+| `node tests/browser/keyboard_shortcuts.cjs` | 11 passed, 0 failed, 0 skipped |
+| `node tests/browser/auth_smoke.cjs` | 10 passed, 0 failed, 0 skipped |
+| `node tests/browser/sidebar.cjs` | 14 passed, 0 failed, 0 skipped |
+| `node tests/browser/smoke.cjs` | 7 passed, 0 failed, 0 skipped |
+| `node tests/browser/exchanges.cjs` | 9 passed, 0 failed, 0 skipped |
+| `node tests/browser/regeneration.cjs` | 12 passed, 0 failed, 0 skipped |
+| `node tests/browser/dashboard_loading.cjs` | 18 passed, 0 failed, 0 skipped |
+| `node tests/browser/final_regressions.cjs` | 19 passed, 0 failed, 0 skipped |
+
+All **159 browser scenarios** passed with no uncaught page JavaScript errors.
+Python compilation and JavaScript syntax checks passed. Added-line whitespace
+checks passed. Invitation, desktop spotlight, short/mobile card and Skip
+confirmation previews were visually inspected. The final positioning favors
+placing a card beside a target when space permits; short screens clamp the card
+and scroll its explanatory text while keeping navigation available.
+
+Tests reused the existing temporary headless Chromium/Playwright runtime and
+pinned Markdown/sanitizer assets through the existing harness environment options.
+No packages or repository dependencies were added for this feature. The original
+binary background assets were restored locally through base64 retrieval and
+verified against their Git blob hashes. Auth layout diagnostics initially failed
+while those files were absent; the auth suite then reran with all 10 scenarios
+passing. Other diagnostic fixes corrected fixture target selectors and focus
+expectations without weakening production guards or removing scenarios.
+
+Live Supabase migration/transition behavior, local Chrome and real integration
+remain unverified. Automated registration tests simulate the database default;
+user acceptance must confirm it in the hosted database after manual SQL review.
+
+### Parallel Feature 6 merge review
+
+This branch imports no Feature 6 code and uses no Feature 6 migration. Read-only
+three-way file checks against Feature 6 commit
+`654d06888cb1cb1927c687daa794569657c8950e` found overlapping edits in `app.py`,
+`templates/index.html`, `templates/dashboard.html`, `tests/test_security.py`,
+`tests/browser/server.py` and `docs/README.md`. These need merge resolution and
+combined regression review if both branches are integrated. No branch merge,
+rebase, cherry-pick or change to Feature 6 was performed. Preserve both features'
+independent controls/configuration, fixture flags and route audit entries during
+that separately authorized integration.
