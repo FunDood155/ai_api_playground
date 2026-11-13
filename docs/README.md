@@ -3,6 +3,7 @@
 | Document | How to use it |
 | --- | --- |
 | [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
+| [Welcome messages and tones](welcome-tones.md) | Account personalization, manual migration, verification and local acceptance. |
 | [Account themes](app-themes.md) | Current theme behavior and local checks; historical test results are labeled. |
 | [Automatic chat titles](ai-chat-titles.md) | Current naming behavior and its limits, earlier experiments, and live checks still needed. |
 | [Development terminal output](terminal-logging.md) | Current developer logging and privacy behavior. |
@@ -23,3 +24,4 @@ whether the first three scripts have been applied to any specific database.
 | [Fallback tracking](../migrations/20261019_model_fallback_tracking.sql) | Adds fallback preferences, message model metadata and the additive `complete_ai_prompt_with_model` RPC. Applied status unverified. |
 | [Dashboard profile](../migrations/20261020_dashboard_profile.sql) | Adds profile preferences, theme and account creation time fields. Applied status unverified. |
 | [Owner-checked completion](../migrations/20261030180938_prepare_owner_checked_completion.sql) | **Review only / not applied.** Prepares v2 completion and tightens database privileges behind preflight gates. Runtime role, independent-session verification and rollout approval are still required. |
+| [Welcome and tone preferences](../migrations/20261113174650_welcome_tones.sql) | Additive account preferences. **Not applied by Work.** |

@@ -13,6 +13,7 @@
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script src="{{ url_for('static', filename='tarvx_confirm.js') }}" defer></script>
     <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='personalization.js') }}" defer></script>
 </head>
 <body class="tarvx-dashboard-page">
 <main class="dashboard">
@@ -545,6 +546,8 @@
             <div class="form-actions"><button data-loading-label="Saving..." class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}><span class="dashboard-button-idle">Save preferences</span><span class="dashboard-button-loading" aria-hidden="true"><span class="dashboard-button-spinner"></span>Saving...</span></button></div>
         </form>
     </section>
+
+    {% include "_personalization.html" %}
 
     {% else %}
     <section class="panel admin-door">

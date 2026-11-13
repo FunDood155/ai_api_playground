@@ -2611,3 +2611,5 @@ html[data-theme] .chat > .user-message > .user-message-actions {
         min-width: 44px;
     }
 }
+
+#welcome-heading { overflow-wrap: anywhere; }

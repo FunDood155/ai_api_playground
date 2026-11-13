@@ -31,7 +31,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, personalization=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -42,6 +42,10 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False):
     else:
         db = BrowserDatabase()
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
+    if personalization:
+        for account in db.records['users']:
+            account.update(welcome_messages=[], response_tone="balanced",
+                           password_hash=generate_password_hash('offline-browser-only'))
     db.records['conversations'] = [dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',
         model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
@@ -145,8 +149,9 @@ if __name__ == '__main__':
     parser.add_argument('--regeneration', action='store_true')
     parser.add_argument('--exchanges', action='store_true')
     parser.add_argument('--final-regressions', action='store_true')
+    parser.add_argument('--personalization', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges,args.final_regressions), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges,args.final_regressions,args.personalization), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

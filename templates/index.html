@@ -543,7 +543,7 @@
             {% else %}
 
                 <div class="empty-state">
-                    <h2>What can I help you with?</h2>
+                    <h2 id="welcome-heading">{{ welcome_messages[0] if welcome_messages else "What can I help you with?" }}</h2>
                     <p>Start a new conversation</p>
                     {% if not conversation_id %}
                         <div class="starter-prompts" role="group" aria-label="Example prompts">
@@ -805,11 +805,13 @@
         "modelCatalog": model_catalog,
         "automaticBackupOrder": auto_backup_order,
         "fallbackMode": fallback_mode,
-        "fallbackModels": fallback_models
+        "fallbackModels": fallback_models,
+        "welcomeMessages": welcome_messages
     } | tojson }}
 </script>
 {% include "_tarvx_confirm.html" %}
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
+<script src="{{ url_for('static', filename='welcome_messages.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>

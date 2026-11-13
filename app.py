@@ -2,6 +2,8 @@ import os
 import json
 import csv
 import secrets
+from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
+                             validate_greetings, validate_tone, tone_instruction)
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
@@ -61,7 +63,7 @@ supabase = create_client(supabase_url, supabase_key)
 
 # Flask configuration
 from flask import (
-    Flask, render_template, request, session, redirect, jsonify, url_for,
+    Flask, render_template, request, session, redirect, jsonify, url_for, g, has_request_context,
     send_file, make_response, flash,
 )
 app = Flask(__name__)
@@ -87,7 +89,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "save_personalization",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -137,10 +139,19 @@ def unknown_chat_outcome(conversation_id, title, is_new):
 
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
-    return client.chats.create(model=model_id, history=history)
+    instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
+    config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}
+    return client.chats.create(model=model_id, history=history, **config)
 
 
-install_regeneration_routes(app, lambda: supabase, lambda *args, **kwargs: create_conversation_chat(*args, **kwargs))
+def capture_response_tone():
+    # Request-local snapshot, shared by every fallback attempt and revision flow.
+    g.response_tone = safe_personalization(get_account(supabase, session["user_id"]))["tone"]
+
+
+install_regeneration_routes(app, lambda: supabase,
+                            lambda *args, **kwargs: create_conversation_chat(*args, **kwargs),
+                            capture_response_tone)
 
 
 def sidebar_view(source):
@@ -194,9 +205,8 @@ def home():
         return "Conversation not found.", 404
 
     # Load profile for chat avatar and new-conversation default preferences.
-    user_account = None
-    if request.method == "GET" or conversation_id is None:
-        user_account = get_account(supabase, session["user_id"])
+    user_account = get_account(supabase, session["user_id"])
+    g.response_tone = safe_personalization(user_account)["tone"]
 
     # Conversation-specific settings always take precedence over profile defaults.
     preferences = safe_preferences(user_account)
@@ -504,6 +514,7 @@ def home():
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
+        welcome_messages=safe_personalization(user_account)["greetings"] if conversation_id is None else [],
         appearance=preferences["appearance"],
         profile_avatar_image=(user_account or {}).get("avatar_image"),
         profile_avatar_preset=(user_account or {}).get("avatar_preset", "initial"),
@@ -951,6 +962,8 @@ def dashboard():
         stats=stats, regeneration_stats=regeneration_stats, edit_stats=edit_stats, window=window, account=public_account,
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
+        personalization=safe_personalization(account),
+        personalization_ready=personalization_ready(account), tones=TONES, default_welcome=DEFAULT_WELCOME,
         profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
         themes=THEMES, default_appearance=DEFAULT_APPEARANCE, appearance_ready="appearance" in account,
         presets=PRESET_AVATARS, csrf_token=session["dashboard_csrf"]
@@ -1104,6 +1117,44 @@ def dashboard_profile_update():
     return redirect(url_for("dashboard", tab="profile", edit=edit))
 
 
+@app.post("/dashboard/personalization")
+def save_personalization():
+    if "user_id" not in session:
+        return jsonify(error="Please log in again."), 401
+    if request.content_length is None or request.content_length > 32768:
+        return jsonify(error="Personalization request is too large."), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Send a valid personalization request."), 400
+    try:
+        action = data.get("action")
+        fields = {
+            "greetings": {"action", "greetings"}, "tone": {"action", "tone"},
+            "restore_greetings": {"action"}, "restore_tone": {"action"},
+        }
+        if not isinstance(action, str) or action not in fields or set(data) != fields[action]:
+            raise ValueError("Unsupported personalization action or fields.")
+        if action in ("greetings", "restore_greetings"):
+            updates = {"welcome_messages": validate_greetings(data["greetings"]) if action == "greetings" else []}
+        else:
+            updates = {"response_tone": validate_tone(data["tone"]) if action == "tone" else "balanced"}
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    try:
+        account = get_account(supabase, session["user_id"])
+        if not account:
+            session.clear()
+            return jsonify(error="Please log in again."), 401
+        if not personalization_ready(account):
+            return jsonify(error="Apply the welcome and tone personalization migration, then refresh Profile."), 409
+        result = supabase.table("users").update(updates).eq("id", session["user_id"]).execute()
+        if not result.data:
+            raise RuntimeError("Personalization update was not confirmed")
+    except Exception:
+        return jsonify(error="Save could not be confirmed. Reload Profile to check saved values before trying again."), 503
+    return jsonify(saved=updates)
+
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
@@ -1240,7 +1291,7 @@ def new_chat():
     if "user_id" not in session:
         return redirect("/login")
 
-    return redirect(url_for("home"))
+    return redirect(url_for("home", _anchor="welcome-new"))
 
 
 @app.route("/conversation/<int:conversation_id>/model", methods=["POST"])

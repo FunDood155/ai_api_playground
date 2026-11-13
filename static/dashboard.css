@@ -345,3 +345,33 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion:reduce) {
     .dashboard .button.is-loading .dashboard-button-spinner { animation:none; }
 }
+
+/* Account personalization uses the existing seven-theme dashboard variables. */
+#profile-personalization fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+#profile-personalization legend { font-weight: 600; margin-bottom: 12px; }
+#profile-personalization label { display: block; margin: 12px 0 6px; }
+#profile-personalization input, #profile-personalization select { width: 100%; min-width: 0; }
+.personalization-form + .personalization-form { border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px; }
+.personalization-tools, .personalization-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.personalization-editor-footer { justify-content: space-between; }
+.personalization-preview { margin: 16px 0; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.personalization-preview summary { cursor: pointer; }
+.personalization-preview p, #profile-personalization option { overflow-wrap: anywhere; }
+.welcome-preview { font-size: 1.25rem; font-weight: 600; }
+.personalization-error { color: var(--danger, #e87575); }
+#profile-personalization button { min-height: 40px; }
+#profile-personalization [role="status"]:empty { display: none; }
+#profile-personalization input, #profile-personalization select {
+    background: var(--panel-raised);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+#profile-personalization .form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#profile-personalization button:disabled { opacity: .55; cursor: not-allowed; }
