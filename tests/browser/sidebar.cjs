@@ -371,11 +371,27 @@ async function main() {
         return before;
       }
       await page.goto(base+'/?conversation_id=500');
+      for(const id of [140,141]) {
+        const link=page.locator('[data-conversation-id="'+id+'"] .conversation-row > a');
+        await link.evaluate(e=>e.scrollIntoView({block:'center'}));
+        const top=await list.evaluate(e=>e.scrollTop);assert.ok(top>500);
+        await Promise.all([page.waitForNavigation(),link.click()]);
+        await page.waitForFunction(top=>Math.abs(document.querySelector('.conversation-list').scrollTop-top)<3,top);
+        const bounds=await link.boundingBox(),viewport=await list.boundingBox();
+        assert.ok(bounds.y>=viewport.y&&bounds.y+bounds.height<=viewport.y+viewport.height);
+      }
+      await page.reload();assert.equal(await list.evaluate(e=>e.scrollTop),0,'ordinary navigation must not persist through refresh');
+      await page.goto(base+'/?conversation_id=500');
       assert.ok(await action('Archive')>500);
       await page.reload();
       assert.equal(await list.evaluate(e=>e.scrollTop),0,'refresh must not replay an action offset');
       await page.getByRole('link',{name:'Archived conversations'}).click();
       assert.equal(await list.evaluate(e=>e.scrollTop),0,'Archive must not inherit the regular view offset');
+      const archivedLink=page.locator('[data-conversation-id="220"] .conversation-row > a');
+      await archivedLink.evaluate(e=>e.scrollIntoView({block:'center'}));
+      const archivedTop=await list.evaluate(e=>e.scrollTop);assert.ok(archivedTop>500);
+      await Promise.all([page.waitForNavigation(),archivedLink.click()]);
+      await page.waitForFunction(top=>Math.abs(document.querySelector('.conversation-list').scrollTop-top)<3,archivedTop);
       assert.ok(await action('Unarchive')>500);
       await page.getByRole('link',{name:'Back to conversations'}).click();
       assert.equal(await list.evaluate(e=>e.scrollTop),0);

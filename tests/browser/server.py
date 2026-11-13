@@ -31,9 +31,9 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False):
     module = load_test_app()
-    if exchanges:
+    if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
         db = ExchangeDatabase()
     elif regeneration:
@@ -47,10 +47,28 @@ def create_app(regeneration=False, exchanges=False):
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]
-    if exchanges:
+    if exchanges or final_regressions:
         db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
         db.records["messages"][1]["reply_to_message_id"] = 1
     module.supabase = db
+    if final_regressions:
+        db.empty_delete_migrated = True
+
+        @module.app.post('/__test__/final-reset')
+        def final_reset():
+            # Disposable synthetic fixtures only; never available in app.py.
+            from flask import request
+            db.records['conversations'][:] = [dict(id=1,user_id=1,title='Synthetic chat',
+                model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],
+                is_pinned=True,is_archived=False,created_at='2026-11-13T00:00:00Z')]
+            db.records['messages'][:] = [
+                dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',status='completed',
+                     managed_prompt=True,verified_prompt=True,created_at='2026-11-13T00:00:00Z'),
+                dict(id=2,conversation_id=1,role='ai',content='Synthetic saved reply',status=None,
+                     reply_to_message_id=1,created_at='2026-11-13T00:00:01Z')]
+            db.claims.clear()
+            db.empty_delete_migrated = request.form.get('legacy') != '1'
+            return '', 204
 
     @module.app.post('/__test__/long-sidebar')
     def long_sidebar():
@@ -68,7 +86,7 @@ def create_app(regeneration=False, exchanges=False):
         return '', 204
 
     chat = Mock()
-    if regeneration or exchanges:
+    if regeneration or exchanges or final_regressions:
         from threading import Event
         db.timeout_next = False
         release = Event()
@@ -126,8 +144,9 @@ if __name__ == '__main__':
     parser.add_argument('--port',type=int,default=0)
     parser.add_argument('--regeneration', action='store_true')
     parser.add_argument('--exchanges', action='store_true')
+    parser.add_argument('--final-regressions', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges,args.final_regressions), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

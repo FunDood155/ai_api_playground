@@ -1688,12 +1688,23 @@ body.sidebar-collapsed .conversation-menu {
 }
 
 .export-options a {
-    display: block;
-    padding: 10px;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    box-sizing: border-box;
+    margin-top: 5px;
+    padding: 9px 12px;
+    border: 1px solid var(--border, #444);
+    background: var(--bg, #202020);
     border-radius: 6px;
     text-decoration: none;
     color: var(--text, #eee);
     font-size: 13px;
+}
+
+.export-options a:focus-visible {
+    outline: 2px solid var(--accent, #8ab4f8);
+    outline-offset: 1px;
 }
 
 .export-options a:hover {

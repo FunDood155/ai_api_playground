@@ -39,13 +39,25 @@
     let cancelAttempt;
     let cancellationMessage;
     let recoveryDraft;
+    let deletedConversation = false;
+    let statusTimer;
+    let statusLoading = false;
+    let dismissedTerminal = "";
+    window.addEventListener("pagehide", () => clearTimeout(statusTimer));
+
+    function statusCheckControl() {
+        check.textContent = statusLoading ? "Checking…" : "Check status";
+        check.setAttribute("aria-label", statusLoading ? "Checking saved status" : "Check status");
+        check.disabled = statusLoading || (!cancelAttempt && busy && !editor?.request && !snapshot?.active?.cancel_result);
+        banner.setAttribute("aria-busy", String(statusLoading));
+    }
 
     function syncSendGuard() {
         const here = conversationIdInput.value;
         const activeHere = snapshot?.active?.conversation_id === here;
         const terminal = ["saved", "failed", "superseded"].includes(snapshot?.requested);
         window.tarvxConversationSendGuard.update(here,
-            Boolean(cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
+            Boolean(deletedConversation || cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
     }
 
     function forgetRecoveryDraft() {
@@ -294,6 +306,30 @@
                 showStatus(data.error || "The deletion could not be confirmed. Check status.");
                 return;
             }
+            if (data.conversation_deleted === true) {
+                deletedConversation = true;
+                syncSendGuard();
+                document.getElementById("message-" + promptId)?.remove();
+                if (id) document.getElementById("message-" + id)?.remove();
+                // Persist before navigating. Never overwrite another New Chat draft.
+                let preserved = !promptInput.value;
+                if (promptInput.value && rememberDraft()) {
+                    try {
+                        const raw = sessionStorage.getItem(draftKey(""));
+                        sessionStorage.getItem(legacyDraftKey); // Verify reads before any move.
+                        const existing = readDraft("");
+                        if ((!existing && !raw) || (existing && !existing.text && !existing.unknown)) {
+                            sessionStorage.setItem(draftKey(""), JSON.stringify({
+                                id: "", text: promptInput.value, submitted: "", unknown: false, refreshToken: ""
+                            }));
+                            preserved = JSON.parse(sessionStorage.getItem(draftKey("")))?.text === promptInput.value;
+                        }
+                    } catch (_) { /* Keep the draft visible if storage is denied. */ }
+                }
+                if (preserved) location.assign("/new-chat");
+                else showStatus("Conversation deleted. Your draft is still here. Copy it before opening New Chat; browser storage may be unavailable or another New Chat draft is already saved.");
+                return;
+            }
             if (id && editor?.id === id) clearEditor();
             const scrollTop = window.scrollY;
             document.getElementById("message-" + promptId)?.remove();
@@ -306,12 +342,16 @@
                 history.replaceState(history.state, "", url);
             }
             document.dispatchEvent(new Event("tarvx-effective-history-changed"));
-            if (!chat.querySelector(".message") && rememberDraft()) {
-                location.reload();
+            if (typeof data.conversation_deleted !== "boolean") {
+                await refresh();
+                showStatus("Exchange deleted. Install the empty-conversation deletion migration to enable automatic removal of empty chats.");
                 return;
             }
-            await refresh();
-            showStatus(standalonePromptId ? "Failed prompt deleted." : "Exchange deleted.");
+            if (await refresh()) {
+                busy = false;
+                render();
+                showStatus(standalonePromptId ? "Failed prompt deleted." : "Exchange deleted.", true);
+            }
             promptInput.focus({preventScroll: true});
         } catch (_) {
             needsCheck = true;
@@ -458,7 +498,8 @@
         return {ok: response.ok, data};
     }
 
-    function showStatus(text = "") {
+    function showStatus(text = "", completedAction = false) {
+        clearTimeout(statusTimer);
         syncSendGuard();
         const active = snapshot?.active;
         const isHere = active?.conversation_id === conversationIdInput.value;
@@ -479,7 +520,7 @@
             : cancellationMessage || (busy ? "Working on the generation request…" : ""));
         note.textContent = textToShow;
         banner.hidden = !textToShow;
-        check.disabled = !cancelAttempt && busy && !editor?.request && !active?.cancel_result;
+        statusCheckControl();
         restoreDraft.hidden = !recoveryDraft || Boolean(editor) || Boolean(cancelAttempt);
         restoreDraft.disabled = busy || needsCheck || recoveryDraft?.id !== snapshot?.answer_id;
         cancelActive.hidden = !(isHere && active?.edit_prompt && !active.cancel_result && !editor);
@@ -490,6 +531,21 @@
         recover.setAttribute("aria-label", recover.textContent);
         other.hidden = !active || isHere;
         if (!other.hidden) other.href = "/conversation/" + encodeURIComponent(active.conversation_id);
+        const terminal = snapshot?.requested_cancel;
+        const terminalKey = completedAction ? text + ":" + revision : lastRequest + ":" + terminal;
+        const safeTerminal = (completedAction || (["discarded", "restored", "saved_unchanged", "ended"].includes(terminal) &&
+            textToShow === cancelNotice(terminal))) && !active && !editor && !recoveryDraft &&
+            !outcomeUnknown && !window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
+        check.hidden = deletedConversation || safeTerminal;
+        if (safeTerminal) {
+            if (dismissedTerminal === terminalKey) banner.hidden = true;
+            else statusTimer = setTimeout(() => {
+                if (note.textContent !== textToShow ||
+                    window.tarvxConversationSendGuard.blocked(conversationIdInput.value)) return;
+                dismissedTerminal = terminalKey;
+                banner.hidden = true;
+            }, 4000);
+        }
         if (!banner.hidden) chat.append(banner);
     }
 
@@ -580,6 +636,8 @@
         const ticket = ++revision;
         needsCheck = true;
         syncSendGuard();
+        statusLoading = true;
+        showStatus("Checking saved status…");
         if (!snapshot && !cancelAttempt) {
             try {
                 const stored = JSON.parse(sessionStorage.getItem(cancelKey()));
@@ -602,8 +660,10 @@
                 if (data.state === "unavailable" && !cancelAttempt && !busy && !snapshot?.active) {
                     needsCheck = false;
                     syncSendGuard();
+                    showStatus();
+                } else {
+                    showStatus(data.error || "Unable to check regeneration status.");
                 }
-                if (data.state !== "unavailable") showStatus(data.error || "Unable to check regeneration status.");
                 return false;
             }
             const first = !snapshot;
@@ -654,6 +714,11 @@
             syncSendGuard();
             if (ticket === revision) showStatus("Unable to check regeneration status.");
             return false;
+        } finally {
+            if (ticket === revision) {
+                statusLoading = false;
+                statusCheckControl();
+            }
         }
     }
 

@@ -144,12 +144,21 @@ function plotSeries(svg, rows, key, label, asSeconds) {
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", label + " over time (UTC)");
 
-    const left = 53, right = 679, top = 16, bottom = 172;
+    const left = 53, right = 679, bottom = 172;
     const points = rows.map(function (row, index) {
         const raw = row[key];
         const number = raw === null || raw === undefined ? NaN : Number(raw);
         return {index: index, date: row.date, value: Number.isFinite(number) ? (asSeconds ? number / 1000 : number) : null};
     }).filter(function (point) { return point.value !== null; });
+    const sparse = asSeconds && points.length > 0 && (points.length / Math.max(1, rows.length) < .5 ||
+        !points.some((point, i) => i > 0 && point.index === points[i - 1].index + 1));
+    const top = sparse ? 34 : 16;
+    svg.dataset.presentation = sparse ? "observed-days" : "trend";
+    if (sparse) {
+        const context = svgElement("text", {x: left, y: 16, class: "chart-axis-label"});
+        context.textContent = "Only days with recorded data (UTC)";
+        svg.appendChild(context);
+    }
 
     if (!points.length) {
         const empty = svgElement("text", {x: 350, y: 104, "text-anchor": "middle", fill: "currentColor", opacity: ".65", "font-size": 15});
@@ -179,7 +188,7 @@ function plotSeries(svg, rows, key, label, asSeconds) {
         tick.textContent = axisValue(limit - i * step);
         svg.appendChild(tick);
     }
-    const labels = Math.min(5, rows.length);
+    const labels = Math.min(sparse ? 3 : 5, rows.length);
     for (let i = 0; i < labels; i += 1) {
         const index = Math.round(i * (rows.length - 1) / Math.max(1, labels - 1));
         const tick = svgElement("text", {x: x(index), y: 205,
@@ -198,7 +207,12 @@ function plotSeries(svg, rows, key, label, asSeconds) {
         else if (group.length) { groups.push(group); group = []; }
     });
     if (group.length) groups.push(group);
-    groups.forEach(function (part) {
+    if (sparse) points.forEach(function (p) {
+        const width = Math.max(6, Math.min(18, (right - left) / Math.max(1, rows.length) * .7));
+        svg.appendChild(svgElement("rect", {x: x(p.index) - width / 2, y: y(p.value),
+            width, height: bottom - y(p.value), fill: "currentColor", opacity: ".65", class: "chart-observed-bar"}));
+    });
+    if (!sparse) groups.forEach(function (part) {
         let d = "";
         part.forEach(function (p, index) {
             d += (index ? " L" : "M") + x(p.index).toFixed(1) + " " + y(p.value).toFixed(1);

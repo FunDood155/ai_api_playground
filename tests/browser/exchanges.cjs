@@ -156,7 +156,7 @@ main(async ({scenario, open, base}) => {
     assert.equal(await composer.inputValue(),draft);
   });
 
-  await scenario('verified actions fit seven themes in archived chats and retain the empty conversation', async (page, context) => {
+  await scenario('verified actions fit seven themes and an old RPC retains the empty conversation with a migration notice', async (page, context) => {
     await open(page, context);
     const csrf = await page.locator('#prompt-form [name=csrf_token]').inputValue();
     const updateTheme = async appearance => {
@@ -184,7 +184,8 @@ main(async ({scenario, open, base}) => {
     await composer.fill(draft);
     await page.getByRole('button',{name:deleteName}).tap();
     await confirmDelete(page).tap();
-    await page.locator('.empty-state').waitFor();
+    await page.getByText(/Install the empty-conversation deletion migration/).waitFor();
+    assert.equal(await page.locator('.message').count(),0);
     assert.match(page.url(),/conversation_id=1/);
     assert.match(page.url(),/view=archived/);
     assert.equal(await composer.inputValue(),draft);

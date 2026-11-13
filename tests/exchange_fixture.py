@@ -9,6 +9,10 @@ from regeneration_fixture import RegenerationDatabase, RegenerationQuery
 class ExchangeQuery(RegenerationQuery):
     def execute(self):
         with self.db.atomic:
+            if self.name == "messages" and self.inserts and not any(
+                row["id"] == self.inserts["conversation_id"] for row in self.db.records["conversations"]
+            ):
+                raise APIError({"code": "23503", "message": "synthetic conversation foreign key"})
             if self.name == "tarvx_effective_messages":
                 # Skip the older fixture's original-only view projector.
                 self.db.records[self.name] = self.db.effective()
@@ -31,6 +35,8 @@ class ExchangeDatabase(RegenerationDatabase):
         super().__init__()
         self.fences = set()
         self.fail_delete = False
+        self.empty_delete_migrated = False
+        self.fail_parent_delete = False
 
     def table(self, name):
         return ExchangeQuery(self, name)
@@ -177,9 +183,18 @@ class ExchangeDatabase(RegenerationDatabase):
             if self.fail_delete:
                 raise OSError("synthetic transaction rollback")
             ids = {pid, reply["id"]} if reply else {pid}
+            remaining = [row for row in self.records["messages"] if row["id"] not in ids]
+            remove_parent = self.empty_delete_migrated and not any(row["conversation_id"] == cid for row in remaining)
+            if remove_parent and self.fail_parent_delete:
+                raise OSError("synthetic parent deletion rollback")
             self.records["messages"][:] = [row for row in self.records["messages"] if row["id"] not in ids]
             self.claims[:] = [row for row in self.claims if row["answer_id"] not in ids]
-            return {"state": "deleted", "answer_id": str(reply["id"]) if reply else None}
+            if remove_parent:
+                self.records["conversations"][:] = [row for row in self.records["conversations"] if row["id"] != cid]
+            result = {"state": "deleted", "answer_id": str(reply["id"]) if reply else None}
+            if self.empty_delete_migrated:
+                result["conversation_deleted"] = remove_parent
+            return result
         if name in ("claim", "exchange_claim") and (uid, rid) in self.fences:
             return {"state": "duplicate"}
         if aid != latest_id or not latest_id or (edited is not None and not verified):

@@ -7,12 +7,12 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
-async function main(exchangeScenarios) {
+async function main(exchangeScenarios, options={}) {
   let chromium;
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),exchangeScenarios?'--exchanges':'--regeneration'],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),options.final?'--final-regressions':exchangeScenarios?'--exchanges':'--regeneration'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -53,7 +53,7 @@ async function main(exchangeScenarios) {
         await page.locator('[name=password]').fill('offline-browser-only');
         await page.locator('.auth-submit').click();await page.waitForURL(base+'/');cookies=await context.cookies();
       }
-      await page.goto(base+'/?conversation_id=1');
+      await page.goto(base+(options.final?'/':'/?conversation_id=1'));
     }
     async function sameActionRow(reply) {
       const copy=await reply.getByRole('button',{name:'Copy AI response'}).boundingBox();

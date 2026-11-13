@@ -1,0 +1,180 @@
+# Five final regression corrections — 13 November 2026
+
+Base: main `40804da409fc0db5be18790e8684b7ed9692cda1`.
+Working branch: `feature/final_regression_fixes`. User Chrome acceptance is pending.
+
+| Finding | Result |
+| --- | --- |
+| Sidebar navigation | A same-view conversation click stages the existing one-shot scroll bridge. It commits only on page departure, uses the account/view/selected target and 20-second lifetime, and clamps to the new list height. Refresh/back-forward do not replay it; search jumps retain precedence. Recent and Archived ordinary navigation cooperate with Pin/Archive redirects. |
+| Final exchange deletion | One new manual RPC migration returns `conversation_deleted: true/false`. Only DB-confirmed true permits New Chat navigation. No second conversation-delete request or DOM emptiness decision is used. |
+| Export links | Four download rows use consistent borders, padding, 44px minimum height, theme variables and keyboard focus. URLs, filters, disabled semantics and export content remain unchanged. |
+| Cancellation status | Verified safe cancellation and confirmed retained-exchange deletion notices disappear after 4 seconds. Active/unknown/discarded-provider-running, failed status, draft restoration and Send-blocked states stay visible. Check status exposes loading/busy/error state. New status cancels old timers; a dismissed cancellation is not replayed on focus. |
+| Sparse latency | Sparse successful-duration observations use vertical marks at their original UTC calendar positions. Only recorded days get marks. The chart explains the missing-data context; continuous observations retain segmented trend lines. Nulls are never zeros or interpolated. Backend statistics are unchanged. |
+
+## BUG-02 manual migration — MIGRATION NOT APPLIED
+
+File: `migrations/20261113_delete_empty_conversation_after_exchange.sql`.
+**Work has not executed this SQL anywhere or accessed the live database.**
+The file replaces only `public.tarvx_regen_delete_exchange(uid bigint,cid bigint,pid bigint)`.
+Its argument names/types and JSONB result type are unchanged. The success response
+retains `state: deleted` and `answer_id`, adding a Boolean `conversation_deleted`.
+Missing, ineligible and busy targets retain their existing failure behavior.
+
+### Preconditions and transaction reasoning
+
+- Existing Feature 6, linked edit/delete, cancellation and hidden-canceled-revision
+  migrations must already be reviewed/applied. The script checks that the existing
+  delete RPC and a validated messages-to-conversations foreign key are present.
+  It does not install prerequisites, backfill records or alter foreign keys.
+- Execution remains `SECURITY INVOKER` with `search_path=pg_catalog`. Existing
+  server-only grants are preserved: PUBLIC/anon/authenticated cannot execute;
+  service_role can. The trusted Flask caller supplies the session owner; SQL
+  checks that owner again. No browser database privilege or RLS policy is added.
+- The transaction must be READ COMMITTED. Other isolation settings raise before
+  mutation, preventing a stale transaction snapshot from omitting a just-committed
+  insert after a lock wait. Normal PostgREST configuration must be reviewed by
+  the user; Work did not inspect the hosted configuration.
+- The function first acquires `tarvx_regen_lock('chat',cid)`, then locks the owned
+  conversation row, then the target prompt. This preserves the existing chat-first
+  RPC ordering. The user-message BEFORE INSERT guard takes the same chat lock;
+  completion RPCs also take it before updating/inserting the linked answer.
+  Regeneration claim/finish/select/cancel paths share this lock. Deletion does not
+  acquire the account lock after taking the chat lock, avoiding a new lock-order
+  inversion against user-then-chat operation RPCs.
+- Running/unknown operations and pending prompts reject deletion. Eligibility
+  remains limited to verified completed linked pairs or trusted failed standalone
+  prompts. After the eligible prompt and its FK-linked records are removed, the
+  same transaction inspects **all physical `public.messages` rows**, regardless
+  of role, status, metadata, frozen state or visibility. Any remaining row retains
+  the conversation, including failed/unlinked/historical rows.
+- A cooperating send that commits first is visible to the post-lock checks. A
+  later send waits on the chat lock; if the parent is removed, its foreign key
+  rejects insertion. The conversation row lock also conflicts with FK key-share
+  protection for a direct writer. No new row can be orphaned by this transaction.
+- Parent deletion retains the existing conversation-delete trigger. Linked reply,
+  operation/revision FK cascades are unchanged, and the independent hashed replay
+  fence table is not deleted. Any exception, including FK errors or a deadlock
+  involving a separately initiated parent deletion, rolls back the whole RPC.
+  Flask reports unavailable; the UI does not optimistically remove an uncertain
+  result or auto-retry it. No claim of deadlock-free arbitrary external SQL is made.
+
+These are source/contract findings and controlled mock tests, not independent
+PostgreSQL sessions or live Supabase proof. Do not treat them as applied-schema
+verification. Unreviewed custom triggers, constraints or writers on the hosted
+project require review before application.
+
+### Application, compatibility and rollback review
+
+1. Review this new file and the existing function/trigger/FK definitions in the
+   intended Supabase project; confirm prerequisites, privileges and isolation.
+   Save the current function definition and take the project's normal backup.
+2. Pause application writes and finish/review outstanding operations. Use the
+   database owner's SQL Editor, review and run the **whole new file as one
+   transaction** only when the user decides to apply it. Do not run historical
+   migrations again or execute the function on real user chats as a smoke test.
+3. Run the matching new application code and reload old browser tabs before
+   re-enabling writes. Extra JSON fields are compatible with old callers, but an
+   old frontend can still reload a deleted conversation and retain a typed draft
+   in an inaccessible old slot. Avoid mixed old/new clients during rollout.
+4. Use authorized disposable records for the local checks below. Verify the new
+   Boolean response and actual stored rows, then review results before merge.
+
+If the migration is absent, a successful old RPC response lacks the flag: the UI
+removes only the confirmed exchange, keeps the conversation and displays a schema
+preparation notice. It never follows with a separate parent-delete request.
+Rollback requires restoring only the previously saved function definition and its
+server-only grants, with writes paused. New code then safely handles the missing
+flag again. Replacing the function does **not** restore already deleted records;
+restoration from backup is a separate user decision, never an automatic action.
+
+### Draft behavior after confirmed parent deletion
+
+An empty composer opens New Chat normally. A typed composer draft is first saved
+in its original account/tab slot, then carried to the empty New Chat slot only
+when no other draft/uncertain recovery occupies it and the write can be verified.
+If another New Chat draft exists, a record is unreadable, or storage fails, the
+page keeps the current text visible, blocks sending to the deleted ID and tells
+the user to copy the draft before opening New Chat. It does not overwrite either
+draft. This explicit copy step in the conflict/storage edge case is intentional.
+The pre-existing New Chat draft remains available through the sidebar New Chat.
+
+## Automated checks
+
+The full offline Python runner includes new contract checks for sole-pair and
+sole-failed-prompt deletion, all kinds of physical neighbors, pending/unknown
+protection, ownership, parent-deletion rollback, an insert-first race, a delete-first
+late FK rejection and static migration/signature/privilege checks. The mock uses
+an RLock to model RPC boundaries; it does not execute PL/pgSQL or prove real
+transaction scheduling. Historical migration files were not changed.
+
+Browser tests use loopback-only fake services and the existing Playwright harness.
+The full installed Chromium was blocked by its Unix socket startup restriction;
+a headless Chromium runtime ran the tests instead, with the pinned Markdown and
+sanitizer assets. Runtime setup did not add repository dependencies. Existing
+background image bytes could not be materialized through the text-only repository
+connector; visual checks cover computed theme styles/layout, not full photographic
+background fidelity. Those image entries remain unchanged in the remote base tree.
+Native local Chrome, real provider behavior and live database concurrency remain
+unverified. No existing user acceptance checklist is claimed to have passed.
+
+## User-run local acceptance
+
+After the SQL review/application decision and application restart/reload:
+
+1. Scroll deep in Recent and Archived; switch chats, then refresh. Check scroll
+   preservation on navigation, reset on refresh, search jumps and Pin/Archive.
+2. Delete a sole verified pair and a sole eligible failed prompt using disposable
+   data. Confirm the sidebar row and stored parent disappear after refresh. Delete
+   a middle pair and confirm every later/legacy/failed row remains. Check owner
+   isolation, pending/unknown refusal and already-deleted targets. Where possible,
+   review two-tab send/delete ordering with Main Chat using disposable records.
+3. Test a typed draft during final deletion, plus a separate existing New Chat
+   draft and disabled browser storage. Confirm no silent replacement.
+4. Open all four export choices in each theme on desktop/narrow layouts. Check
+   keyboard/tap, invalid dates, selected export/preview, and unchanged file content.
+5. Cancel an edit: while the provider slot is active the notice and Send guard
+   must persist. After safe confirmation, the notice disappears in about 4 seconds.
+   Failed status checks and recoverable drafts must remain actionable.
+6. Review sparse, continuous, single-observation and empty latency charts; verify
+   exact UTC date/value tooltips, token/request charts, and dashboard totals.
+
+### Exact executed results
+
+| Command | Actual result |
+| --- | --- |
+| `python tools/run_tests.py` | 229 passed, 0 failed |
+| `node tests/browser/sidebar.cjs` | 14 passed, 0 failed, 0 skipped |
+| `node tests/browser/exchanges.cjs` | 9 passed, 0 failed, 0 skipped |
+| `node tests/browser/regeneration.cjs` | 12 passed, 0 failed, 0 skipped |
+| `node tests/browser/dashboard_loading.cjs` | 18 passed, 0 failed, 0 skipped |
+| `node tests/browser/smoke.cjs` | 7 passed, 0 failed, 0 skipped |
+| `node tests/browser/final_regressions.cjs` | 12 passed, 0 failed, 0 skipped |
+
+All **72** browser scenarios passed with no uncaught page JavaScript errors.
+Syntax checks of the seven touched JavaScript files and three Python test/fixture
+files passed; whitespace/diff checks passed. SQL was statically reviewed/tested,
+**not executed or PL/pgSQL-compiled**. No live integration result is claimed.
+Earlier diagnostic runs found a test fixture attempting to open a deleted chat,
+a test assuming mouse focus must match `:focus-visible`, and a test trying to
+click an intentionally hidden terminal status button. Those test assumptions were
+corrected; strict assertions now exercise the actual intended states. The old-RPC
+empty-chat test now requires the migration notice and retained ID instead of a
+reload-created welcome screen. No recovery, ownership or cancellation test was
+skipped or marked passing without execution.
+
+### Changed paths
+
+- `static/conversation_actions.js`
+- `static/response_regeneration.js`
+- `static/style.css`
+- `static/dashboard.js`
+- `static/dashboard.css`
+- `migrations/20261113_delete_empty_conversation_after_exchange.sql` (new)
+- `tests/exchange_fixture.py`
+- `tests/test_exchange_edits.py`
+- `tests/browser/server.py`
+- `tests/browser/regeneration.cjs`
+- `tests/browser/exchanges.cjs`
+- `tests/browser/sidebar.cjs`
+- `tests/browser/final_regressions.cjs` (new)
+- `docs/final-regression-fixes.md` (new)

@@ -362,3 +362,90 @@ class ExchangeEditTests(TestCase):
         self.assertEqual(version_rows(self.db.records["messages"],self.db.claims),{})
         self.assertEqual(self.user.get("/dashboard/export?format=json&period=all").json[
             "regeneration_usage"]["known_tokens"],12)
+
+    def test_migrated_last_pair_removes_owned_parent_and_repeated_delete_is_safe(self):
+        self.db.empty_delete_migrated = True
+        self.db.records['messages'].clear()
+        pid, aid = self.send('only pair')
+        result = self.post('/delete', prompt_id=pid)
+        self.assertEqual(result.json, {'state':'deleted','answer_id':str(aid),'conversation_deleted':True})
+        self.assertFalse(self.db.owns(1,1))
+        self.assertEqual(self.post('/delete',prompt_id=pid).status_code,404)
+        self.assertTrue(self.db.owns(1,2))
+
+    def test_migrated_delete_keeps_every_kind_of_remaining_physical_row(self):
+        self.db.empty_delete_migrated = True
+        self.db.records['messages'].clear()
+        pid, aid = self.send('pair with hidden historical neighbors')
+        for role,status in [('ai',None),('user','failed'),('user','completed')]:
+            self.db.records['messages'].append(dict(id=900+len(self.db.records['messages']),conversation_id=1,
+                role=role,status=status,content='unlinked historical row',created_at='2020-01-01T00:00:00Z'))
+        result = self.post('/delete',prompt_id=pid)
+        self.assertIs(result.json['conversation_deleted'],False)
+        self.assertTrue(self.db.owns(1,1))
+        self.assertEqual(len(self.db.records['messages']),3)
+
+    def test_migrated_final_failed_prompt_and_parent_rollback(self):
+        self.db.empty_delete_migrated = True
+        self.db.records['messages'][:] = [dict(id=4,conversation_id=1,role='user',status='failed',
+            managed_prompt=True,content='failed',created_at='2026-11-13T00:00:00Z')]
+        before=deepcopy(self.db.records)
+        self.db.fail_parent_delete=True
+        self.assertEqual(self.post('/delete',prompt_id=4).status_code,503)
+        self.assertEqual(self.db.records,before)
+        self.db.fail_parent_delete=False
+        self.assertIs(self.post('/delete',prompt_id=4).json['conversation_deleted'],True)
+        self.assertFalse(self.db.owns(1,1))
+
+    def test_migrated_delete_serializes_with_pending_insert_and_rejects_late_insert(self):
+        from postgrest.exceptions import APIError
+        self.db.empty_delete_migrated=True
+        self.db.records['messages'].clear()
+        pid,aid=self.send('sole pair')
+        inserted=Event();release=Event()
+        def insert():
+            with self.db.atomic:
+                self.db.table('messages').insert(dict(conversation_id=1,role='user',status='pending',content='new')).execute()
+                inserted.set();self.assertTrue(release.wait(3))
+        with ThreadPoolExecutor(2) as pool:
+            writer=pool.submit(insert);self.assertTrue(inserted.wait(3))
+            deletion=pool.submit(lambda:self.post('/delete',prompt_id=pid))
+            release.set();writer.result()
+            self.assertEqual(deletion.result().status_code,409)
+        self.assertTrue(self.db.owns(1,1))
+        self.db.records['messages'][:]=[r for r in self.db.records['messages'] if r['id'] in (pid,aid)]
+        self.assertIs(self.post('/delete',prompt_id=pid).json['conversation_deleted'],True)
+        with self.assertRaises(APIError):
+            self.db.table('messages').insert(dict(conversation_id=1,role='user',status='pending',content='late')).execute()
+
+    def test_new_delete_migration_keeps_signature_scope_and_transaction_guards(self):
+        from pathlib import Path
+        sql=(Path(__file__).resolve().parents[1]/'migrations/20261113_delete_empty_conversation_after_exchange.sql').read_text()
+        self.assertIn('CREATE OR REPLACE FUNCTION public.tarvx_regen_delete_exchange(uid bigint,cid bigint,pid bigint) RETURNS jsonb',sql)
+        self.assertIn("current_setting('transaction_isolation') <> 'read committed'",sql)
+        self.assertLess(sql.index("PERFORM public.tarvx_regen_lock('chat',cid)"),sql.index('FOR UPDATE'))
+        self.assertLess(sql.index('DELETE FROM public.messages'),sql.index('IF NOT EXISTS (SELECT 1 FROM public.messages'))
+        self.assertIn('DELETE FROM public.conversations WHERE id=cid AND user_id=uid',sql)
+        self.assertIn('SECURITY INVOKER',sql)
+        self.assertIn('FROM PUBLIC, anon, authenticated',sql)
+        self.assertNotIn('DELETE FROM public.tarvx_generation_replay_fences',sql)
+        self.assertNotIn('SECURITY DEFINER',sql)
+
+    def test_migrated_delete_keeps_pending_unknown_and_foreign_conversations_safe(self):
+        self.db.empty_delete_migrated=True
+        self.db.records['messages'].clear()
+        pid,aid=self.send('protected pair')
+        self.db.records['messages'].append(dict(id=999,conversation_id=1,role='user',status='pending',content='pending'))
+        before=deepcopy(self.db.records)
+        self.assertEqual(self.post('/delete',prompt_id=pid).status_code,409)
+        self.assertEqual(self.db.records,before)
+        self.db.records['messages'][:]=[r for r in self.db.records['messages'] if r['id']!=999]
+        self.module.client.chats.create.side_effect=None
+        self.module.client.chats.create.return_value.send_message.side_effect=TimeoutError('synthetic uncertainty')
+        self.assertEqual(self.post(answer_id=aid,request_id=str(uuid4())).status_code,503)
+        fences=set(self.db.fences)
+        self.assertEqual(self.post('/delete',prompt_id=pid).status_code,409)
+        foreign=self.client(2)
+        self.assertEqual(foreign.post('/conversation/1/regeneration/delete',json={'prompt_id':pid},headers={'X-CSRF-Token':'test-token'}).status_code,404)
+        self.assertTrue(self.db.owns(1,1))
+        self.assertEqual(self.db.fences,fences)
