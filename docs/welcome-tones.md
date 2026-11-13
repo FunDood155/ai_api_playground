@@ -1,127 +1,143 @@
 # Custom welcome messages and AI response tones
 
-Custom Feature 6 adds Profile → Personalization beneath Playground preferences.
-The welcome list and tone have independent Save and Restore actions. A single
-closed Preview shows unsaved welcome text and a fixed tone example locally.
+Custom Feature 6 adds Dashboard → Profile → Personalization. Its compact panel
+follows the user's proposed layout with individual message rows, pencil/trash
+controls, one add/edit field with an inset action, automatic saving, a tone
+selector, one collapsed Preview and one bottom-left Restore defaults action.
+Existing seven-theme colors are retained. The outer panel is rounded, long text
+wraps beside fixed row actions, and a 30-message list stays in a bounded scroller.
 
-## Welcome messages
+## Immediate saving and confirmations
 
-Accounts may save 0–30 unique trimmed strings. Empty lists use
-`What can I help you with?`. Length is conservatively measured as 1–100 Unicode
-code points, including combining marks and emoji joiners. Control characters,
-surrogates, invisible-only entries and canonically equivalent duplicates are
-rejected server-side. Case is preserved. JSON requests are capped at 32 KiB.
-The editor supports one entry at a time with a compact selection list and count.
+Add validates and immediately saves the complete new list. Pencil loads a row
+into the shared editor; Save changes commits it. Cancel editing or Escape returns
+to Add mode. Switching rows asks before replacing unsaved editor text. Trash
+confirms the particular message before immediately saving its removal. Rows only
+change after a confirmed response. Unique message text and a list revision check
+prevent detached/stale row controls from acting on a different row.
 
-The saved list lives on the account. The shuffled no-replacement queue and current
-selection live in account-scoped sessionStorage. Cycle boundaries avoid repeating
-the previous greeting. Independent tabs and devices have independent ordering.
-A changed saved list invalidates the queue on the next page load.
+The tone selector saves on change. Tone saves preserve the welcome editor and
+list; list saves preserve tone. A small reserved status area shows Saving… then
+Saved, which clears after about 2.8 seconds. Initial load shows no success notice.
+Preview is local and uses a fixed example, with no Gemini request.
 
-`/new-chat` redirects to `/#welcome-new`. The browser consumes the fragment and
-immediately restores the ordinary `/` URL. It advances the queue only for an
-intentional empty New Chat with no stored unsent/uncertain draft. Ordinary renders,
-reloads, navigation back to drafts and recovery reuse the selection. Existing
-empty saved conversations retain the standard heading. Denied/full storage uses
-the first valid saved greeting (or the standard default) deterministically.
+Restore defaults confirms removal of all custom welcome messages and setting
+Balanced. Its single `restore_defaults` action updates both account columns in
+one database update. It does not change other account preferences, messages or
+composer drafts. Unsaved welcome-editor text is retained if a reset/removal ends
+its editing context. Old `greetings`, `tone`, `restore_greetings` and
+`restore_tone` API actions remain supported for compatibility.
 
-Greeting strings render through Jinja escaping and textContent. They never enter
-provider config/history, titles, messages, exports or metrics. Starter cards and
-the prompt composer retain their existing behavior.
+## Failures and serialization
 
-## Tone snapshot
+Writes and confirmations disable conflicting actions. One request runs at a time;
+rapid changes cannot dispatch a later write while another save is outstanding.
+Each successful response establishes the new confirmed list/tone. A rejected
+request retains editor text and the previous confirmed rows/tone for correction.
 
-Balanced, Friendly, Professional and Concise are the only choices. Balanced sends
-no additional tone config. Other choices map to fixed code-controlled
-`GenerateContentConfig(system_instruction=...)` instructions supported by the
-pinned google-genai 2.33.0 SDK. They explicitly defer to user requirements for
-length, format, detail, language and task, plus accuracy and safety.
+Network errors, an eight-second timeout, server failures, malformed success
+responses and unconfirmed reset replies are treated as uncertain. Further writes
+are blocked until reload; no mutation is replayed automatically. The welcome
+editor stays read-only/selectable so its text can be copied. An explicit Reload
+Profile action accompanies persistent guidance. Browser navigation warns when
+editor text is unsaved or a request remains active. Users may cancel navigation
+and copy their text before proceeding. Successful Add/Edit clears only the text
+that the server confirmed saved. Existing last-write-wins behavior across
+independent devices/tabs remains; this refinement introduces no schema/version
+protocol for cross-device editing.
 
-Normal sends (including confirmed-failure Retry) read the authenticated account
-once at request entry. The regeneration/edit route captures the same account
-preference before claiming work. Flask request-local state retains that snapshot
-across all fallback attempts. A later save affects the next request, including
-requests in older conversations. Persisted prompts, old answers and version
-history are never rewritten by a setting change. Title generation uses its
-existing independent config.
+The endpoint requires login, CSRF and session-owner ID scoping, accepts only the
+expected action fields and returns private/no-store responses. Error handling
+never logs greeting content or credentials. Missing personalization columns keep
+only these controls disabled with the existing migration notice; other Profile
+settings remain available.
 
-## Migration and compatibility
+## Welcome and provider behavior
 
-`migrations/20261113174650_welcome_tones.sql` is **NOT APPLIED by Work**.
-Review and apply the complete transaction manually in the intended Supabase
-project before enabling these controls. It adds only `users.welcome_messages`
-(JSONB array default `[]`) and `users.response_tone` (text default `balanced`),
-with array shape/count and tone-choice constraints. Trusted server validation
-also enforces each greeting's contents/length/uniqueness. Existing grants, RLS,
-conversations, messages and older migrations are untouched.
+Accounts may save 0–30 unique trimmed strings, each 1–100 Unicode code points.
+Controls, surrogates, invisible-only strings and canonical Unicode duplicates
+are rejected server-side; requests are limited to 32 KiB. Strings render through
+escaping/textContent and never enter provider instructions, messages, titles,
+exports or analytics.
 
-No application path executes SQL files. Without both columns, only the new
-controls are disabled with a migration notice. Existing `profile_ready` and
-Appearance/Playground settings keep their current behavior. Absent or malformed
-stored personalization falls back safely during rendering/generation. A tone
-save updates only its column, and a welcome save only its list. Restoring a
-populated welcome list requires explicit confirmation. Saves require login,
-CSRF and session-owner ID scoping, with private/no-store responses and safe errors.
+An empty list uses `What can I help you with?`. One entry stays fixed; multiple
+entries use an account/tab-scoped shuffled cycle without replacement or immediate
+cycle-boundary repeats. Intentional empty New Chat advances the selection, while
+refresh, drafts and uncertain recovery preserve it. Changed saved lists invalidate
+the queue on the next page load. Independent tabs/devices have separate cycles;
+denied browser storage degrades to the first valid saved greeting/default.
 
-If a save reply is lost, reload Profile to inspect the saved values before retrying.
-The editor retains unsaved state after a failed save. Independent devices saving
-the same preference follow the application's existing last-write-wins behavior.
+Balanced, Friendly, Professional and Concise remain the four presets. Balanced
+adds no tone config. Other choices use fixed code-controlled Gemini system
+instructions that defer to explicit user length/format/detail/language requests,
+accuracy and safety. The authenticated account tone is captured per generation
+and shared across fallback attempts. Normal sends, confirmed-failure Retry,
+regeneration and edit/revision flows use that snapshot. Existing messages and
+in-flight requests retain their previous behavior. This UI refinement makes no
+provider, fallback, token tracking or history changes.
 
-## Verification
+## Migration
 
-Executed verification for this implementation follows. Tests use synthetic accounts,
-Gemini replies and Supabase fixtures. They establish application behavior and SDK
-config propagation, not actual Gemini tone adherence or hosted SQL execution.
-The migration has been statically reviewed, not executed or PL/pgSQL-compiled.
+No new migration or dependency is introduced. The original
+`migrations/20261113174650_welcome_tones.sql` is still the prerequisite.
+**Work has not applied it or verified its live application.** Review and apply it
+manually in the intended Supabase project when approved. A file in GitHub does
+not establish hosted schema state. Feature 11 is independent and is not included
+in this branch/refinement.
 
 ## Local acceptance
 
-1. Before applying SQL, confirm Profile shows the new migration notice while
-   name/theme/model settings and chats still work. Review and manually apply the
-   new migration, restart the app and reload Profile.
-2. Save one greeting, then three. Check refresh/draft return stability, intentional
-   empty New Chat cycling, removed greetings and a second account/device.
-3. Try blank, duplicate, 101-character and HTML-like greetings. Check safe text,
-   validation, and the editor on a narrow screen in your preferred themes.
-4. Open Preview, edit unsaved settings, then save/restore each independently.
-   Confirm the welcome restore asks for confirmation and composer drafts survive.
-5. Choose a tone and send in an older chat, Retry a confirmed failed prompt,
-   regenerate, and edit/resend. Change tone during a running request and confirm
-   it applies to subsequent requests. Try an explicit 500-word request with Concise.
-6. Check cancellation/recovery, starter prompts, model fallback, version history,
-   exports and dashboard totals. Confirm old saved answers remain unchanged.
+1. Compare the actual desktop TARVX panel with the supplied proposed-layout image.
+   Check the rows/icons, inset Add/Save changes, concise tone description,
+   collapsed Preview, bottom-left Restore defaults and mobile wrapping.
+2. Add, reload/revisit, edit and delete several greetings. Cancel editing/deletion,
+   check immediate persistence, and try blanks, canonical Unicode duplicates,
+   100/101 characters and a 31st entry. Verify HTML-looking strings remain text.
+3. Change tone, confirm reload persistence, and verify future responses in older
+   chats. Check an in-flight request retains its captured tone and old answers
+   stay unchanged. Exercise normal send, fallback, Retry, regeneration and edit.
+4. Cancel then confirm Restore defaults. Verify both settings reset together while
+   theme/model preferences, conversations and composer drafts remain intact.
+5. Interrupt a save/reset response, verify retained text and truthful guidance,
+   copy unsaved text before reload, and inspect actual saved values before retrying.
+6. Check New Chat rotation/draft stability, starter prompts, profile settings and
+   narrow layouts in your other themes. Missing migration must leave old features
+   usable while the new controls remain disabled.
 
-### Executed results
+Automated execution results for this refinement follow below. They use synthetic
+accounts and provider/database fixtures. Local Chrome, live Gemini adherence and
+hosted Supabase behavior remain for user acceptance.
 
-| Command | Result |
+### Executed refinement verification
+
+| Command | Actual result |
 | --- | --- |
-| `python tools/run_tests.py` | 244 passed, 0 failed |
-| `node tests/browser/personalization.cjs` | 16 passed, 0 failed, 0 skipped |
+| `python tools/run_tests.py` | 246 passed, 0 failed |
+| `node tests/browser/personalization.cjs` | 25 passed, 0 failed, 0 skipped |
 | `node tests/browser/new_chat.cjs` | 36 passed, 0 failed, 0 skipped |
 | `node tests/browser/regeneration.cjs` | 12 passed, 0 failed, 0 skipped |
 | `node tests/browser/exchanges.cjs` | 9 passed, 0 failed, 0 skipped |
 | `node tests/browser/smoke.cjs` | 7 passed, 0 failed, 0 skipped |
 | `node tests/browser/dashboard_loading.cjs` | 18 passed, 0 failed, 0 skipped |
-| `node tests/browser/final_regressions.cjs` | 19 passed, 0 failed, 0 skipped |
 | `node tests/browser/sidebar.cjs` | 14 passed, 0 failed, 0 skipped |
 
-All **131 browser scenarios** passed with no uncaught page JavaScript errors.
-Python compilation, JavaScript syntax and added-line whitespace checks passed.
-Desktop and 320px Profile previews were visually inspected; mobile layout checks
-also exercised all seven themes and a 100-character unbroken welcome string.
+All **121 browser scenarios** passed with no uncaught page JavaScript errors.
+The focused suite covers immediate add/edit/delete, confirmations, atomic reset,
+canonical Unicode/length/count limits, HTML-like text, row identity, held/rapid
+writes, rejected/unknown/lost committed responses, timeout, auth/CSRF errors,
+feedback expiry, preserved editor text, all seven mobile themes and the existing
+welcome rotation/draft/recovery behaviors. Existing provider-path mocks remained
+in the full Python suite. Compilation, syntax and added-line whitespace checks
+passed.
 
-The installed full Chromium could not start under the environment's Unix socket
-restrictions. Tests ran with a temporary headless Chromium runtime and pinned
-marked/DOMPurify assets outside the repository, through the existing
-`CHROMIUM_EXECUTABLE`, `CHROMIUM_ARGS_JSON` and `BROWSER_ASSET_DIR` harness options.
-No repository dependencies changed. Text-only source materialization omitted
-existing photographic background bytes from the local fixture; the remote base
-tree preserves those assets. Theme/layout checks do not establish photographic
-background fidelity. Native Chrome, live Gemini adherence and hosted Supabase
-migration/integration remain for user acceptance.
+Tests reused the existing temporary headless Chromium and pinned Markdown/
+sanitizer runtime through existing harness options. No repository dependency
+changed. The user's proposed-layout reference was visually inspected, then
+compared with actual desktop TARVX and 320px panel captures. The minimalist
+hierarchy is retained using existing theme colors, compact action hit areas,
+subtle row dividers and an inset action. Preview remains collapsed by default.
+Actual local Chrome appearance is pending the user's review.
 
-Earlier diagnostic runs caught a missing Flask context in the standalone chat
-helper and the expected new POST endpoint missing from the security audit. Both
-were corrected. Browser fixture logins now reuse synthetic sessions to respect
-existing login throttling; storage-denial checks enter a valid prompt before
-asserting Send availability. No production guard or test scenario was removed.
+An early diagnostic browser assertion read the editor before the confirmation
+close event resolved. It now waits for the actual selected value; no production
+confirmation or persistence guard was bypassed.

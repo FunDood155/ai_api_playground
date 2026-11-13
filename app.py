@@ -1131,10 +1131,13 @@ def save_personalization():
         fields = {
             "greetings": {"action", "greetings"}, "tone": {"action", "tone"},
             "restore_greetings": {"action"}, "restore_tone": {"action"},
+            "restore_defaults": {"action"},
         }
         if not isinstance(action, str) or action not in fields or set(data) != fields[action]:
             raise ValueError("Unsupported personalization action or fields.")
-        if action in ("greetings", "restore_greetings"):
+        if action == "restore_defaults":
+            updates = {"welcome_messages": [], "response_tone": "balanced"}
+        elif action in ("greetings", "restore_greetings"):
             updates = {"welcome_messages": validate_greetings(data["greetings"]) if action == "greetings" else []}
         else:
             updates = {"response_tone": validate_tone(data["tone"]) if action == "tone" else "balanced"}

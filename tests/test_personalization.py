@@ -105,6 +105,31 @@ class PersonalizationRouteTests(TestCase):
         self.assertEqual(self.client(1).get('/dashboard?tab=profile').status_code, 200)
         self.assertIn(b'Hello account 2', self.client(2).get('/dashboard?tab=profile').data)
 
+    def test_combined_restore_is_one_owner_scoped_atomic_update(self):
+        account = self.db.records["users"][0]
+        before = deepcopy(self.db.records)
+        from unittest.mock import patch
+        with patch.object(self.db, "table", wraps=self.db.table) as table:
+            result = self.post({"action": "restore_defaults"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["saved"], {"welcome_messages": [], "response_tone": "balanced"})
+        # One account read and one atomic update, without another reset request.
+        self.assertEqual(table.call_count, 2)
+        self.assertEqual(account["welcome_messages"], [])
+        self.assertEqual(account["response_tone"], "balanced")
+        for key, value in before["users"][0].items():
+            if key not in ("welcome_messages", "response_tone"):
+                self.assertEqual(account[key], value)
+        self.assertEqual(self.db.records["users"][1], before["users"][1])
+
+    def test_combined_restore_rejects_extra_fields_and_failure_preserves_state(self):
+        before = deepcopy(self.db.records)
+        self.assertEqual(self.post({"action":"restore_defaults", "tone":"friendly"}).status_code, 400)
+        self.assertEqual(self.post({"action":"restore_defaults"}, token="wrong").status_code, 403)
+        self.db.fail_save = True
+        self.assertEqual(self.post({"action":"restore_defaults"}).status_code, 503)
+        self.assertEqual(self.db.records, before)
+
     def test_invalid_requests_never_write(self):
         before = deepcopy(self.db.records)
         for value in ({}, [], None, {"action": []}, {"action": "tone", "tone": "custom"},

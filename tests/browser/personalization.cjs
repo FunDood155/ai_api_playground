@@ -117,58 +117,164 @@ async function main() {
       assert.equal(await heading(page),'Account Two');
       assert.equal(await page.locator('#prompt-input').inputValue(),'');
     });
-    await scenario('Profile editing, closed local preview, explicit saves and independent restores',async(page)=>{
-      await login(page);await save(page,{action:'restore_greetings'});await save(page,{action:'restore_tone'});
+    async function saved(page) {
+      await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='Saved');
+    }
+    async function profile(page, greetings=[], tone='balanced') {
+      await login(page);await save(page,{action:'greetings',greetings});await save(page,{action:'tone',tone});
       await page.goto(base+'/dashboard?tab=profile');
+    }
+    const rows = page => page.locator('.personalization-message').allTextContents();
+    await scenario('compact rows, inset Add and tone changes save immediately and survive reload',async(page)=>{
+      await profile(page);
+      assert.equal(await page.locator('#personalization-status').textContent(),'');
       assert.equal(await page.locator('.personalization-preview').getAttribute('open'),null);
-      let providerRequests=0;
-      page.on('request',request=>{if(request.method()==='POST'&&!request.url().endsWith('/dashboard/personalization'))providerRequests++;});
-      await page.locator('#greeting-editor').fill('A custom hello');
-      await page.locator('#response-tone').selectOption('professional');
+      assert.equal(await page.getByRole('button',{name:'Restore defaults',exact:true}).count(),1);
+      for(const name of ['New message','Remove selected','Save welcome messages','Save tone','Restore Balanced','Restore default welcome'])
+        assert.equal(await page.getByRole('button',{name,exact:true}).count(),0);
+      await page.locator('#greeting-editor').fill('First');await page.locator('#greeting-apply').click();await saved(page);
+      assert.deepEqual(await rows(page),['First']);assert.equal(await page.locator('#greeting-editor').inputValue(),'');
+      await page.locator('#response-tone').selectOption('friendly');await saved(page);
+      await page.reload();assert.deepEqual(await rows(page),['First']);assert.equal(await page.locator('#response-tone').inputValue(),'friendly');
+      const box=await page.locator('.personalization-input').boundingBox(),add=await page.locator('#greeting-apply').boundingBox();
+      assert.ok(add.x>=box.x&&add.x+add.width<=box.x+box.width&&add.y>=box.y&&add.y+add.height<=box.y+box.height);
       await page.locator('.personalization-preview summary').click();
-      assert.equal(await page.locator('#welcome-preview').textContent(),'A custom hello');
-      assert.ok((await page.locator('#tone-preview').textContent()).includes('agreed interface'));
-      await page.getByRole('button',{name:'Save tone',exact:true}).click();
-      await page.locator('#tone-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      assert.equal(await page.locator('#greeting-editor').inputValue(),'A custom hello');
-      await page.getByRole('button',{name:'Save welcome messages',exact:true}).click();
-      await page.locator('#welcome-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      await page.reload();assert.equal(await page.locator('#greeting-list option').textContent(),'A custom hello');
-      assert.equal(await page.locator('#response-tone').inputValue(),'professional');
-      await page.locator('#tone-restore').click();await page.locator('#tone-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      assert.equal(await page.locator('#greeting-list option').textContent(),'A custom hello');
-      await page.locator('#greeting-restore').click();await page.locator('[data-confirm-accept]').click();
-      await page.locator('#welcome-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      assert.equal(await page.locator('#greeting-list option').count(),0);
-      assert.equal(await page.locator('#response-tone').inputValue(),'balanced');
-      assert.equal(providerRequests,0);
+      await page.locator('#greeting-editor').fill('Preview only');
+      assert.equal(await page.locator('#welcome-preview').textContent(),'Preview only');
+      assert.deepEqual(await rows(page),['First']);
     });
-    await scenario('keyboard editing and removal save the complete list with accurate counters',async(page)=>{
-      await login(page);await save(page,{action:'greetings',greetings:['First','Second']});
-      await page.goto(base+'/dashboard?tab=profile');
-      await page.locator('#greeting-list').selectOption({index:0});
-      await page.locator('#greeting-editor').fill('Edited first');
-      assert.equal(await page.locator('#greeting-length').textContent(),'12 / 100 characters');
-      await page.locator('#greeting-editor').press('Enter');
-      await page.locator('#welcome-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      await page.reload();assert.deepEqual(await page.locator('#greeting-list option').allTextContents(),['Edited first','Second']);
-      await page.locator('#greeting-list').selectOption({index:1});
-      await page.locator('#greeting-remove').click();
-      await page.getByRole('button',{name:'Save welcome messages',exact:true}).click();
-      await page.locator('#welcome-feedback').filter({hasText:'Saved successfully.'}).waitFor();
-      await page.reload();assert.deepEqual(await page.locator('#greeting-list option').allTextContents(),['Edited first']);
-      assert.equal(await page.locator('#greeting-count').textContent(),'(1 / 30)');
+    await scenario('individual Edit/Delete preserve identity, cancellation and immediate persistence',async(page)=>{
+      await profile(page,['First','Second','Third']);
+      await page.getByRole('button',{name:'Edit welcome message: Second',exact:true}).click();
+      assert.equal(await page.locator('#greeting-editor-label').textContent(),'Edit welcome message');
+      await page.locator('#greeting-editor').fill('Changed second');await page.keyboard.press('Escape');
+      assert.deepEqual(await rows(page),['First','Second','Third']);
+      await page.getByRole('button',{name:'Edit welcome message: Second',exact:true}).click();
+      await page.locator('#greeting-editor').fill('Changed second');await page.locator('#greeting-editor').press('Enter');await saved(page);
+      await page.reload();assert.deepEqual(await rows(page),['First','Changed second','Third']);
+      await page.getByRole('button',{name:'Delete welcome message: First',exact:true}).click();
+      await page.locator('[data-confirm-cancel]').click();assert.deepEqual(await rows(page),['First','Changed second','Third']);
+      await page.getByRole('button',{name:'Delete welcome message: Changed second',exact:true}).click();
+      await page.locator('[data-confirm-accept]').click();await saved(page);
+      await page.reload();assert.deepEqual(await rows(page),['First','Third']);
     });
-    await scenario('save errors retain unsaved text and duplicate list is rejected',async(page)=>{
-      await login(page);await save(page,{action:'greetings',greetings:['Keep me']});await page.goto(base+'/dashboard?tab=profile');
-      await page.locator('#greeting-editor').fill('Keep me');await page.locator('#greeting-apply').click();
-      assert.ok((await page.locator('#welcome-feedback').textContent()).includes('duplicate'));
-      await page.locator('#greeting-editor').fill('Retain this draft');
-      await page.route(base+'/dashboard/personalization',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Save could not be confirmed.'})}));
-      await page.getByRole('button',{name:'Save welcome messages',exact:true}).click();
-      await page.locator('#welcome-feedback').filter({hasText:'could not be confirmed'}).waitFor();
-      assert.equal(await page.locator('#greeting-editor').inputValue(),'Retain this draft');
-      assert.equal(await page.getByRole('button',{name:'Save welcome messages',exact:true}).isEnabled(),true);
+    await scenario('single reset confirms and updates both settings in one request',async(page)=>{
+      await profile(page,['Keep until confirmed'],'professional');
+      await page.locator('#greeting-editor').fill('Unsaved editor text');
+      const requests=[];page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith('/dashboard/personalization'))requests.push(request.postDataJSON());});
+      await page.locator('#personalization-restore').click();
+      assert.ok((await page.locator('#tarvx-confirm').textContent()).includes('Balanced'));
+      await page.locator('[data-confirm-cancel]').click();assert.equal(requests.length,0);
+      assert.deepEqual(await rows(page),['Keep until confirmed']);assert.equal(await page.locator('#response-tone').inputValue(),'professional');
+      await page.locator('#personalization-restore').click();await page.locator('[data-confirm-accept]').click();await saved(page);
+      assert.deepEqual(requests,[{action:'restore_defaults'}]);
+      assert.deepEqual(await rows(page),[]);assert.equal(await page.locator('#response-tone').inputValue(),'balanced');
+      assert.equal(await page.locator('#greeting-editor').inputValue(),'Unsaved editor text');
+      await page.locator('#greeting-editor').fill('');await page.reload();assert.deepEqual(await rows(page),[]);
+    });
+    await scenario('server and Unicode validation retain editor text without changing saved rows',async(page)=>{
+      await profile(page,['é']);
+      for(const text of ['', 'e\u0301', 'x'.repeat(101), '\u200b']) {
+        await page.locator('#greeting-editor').fill(text);await page.locator('#greeting-apply').click();
+        await page.locator('#personalization-status[data-kind="error"]').waitFor();
+        assert.equal(await page.locator('#greeting-editor').inputValue(),text);assert.deepEqual(await rows(page),['é']);
+      }
+      await page.locator('#greeting-editor').fill('x'.repeat(100));await page.locator('#greeting-apply').click();await saved(page);
+      assert.equal((await rows(page))[1],'x'.repeat(100));
+    });
+    await scenario('30-row list scrolls, prevents a 31st entry and renders HTML-like text safely',async(page)=>{
+      await profile(page,Array.from({length:30},(_,index)=>'Message '+index));
+      assert.equal(await page.locator('#greeting-count').textContent(),'30 / 30');
+      assert.ok(await page.locator('#greeting-list').evaluate(node=>node.scrollHeight>node.clientHeight&&node.clientHeight<=210));
+      await page.locator('#greeting-editor').fill('Thirty first');await page.locator('#greeting-apply').click();
+      assert.ok((await page.locator('#personalization-status').textContent()).includes('30'));
+      assert.equal((await rows(page)).length,30);
+      await page.locator('#greeting-editor').fill('');
+      await page.getByRole('button',{name:'Delete welcome message: Message 0',exact:true}).click();await page.locator('[data-confirm-accept]').click();await saved(page);
+      const html='<img src=x onerror=alert(1)>';
+      await page.locator('#greeting-editor').fill(html);await page.locator('#greeting-apply').click();await saved(page);
+      assert.equal((await rows(page)).at(-1),html);assert.equal(await page.locator('#greeting-list img').count(),0);
+    });
+    await scenario('held save serializes tone/reset/list actions and keeps confirmed rows until success',async(page)=>{
+      await profile(page,['Confirmed']);
+      let release, started;
+      const held=new Promise(resolve=>{release=resolve;});const began=new Promise(resolve=>{started=resolve;});
+      const requests=[];
+      await page.route(base+'/dashboard/personalization',async route=>{requests.push(route.request().postDataJSON());started();await held;return route.continue();});
+      await page.locator('#greeting-editor').fill('Pending');await page.locator('#greeting-apply').click();await began;
+      assert.equal(await page.locator('#response-tone').isDisabled(),true);
+      assert.equal(await page.locator('#personalization-restore').isDisabled(),true);
+      assert.deepEqual(await rows(page),['Confirmed']);assert.equal(await page.locator('#personalization-status').textContent(),'Saving…');
+      await page.locator('#response-tone').evaluate(node=>{node.value='concise';node.dispatchEvent(new Event('change',{bubbles:true}));});
+      assert.equal(requests.length,1);release();await saved(page);
+      assert.deepEqual(await rows(page),['Confirmed','Pending']);assert.equal(await page.locator('#response-tone').inputValue(),'balanced');
+    });
+    await scenario('rejected saves keep last confirmed state and allow correction and retry',async(page)=>{
+      await profile(page,['Original']);
+      let reject=true;
+      await page.route(base+'/dashboard/personalization',route=>reject?route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'Correct the message and try again.'})}):route.continue());
+      await page.locator('#greeting-editor').fill('Correct me');await page.locator('#greeting-apply').click();
+      await page.locator('#personalization-status[data-kind="error"]').waitFor();
+      assert.deepEqual(await rows(page),['Original']);assert.equal(await page.locator('#greeting-editor').inputValue(),'Correct me');
+      reject=false;await page.locator('#greeting-apply').click();await saved(page);assert.deepEqual(await rows(page),['Original','Correct me']);
+    });
+    await scenario('network, HTML and server errors block uncertain replays without losing text',async(page)=>{
+      await profile(page,['Original']);
+      await page.route(base+'/dashboard/personalization',route=>route.fulfill({status:503,contentType:'text/html',body:'upstream unavailable'}));
+      await page.locator('#greeting-editor').fill('Keep this text');await page.locator('#greeting-apply').click();
+      await page.locator('#personalization-status[data-kind="error"]').waitFor();
+      assert.equal(await page.locator('#greeting-editor').inputValue(),'Keep this text');
+      assert.deepEqual(await rows(page),['Original']);assert.equal(await page.locator('#greeting-apply').isDisabled(),true);
+      assert.equal(await page.locator('#personalization-reload').isVisible(),true);
+      assert.equal(await page.locator('#greeting-editor').getAttribute('readonly'),'');
+    });
+    await scenario('lost committed reset reply never displays success or partially changes confirmed UI',async(page)=>{
+      await profile(page,['Last confirmed'],'friendly');
+      await page.route(base+'/dashboard/personalization',async route=>{
+        await route.fetch();await route.abort('failed');
+      });
+      await page.locator('#personalization-restore').click();await page.locator('[data-confirm-accept]').click();
+      await page.locator('#personalization-status[data-kind="error"]').waitFor();
+      assert.deepEqual(await rows(page),['Last confirmed']);assert.equal(await page.locator('#response-tone').inputValue(),'friendly');
+      assert.equal(await page.locator('#personalization-restore').isDisabled(),true);
+      await page.unroute(base+'/dashboard/personalization');await page.reload();
+      assert.deepEqual(await rows(page),[]);assert.equal(await page.locator('#response-tone').inputValue(),'balanced');
+    });
+    await scenario('editing another row confirms before replacing unsaved text and success feedback expires',async(page)=>{
+      await profile(page,['One','Two']);await page.locator('#greeting-editor').fill('Unsaved');
+      await page.getByRole('button',{name:'Edit welcome message: Two',exact:true}).click();
+      await page.locator('[data-confirm-cancel]').click();assert.equal(await page.locator('#greeting-editor').inputValue(),'Unsaved');
+      await page.getByRole('button',{name:'Edit welcome message: Two',exact:true}).click();
+      await page.locator('[data-confirm-accept]').click();
+      await page.waitForFunction(()=>document.querySelector('#greeting-editor').value==='Two');
+      await page.locator('#greeting-editor').fill('Changed');await page.locator('#greeting-apply').click();await saved(page);
+      await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='');
+    });
+    await scenario('authentication and CSRF rejections retain confirmed tone and editor text',async(page)=>{
+      await profile(page,['Original'],'friendly');
+      await page.locator('#greeting-editor').fill('Keep me');
+      await page.route(base+'/dashboard/personalization',route=>route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Please log in again.'})}));
+      await page.locator('#response-tone').selectOption('concise');
+      await page.locator('#personalization-status[data-kind="error"]').waitFor();
+      assert.equal(await page.locator('#response-tone').inputValue(),'friendly');
+      assert.equal(await page.locator('#greeting-editor').inputValue(),'Keep me');
+      await page.unroute(base+'/dashboard/personalization');
+      await page.route(base+'/dashboard/personalization',route=>route.fulfill({status:403,contentType:'text/plain',body:'Invalid security token'}));
+      await page.locator('#greeting-apply').click();await page.locator('#personalization-status[data-kind="error"]').filter({hasText:'Reload Profile'}).waitFor();
+      assert.deepEqual(await rows(page),['Original']);assert.equal(await page.locator('#greeting-editor').inputValue(),'Keep me');
+    });
+    await scenario('timed-out save unlocks copying while keeping replay and reset blocked',async(page)=>{
+      await profile(page,['Original']);await page.clock.install();
+      let release, started;
+      const held=new Promise(resolve=>{release=resolve;});const began=new Promise(resolve=>{started=resolve;});
+      await page.route(base+'/dashboard/personalization',async route=>{started();await held;try{await route.continue();}catch(_){}});
+      await page.locator('#greeting-editor').fill('Timed-out draft');await page.locator('#greeting-apply').click();await began;
+      await page.clock.fastForward(8100);await page.locator('#personalization-status[data-kind="error"]').waitFor();
+      assert.equal(await page.locator('#greeting-apply').isDisabled(),true);
+      assert.equal(await page.locator('#greeting-editor').inputValue(),'Timed-out draft');
+      assert.equal(await page.locator('#greeting-editor').isDisabled(),false);
+      assert.equal(await page.locator('#personalization-reload').isVisible(),true);
+      release();
     });
     await scenario('storage denied degrades safely with one saved greeting',async(page)=>{
       await page.addInitScript(()=>{Storage.prototype.getItem=()=>{throw Error('storage disabled');};Storage.prototype.setItem=()=>{throw Error('storage disabled');};});
