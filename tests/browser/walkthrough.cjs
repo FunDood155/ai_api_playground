@@ -135,10 +135,79 @@ async function main() {
       assert.equal((await state(page)).status,'completed');
       assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this unsent draft');
     });
-    await scenario('missing schema and failed status writes remain truthful and leave chat usable',async(page)=>{
-      await login(page);await control(page,{schema:'missing'});await page.goto(base+'/?tour=1');
+    async function trackTourDisplays(context) {
+      await context.addInitScript(()=>{
+        window.tourDisplays=[];window.tourModes=[];
+        for(const method of ['show','showModal']) {
+          const original=HTMLDialogElement.prototype[method];
+          HTMLDialogElement.prototype[method]=function(...args) {
+            if(this.id==='walkthrough-dialog') window.tourDisplays.push(method);
+            return original.apply(this,args);
+          };
+        }
+        new MutationObserver(records=>{
+          for(const record of records) if(record.target.id==='walkthrough-dialog'&&record.attributeName==='data-mode') {
+            window.tourModes.push(record.oldValue,record.target.dataset.mode);
+          }
+        }).observe(document,{subtree:true,attributes:true,attributeFilter:['data-mode'],attributeOldValue:true});
+      });
+    }
+    await scenario('manual Help and Profile never display invitation, including repeated launches with drafts and delayed Start',async(page,context)=>{
+      await trackTourDisplays(context);await login(page);
+      await page.route(base+'/walkthrough',async route=>{
+        if(route.request().method()==='POST'&&route.request().postDataJSON().action==='start')
+          await new Promise(resolve=>setTimeout(resolve,180));
+        await route.continue();
+      });
+      const requests=watchMutations(page);
+      for(const status of ['', 'skipped', 'completed']) {
+        await control(page,{status});await page.goto(base+'/');
+        await page.locator('#prompt-input').fill('Saved manual tour draft');
+        for(const source of ['help','profile']) {
+          if(source==='help') {
+            await page.evaluate(()=>{window.tourDisplays=[];window.tourModes=[];});
+            await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
+            await page.locator('#guided-tour-launcher').click();
+          } else {
+            await page.goto(base+'/dashboard?tab=profile');
+            await page.locator('#profile-guided-tour a').click();
+          }
+          await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 7'}).waitFor();
+          assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show'],'manual launch must never open a modal invitation');
+          assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false,'invite mode must never be rendered');
+          assert.equal(await page.locator('#walkthrough-title').textContent(),'Your conversations');
+          assert.equal(await page.locator('#help-about-dialog').isVisible(),false);
+          assert.equal(await page.locator('#prompt-input').inputValue(),'Saved manual tour draft');
+          if(source==='help') await finish(page);
+          else {await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});}
+          assert.equal((await state(page)).status,status||null);
+          assert.equal(await page.locator('#prompt-input').inputValue(),'Saved manual tour draft');
+          assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
+        }
+      }
+      assert.deepEqual(requests,[]);
+    });
+    await scenario('automatic first-time invitation remains modal until Start or explicit Skip',async(page,context)=>{
+      await trackTourDisplays(context);await invite(page);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
+      assert.equal(await page.locator('#walkthrough-title').textContent(),'Welcome to TARVX');
+      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal']);
+      assert.equal((await state(page)).status,'pending');
+      await action(page,'Skip').click();await action(page,'Cancel').click();
+      assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
+      assert.equal((await state(page)).status,'pending');
+      await action(page,'Start Tour').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      assert.equal((await state(page)).status,'started');
+      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      assert.equal((await state(page)).status,'skipped');
+    });
+    await scenario('missing schema and failed status writes remain truthful and leave chat usable',async(page,context)=>{
+      await trackTourDisplays(context);await login(page);await control(page,{schema:'missing'});await page.goto(base+'/?tour=1');
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       assert.ok((await page.locator('#walkthrough-error').textContent()).includes('migration'));
+      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show']);
+      assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
       await finish(page);assert.equal(await page.locator('#walkthrough-feedback').isVisible(),true);
       await control(page,{status:'pending',fail:'1'});await page.reload();await dialog(page).waitFor();
       await action(page,'Skip').click();await action(page,'Proceed with Skip').click();
@@ -199,13 +268,15 @@ async function main() {
       assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('sidebar-collapsed')),true);
       assert.equal(await page.locator('#sidebar-toggle').evaluate(node=>node===document.activeElement),true,'focus should return to the initiating control');
     });
-    await scenario('expired session never claims persistence and notifications can be dismissed',async(page)=>{
-      await login(page);await control(page);await page.reload();
+    await scenario('expired session never claims persistence and notifications can be dismissed',async(page,context)=>{
+      await trackTourDisplays(context);await login(page);await control(page);await page.reload();
       await page.route(base+'/walkthrough',route=>route.request().method()==='POST'
         ?route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Please log in again.'})})
         :route.continue());
       await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       assert.ok((await page.locator('#walkthrough-error').textContent()).includes('session expired'));
+      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show']);
+      assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
       await finish(page);assert.ok((await page.locator('#walkthrough-feedback').textContent()).includes('session expired'));
       await page.getByRole('button',{name:'Dismiss tour notification'}).click();
       assert.equal(await page.locator('#walkthrough-feedback').isVisible(),false);

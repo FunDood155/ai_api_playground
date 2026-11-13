@@ -51,7 +51,10 @@ returns to the previous view. Outside clicks are ignored in all three modes; the
 Skip ends in ordinary New Chat without creating or sending anything.
 
 Manual entry points are Help & About's **Take a guided tour** action and Profile's
-**Start guided tour** link. Profile links to `/?tour=1`; the browser consumes that
+**Start guided tour** link. Manual launch starts directly at Step 1 and never
+renders the first-time invitation. The existing Start write still settles before
+the steps open; an internal launch reservation prevents duplicate activation,
+without adding a loading popup. Failed writes retain the existing truthful warning. Profile links to `/?tour=1`; the browser consumes that
 flag without keeping it on reload. From an existing conversation, Help uses the
 same New Chat entry, preserving normal per-conversation draft storage. Existing
 started/skipped/completed/exempt history is never reset by relaunching.
@@ -332,3 +335,31 @@ model/fallback inspection, search preview visibility/read-only clicks, tour
 relaunch/lifecycle and cancellation/recovery. Confirm real persistence only after
 separately reviewing the intended database's migration status. No deployment or
 feature-to-main merge was performed here.
+
+### Manual launch popup regression verification
+
+The regression test observed `showModal` followed by `show` before this fix,
+confirming that the manual path rendered the invitation before opening Step 1.
+Manual and automatic launch now branch before any dialog rendering; the automatic
+Welcome/Start Tour/Skip invitation is unchanged.
+
+Tests intercept actual dialog-opening methods and record `data-mode` transitions,
+rather than only waiting for the invitation to disappear. Six repeated manual
+launches cover both Help and Profile, saved drafts, historical/skipped/completed
+accounts, and delayed Start responses. Automatic invitation choice/confirmation,
+missing-schema and expired-session warnings are also checked. The new regression
+failed on the original script and passed after the focused change.
+
+| Check | Final result |
+| --- | --- |
+| `python tools/run_tests.py` | 261 passed, 0 failed |
+| Walkthrough browser suite | 41 passed, 0 failed, 0 skipped |
+| Personalization browser suite | 25 passed, 0 failed, 0 skipped |
+| New Chat browser suite | 36 passed, 0 failed, 0 skipped |
+| Keyboard shortcuts browser suite | 11 passed, 0 failed, 0 skipped |
+| Smoke browser suite | 7 passed, 0 failed, 0 skipped |
+
+JavaScript syntax and added-line whitespace checks passed. The 120 browser
+scenarios reuse the existing headless Chromium runtime and synthetic services;
+local Chrome and hosted Supabase/Gemini acceptance remain unverified. No schema,
+Feature 6 code, migration or dependency change was needed.

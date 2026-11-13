@@ -482,10 +482,15 @@
         warning = "";
         rememberLayout();
         window.tarvxTourActive = true;
-        mode = "invite";
-        dialog.showModal();
-        render();
-        if (manualLaunch) await begin();
+        if (manualLaunch) {
+            // Reserve the launch during the Start write without rendering an invitation.
+            mode = "starting";
+            await begin();
+        } else {
+            mode = "invite";
+            dialog.showModal();
+            render();
+        }
     }
     document.getElementById("walkthrough-feedback-dismiss").addEventListener("click", () => {
         notify("");
