@@ -13,6 +13,7 @@
     <script src="{{ url_for('static', filename='theme.js') }}" defer></script>
     <script src="{{ url_for('static', filename='tarvx_confirm.js') }}" defer></script>
     <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='personalization.js') }}" defer></script>
 </head>
 <body class="tarvx-dashboard-page">
 <main class="dashboard">
@@ -546,6 +547,7 @@
         </form>
     </section>
 
+    {% include "_personalization.html" %}
     <section class="panel" id="profile-guided-tour">
         <h3>Guided tour</h3>
         <p class="panel-intro">Explore the chat controls again whenever you need a refresher.</p>

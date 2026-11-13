@@ -42,7 +42,7 @@ async function main() {
         });
         const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
         await run(page,context);assert.deepEqual(errors,[]);passed++;console.log('PASS '+name);
-      } catch(e) {failed++;console.error('FAIL '+name+': '+e.message);}
+      } catch(e) {failed++;console.error('FAIL '+name+': '+e.stack);}
       finally {await context.close();}
     }
     let cookies;
@@ -337,7 +337,7 @@ async function main() {
       await page.goto(created);
       assert.equal(await prompt.inputValue(),'Newer draft while sending');
     });
-    await scenario('account changes isolate drafts and logout removes only the active account',async(page,context)=>{
+    await scenario('account changes isolate drafts and logout removes only active account drafts',async(page,context)=>{
       await open(page,context);
       const prompt=page.locator('#prompt-input');
       await prompt.fill('First account New Chat draft');
@@ -361,7 +361,14 @@ async function main() {
       await page.locator('#account-trigger').click();
       await page.locator('form[action="/logout"] button').click();await page.waitForURL(base+'/login');
       assert.deepEqual(await page.evaluate(()=>Object.keys(sessionStorage).sort()),
-        ['chat-draft-v1:1:1','chat-draft-v1:1:new','chat-recovery-1']);
+        ['chat-draft-v1:1:1','chat-draft-v1:1:new','chat-recovery-1',
+          'tarvx-welcome-v1:1','tarvx-welcome-v1:'+accountId].sort());
+      // Feature 6 keeps separate account-scoped greeting queues across logout.
+      // They must not contain either user's draft/recovery data.
+      for(const id of ['1',accountId]) {
+        assert.deepEqual(await page.evaluate(value=>JSON.parse(sessionStorage.getItem('tarvx-welcome-v1:'+value)),id),
+          {fingerprint:'[]',current:'What can I help you with?',queue:[]});
+      }
       await page.locator('[name=username]').fill('Account 1');
       await page.locator('[name=password]').fill('offline-browser-only');
       await page.locator('.auth-submit').click();await page.waitForURL(base+'/');

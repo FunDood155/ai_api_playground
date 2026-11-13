@@ -173,7 +173,7 @@ Live Supabase migration/transition behavior, local Chrome and real integration
 remain unverified. Automated registration tests simulate the database default;
 user acceptance must confirm it in the hosted database after manual SQL review.
 
-### Parallel Feature 6 merge review
+### Historical Feature 6 merge review (before integration)
 
 This branch imports no Feature 6 code and uses no Feature 6 migration. Read-only
 three-way file checks against Feature 6 commit
@@ -264,3 +264,71 @@ No migration, backend or Feature 6 changes were made. The branch remains based o
 its pre-Feature-6 history. Current main also edits `static/style.css`, and the
 previously documented overlapping files still need separately authorized
 integration review; main was not merged, rebased or cherry-picked here.
+
+## Feature 6 / Feature 11 integration verification
+
+This section supersedes the earlier pre-integration overlap notes. The approved
+merge combines main `f04550fbd210c5650d3eefa6fcb3870ea9202dd5` into walkthrough
+HEAD `76e2d0c0ac7670421ebba396bb3ace6b59fbf4de`, preserving both histories with
+walkthrough as the first parent and main as the second parent. Main is not changed
+by this work; the later feature-to-main merge remains the user's decision.
+
+Six files required conflict resolution:
+
+| File | Combined behavior retained |
+| --- | --- |
+| `app.py` | Both imports, authenticated/no-store endpoints and template contexts; request-local tone capture for generation/edit/regeneration plus tour route registration |
+| `templates/index.html` | Greeting heading/config/script alongside tour config, overlay, launcher and scripts |
+| `templates/dashboard.html` | Compact Personalization plus Profile guided-tour relaunch |
+| `tests/browser/server.py` | Independent fixture flags, combinable through named arguments |
+| `tests/test_security.py` | Both POST endpoints in the route audit and malformed/missing-CSRF coverage |
+| `docs/README.md` | Both feature guides and manual migration links |
+
+`static/style.css` merged cleanly, retaining welcome wrapping and native model
+option contrast. Feature-specific production modules, walkthrough assets and
+both SQL files were verified against their parent Git blob hashes. No migration
+was modified or executed, no provider code was redesigned, and no dependency was
+added. The welcome/tone SQL and tour SQL remain independent manual instructions;
+their actual applied status is unverified.
+
+The personalization and walkthrough browser suites now enable both fixture flags.
+Added combined checks verify both Profile sections and both index integrations,
+autosaved tone, greeting/draft stability through tour relaunch, independent
+account-scoped persistence, and independent missing-schema degradation. The
+existing owner/CSRF, tone snapshot/fallback, recovery and cancellation tests remain
+intact.
+
+| Command / suite | Final result |
+| --- | --- |
+| `python tools/run_tests.py` | 261 passed, 0 failed |
+| `node tests/browser/personalization.cjs` | 25 passed, 0 failed, 0 skipped |
+| `node tests/browser/walkthrough.cjs` | 39 passed, 0 failed, 0 skipped |
+| `node tests/browser/new_chat.cjs` | 36 passed, 0 failed, 0 skipped |
+| `node tests/browser/keyboard_shortcuts.cjs` | 11 passed, 0 failed, 0 skipped |
+| `node tests/browser/sidebar.cjs` | 14 passed, 0 failed, 0 skipped |
+| `node tests/browser/exchanges.cjs` | 9 passed, 0 failed, 0 skipped |
+| `node tests/browser/regeneration.cjs` | 12 passed, 0 failed, 0 skipped |
+| `node tests/browser/smoke.cjs` | 7 passed, 0 failed, 0 skipped |
+| `node tests/browser/final_regressions.cjs` | 19 passed, 0 failed, 0 skipped |
+| Python compilation, related JavaScript syntax, conflict-marker and new-line whitespace checks | Passed |
+
+All **172 browser scenarios** passed in the final runs with no uncaught page
+errors. They reused the existing temporary Chromium/Playwright runtime and pinned
+Markdown/sanitizer assets; none of the requested nine suites was skipped. These
+are synthetic service tests, not live Gemini or Supabase verification.
+
+The first keyboard run found an outdated exact-storage expectation: Feature 6
+adds account-scoped greeting queues, while logout intentionally clears only the
+active account's drafts/recovery. The assertion now explicitly includes both
+greeting cache keys and checks their full contents, retaining the exact draft
+cleanup assertions. No production storage cleanup behavior changed. A subsequent
+run had one typing assertion (`gn?`) observe `gn`; it passed unchanged on the next
+complete keyboard run. This intermittent runtime observation remains recorded
+rather than removing the assertion.
+
+User acceptance is still required in local Chrome: exercise Personalization
+autosave/Edit/Delete/Restore defaults, greeting/draft behavior, normal and tour
+model/fallback inspection, search preview visibility/read-only clicks, tour
+relaunch/lifecycle and cancellation/recovery. Confirm real persistence only after
+separately reviewing the intended database's migration status. No deployment or
+feature-to-main merge was performed here.

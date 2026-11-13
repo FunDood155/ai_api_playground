@@ -1,6 +1,8 @@
 """Offline lifecycle, registration activation and authorization regressions."""
 from copy import deepcopy
 from pathlib import Path
+import json
+import re
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -156,3 +158,47 @@ class WalkthroughTests(TestCase):
         self.assertLess(sql.index('ADD COLUMN'), sql.index("SET DEFAULT 'pending'"))
         for unrelated in ('welcome_messages', 'response_tone', 'SECURITY DEFINER', 'UPDATE public.users'):
             self.assertNotIn(unrelated, sql)
+
+    def test_combined_profile_config_and_independent_owner_scoped_updates(self):
+        account, other = self.db.records['users'][:2]
+        account.update(tour_status='pending', welcome_messages=['Combined hello'], response_tone='friendly')
+        other.update(tour_status='pending', welcome_messages=['Other account'], response_tone='concise')
+        other_before = deepcopy(other)
+        page = self.user.get('/').get_data(as_text=True)
+        config = json.loads(re.search(r'id="chat-page-config"[^>]*>(.*?)</script>', page, re.S).group(1))
+        self.assertEqual(config['welcomeMessages'], ['Combined hello'])
+        self.assertEqual(config['tour'], {'ready': True, 'status': 'pending'})
+        for script in ('welcome_messages.js', 'walkthrough_steps.js', 'walkthrough.js'):
+            self.assertEqual(page.count('/static/' + script), 1)
+        profile = self.user.get('/dashboard?tab=profile').get_data(as_text=True)
+        for section in ('profile-personalization', 'profile-guided-tour'):
+            self.assertEqual(profile.count('id="' + section + '"'), 1)
+        self.assertIn('/static/personalization.js', profile)
+        response = self.user.post('/dashboard/personalization', json={'action': 'tone', 'tone': 'professional'},
+                                  headers={'X-CSRF-Token': 'test-token'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(account['tour_status'], 'pending')
+        self.assertEqual(self.post('start').status_code, 200)
+        self.assertEqual(self.post('complete').status_code, 200)
+        self.assertEqual(account['response_tone'], 'professional')
+        self.assertEqual(account['welcome_messages'], ['Combined hello'])
+        self.assertEqual(self.user.post('/dashboard/personalization', json={'action': 'restore_defaults'},
+                                       headers={'X-CSRF-Token': 'test-token'}).status_code, 200)
+        self.assertEqual(account['tour_status'], 'completed')
+        self.assertEqual(other, other_before)
+        self.module.client.chats.create.assert_not_called()
+
+    def test_optional_feature_columns_fail_independently(self):
+        account = self.db.records['users'][0]
+        account.update(welcome_messages=[], response_tone='balanced')
+        account.pop('tour_status')
+        self.assertFalse(self.user.get('/walkthrough').json['ready'])
+        self.assertEqual(self.user.post('/dashboard/personalization', json={'action': 'tone', 'tone': 'concise'},
+                                       headers={'X-CSRF-Token': 'test-token'}).status_code, 200)
+        account.update(tour_status='pending')
+        account.pop('welcome_messages')
+        account.pop('response_tone')
+        self.assertEqual(self.post('start').status_code, 200)
+        self.assertEqual(self.user.post('/dashboard/personalization', json={'action': 'tone', 'tone': 'friendly'},
+                                       headers={'X-CSRF-Token': 'test-token'}).status_code, 409)
+        self.assertEqual(account['tour_status'], 'started')

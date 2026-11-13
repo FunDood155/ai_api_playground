@@ -176,7 +176,7 @@ def request_uuid(value):
     return str(UUID(value))
 
 
-def install_regeneration_routes(app, database, provider_chat):
+def install_regeneration_routes(app, database, provider_chat, capture_preferences=None):
     def rpc(name, **params):
         data = database().rpc("tarvx_regen_" + name, params).execute().data
         if not isinstance(data, dict):
@@ -312,6 +312,8 @@ def install_regeneration_routes(app, database, provider_chat):
         except ValueError:
             return jsonify(error="Invalid revision ID."), 400
         try:
+            if capture_preferences is not None:
+                capture_preferences()
             if editing:
                 target = owned_prompt_target(uid, conversation_id, aid)
                 aid = target and target["answer_id"]

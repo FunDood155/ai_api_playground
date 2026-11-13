@@ -1,0 +1,52 @@
+<section class="panel" id="profile-personalization">
+    <h3>Personalization</h3>
+    {% if not personalization_ready %}
+    <p class="notice error" role="status">Welcome messages and tones need the personalization SQL migration. Apply <code>migrations/20261113174650_welcome_tones.sql</code>, then refresh. Your existing preferences remain available.</p>
+    {% endif %}
+    <div id="personalization-controls" data-ready="{{ 'true' if personalization_ready else 'false' }}">
+        <fieldset disabled>
+            <div class="personalization-heading">
+                <h4 id="welcome-list-label">Welcome messages</h4>
+                <span id="greeting-count">0 / 30</span>
+            </div>
+            <ul id="greeting-list" aria-labelledby="welcome-list-label"></ul>
+            <form id="welcome-form">
+                <div class="personalization-heading editor-heading">
+                    <label for="greeting-editor" id="greeting-editor-label">Add a welcome message</label>
+                    <span id="greeting-length">0 / 100</span>
+                </div>
+                <div class="personalization-input">
+                    <input id="greeting-editor" type="text" placeholder="Type your message…"
+                           aria-describedby="greeting-length" autocomplete="off">
+                    <button id="greeting-apply" type="submit">+ Add</button>
+                </div>
+                <button class="personalization-text-action" id="greeting-cancel" type="button" hidden>Cancel editing</button>
+            </form>
+        </fieldset>
+        <div class="personalization-feedback" role="status" aria-live="polite" aria-atomic="true">
+            <span id="personalization-status"></span>
+            <button class="personalization-text-action" id="personalization-reload" type="button" hidden>Reload Profile</button>
+        </div>
+        <fieldset class="personalization-tone" disabled>
+            <label for="response-tone">AI response tone</label>
+            <select id="response-tone">
+                {% for code, info in tones.items() %}
+                <option value="{{ code }}" {% if personalization.tone == code %}selected{% endif %}>{{ info[0] }}</option>
+                {% endfor %}
+            </select>
+            <p id="tone-description"></p>
+        </fieldset>
+        <details class="personalization-preview">
+            <summary>Preview</summary>
+            <p class="footer-note">Local examples</p>
+            <p id="welcome-preview" class="welcome-preview"></p>
+            <p class="footer-note">Example prompt — Explain what an API does.</p>
+            <p id="tone-preview"></p>
+        </details>
+        <button class="personalization-text-action" id="personalization-restore" type="button" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.8 9.2"/></svg>
+            Restore defaults
+        </button>
+    </div>
+    <script id="personalization-config" type="application/json">{{ {"greetings": personalization.greetings, "tone": personalization.tone, "tones": tones, "csrf": csrf_token, "endpoint": url_for('save_personalization'), "defaultWelcome": default_welcome}|tojson }}</script>
+</section>

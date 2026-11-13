@@ -12,7 +12,7 @@ async function main() {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),'--walkthrough'],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -521,6 +521,39 @@ async function main() {
       });
     }
 
+    await scenario('combined Profile personalization and tour relaunch preserve independent state and greeting drafts',async(page)=>{
+      await login(page);await control(page);await page.reload();
+      const csrf=await page.locator('[name=csrf_token]').first().inputValue();
+      for(const data of [{action:'greetings',greetings:['Combined hello']},{action:'tone',tone:'friendly'}]) {
+        const response=await page.request.post(base+'/dashboard/personalization',{headers:{'X-CSRF-Token':csrf},data});
+        assert.equal(response.status(),200);
+      }
+      await page.goto(base+'/dashboard?tab=profile');
+      assert.equal(await page.locator('#profile-personalization').count(),1);
+      assert.equal(await page.locator('#profile-guided-tour').count(),1);
+      await page.locator('#response-tone').selectOption('concise');
+      await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='Saved');
+      assert.equal((await state(page)).status,null);
+      await page.locator('#profile-guided-tour a').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      const config=await page.locator('#chat-page-config').evaluate(node=>JSON.parse(node.textContent));
+      assert.deepEqual(config.welcomeMessages,['Combined hello']);assert.equal(config.tour.ready,true);
+      assert.equal(await page.locator('#welcome-heading').textContent(),'Combined hello');
+      const model=await page.locator('#model-selector').inputValue(),requests=watchMutations(page);
+      await nextTo(page,4);await page.locator('#prompt-input').fill('Combined tour draft');
+      await nextTo(page,7);await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Combined tour draft');
+      assert.equal(await page.locator('#welcome-heading').textContent(),'Combined hello');
+      assert.equal(await page.locator('#model-selector').inputValue(),model);assert.deepEqual(requests,[]);
+      assert.equal((await state(page)).status,null);
+      await page.goto(base+'/dashboard?tab=profile');assert.equal(await page.locator('#response-tone').inputValue(),'concise');
+      await page.locator('#greeting-editor').fill('Second combined welcome');await page.locator('#greeting-apply').click();
+      await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='Saved');
+      assert.equal((await state(page)).status,null);
+      await page.locator('#profile-guided-tour a').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Combined tour draft');
+      assert.equal((await state(page)).status,null);
+    });
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
       await scenario(theme+' mobile spotlight, keyboard focus, short viewport and sidebar cleanup',async(page)=>{
         await login(page);await control(page);
