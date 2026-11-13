@@ -44,13 +44,13 @@ edit/recovery UI, unsaved fallback settings and other dialogs defer the tour.
 No account is deemed new merely because its chat list is empty.
 
 Start persists `started` before presenting the steps. Refresh or later login
-therefore does not automatically replay an unfinished tour. Skip from either
-invitation or a step opens a confirmation in the same modal. Cancel returns to
+therefore does not automatically replay an unfinished tour. The explicit Skip action from either
+invitation or a step opens a modal confirmation. Cancel returns to
 the same invitation/step; Escape opens confirmation and Escape within confirmation
-returns to the previous view. Backdrop clicks never silently skip. Done/confirmed
+returns to the previous view. Outside clicks are ignored in all three modes; they never initiate Skip. Done/confirmed
 Skip ends in ordinary New Chat without creating or sending anything.
 
-Manual entry points are Help & About's **Start guided tour** button and Profile's
+Manual entry points are Help & About's **Take a guided tour** action and Profile's
 **Start guided tour** link. Profile links to `/?tour=1`; the browser consumes that
 flag without keeping it on reload. From an existing conversation, Help uses the
 same New Chat entry, preserving normal per-conversation draft storage. Existing
@@ -72,22 +72,42 @@ No localStorage or sessionStorage is needed for durable tour eligibility.
 
 ## Editable content and presentation
 
-`static/walkthrough_steps.js` defines titles, concise text, target selectors and
-whether a step needs the sidebar. The engine derives count, Back/Next and Done
+`static/walkthrough_steps.js` defines titles, concise text, target selectors,
+sidebar disclosure and a named interaction policy for each step. The engine derives count, Back/Next and Done
 from this list. The initial seven topics follow the handoff order: sidebar,
 New Chat, search, composer, model selector, fallback toggle, account/help.
-Fallback only highlights its toggle; its panel/settings are never changed.
+Fallback supports opening/closing the real panel and inspecting temporary choices;
+its persisted settings and application save state are never changed.
 Exports are mentioned contextually in the final card because they are unavailable
 in an empty chat. No sample conversations are inserted.
 
-One native modal owns the dimming spotlight, card and Skip confirmation. Actual
-controls remain protected from accidental activation. Cards use existing theme
-variables, viewport clamping and internal scrolling for short screens. Sidebar
-controls are temporarily revealed using existing sidebar behavior; exit restores
-the initial sidebar, scroll and focus. Missing/hidden targets get an explanatory
-card with working navigation. Resize and scrolling update the spotlight. Page
-exit clears overlays, animation frames and requests; browser Back does not restore
-an active focus lock. There are no tour animations, satisfying reduced motion.
+The invitation and Skip confirmation use native modal dialogs. Active steps use
+a nonmodal dialog, preserving the same spotlight/card design while allowing real
+controls to receive input. Unrelated DOM branches are made inert. Read-only
+inspection regions expose their text with disabled/unfocusable nested actions.
+A focus cycle includes the card and allowed controls; capture guards block
+unrelated pointer/keyboard actions, forms, navigation, Alt shortcuts, Enter sends
+and menu activation. Closing the tour restores the original accessibility
+attributes, sidebar scroll/menu state and focus.
+
+| Step policy | Real interaction | Cleanup/protection |
+| --- | --- | --- |
+| Conversations | Wheel/touch/keyboard scroll in the conversation list | Nested links/actions stay inactive; original scroll restored |
+| New Chat | Focus/click the actual link for a demo acknowledgement | Navigation and draft clearing blocked |
+| Search | Focus/type and see ordinary read-only search feedback | Results cannot navigate; original query/role restored; demo cache writes suppressed |
+| Composer | Type a retained draft, including Shift+Enter | Send, Enter, form submits and shortcuts cannot generate |
+| Model | Focus/open the real selector and inspect temporary choices | Change handlers cannot persist; original value restored on step exit |
+| Fallback | Open/close the real panel and inspect selectors | Save/availability actions blocked; temporary values/panel state restored |
+| Account | Open the real menu and read its destinations | Links, Help, logout and forms blocked; original menu state restored |
+
+The Help & About entry is now a compact **Take a guided tour** action aligned with
+Getting started. Profile retains its existing relaunch link. Cards use existing
+theme variables, viewport clamping and internal scrolling for short screens.
+The positioning code prefers space beside/above/below the actual control and
+uses tighter cards in short windows. Missing targets keep usable navigation.
+Resize, scrolling and dynamically rendered search results update the spotlight
+and access policy. Page exit removes guards/overlays and cancels pending work.
+No tour library, dependency, schema or eligibility changes are introduced.
 
 ## Verification and local acceptance
 
@@ -101,19 +121,20 @@ or replace local Chrome acceptance.
 2. Confirm an existing account never auto-prompts. Register a new disposable
    account after activation, log in, and check invitation Skip → Cancel and
    Skip → Proceed with Skip. Reload and log in again to check persistence.
-3. On another new account, Start, use Next/Back, cancel a middle-step Skip, then
-   finish with Done. Refresh mid-tour separately and verify Start consumed the
+3. On another new account, Start, click outside to confirm it is ignored, use Next/Back, cancel a
+   middle-step Skip, then finish with Done. Refresh mid-tour separately and verify Start consumed the
    invitation. Confirm no conversations/prompts were created by the tour.
 4. Relaunch from Help and Profile with a composer draft. Check manual tours keep
    completed/skipped history, draft text, model/fallback values and sidebar state.
-5. Test keyboard/Escape, touch, 320–390px and a short window in your themes. Check
-   target highlights, card/buttons, focus return, existing Help/shortcuts and
-   cancellation/recovery behavior.
+5. Test keyboard/Escape, touch, 320–390px and a short window in your themes.
+   Scroll the real list, type in search and composer, inspect model/fallback and
+   account controls. Confirm zero sends/saves/navigation, retained draft text,
+   restored search/settings/scroll and normal chat behavior after exit.
 6. Try two tabs and a temporary offline interruption. Confirm failures are truthful,
    notifications dismiss, chat remains accessible, and later status reflects the
    actual saved account state.
 
-### Executed verification
+### Original implementation verification (historical)
 
 | Command | Actual result |
 | --- | --- |
@@ -160,3 +181,29 @@ combined regression review if both branches are integrated. No branch merge,
 rebase, cherry-pick or change to Feature 6 was performed. Preserve both features'
 independent controls/configuration, fixture flags and route audit entries during
 that separately authorized integration.
+
+### Guided tour interaction refinement verification
+
+| Check | Actual result |
+| --- | --- |
+| `python tools/run_tests.py` | 242 passed, 0 failed |
+| Walkthrough browser suite | 34 passed, 0 failed, 0 skipped |
+| New Chat browser suite | 36 passed, 0 failed, 0 skipped |
+| Keyboard shortcuts browser suite | 11 passed, 0 failed, 0 skipped |
+| Sidebar browser suite | 14 passed, 0 failed, 0 skipped |
+| Smoke browser suite | 7 passed, 0 failed, 0 skipped |
+| JavaScript syntax checks | Passed for all changed scripts and the browser suite |
+
+All **102 browser scenarios** passed. The focused suite covers ignored outside
+clicks in each tour mode, real list wheel/keyboard/touch scrolling, demo New Chat,
+search feedback and cache restoration, retained composer drafts with blocked
+sends, temporary model/fallback inspection, account-menu restrictions, focus
+cycling, seven themes, mobile taps and short viewports. Help launcher and mobile
+previews were visually reviewed. The existing temporary Chromium/Playwright
+runtime was reused; no dependencies were added.
+
+This refinement adds no migration and changes no backend eligibility or account
+status behavior. The original manual migration requirement above remains
+unchanged; no SQL was executed. Local Chrome acceptance, hosted Supabase and real
+provider behavior remain unverified. Very short windows use a scrollable compact
+card; acceptance should include the user's actual window size and browser zoom.

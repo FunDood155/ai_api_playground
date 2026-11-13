@@ -42,3 +42,21 @@
     border: 1px solid var(--border); border-radius: 6px;
     background: var(--panel-raised); color: var(--text); cursor: pointer;
 }
+
+/* Real targets remain reachable during active steps; other branches are inert. */
+#walkthrough-dialog[data-mode="step"] { pointer-events: none; }
+#walkthrough-card { pointer-events: auto; }
+.tour-inspection-panel { max-height: 40dvh; overflow-y: auto; }
+.guided-tour-help-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.guided-tour-help-entry h3 { margin: 0; }
+.help-about-dialog #guided-tour-launcher { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; min-height: 32px; font-size: 12px; background: transparent; color: var(--accent); border-color: transparent; }
+.help-about-dialog #guided-tour-launcher:hover { border-color: var(--border); background: var(--panel-raised); }
+#guided-tour-launch-feedback:empty { display: none; }
+@media (max-height: 480px) {
+    #walkthrough-dialog[data-mode="step"] #walkthrough-card { max-height: calc(50dvh - 12px); padding: 8px; }
+    #walkthrough-dialog[data-mode="step"] #walkthrough-card h2 { font-size: 14px; margin-bottom: 4px; }
+    #walkthrough-dialog[data-mode="step"] .walkthrough-copy { font-size: 12px; }
+}
+#walkthrough-dialog { z-index: 20000; }
+
+@media (max-height: 480px) { #walkthrough-dialog[data-mode="step"] #walkthrough-progress { margin-bottom: 4px; } }

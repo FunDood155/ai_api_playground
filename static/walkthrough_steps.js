@@ -1,17 +1,17 @@
 /* Edit/reorder this list to change the tour. Navigation derives from its length. */
 window.tarvxTourSteps = [
-    {title: "Your conversations", target: "#conversation-sidebar", sidebar: true,
-        text: "Your saved conversations appear here as you create them."},
-    {title: "New Chat", target: ".new-chat", sidebar: true,
-        text: "Begin a fresh chat here. Your unsent drafts stay with their own conversations."},
-    {title: "Find a conversation", target: "#conversation-search", sidebar: true,
-        text: "Search saved chats and messages. A new account has nothing to search yet."},
-    {title: "Write a message", target: ".prompt-composer",
-        text: "Type here when you're ready. Enter sends, while Shift+Enter adds a new line. This tour sends nothing."},
-    {title: "Choose a model", target: "#model-selector",
-        text: "Choose the preferred Gemini model for your chat. You can leave it as it is during the tour."},
-    {title: "Fallback settings", target: "#fallback-settings-toggle",
-        text: "Optional compatible backups can handle eligible model errors. Open these settings later to review your choices."},
-    {title: "Your account and help", target: "#account-trigger", sidebar: true,
-        text: "Find Dashboard, Profile and Help & About here. Reopen this tour from Help or Profile. Exports become available once a chat exists."}
+    {title: "Your conversations", target: "#conversation-sidebar", sidebar: true, interaction: "scroll",
+        text: "Scroll your saved conversations here. Opening or changing a chat stays paused during the tour."},
+    {title: "New Chat", target: ".new-chat", sidebar: true, interaction: "new-chat",
+        text: "Try this control to see where a fresh chat starts. During the tour your current draft stays in place."},
+    {title: "Find a conversation", target: "#conversation-search", sidebar: true, interaction: "search",
+        text: "Try searching saved chats and messages. Your original search returns after this step. New accounts can have no results."},
+    {title: "Write a message", target: ".prompt-composer", interaction: "composer",
+        text: "Try typing a draft here. Send and Enter are paused for the tour; Shift+Enter adds a line. Your draft is kept."},
+    {title: "Choose a model", target: "#model-selector", interaction: "model",
+        text: "Open the model list to explore your choices. Tour selections are temporary and return to your original model."},
+    {title: "Fallback settings", target: "#fallback-settings-toggle", interaction: "fallback",
+        text: "Open or close the backup panel and inspect its options. Temporary choices are restored after this step."},
+    {title: "Your account and help", target: "#account-trigger", sidebar: true, interaction: "account",
+        text: "Open this menu to find Dashboard and Help & About. Menu actions are paused for the tour. Exports appear once a chat exists."}
 ];

@@ -945,6 +945,7 @@ if (
     }
 
     function storeSidebarSearch(key, value) {
+        if (window.tarvxTourActive) return;
         try {
             if (value === undefined) sessionStorage.removeItem(key);
             else sessionStorage.setItem(key, value);
@@ -1299,7 +1300,7 @@ if (
                 });
                 // Cache successful results for the next page navigation.
                 try {
-                    sessionStorage.setItem(
+                    if (!window.tarvxTourActive) sessionStorage.setItem(
                         activeResultsKey,
                         JSON.stringify({
                             query: query,

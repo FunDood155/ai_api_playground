@@ -105,6 +105,7 @@
 
     // Capture only the Escape we own before existing document-level handlers.
     window.addEventListener("keydown", event => {
+        if (window.tarvxTourActive) return;
         if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
             event.ctrlKey || event.metaKey || event.shiftKey || event.getModifierState("AltGraph")) return;
 
