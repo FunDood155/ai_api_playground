@@ -106,3 +106,64 @@ multi-worker/two-tab database conflict scheduling, crash/restart recovery and na
 PostgreSQL concurrency are NOT verified by these checks. No live database operation
 was performed. Stale pending cleanup, database idempotency/leases and Stage 6 rollout
 remain deliberately deferred. No existing records or migration files were changed.
+
+## Current correction — interrupted first New Chat: Start fresh (2026-11-13)
+
+This section supersedes only the empty-ID New Chat abandonment UX; the preceding
+checkpoint results remain historical evidence. Ordinary unsent drafts continue
+surviving same-tab navigation/reload. A failed network fetch, HTML/non-JSON result
+or explicit unknown outcome still preserves the submitted text and locks sending
+until the existing refresh/review flow or an explicit abandonment decision.
+
+The interrupted New Chat notice now offers **Start fresh**, also available at the
+verified review step. Its existing TARVX confirmation explains that the earlier
+request may have reached the server: abandonment does not delete a conversation,
+stop Gemini, or undo usage. Cancel leaves the composer and recovery record intact.
+Confirmation clears only this account/tab's empty-ID (`new`) draft/recovery slot
+and a legacy record belonging to that same empty ID, then replaces the recovery
+page with an empty New Chat. Other conversations' drafts and all server records
+are retained. There is no automatic resend, server cancellation or server write.
+
+The action is hidden during an active send or recovery refresh. A supplied real
+conversation ID binds recovery to that conversation, even without the optional
+new-conversation flag; that owner-scoped workflow has no Start fresh action.
+Confirmed failures retain normal Retry behavior. Closing a confirmation after the
+draft changes or after leaving its document cannot discard the newer draft.
+Departed New Chat documents cannot persist a late callback over a subsequently
+abandoned slot. Restoring such a cached document reloads current tab storage.
+
+Storage failure is deliberately conservative: if removal throws, is silently
+ignored or cannot be verified, recovery and the text stay visible with an inline
+message. The existing unsaved-draft navigation warning remains available if
+storage cannot retain the recovery. The action does not claim that local state
+was discarded when it cannot ensure that across reload. As before, storage-denied
+browsers cannot guarantee draft persistence after an explicitly accepted leave.
+
+No API, Gemini behavior, model/fallback policy, database lock, migration, edit
+cancellation guard, theme palette or stylesheet was changed. Local Chrome with
+actual services still requires user acceptance before merge; provider work and
+usage from the original interrupted request may continue.
+
+### Executed verification for this correction
+
+- `python tools/run_tests.py`: **223 passed**, no failures.
+- `node tests/browser/new_chat.cjs`: **35 passed**, no failures or skips.
+  Includes seven focused scenarios for network/HTML/unknown first sends,
+  Cancel/Confirm, other drafts, matching legacy cleanup, throwing/no-op/unavailable
+  storage, stale confirmations, refresh races, late first-send callbacks, known
+  conversation IDs and confirmed failure Retry. Existing unsent-draft, first-send,
+  theme/layout and Help/About checks remain strict.
+- `node tests/browser/smoke.cjs`: **7 passed**, no failures or skips; existing-chat
+  recovery explicitly asserts that Start fresh is not visible.
+- `node tests/browser/exchanges.cjs`: **9 passed**, no failures or skips, including
+  the completed immediate cancellation and same-conversation Send/Retry guard.
+- `node --check` on the changed chat script and both changed browser suites:
+  passed. Whitespace/diff checks passed.
+
+All 51 browser scenarios used existing Playwright/Chromium and pinned local
+assets with synthetic offline services; no uncaught page JavaScript errors were
+observed. Cached-document lifecycle events were simulated for the stale callback
+checks; this does not establish every native Chrome back/forward-cache behavior.
+No live Gemini/Supabase call or migration was made. User-run local Chrome
+acceptance, including real connectivity interruptions and browser navigation,
+remains pending. Starting fresh cannot stop or undo an earlier provider request.

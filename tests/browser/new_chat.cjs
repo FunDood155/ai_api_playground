@@ -233,6 +233,241 @@ async function main() {
         } finally {release();}
       },{viewport:{width:320,height:844},reducedMotion:'reduce'});
     }
+    for(const mode of ['network','html','unknown']) {
+      await scenario(mode+' interrupted New Chat can explicitly start fresh without losing other drafts',async(page,context)=>{
+        await open(page,context);
+        const input=page.locator('#prompt-input');
+        await page.goto(base+'/?conversation_id=1');
+        await input.fill('Independent conversation draft');
+        await page.goto(base+'/new-chat');
+        await input.fill('Ordinary unsent New Chat draft');
+        await page.reload();
+        assert.equal(await input.inputValue(),'Ordinary unsent New Chat draft');
+        await page.goto(base+'/?conversation_id=1');
+        await page.goto(base+'/new-chat');
+        assert.equal(await input.inputValue(),'Ordinary unsent New Chat draft');
+        let posts=0,release,arrived;
+        const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
+        page.on('request',r=>{if(r.method()==='POST')posts++;});
+        await page.route(base+'/',async route=>{
+          if(route.request().method()!=='POST')return route.continue();
+          arrived();await gate;
+          if(mode==='network')return route.abort();
+          return route.fulfill(mode==='html'?{status:502,contentType:'text/html',body:'Synthetic gateway'}:
+            {status:503,contentType:'application/json',body:JSON.stringify({outcome:'unknown',retry_allowed:false})});
+        });
+        const original='Interrupted first submission';
+        await input.fill(original);
+        await input.press('Enter');await started;
+        assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).count(),0);
+        await page.locator('#prompt-form').evaluate(f=>f.requestSubmit());
+        release();
+        const fresh=page.getByRole('button',{name:'Start fresh',exact:true});
+        await fresh.waitFor();
+        await input.fill('A newer local draft');
+        await page.goto(base+'/new-chat');
+        await fresh.waitFor();
+        assert.equal(await input.inputValue(),'A newer local draft');
+        assert.equal(await page.locator('.recovery-notice pre').textContent(),original);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        const stored=await page.evaluate(()=>sessionStorage.getItem('chat-draft-v1:1:new'));
+        if(mode==='network'){await fresh.focus();await page.keyboard.press('Enter');}
+        else if(mode==='html')await fresh.tap();
+        else await fresh.click();
+        const dialog=page.getByRole('dialog',{name:'Start fresh?'});
+        await dialog.waitFor();
+        assert.match(await dialog.innerText(),/may have reached the server/);
+        assert.match(await dialog.innerText(),/does not delete a saved conversation, stop Gemini, or undo usage/);
+        assert.equal(await dialog.getByRole('button',{name:'Cancel'}).evaluate(e=>e===document.activeElement),true);
+        await fits(page);
+        const box=await dialog.boundingBox();
+        assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=320&&box.y+box.height<=844);
+        await page.keyboard.press('Enter');
+        await dialog.waitFor({state:'hidden'});
+        assert.equal(await input.inputValue(),'A newer local draft');
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-draft-v1:1:new')),stored);
+        await page.reload();await fresh.waitFor();
+        assert.equal(await input.inputValue(),'A newer local draft');
+        // A late legacy record for this same New Chat must be retired too.
+        await page.evaluate(()=>sessionStorage.setItem('chat-recovery-1',JSON.stringify({id:'',unknown:true,text:'Legacy abandoned draft'})));
+        await fresh.click();await dialog.waitFor();
+        const confirm=dialog.getByRole('button',{name:'Start fresh',exact:true});
+        await Promise.all([page.waitForEvent('load'),mode==='html'?confirm.tap():confirm.click()]);
+        await page.locator('.empty-state').waitFor();
+        assert.equal(await input.inputValue(),'');
+        assert.equal(await page.locator('#conversation-id').inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-draft-v1:1:new')),null);
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-recovery-1')),null);
+        await page.reload();assert.equal(await input.inputValue(),'');
+        await page.goto(base+'/?conversation_id=1');
+        assert.equal(await input.inputValue(),'Independent conversation draft');
+        await page.goto(base+'/new-chat');
+        assert.equal(await input.inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice').count(),0);
+        assert.equal(posts,1,'Start fresh and navigation must not replay or mutate server data');
+      },{viewport:{width:320,height:844},hasTouch:mode==='html',isMobile:mode==='html'});
+    }
+
+    await scenario('Start fresh retains recovery when storage cannot be cleared and rejects stale confirmation',async(page,context)=>{
+      await open(page,context);
+      let posts=0;
+      await page.route(base+'/',route=>{
+        if(route.request().method()!=='POST')return route.continue();
+        posts++;return route.abort();
+      });
+      const input=page.locator('#prompt-input');
+      await input.fill('Storage recovery draft');await input.press('Enter');
+      const fresh=page.getByRole('button',{name:'Start fresh',exact:true});
+      await fresh.waitFor();
+      const dialog=page.getByRole('dialog',{name:'Start fresh?'});
+      for(const mode of ['throw','noop','unavailable']) {
+        await page.evaluate(mode=>{
+          window.savedRemove=Storage.prototype.removeItem;
+          window.savedGet=Storage.prototype.getItem;
+          window.savedSet=Storage.prototype.setItem;
+          if(mode==='unavailable') {
+            Storage.prototype.getItem=Storage.prototype.setItem=function(){throw new Error('Synthetic storage denial');};
+          }
+          Storage.prototype.removeItem=function(key){
+            if(key==='chat-draft-v1:1:new'){
+              if(mode==='throw')throw new Error('Synthetic storage denial');
+              return;
+            }
+            return window.savedRemove.call(this,key);
+          };
+        },mode);
+        await fresh.click();await dialog.getByRole('button',{name:'Start fresh',exact:true}).click();
+        await page.getByText(/Couldn't clear this recovery/).waitFor();
+        assert.equal(await input.inputValue(),'Storage recovery draft');
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.locator('.recovery-notice').count(),1);
+        await page.evaluate(()=>{
+          Storage.prototype.removeItem=window.savedRemove;
+          Storage.prototype.getItem=window.savedGet;
+          Storage.prototype.setItem=window.savedSet;
+          document.querySelector('#prompt-input').dispatchEvent(new Event('input',{bubbles:true}));
+        });
+        await page.reload();await fresh.waitFor();
+      }
+      await fresh.click();await dialog.waitFor();
+      await page.evaluate(()=>{
+        const input=document.querySelector('#prompt-input');
+        input.value='New text while confirmation was pending';input.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      await dialog.getByRole('button',{name:'Start fresh',exact:true}).click();
+      assert.equal(await input.inputValue(),'New text while confirmation was pending');
+      assert.equal(await page.locator('.recovery-notice').count(),1);
+      // Simulate a restored cached New Chat document: reload current storage,
+      // rather than letting old JavaScript rewrite an abandoned slot.
+      await page.evaluate(()=>{
+        window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        sessionStorage.removeItem('chat-draft-v1:1:new');
+        document.querySelector('#prompt-input').dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-draft-v1:1:new')),null);
+      await Promise.all([page.waitForEvent('load'),page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);
+      assert.equal(await input.inputValue(),'');
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      assert.equal(posts,1);
+    });
+
+    await scenario('pending refresh and Start fresh cannot race or replay the first send',async(page,context)=>{
+      await open(page,context);
+      await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({
+        id:'',text:'Synthetic refresh recovery',submitted:'Synthetic refresh recovery',unknown:true
+      })));
+      await page.reload();
+      const fresh=page.getByRole('button',{name:'Start fresh',exact:true});
+      const refresh=page.getByRole('button',{name:'Refresh chat',exact:true});
+      const dialog=page.getByRole('dialog',{name:'Start fresh?'});
+      let checks=0,posts=0,release;
+      const gate=new Promise(r=>{release=r;});
+      page.on('request',r=>{if(r.method()==='POST')posts++;});
+      await page.route(base+'/?_chat_recovery=*',async route=>{
+        checks++;await gate;
+        await route.fulfill({status:502,contentType:'text/html',body:'Synthetic refresh outage'});
+      });
+      await fresh.click();await dialog.waitFor();
+      await refresh.evaluate(b=>b.click());
+      assert.equal(checks,0);
+      await dialog.getByRole('button',{name:'Cancel'}).click();
+      await refresh.click();
+      await fresh.waitFor({state:'hidden'});
+      await page.locator('.recovery-start-fresh').evaluate(b=>b.click());
+      assert.equal(await dialog.isVisible(),false);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic refresh recovery');
+      release();
+      await page.getByText("Couldn't refresh the chat. Check your connection and try again.",{exact:true}).waitFor();
+      await fresh.waitFor();await fresh.click();
+      await Promise.all([page.waitForEvent('load'),dialog.getByRole('button',{name:'Start fresh',exact:true}).click()]);
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'');
+      assert.equal(posts,0);assert.equal(checks,1);
+    });
+
+    await scenario('a departed New Chat ignores a late first-send success before restoring recovery',async(page,context)=>{
+      await open(page,context);
+      let release,arrived,posts=0;
+      const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
+      await page.route(base+'/',async route=>{
+        if(route.request().method()!=='POST')return route.continue();
+        posts++;arrived();await gate;
+        return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+          outcome:'saved',is_new_conversation:true,conversation_id:777,ai_message:'Synthetic late response'
+        })});
+      });
+      await page.locator('#prompt-input').fill('Synthetic departed submission');
+      await page.locator('#prompt-input').press('Enter');await started;
+      await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+      const response=page.waitForResponse(r=>r.request().method()==='POST');
+      release();await response;
+      await page.waitForTimeout(75);
+      assert.equal(await page.locator('#conversation-id').inputValue(),'');
+      assert.equal(await page.getByText('Synthetic late response',{exact:true}).count(),0);
+      assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')).unknown),true);
+      await Promise.all([page.waitForEvent('load'),page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);
+      const fresh=page.getByRole('button',{name:'Start fresh',exact:true});await fresh.waitFor();
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic departed submission');
+      await fresh.click();
+      await Promise.all([page.waitForEvent('load'),page.getByRole('dialog',{name:'Start fresh?'}).getByRole('button',{name:'Start fresh',exact:true}).click()]);
+      await page.reload();
+      assert.equal(await page.locator('#prompt-input').inputValue(),'');
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      assert.equal(posts,1);
+    });
+
+    await scenario('known conversation IDs keep their recovery and confirmed first failures retain Retry',async(page,context)=>{
+      await open(page,context);let posts=0,unknown=true;
+      await page.route(base+'/',route=>{
+        if(route.request().method()!=='POST')return route.continue();
+        posts++;
+        if(posts>2)return route.continue();
+        return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({
+          outcome:unknown?'unknown':'failed',conversation_id:1,retry_allowed:!unknown,
+          user_message:'Known saved first prompt',is_new_conversation:!unknown,error:'Synthetic result'
+        })});
+      });
+      const input=page.locator('#prompt-input');
+      await input.fill('Known saved first prompt');await input.press('Enter');
+      await page.getByRole('button',{name:'Refresh chat',exact:true}).waitFor();
+      assert.equal(await page.locator('#conversation-id').inputValue(),'1');
+      assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).isVisible(),false);
+      await page.reload();
+      assert.equal(await page.locator('.recovery-notice').count(),1);
+      assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).isVisible(),false);
+      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+      unknown=false;
+      await input.fill('Known saved first prompt');await input.press('Enter');
+      const retry=page.locator('.retry-button').last();await retry.waitFor();
+      await page.waitForFunction(()=>!document.querySelector('.retry-button')?.disabled);
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+      await retry.click();
+      await page.waitForFunction(()=>document.querySelector('#prompt-input').value==='');
+      assert.equal(posts,3);
+      assert.equal(await page.locator('.recovery-notice').count(),0);
+    });
+
     await scenario('populated conversation keeps baseline layout and model notices',async(page,context)=>{
       await open(page,context);await page.goto(base+'/?conversation_id=1');
       assert.equal(await page.locator('.empty-state').count(),0);

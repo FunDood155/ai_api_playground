@@ -2362,8 +2362,16 @@ if (
     let recoveryRefreshToken = "";
     let draftRevision = 0;
     let loggingOut = false;
+    let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
+
+    // A cached, departed New Chat must not rewrite a slot abandoned in a
+    // later document. On browser Back, restore from current tab storage.
+    window.addEventListener("pagehide", () => { leftNewChat = !conversationIdInput.value; });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && leftNewChat) location.reload();
+    });
 
     function warnBeforeLosingDraft(event) {
         event.preventDefault();
@@ -2377,7 +2385,7 @@ if (
     }
 
     function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
-        if (loggingOut) return false;
+        if (loggingOut || leftNewChat) return false;
         const id = conversationIdInput.value;
         const text = promptInput.value;
         const hasDraft = Boolean(text || unknown);
@@ -2446,6 +2454,60 @@ if (
             ? "If your message isn't in the chat, you can try sending it again."
             : "We're not sure if your message went through. Refresh the chat to check before trying again.";
         notice.append(heading, description);
+        let recoveryActionPending = false;
+        const fresh = document.createElement("button");
+        fresh.type = "button";
+        fresh.className = "recovery-start-fresh";
+        fresh.textContent = "Start fresh";
+        function canStartFresh() {
+            return !conversationIdInput.value && !isRequestInProgress && !leftNewChat &&
+                outcomeUnknown && notice.isConnected && !recoveryActionPending;
+        }
+        function updateFresh() {
+            fresh.hidden = Boolean(conversationIdInput.value || isRequestInProgress || recoveryActionPending);
+        }
+        const freshStatus = document.createElement("p");
+        freshStatus.style.margin = ".35rem 0 0";
+        freshStatus.hidden = true;
+        fresh.onclick = async () => {
+            if (!canStartFresh() || document.querySelector("dialog[open]")) return;
+            const revision = draftRevision;
+            const original = submittedDraft;
+            recoveryActionPending = true;
+            const confirmed = await window.tarvxConfirm({
+                title: "Start fresh?",
+                message: "The earlier request may have reached the server. Starting fresh discards this local draft and recovery notice. It does not delete a saved conversation, stop Gemini, or undo usage.",
+                confirmLabel: "Start fresh",
+                invoker: fresh
+            });
+            recoveryActionPending = false;
+            if (!confirmed || !canStartFresh() || draftRevision !== revision || submittedDraft !== original) return;
+            try {
+                const rawLegacy = sessionStorage.getItem(legacyDraftKey);
+                let legacy;
+                try { legacy = JSON.parse(rawLegacy); } catch (_) { /* Leave an unrecognized record untouched. */ }
+                const matchingLegacy = legacy && String(legacy.id) === "";
+                sessionStorage.removeItem(draftKey(""));
+                if (matchingLegacy) sessionStorage.removeItem(legacyDraftKey);
+                if (sessionStorage.getItem(draftKey("")) !== null ||
+                    (matchingLegacy && sessionStorage.getItem(legacyDraftKey) !== null)) throw new Error();
+            } catch (_) {
+                // Keep recovery visible if abandonment cannot survive a reload.
+                rememberDraft(true);
+                freshStatus.textContent = "Couldn't clear this recovery in your browser. Your message is still here. Try again when browser storage is available.";
+                freshStatus.hidden = false;
+                return;
+            }
+            outcomeUnknown = false;
+            submittedDraft = "";
+            recoveryRefreshToken = "";
+            promptInput.value = "";
+            draftRevision++;
+            window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+            notice.remove();
+            // Replace this recovery page, with no resend or server mutation.
+            location.replace("/new-chat");
+        };
         if (readyToReview) {
             const hint = document.createElement("p");
             hint.style.margin = ".35rem 0";
@@ -2497,7 +2559,9 @@ if (
             status.style.margin = ".35rem 0 0";
             status.hidden = true;
             refresh.onclick = async () => {
-                if (refresh.disabled || !outcomeUnknown) return;
+                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || leftNewChat) return;
+                recoveryActionPending = true;
+                updateFresh();
                 refresh.disabled = true; status.hidden = true;
                 try {
                     const token = crypto.randomUUID();
@@ -2506,8 +2570,10 @@ if (
                     if (conversationIdInput.value) url.searchParams.set("conversation_id", conversationIdInput.value);
                     // A fresh GET must return this account/chat, not a login page or gateway error.
                     const response = await fetch(url.href, {cache:"no-store", redirect:"error"});
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     if (!response.ok || !(response.headers.get("content-type") || "").includes("text/html")) throw new Error();
                     const page = new DOMParser().parseFromString(await response.text(), "text/html");
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     const refreshed = page.querySelector("#prompt-form");
                     if (!refreshed || refreshed.dataset.recoveryCheck !== token ||
                         refreshed.dataset.recoveryUser !== form.dataset.recoveryUser ||
@@ -2522,15 +2588,22 @@ if (
                     // Unique URL + server-echoed token prevents an offline/cached page promoting Step 1.
                     location.assign(url.href);
                 } catch (_) {
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     recoveryRefreshToken = "";
                     rememberDraft(true);
                     status.textContent = "Couldn't refresh the chat. Check your connection and try again.";
                     status.hidden = false;
-                } finally { refresh.disabled = false; }
+                } finally {
+                    recoveryActionPending = false;
+                    refresh.disabled = false;
+                    updateFresh();
+                }
             };
             notice.append(refresh, status);
         }
+        notice.append(fresh, freshStatus);
         chat.appendChild(notice);
+        updateFresh();
     }
     const restoredDraft = readDraft(conversationIdInput.value);
     if (restoredDraft) {
@@ -2666,13 +2739,14 @@ if (
             });
 
             const data = await response.json();
+            if (leftNewChat) return;
             if (!data || typeof data !== "object" || (response.ok &&
                 (data.outcome !== "saved" || typeof data.ai_message !== "string"))) {
                 throw new Error("Unrecognized chat result");
             }
             if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed)) {
                 // Bind a server-confirmed new conversation before preserving its draft.
-                if (data.is_new_conversation && data.conversation_id) {
+                if (!conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
                     conversationIdInput.value = String(data.conversation_id);
                     history.replaceState(null, "", "/?conversation_id=" + encodeURIComponent(data.conversation_id));
                 }
@@ -2867,11 +2941,15 @@ if (
             window.requestConversationTitle?.(data);
 
         } catch (error) {
+            if (leftNewChat) return;
             showRecovery();
             scrollToLatest();
 
         } finally {
             isRequestInProgress = false;
+            if (leftNewChat) return;
+            const fresh = chat.querySelector(".recovery-start-fresh");
+            if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
             [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
                 .forEach(control => { control.disabled = false; });
             modelSelector.disabled =
