@@ -43,6 +43,8 @@
     let statusTimer;
     let statusLoading = false;
     let dismissedTerminal = "";
+    let terminalDeadline = 0;
+    let timedTerminal = "";
     window.addEventListener("pagehide", () => clearTimeout(statusTimer));
 
     function statusCheckControl() {
@@ -75,12 +77,12 @@
     }
 
     function cancelNotice(result) {
-        if (result === "restored") return "The edit had already saved. The previous exchange was restored; the canceled edit is excluded from history.";
         if (result === "saved_unchanged") return "The edit had already saved. The selection or conversation changed, so it was left as saved.";
         if (result === "ended") return "This generation already ended. Review the saved exchange.";
+        if (!["discarded", "restored"].includes(result)) return "Cancellation could not be confirmed. Check saved status.";
         return snapshot?.active?.cancel_result === "discarded"
-            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
-            : "Edit canceled. The previous exchange is unchanged.";
+            ? "Edit canceled. Waiting for the ongoing generation to finish."
+            : "Edit canceled. Previous exchange unchanged.";
     }
 
     async function cancelGeneration(id, request) {
@@ -505,7 +507,7 @@
         const isHere = active?.conversation_id === conversationIdInput.value;
         const recent = snapshot?.recent?.state;
         const stateText = active?.cancel_result === "discarded"
-            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
+            ? "Edit canceled. Waiting for the ongoing generation to finish."
             : active?.state === "running"
             ? (active.edit_prompt ? "An edited prompt is being sent." : "A response is being regenerated.")
             : active?.state === "unknown"
@@ -514,10 +516,10 @@
         const retryTime = active?.state === "unknown" && isHere && !active.can_retry
             ? " If unresolved, check again after " + new Date(active.retry_after).toLocaleTimeString() + "." : "";
         const textToShow = text || (cancelAttempt
-            ? (cancelAttempt.sending ? "Cancellation requested — confirming status." : "Cancellation is unconfirmed. Check saved status.")
-            : stateText ? stateText + retryTime
+            ? "Canceling edit… Checking its status."
+            : cancellationMessage || (stateText ? stateText + retryTime
             : snapshot?.requested_cancel ? cancelNotice(snapshot.requested_cancel)
-            : cancellationMessage || (busy ? "Working on the generation request…" : ""));
+            : (busy ? "Working on the generation request…" : "")));
         note.textContent = textToShow;
         banner.hidden = !textToShow;
         statusCheckControl();
@@ -533,18 +535,27 @@
         if (!other.hidden) other.href = "/conversation/" + encodeURIComponent(active.conversation_id);
         const terminal = snapshot?.requested_cancel;
         const terminalKey = completedAction ? text + ":" + revision : lastRequest + ":" + terminal;
-        const safeTerminal = (completedAction || (["discarded", "restored", "saved_unchanged", "ended"].includes(terminal) &&
+        const safeTerminal = (completedAction || (["discarded", "restored"].includes(terminal) &&
             textToShow === cancelNotice(terminal))) && !active && !editor && !recoveryDraft &&
             !outcomeUnknown && !window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
         check.hidden = deletedConversation || safeTerminal;
         if (safeTerminal) {
             if (dismissedTerminal === terminalKey) banner.hidden = true;
-            else statusTimer = setTimeout(() => {
-                if (note.textContent !== textToShow ||
-                    window.tarvxConversationSendGuard.blocked(conversationIdInput.value)) return;
-                dismissedTerminal = terminalKey;
-                banner.hidden = true;
-            }, 4000);
+            else {
+                if (timedTerminal !== terminalKey) {
+                    timedTerminal = terminalKey;
+                    terminalDeadline = Date.now() + 4000;
+                }
+                statusTimer = setTimeout(() => {
+                    if (statusLoading || note.textContent !== textToShow ||
+                        window.tarvxConversationSendGuard.blocked(conversationIdInput.value)) return;
+                    dismissedTerminal = terminalKey;
+                    banner.hidden = true;
+                }, Math.max(0, terminalDeadline - Date.now()));
+            }
+        } else {
+            timedTerminal = "";
+            terminalDeadline = 0;
         }
         if (!banner.hidden) chat.append(banner);
     }
@@ -637,7 +648,6 @@
         needsCheck = true;
         syncSendGuard();
         statusLoading = true;
-        showStatus("Checking saved status…");
         if (!snapshot && !cancelAttempt) {
             try {
                 const stored = JSON.parse(sessionStorage.getItem(cancelKey()));
@@ -650,6 +660,13 @@
                     showStatus();
                 }
             } catch (_) { /* Tab storage may be unavailable. */ }
+        }
+        // Keep cancellation's current phase/warning stable during the request.
+        // Only the button announces loading; a verified response may change phase.
+        if (cancelAttempt || cancellationMessage || recoveryDraft || snapshot?.requested_cancel || snapshot?.active?.cancel_result) {
+            statusCheckControl();
+        } else {
+            showStatus("Checking saved status…");
         }
         try {
             const {ok, data} = await api(endpoint() + (lastRequest ? "?request_id=" + encodeURIComponent(lastRequest) : ""));

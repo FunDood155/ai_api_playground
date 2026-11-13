@@ -8,7 +8,7 @@ Working branch: `feature/final_regression_fixes`. User Chrome acceptance is pend
 | Sidebar navigation | A same-view conversation click stages the existing one-shot scroll bridge. It commits only on page departure, uses the account/view/selected target and 20-second lifetime, and clamps to the new list height. Refresh/back-forward do not replay it; search jumps retain precedence. Recent and Archived ordinary navigation cooperate with Pin/Archive redirects. |
 | Final exchange deletion | One new manual RPC migration returns `conversation_deleted: true/false`. Only DB-confirmed true permits New Chat navigation. No second conversation-delete request or DOM emptiness decision is used. |
 | Export links | Four download rows use consistent borders, padding, 44px minimum height, theme variables and keyboard focus. URLs, filters, disabled semantics and export content remain unchanged. |
-| Cancellation status | Verified safe cancellation and confirmed retained-exchange deletion notices disappear after 4 seconds. Active/unknown/discarded-provider-running, failed status, draft restoration and Send-blocked states stay visible. Check status exposes loading/busy/error state. New status cancels old timers; a dismissed cancellation is not replayed on focus. |
+| Cancellation status | A stable cancellation message is retained during checks; loading is on the button. Only verified safe discarded/restored cancellations and confirmed retained-exchange deletion successes expire after 4 seconds. Active/unknown, failed/unconfirmed, saved_unchanged/ended, draft recovery and Send-blocked warnings persist. A dismissed success is not replayed on focus. |
 | Sparse latency | Sparse successful-duration observations use vertical marks at their original UTC calendar positions. Only recorded days get marks. The chart explains the missing-data context; continuous observations retain segmented trend lines. Nulls are never zeros or interpolated. Backend statistics are unchanged. |
 
 ## BUG-02 manual migration — MIGRATION NOT APPLIED
@@ -178,3 +178,84 @@ skipped or marked passing without execution.
 - `tests/browser/sidebar.cjs`
 - `tests/browser/final_regressions.cjs` (new)
 - `docs/final-regression-fixes.md` (new)
+
+
+## BUG-04 follow-up — stable cancellation notification
+
+Starting feature HEAD: `1d326973b97b751689b4607508c9d2a1ce965483`.
+The verification counts above belong to the initial five-fix commit; the results
+below cover this focused follow-up. BUG-01/02/03/05, their source files, the SQL
+migration, Python backend, provider behavior and database safeguards are unchanged.
+
+| Verified phase | Main notification |
+| --- | --- |
+| Cancel requested, confirmation pending | `Canceling edit… Checking its status.` |
+| Server confirmed discarded, generation slot still active | `Edit canceled. Waiting for the ongoing generation to finish.` — persistent |
+| Server confirms discarded/restored and conversation is safe | `Edit canceled. Previous exchange unchanged.` — dismisses after approximately 4 seconds |
+| Save won, generation already ended, cancellation unconfirmed, failed/unknown status or recoverable draft | Accurate existing warning and controls remain persistent; never classified as canceled success |
+
+During cancellation-related refresh/focus/manual checks the main text stays in
+its current phase. Check status alone reports `Checking…`, its accessible name
+`Checking saved status`, disabled state and `aria-busy`. A verified new response
+may advance the phase; failed status reads show an actionable error. Ordinary
+regeneration/deletion notices retain their existing behavior. Explicit cancellation
+warnings take precedence over generic generation text until a new operation or
+recovery action supersedes them.
+
+The existing Send/Retry gate, optimistic return to the previous exchange, saved
+edit draft/cancellation markers and monotonic request revision remain unchanged.
+Only server-confirmed discarded/restored results can qualify for the cancellation
+success timer, and only without an active operation, pending check, editor,
+recoverable draft, unknown-send state or blocked conversation. `saved_unchanged`
+and `ended` are warning outcomes even when no active slot remains.
+
+A per-success deadline prevents repeated checks from restarting the four-second
+clock. If verification is pending at its deadline, the timer cannot hide the
+important state; a later verified safe result may finish that dismissal. New
+warnings/operations cancel the prior timer. Dismissed success keys prevent focus
+checks replaying the old success; page departure clears the timer. No provider
+termination, resend or extra database mutation is introduced.
+
+### Follow-up verification — actually executed
+
+- `python tools/run_tests.py`: **229 passed**, 0 failures.
+- `node tests/browser/final_regressions.cjs`: **18 passed**, 0 failures/skips.
+- `node tests/browser/exchanges.cjs`: **9 passed**, 0 failures/skips.
+- `node tests/browser/regeneration.cjs`: **12 passed**, 0 failures/skips.
+- `node tests/browser/sidebar.cjs`: **14 passed**, 0 failures/skips.
+- `node tests/browser/dashboard_loading.cjs`: **18 passed**, 0 failures/skips.
+- `node tests/browser/smoke.cjs`: **7 passed**, 0 failures/skips.
+- `node --check` on the changed status script and both changed browser suites:
+  passed. Whitespace/diff checks passed.
+
+All **78** browser scenarios use headless Chromium with local synthetic services;
+there were no uncaught page JavaScript errors. The new held-request test records
+exactly the three intended visible phases through held preflight checks, manual
+loading, a discarded-but-active provider, stale responses, repeated focus and
+four-second dismissal. It checks narrow/touch layout, retained original history,
+composer draft and zero edit replay. Another test loses the Cancel reply and then
+blocks status reads, checks persistence beyond four seconds and after reload,
+then explicitly reconciles without repeating the mutation. Four controlled
+status-response fixtures verify persistent `saved_unchanged`, `ended`, unknown
+and failed warnings; these presentation fixtures do not execute database SQL.
+Existing lost-response, recovery-draft and Send/Retry regressions remain strict.
+Old text assertions were updated for the approved stable phrases without relaxing
+history, ownership, timing or request-count assertions.
+
+Remaining limits: local Chrome and live Gemini/Supabase behavior are not verified
+by these mocks. Existing background-image materialization limitations still apply
+to the harness; no CSS/theme/background files changed. No SQL was modified or
+executed; the prior migration's separate manual review/application remains outside
+this follow-up. No merge is performed or implied.
+
+### Short Chrome acceptance
+
+1. Save & Resend, then Cancel: the previous exchange returns immediately; the
+   canceling phrase stays stable while confirmation is pending.
+2. Use Check status/focus while generation is active: only button loading changes;
+   the persistent waiting warning and same-conversation Send/Retry guard remain.
+3. Once safe cancellation is confirmed, verify the short success disappears in
+   about four seconds and does not return on repeated focus/checks; reload and
+   confirm the canceled revision stays absent.
+4. Interrupt the Cancel/status response and reload: retain the draft and actionable
+   warning, with no automatic resend. A save-won/already-ended warning must persist.

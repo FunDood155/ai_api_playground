@@ -74,13 +74,13 @@ main(async({scenario,open,base})=>{
     await page.getByRole('button',{name:'Save & Resend'}).click();
     await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
     await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    await page.getByText(/Edit canceled\. Waiting for the ongoing generation to finish\./).waitFor();
     await page.waitForTimeout(4200);
     assert.equal(await page.locator('.regeneration-status').isVisible(),true);
     assert.equal(await page.locator('#send-button').isDisabled(),true);
     await control({release:'1'});
     await page.waitForFunction(async()=> (await (await fetch('/conversation/1/regeneration')).json()).active===null);
-    await page.getByText('Edit canceled. The previous exchange is unchanged.',{exact:true}).waitFor();
+    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Check status',exact:true}).isVisible(),false);
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='false');
     const pattern='**/conversation/1/regeneration**';
@@ -93,13 +93,176 @@ main(async({scenario,open,base})=>{
     assert.equal(await page.getByRole('button',{name:'Check status',exact:true}).isEnabled(),true);
     await page.unroute(pattern,outage);
     await page.getByRole('button',{name:'Check status',exact:true}).click();
-    await page.getByText('Edit canceled. The previous exchange is unchanged.',{exact:true}).waitFor();
+    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
     await page.locator('.regeneration-status').waitFor({state:'hidden',timeout:5500});
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(150);
     assert.equal(await page.locator('.regeneration-status').isVisible(),false);
     assert.equal(await page.locator('#message-1 > p').textContent(),'Synthetic saved prompt');
   });
+  await scenario('cancellation phases stay stable through held checks, stale responses and repeated focus',async(page,context)=>{
+    const csrf=await reset(page,context);
+    const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{form:{...form,csrf_token:csrf}})).status(),204);
+    const progress='Canceling edit… Checking its status.';
+    const waiting='Edit canceled. Waiting for the ongoing generation to finish.';
+    const success='Edit canceled. Previous exchange unchanged.';
+    const banner=page.locator('.regeneration-status');
+    const note=banner.locator('[role=status]');
+    await page.locator('#prompt-input').fill('Independent composer draft');
+    await page.locator('#message-1').hover();
+    await page.getByRole('button',{name:'Edit sent prompt'}).click();
+    await page.getByRole('textbox',{name:'Edit sent prompt'}).fill('Canceled synthetic revision');
+    await control({delay:'1'});
+    await page.getByRole('button',{name:'Save & Resend'}).click();
+    await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
+    await page.evaluate(()=>{
+      window.cancelSequence=[];
+      new MutationObserver(()=>{
+        const text=document.querySelector('.regeneration-status [role=status]').textContent;
+        if(window.cancelSequence.at(-1)!==text)window.cancelSequence.push(text);
+      }).observe(document.querySelector('.regeneration-status'),{subtree:true,childList:true,characterData:true});
+    });
+    const pattern='**/conversation/1/regeneration**';
+    let releaseChecks,arrived;
+    const gate=new Promise(r=>{releaseChecks=r;}),started=new Promise(r=>{arrived=r;});
+    let hold=true;
+    const initial=async route=>{
+      if(route.request().method()==='GET'&&hold){arrived();await gate;}
+      return route.continue();
+    };
+    await page.route(pattern,initial);
+    let edits=0,cancels=0;
+    page.on('request',r=>{
+      if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))edits++;
+      if(r.method()==='POST'&&r.url().endsWith('/edit/cancel'))cancels++;
+    });
+    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();await started;
+    assert.equal(await note.textContent(),progress);
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));});
+    await page.getByRole('button',{name:'Checking saved status',exact:true}).waitFor();
+    assert.equal(await banner.getAttribute('aria-busy'),'true');
+    assert.equal(await page.getByRole('button',{name:'Checking saved status',exact:true}).isDisabled(),true);
+    assert.equal(await note.textContent(),progress);
+    assert.equal(await page.locator('#message-1 .exchange-editor').count(),0);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    hold=false;releaseChecks();
+    await page.getByText(waiting,{exact:true}).waitFor();
+    await page.unroute(pattern,initial);
+    let releaseOld,oldArrived,oldDone;
+    const oldGate=new Promise(r=>{releaseOld=r;}),oldStarted=new Promise(r=>{oldArrived=r;}),oldFinished=new Promise(r=>{oldDone=r;});
+    let holdNext=true;
+    const stale=async route=>{
+      if(route.request().method()==='GET'&&holdNext){
+        holdNext=false;const response=await route.fetch();oldArrived();await oldGate;
+        await route.fulfill({response});oldDone();return;
+      }
+      return route.continue();
+    };
+    await page.route(pattern,stale);
+    await page.getByRole('button',{name:'Check status',exact:true}).click();await oldStarted;
+    assert.equal(await note.textContent(),waiting);
+    await page.waitForTimeout(4200);
+    assert.equal(await banner.isVisible(),true);
+    assert.equal(await note.textContent(),waiting);
+    await control({release:'1'});
+    await page.getByText(success,{exact:true}).waitFor();
+    const confirmedAt=Date.now();
+    releaseOld();await oldFinished;
+    await page.unroute(pattern,stale);
+    for(let i=0;i<2;i++){
+      await page.waitForTimeout(700);
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    }
+    await banner.waitFor({state:'hidden',timeout:4000});
+    const elapsed=Date.now()-confirmedAt;
+    assert.ok(elapsed>=3000&&elapsed<5200,'status checks must not restart the four-second dismissal: '+elapsed);
+    assert.deepEqual(await page.evaluate(()=>window.cancelSequence),[progress,waiting,success]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(150);
+    assert.equal(await banner.isVisible(),false);
+    assert.equal(cancels,1);assert.equal(edits,0,'focus/status must not resend an edit');
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Independent composer draft');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await page.reload();
+    assert.equal(await page.locator('#message-1 > p').textContent(),'Synthetic saved prompt');
+    assert.equal(await page.getByText(/Exchange 2/).count(),0);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Independent composer draft');
+  },{viewport:{width:390,height:844},hasTouch:true});
+
+  await scenario('lost Cancel reply plus status outage persists across reload without replay or draft loss',async(page,context)=>{
+    const csrf=await reset(page,context);
+    const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{form:{...form,csrf_token:csrf}})).status(),204);
+    let outage=false,cancels=0,edits=0;
+    page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))edits++;});
+    await page.route('**/conversation/1/regeneration**',async route=>{
+      if(route.request().url().endsWith('/edit/cancel')){
+        cancels++;assert.equal((await route.fetch()).status(),200);outage=true;return route.abort();
+      }
+      if(route.request().method()==='GET'&&outage)return route.abort();
+      return route.continue();
+    });
+    await page.locator('#prompt-input').fill('Draft retained during lost cancellation');
+    await page.locator('#message-1').hover();await page.getByRole('button',{name:'Edit sent prompt'}).click();
+    await page.getByRole('textbox',{name:'Edit sent prompt'}).fill('Recoverable edited draft');
+    await control({delay:'1'});await page.getByRole('button',{name:'Save & Resend'}).click();
+    await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
+    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
+    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    await page.waitForTimeout(4200);
+    assert.equal(await page.locator('.regeneration-status').isVisible(),true);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    await page.reload();
+    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Draft retained during lost cancellation');
+    assert.equal(await page.locator('#message-1 > p').textContent(),'Synthetic saved prompt');
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    outage=false;
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.getByText('Edit canceled. Waiting for the ongoing generation to finish.',{exact:true}).waitFor();
+    await control({release:'1'});
+    await page.waitForFunction(async()=> (await (await fetch('/conversation/1/regeneration')).json()).active===null);
+    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
+    await page.locator('.regeneration-status').waitFor({state:'hidden',timeout:5500});
+    assert.equal(cancels,1);assert.equal(edits,1);
+  });
+
+  for(const result of ['saved_unchanged','ended','unknown','failed']) {
+    await scenario(result+' cancellation/recovery warning remains actionable beyond four seconds',async(page,context)=>{
+      await reset(page,context);
+      const pattern='**/conversation/1/regeneration**';
+      const handler=async route=>{
+        if(route.request().method()!=='GET')return route.continue();
+        const response=await route.fetch(),data=await response.json();
+        data.requested=result==='unknown'?'unknown':result==='failed'?'failed':'saved';
+        data.requested_cancel=['saved_unchanged','ended'].includes(result)?result:null;
+        if(result==='unknown')data.active={id:'a0196588-e7ac-4a09-a4a0-b4261e4d17dc',state:'unknown',conversation_id:'1',answer_id:'2',edit_prompt:'uncertain edit',can_retry:false,retry_after:'2030-01-01T00:00:00Z'};
+        if(result==='failed')data.recent={state:'failed'};
+        return route.fulfill({response,json:data});
+      };
+      await page.route(pattern,handler);
+      await page.evaluate(()=>sessionStorage.setItem('tarvx-edit-draft-1-1-cancellation',JSON.stringify({
+        id:'2',request:'a0196588-e7ac-4a09-a4a0-b4261e4d17dc',sending:false
+      })));
+      await page.reload();
+      const banner=page.locator('.regeneration-status');
+      const expected=result==='saved_unchanged'?'The edit had already saved. The selection or conversation changed, so it was left as saved.':
+        result==='ended'?'This generation already ended. Review the saved exchange.':
+        'Cancellation was not confirmed. Check status or restore the edited draft.';
+      await page.getByText(expected,{exact:true}).waitFor();
+      await page.waitForTimeout(4200);
+      assert.equal(await banner.isVisible(),true);
+      assert.equal(await page.getByRole('button',{name:'Check status',exact:true}).isEnabled(),true);
+      await page.getByRole('button',{name:'Check status',exact:true}).click();
+      await page.getByText(expected,{exact:true}).waitFor();
+      assert.equal(await banner.locator('[role=status]').textContent(),expected);
+      if(result==='unknown')assert.equal(await page.locator('#send-button').isDisabled(),true);
+      assert.equal(await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).count(),0);
+    });
+  }
+
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
     await scenario(theme+' export download rows retain links, focus, disabled dates and narrow fit',async(page,context)=>{
       const csrf=await reset(page,context);
