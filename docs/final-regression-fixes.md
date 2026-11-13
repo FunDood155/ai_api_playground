@@ -8,7 +8,7 @@ Working branch: `feature/final_regression_fixes`. User Chrome acceptance is pend
 | Sidebar navigation | A same-view conversation click stages the existing one-shot scroll bridge. It commits only on page departure, uses the account/view/selected target and 20-second lifetime, and clamps to the new list height. Refresh/back-forward do not replay it; search jumps retain precedence. Recent and Archived ordinary navigation cooperate with Pin/Archive redirects. |
 | Final exchange deletion | One new manual RPC migration returns `conversation_deleted: true/false`. Only DB-confirmed true permits New Chat navigation. No second conversation-delete request or DOM emptiness decision is used. |
 | Export links | Four download rows use consistent borders, padding, 44px minimum height, theme variables and keyboard focus. URLs, filters, disabled semantics and export content remain unchanged. |
-| Cancellation status | A stable cancellation message is retained during checks; loading is on the button. Only verified safe discarded/restored cancellations and confirmed retained-exchange deletion successes expire after 4 seconds. Active/unknown, failed/unconfirmed, saved_unchanged/ended, draft recovery and Send-blocked warnings persist. A dismissed success is not replayed on focus. |
+| Cancellation status | Normal edit cancellation now uses only `Canceling edit…` and then authoritative-safe `Edit canceled.` with no buttons. Bounded read-only checks reconcile automatically; see the latest BUG-04 follow-up below. Exceptions remain persistent and actionable, and confirmed success expires after about 4 seconds. |
 | Sparse latency | Sparse successful-duration observations use vertical marks at their original UTC calendar positions. Only recorded days get marks. The chart explains the missing-data context; continuous observations retain segmented trend lines. Nulls are never zeros or interpolated. Backend statistics are unchanged. |
 
 ## BUG-02 manual migration — MIGRATION NOT APPLIED
@@ -182,6 +182,8 @@ skipped or marked passing without execution.
 
 ## BUG-04 follow-up — stable cancellation notification
 
+Historical implementation and verification: superseded by the two-message follow-up below.
+
 Starting feature HEAD: `1d326973b97b751689b4607508c9d2a1ce965483`.
 The verification counts above belong to the initial five-fix commit; the results
 below cover this focused follow-up. BUG-01/02/03/05, their source files, the SQL
@@ -259,3 +261,86 @@ this follow-up. No merge is performed or implied.
    confirm the canceled revision stays absent.
 4. Interrupt the Cancel/status response and reload: retain the draft and actionable
    warning, with no automatic resend. A save-won/already-ended warning must persist.
+
+## BUG-04 final follow-up — two-message cancellation
+
+Starting feature HEAD: `077a845b246e28fe9fe565a4cc6d43a06f7339af`.
+This replaces the normal three-phase presentation above. Earlier results remain
+historical evidence; they are not claims about the revised wording.
+
+- From Cancel click through routine reconciliation and a discarded-but-still-held
+  provider slot, the normal notice is only `Canceling edit…`, with no buttons.
+  The previous confirmed exchange returns immediately, without declaring success.
+- Only an authoritative discarded/restored result, terminal request state, no active
+  account operation/pending send and cleared existing safety guards permit
+  `Edit canceled.`. It has no buttons and disappears after about four seconds.
+  The existing deadline and dismissed-result tracking prevent focus replay and
+  timer resets. It does not claim Gemini termination or quota/billing cancellation.
+- Missing/unknown/failed status, network errors, exhausted checks and
+  `saved_unchanged`/`ended` retain truthful persistent warnings and the appropriate
+  existing recovery controls. Normal Send/Retry cannot bypass an unresolved
+  cancellation. Separate regeneration/deletion presentation remains intact.
+
+### Automatic read-only reconciliation
+
+The status endpoint remains authoritative. A cancellation watch, scoped to the
+existing account/conversation tab-storage prefix and request ID, survives reload.
+Normal checks are three seconds apart after completion. Read failures back off
+to six, twelve and at most fifteen seconds. After thirty automatic checks, polling
+stops and an exception notice offers refresh/status recovery; focus, visibility,
+online or explicit exceptional Check status can resume a new bounded budget.
+There is no automatic Cancel, Save, Retry, regeneration or Gemini mutation.
+
+Refresh callers coalesce and serialize; even cancellation preflight GETs share
+the read lock. Revision/request-ID checks reject stale responses. Hidden tabs
+pause scheduling, page departure clears timers and aborts the read-only request,
+and restored pages resume checks. Safely settled watches are removed and polling
+stops. HTTP failures cannot downgrade an unresolved watch into the legacy
+unavailable-schema fallback. Other conversations retain their existing server
+and account-slot rules; the local cancellation guard belongs to this conversation.
+If tab storage is unavailable, in-page protection and authoritative active-slot
+reconciliation remain, but durable recovery across a reload cannot be guaranteed.
+
+### Latest verification — actually executed
+
+| Command | Actual result |
+| --- | --- |
+| `python tools/run_tests.py` | 229 passed, 0 failed |
+| `node tests/browser/final_regressions.cjs` | 19 passed, 0 failed, 0 skipped |
+| `node tests/browser/exchanges.cjs` | 9 passed, 0 failed, 0 skipped |
+| `node tests/browser/regeneration.cjs` | 12 passed, 0 failed, 0 skipped |
+| `node tests/browser/sidebar.cjs` | 14 passed, 0 failed, 0 skipped |
+| `node tests/browser/dashboard_loading.cjs` | 18 passed, 0 failed, 0 skipped |
+| `node tests/browser/smoke.cjs` | 7 passed, 0 failed, 0 skipped |
+
+All **79** browser scenarios passed with local synthetic services and headless
+Chromium, with no uncaught page JavaScript errors. Syntax checks passed for the
+status script and both changed browser suites; whitespace/diff checks passed.
+The held-request regression captures exactly the two normal messages, checks
+automatic cadence, one GET in flight, no duplicate Cancel/Save, hidden-tab pause,
+automatic success/dismissal and polling stop. A clock-controlled regression
+exhausts the check budget, verifies Send stays blocked and drafts remain, and
+resumes read-only checks on focus. Lost Cancel replies, status outages/reload,
+exception recovery, non-success outcomes, retained version history and
+cross-conversation Send/Retry regressions remain strict. No tests were skipped
+or changed to accept duplicate requests or false success.
+
+Changed paths in this follow-up only: `static/response_regeneration.js`,
+`tests/browser/exchanges.cjs`, `tests/browser/final_regressions.cjs` and this doc.
+BUG-01/02/03/05 source, Python/backend, CSS/themes, dependencies and all SQL
+migrations are unchanged. No database access/migration execution or merge occurred.
+The earlier background-image materialization limitation still applies. Automated
+tests do not establish live Gemini/Supabase behavior or native local Chrome
+acceptance. A held or unreachable provider may leave cancellation pending until
+authoritative status becomes available; there is deliberately no timed unlock.
+
+### Focused local Chrome acceptance
+
+Save & Resend an edit, then Cancel: confirm the editor closes immediately and
+the original exchange/draft remain. While generation is held, see only
+`Canceling edit…`, no status buttons and blocked same-chat Send/Retry; switch
+away/back to exercise resumed checks. Without clicking anything, authoritative
+completion must show `Edit canceled.` once, enable Send when safe and dismiss
+after about four seconds. Reload to confirm the canceled revision is absent.
+Repeat with a temporary offline interruption: retain the draft, blocked Send and
+an actionable exception, then reconnect/focus to reconcile without replay.

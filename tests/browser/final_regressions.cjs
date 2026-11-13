@@ -74,13 +74,13 @@ main(async({scenario,open,base})=>{
     await page.getByRole('button',{name:'Save & Resend'}).click();
     await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
     await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText(/Edit canceled\. Waiting for the ongoing generation to finish\./).waitFor();
+    await page.getByText(/Canceling edit…/).waitFor();
     await page.waitForTimeout(4200);
     assert.equal(await page.locator('.regeneration-status').isVisible(),true);
     assert.equal(await page.locator('#send-button').isDisabled(),true);
     await control({release:'1'});
     await page.waitForFunction(async()=> (await (await fetch('/conversation/1/regeneration')).json()).active===null);
-    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
+    await page.getByText('Edit canceled.',{exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Check status',exact:true}).isVisible(),false);
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='false');
     const pattern='**/conversation/1/regeneration**';
@@ -93,27 +93,21 @@ main(async({scenario,open,base})=>{
     assert.equal(await page.getByRole('button',{name:'Check status',exact:true}).isEnabled(),true);
     await page.unroute(pattern,outage);
     await page.getByRole('button',{name:'Check status',exact:true}).click();
-    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
+    await page.getByText('Edit canceled.',{exact:true}).waitFor();
     await page.locator('.regeneration-status').waitFor({state:'hidden',timeout:5500});
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(150);
     assert.equal(await page.locator('.regeneration-status').isVisible(),false);
     assert.equal(await page.locator('#message-1 > p').textContent(),'Synthetic saved prompt');
   });
-  await scenario('cancellation phases stay stable through held checks, stale responses and repeated focus',async(page,context)=>{
+  await scenario('two-message cancellation polls one GET at a time without buttons or replay',async(page,context)=>{
     const csrf=await reset(page,context);
     const control=async form=>assert.equal((await context.request.post(base+'/__test__/regeneration',{form:{...form,csrf_token:csrf}})).status(),204);
-    const progress='Canceling edit… Checking its status.';
-    const waiting='Edit canceled. Waiting for the ongoing generation to finish.';
-    const success='Edit canceled. Previous exchange unchanged.';
     const banner=page.locator('.regeneration-status');
-    const note=banner.locator('[role=status]');
     await page.locator('#prompt-input').fill('Independent composer draft');
-    await page.locator('#message-1').hover();
-    await page.getByRole('button',{name:'Edit sent prompt'}).click();
+    await page.locator('#message-1').hover();await page.getByRole('button',{name:'Edit sent prompt'}).click();
     await page.getByRole('textbox',{name:'Edit sent prompt'}).fill('Canceled synthetic revision');
-    await control({delay:'1'});
-    await page.getByRole('button',{name:'Save & Resend'}).click();
+    await control({delay:'1'});await page.getByRole('button',{name:'Save & Resend'}).click();
     await page.waitForFunction(async()=> (await (await fetch('/__test__/regeneration-state')).json()).provider_waiting);
     await page.evaluate(()=>{
       window.cancelSequence=[];
@@ -122,71 +116,66 @@ main(async({scenario,open,base})=>{
         if(window.cancelSequence.at(-1)!==text)window.cancelSequence.push(text);
       }).observe(document.querySelector('.regeneration-status'),{subtree:true,childList:true,characterData:true});
     });
-    const pattern='**/conversation/1/regeneration**';
-    let releaseChecks,arrived;
-    const gate=new Promise(r=>{releaseChecks=r;}),started=new Promise(r=>{arrived=r;});
-    let hold=true;
-    const initial=async route=>{
-      if(route.request().method()==='GET'&&hold){arrived();await gate;}
-      return route.continue();
-    };
-    await page.route(pattern,initial);
-    let edits=0,cancels=0;
+    let release,arrived;
+    const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
+    let held=true,gets=0,cancels=0,edits=0,maxConcurrent=0;
+    const pending=new Set(),times=[];
+    const isStatus=r=>r.method()==='GET'&&new URL(r.url()).pathname==='/conversation/1/regeneration';
     page.on('request',r=>{
-      if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))edits++;
+      if(isStatus(r)){gets++;times.push(Date.now());pending.add(r);maxConcurrent=Math.max(maxConcurrent,pending.size);}
       if(r.method()==='POST'&&r.url().endsWith('/edit/cancel'))cancels++;
+      if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))edits++;
     });
-    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();await started;
-    assert.equal(await note.textContent(),progress);
-    await page.getByRole('button',{name:'Check status',exact:true}).click();
-    await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));});
-    await page.getByRole('button',{name:'Checking saved status',exact:true}).waitFor();
-    assert.equal(await banner.getAttribute('aria-busy'),'true');
-    assert.equal(await page.getByRole('button',{name:'Checking saved status',exact:true}).isDisabled(),true);
-    assert.equal(await note.textContent(),progress);
-    assert.equal(await page.locator('#message-1 .exchange-editor').count(),0);
-    assert.equal(await page.locator('#send-button').isDisabled(),true);
-    hold=false;releaseChecks();
-    await page.getByText(waiting,{exact:true}).waitFor();
-    await page.unroute(pattern,initial);
-    let releaseOld,oldArrived,oldDone;
-    const oldGate=new Promise(r=>{releaseOld=r;}),oldStarted=new Promise(r=>{oldArrived=r;}),oldFinished=new Promise(r=>{oldDone=r;});
-    let holdNext=true;
-    const stale=async route=>{
-      if(route.request().method()==='GET'&&holdNext){
-        holdNext=false;const response=await route.fetch();oldArrived();await oldGate;
-        await route.fulfill({response});oldDone();return;
-      }
+    page.on('requestfinished',r=>pending.delete(r));page.on('requestfailed',r=>pending.delete(r));
+    const handler=async route=>{
+      if(isStatus(route.request())&&held){arrived();await gate;}
       return route.continue();
     };
-    await page.route(pattern,stale);
-    await page.getByRole('button',{name:'Check status',exact:true}).click();await oldStarted;
-    assert.equal(await note.textContent(),waiting);
-    await page.waitForTimeout(4200);
-    assert.equal(await banner.isVisible(),true);
-    assert.equal(await note.textContent(),waiting);
+    await page.route('**/conversation/1/regeneration**',handler);
+    const staleCancel=await page.getByRole('button',{name:'Cancel generation',exact:true}).elementHandle();
+    await page.getByRole('button',{name:'Cancel generation',exact:true}).click();await started;
+    await staleCancel.evaluate(button=>button.click());
+    assert.equal(await banner.locator('[role=status]').textContent(),'Canceling edit…');
+    assert.equal(await banner.getByRole('button').count(),0);
+    await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));});
+    await page.waitForTimeout(700);
+    assert.equal(gets,1,'a held status read must not overlap with focus or poll checks');
+    const confirmedDiscard=page.waitForResponse(async r=>isStatus(r.request())&&(await r.json()).active?.cancel_result==='discarded');
+    held=false;release();await confirmedDiscard;
+    await page.unroute('**/conversation/1/regeneration**',handler);
+    const before=gets;
+    await page.waitForTimeout(6500);
+    assert.ok(gets>=before+2&&gets<=before+3,'normal polling cadence must be bounded');
+    assert.equal(await banner.locator('[role=status]').textContent(),'Canceling edit…');
+    assert.equal(await banner.getByRole('button').count(),0);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    assert.equal(maxConcurrent,1);
+    assert.equal(cancels,1);assert.equal(edits,0,'polls must never resend an edit');
+    const beforeHidden=gets;
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForTimeout(3500);
+    assert.equal(gets,beforeHidden,'hidden tabs must pause automatic polling');
+    const resumed=page.waitForResponse(r=>isStatus(r.request()));
+    await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+    await resumed;
     await control({release:'1'});
-    await page.getByText(success,{exact:true}).waitFor();
-    const confirmedAt=Date.now();
-    releaseOld();await oldFinished;
-    await page.unroute(pattern,stale);
-    for(let i=0;i<2;i++){
-      await page.waitForTimeout(700);
-      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    }
-    await banner.waitFor({state:'hidden',timeout:4000});
-    const elapsed=Date.now()-confirmedAt;
-    assert.ok(elapsed>=3000&&elapsed<5200,'status checks must not restart the four-second dismissal: '+elapsed);
-    assert.deepEqual(await page.evaluate(()=>window.cancelSequence),[progress,waiting,success]);
+    await page.getByText('Edit canceled.',{exact:true}).waitFor();
+    const settled=gets;
+    assert.equal(await banner.getByRole('button').count(),0);
+    await page.waitForFunction(()=>!document.querySelector('#send-button').disabled);
+    await banner.waitFor({state:'hidden',timeout:5500});
+    assert.equal(gets,settled,'polling must stop at the authoritative safe result');
+    assert.deepEqual(await page.evaluate(()=>window.cancelSequence),['Canceling edit…','Edit canceled.']);
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(150);
     assert.equal(await banner.isVisible(),false);
-    assert.equal(cancels,1);assert.equal(edits,0,'focus/status must not resend an edit');
     assert.equal(await page.locator('#prompt-input').inputValue(),'Independent composer draft');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.reload();
     assert.equal(await page.locator('#message-1 > p').textContent(),'Synthetic saved prompt');
     assert.equal(await page.getByText(/Exchange 2/).count(),0);
-    assert.equal(await page.locator('#prompt-input').inputValue(),'Independent composer draft');
   },{viewport:{width:390,height:844},hasTouch:true});
 
   await scenario('lost Cancel reply plus status outage persists across reload without replay or draft loss',async(page,context)=>{
@@ -220,18 +209,47 @@ main(async({scenario,open,base})=>{
     await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
     outage=false;
     await page.getByRole('button',{name:'Check status',exact:true}).click();
-    await page.getByText('Edit canceled. Waiting for the ongoing generation to finish.',{exact:true}).waitFor();
+    await page.getByText('Canceling edit…',{exact:true}).waitFor();
     await control({release:'1'});
     await page.waitForFunction(async()=> (await (await fetch('/conversation/1/regeneration')).json()).active===null);
-    await page.getByRole('button',{name:'Check status',exact:true}).click();
-    await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).waitFor();
+    await page.getByText('Edit canceled.',{exact:true}).waitFor();
     await page.locator('.regeneration-status').waitFor({state:'hidden',timeout:5500});
     assert.equal(cancels,1);assert.equal(edits,1);
+  });
+
+  await scenario('automatic cancellation checks stop at their budget and resume read-only on focus',async(page,context)=>{
+    await reset(page,context);
+    await page.locator('#prompt-input').fill('Keep this unresolved draft');
+    let gets=0,posts=0;
+    const isStatus=r=>r.method()==='GET'&&new URL(r.url()).pathname==='/conversation/1/regeneration';
+    page.on('request',r=>{if(isStatus(r))gets++;if(r.method()==='POST')posts++;});
+    await page.evaluate(()=>sessionStorage.setItem('tarvx-edit-draft-1-1-cancellation',JSON.stringify({
+      id:'2',request:'7f44fbfa-f98c-46bd-8d4b-043f7db74596',sending:false
+    })));
+    await page.clock.install();await page.reload();
+    await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
+    const initial=gets;
+    for(let i=0;i<30;i++){
+      const response=page.waitForResponse(r=>isStatus(r.request()));
+      await page.clock.fastForward(3000);await response;
+      await page.waitForFunction(()=>document.querySelector('.regeneration-status').getAttribute('aria-busy')==='false');
+    }
+    await page.getByText("Cancellation couldn't be confirmed. Refresh the page or check status to continue.",{exact:true}).waitFor();
+    assert.equal(gets,initial+30);
+    await page.clock.fastForward(60000);assert.equal(gets,initial+30);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this unresolved draft');
+    const resumed=page.waitForResponse(r=>isStatus(r.request()));
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await page.clock.fastForward(3000);await resumed;
+    assert.equal(gets,initial+31);assert.equal(posts,0);
+    assert.equal(await page.getByText('Edit canceled.',{exact:true}).count(),0);
   });
 
   for(const result of ['saved_unchanged','ended','unknown','failed']) {
     await scenario(result+' cancellation/recovery warning remains actionable beyond four seconds',async(page,context)=>{
       await reset(page,context);
+      await page.locator('#prompt-input').fill('Retain this draft during reconciliation');
       const pattern='**/conversation/1/regeneration**';
       const handler=async route=>{
         if(route.request().method()!=='GET')return route.continue();
@@ -259,7 +277,7 @@ main(async({scenario,open,base})=>{
       await page.getByText(expected,{exact:true}).waitFor();
       assert.equal(await banner.locator('[role=status]').textContent(),expected);
       if(result==='unknown')assert.equal(await page.locator('#send-button').isDisabled(),true);
-      assert.equal(await page.getByText('Edit canceled. Previous exchange unchanged.',{exact:true}).count(),0);
+      assert.equal(await page.getByText('Edit canceled.',{exact:true}).count(),0);
     });
   }
 
