@@ -31,9 +31,12 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False):
+def create_app(regeneration=False, exchanges=False):
     module = load_test_app()
-    if regeneration:
+    if exchanges:
+        from exchange_fixture import ExchangeDatabase
+        db = ExchangeDatabase()
+    elif regeneration:
         from regeneration_fixture import RegenerationDatabase
         db = RegenerationDatabase()
     else:
@@ -44,6 +47,9 @@ def create_app(regeneration=False):
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]
+    if exchanges:
+        db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
+        db.records["messages"][1]["reply_to_message_id"] = 1
     module.supabase = db
 
     @module.app.post('/__test__/long-sidebar')
@@ -62,18 +68,47 @@ def create_app(regeneration=False):
         return '', 204
 
     chat = Mock()
-    if regeneration:
+    if regeneration or exchanges:
+        from threading import Event
         db.timeout_next = False
+        release = Event()
+        provider_started = Event()
+        delayed = False
+        failed_next = False
+
         @module.app.post('/__test__/regeneration')
         def regeneration_control():
             from flask import request
-            if request.form.get('advance'):
+            nonlocal delayed, failed_next
+            if request.form.get('delay'):
+                release.clear()
+                provider_started.clear()
+                delayed = True
+            elif request.form.get('release'):
+                release.set()
+            elif request.form.get('failed'):
+                failed_next = True
+            elif request.form.get('advance'):
                 db.clock += 360
             else:
                 db.timeout_next = True
             return '', 204
 
+        @module.app.get('/__test__/regeneration-state')
+        def regeneration_state():
+            from flask import jsonify
+            return jsonify(provider_waiting=provider_started.is_set() and not release.is_set())
+
         def send(prompt):
+            nonlocal delayed, failed_next
+            if failed_next:
+                failed_next = False
+                return SimpleNamespace(text="", usage_metadata=None)
+            if delayed:
+                delayed = False
+                provider_started.set()
+                if not release.wait(30):
+                    raise TimeoutError("synthetic delayed provider")
             if db.timeout_next:
                 db.timeout_next = False
                 raise TimeoutError("synthetic transport failure")
@@ -90,8 +125,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port',type=int,default=0)
     parser.add_argument('--regeneration', action='store_true')
+    parser.add_argument('--exchanges', action='store_true')
     args = parser.parse_args()
-    server = make_server('127.0.0.1', args.port, create_app(args.regeneration), threaded=True, request_handler=QuietHandler)
+    server = make_server('127.0.0.1', args.port, create_app(args.regeneration, args.exchanges), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

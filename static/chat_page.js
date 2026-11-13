@@ -1717,6 +1717,23 @@ if (
     const promptInput = document.getElementById("prompt-input");
     const conversationIdInput = document.getElementById("conversation-id");
     
+    // Shared per-conversation UI gate. Server ownership and operation locks
+    // remain authoritative; this prevents local sends before reconciliation.
+    const conversationSendGuards = new Set(conversationIdInput.value ? [conversationIdInput.value] : []);
+    window.tarvxConversationSendGuard = Object.freeze({
+        blocked: id => conversationSendGuards.has(String(id)),
+        update(id, blocked) {
+            id = String(id);
+            if (!id || conversationSendGuards.has(id) === blocked) return;
+            if (blocked) conversationSendGuards.add(id);
+            else conversationSendGuards.delete(id);
+            document.dispatchEvent(new Event("tarvx-conversation-send-state"));
+        }
+    });
+    function conversationSendBlocked() {
+        return window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
+    }
+
     const chat = document.querySelector(".chat");
     // Keep keyboard order aligned with the textarea-first empty-chat layout.
     if (chat.querySelector(".empty-state")) promptInput.parentNode.prepend(promptInput);
@@ -1800,6 +1817,11 @@ if (
         button.append(icon, feedback);
         actions.append(button);
     }
+
+    document.addEventListener("tarvx-effective-history-changed", () => {
+        for (const role of ["all", "user", "ai"]) storeSidebarSearch(searchResultsKey + "-" + role);
+        updateConversationSearch(true);
+    });
 
     chat.querySelectorAll(".message.user-message, .message.ai-message")
         .forEach(ensureMessageCopyButton);
@@ -2002,7 +2024,7 @@ if (
         }
 
         sendButton.disabled =
-            outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
         modelSelector.disabled =
             isRequestInProgress || modelSaving || fallbackSaving ||
@@ -2146,7 +2168,7 @@ if (
             modelSelector.disabled =
                 isRequestInProgress || modelSaving || fallbackDirty;
             sendButton.disabled =
-                outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     }
@@ -2266,7 +2288,7 @@ if (
             modelSaving = false;
             modelSelector.disabled = fallbackSaving || isRequestInProgress;
             sendButton.disabled =
-                outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     });
@@ -2275,7 +2297,7 @@ if (
     // Retry failed prompts
     // -------------------------
 
-    const canRetry = () => !isRequestInProgress && !modelSaving && !fallbackSaving && !fallbackDirty;
+    const canRetry = () => !conversationSendBlocked() && !isRequestInProgress && !modelSaving && !fallbackSaving && !fallbackDirty;
     function confirmRetryReplacement(invoker) {
         return window.tarvxConfirm({
             title: "Replace draft?",
@@ -2300,7 +2322,7 @@ if (
         if (draft && draft !== originalPrompt) {
             if (!await confirmRetryReplacement(retryButton)) return;
             if (!retryButton.isConnected || retryButton.disabled || !canRetry() ||
-                outcomeUnknown || promptInput.value !== draft) return;
+                conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
         }
 
         // Reuse the existing form submission and backend protections.
@@ -2340,8 +2362,16 @@ if (
     let recoveryRefreshToken = "";
     let draftRevision = 0;
     let loggingOut = false;
+    let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
+
+    // A cached, departed New Chat must not rewrite a slot abandoned in a
+    // later document. On browser Back, restore from current tab storage.
+    window.addEventListener("pagehide", () => { leftNewChat = !conversationIdInput.value; });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted && leftNewChat) location.reload();
+    });
 
     function warnBeforeLosingDraft(event) {
         event.preventDefault();
@@ -2355,7 +2385,7 @@ if (
     }
 
     function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
-        if (loggingOut) return false;
+        if (loggingOut || leftNewChat) return false;
         const id = conversationIdInput.value;
         const text = promptInput.value;
         const hasDraft = Boolean(text || unknown);
@@ -2424,6 +2454,60 @@ if (
             ? "If your message isn't in the chat, you can try sending it again."
             : "We're not sure if your message went through. Refresh the chat to check before trying again.";
         notice.append(heading, description);
+        let recoveryActionPending = false;
+        const fresh = document.createElement("button");
+        fresh.type = "button";
+        fresh.className = "recovery-start-fresh";
+        fresh.textContent = "Start fresh";
+        function canStartFresh() {
+            return !conversationIdInput.value && !isRequestInProgress && !leftNewChat &&
+                outcomeUnknown && notice.isConnected && !recoveryActionPending;
+        }
+        function updateFresh() {
+            fresh.hidden = Boolean(conversationIdInput.value || isRequestInProgress || recoveryActionPending);
+        }
+        const freshStatus = document.createElement("p");
+        freshStatus.style.margin = ".35rem 0 0";
+        freshStatus.hidden = true;
+        fresh.onclick = async () => {
+            if (!canStartFresh() || document.querySelector("dialog[open]")) return;
+            const revision = draftRevision;
+            const original = submittedDraft;
+            recoveryActionPending = true;
+            const confirmed = await window.tarvxConfirm({
+                title: "Start fresh?",
+                message: "The earlier request may have reached the server. Starting fresh discards this local draft and recovery notice. It does not delete a saved conversation, stop Gemini, or undo usage.",
+                confirmLabel: "Start fresh",
+                invoker: fresh
+            });
+            recoveryActionPending = false;
+            if (!confirmed || !canStartFresh() || draftRevision !== revision || submittedDraft !== original) return;
+            try {
+                const rawLegacy = sessionStorage.getItem(legacyDraftKey);
+                let legacy;
+                try { legacy = JSON.parse(rawLegacy); } catch (_) { /* Leave an unrecognized record untouched. */ }
+                const matchingLegacy = legacy && String(legacy.id) === "";
+                sessionStorage.removeItem(draftKey(""));
+                if (matchingLegacy) sessionStorage.removeItem(legacyDraftKey);
+                if (sessionStorage.getItem(draftKey("")) !== null ||
+                    (matchingLegacy && sessionStorage.getItem(legacyDraftKey) !== null)) throw new Error();
+            } catch (_) {
+                // Keep recovery visible if abandonment cannot survive a reload.
+                rememberDraft(true);
+                freshStatus.textContent = "Couldn't clear this recovery in your browser. Your message is still here. Try again when browser storage is available.";
+                freshStatus.hidden = false;
+                return;
+            }
+            outcomeUnknown = false;
+            submittedDraft = "";
+            recoveryRefreshToken = "";
+            promptInput.value = "";
+            draftRevision++;
+            window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+            notice.remove();
+            // Replace this recovery page, with no resend or server mutation.
+            location.replace("/new-chat");
+        };
         if (readyToReview) {
             const hint = document.createElement("p");
             hint.style.margin = ".35rem 0";
@@ -2442,7 +2526,7 @@ if (
             recoveryRefreshToken = "";
             rememberDraft(false);
             notice.remove();
-            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = isRequestInProgress; });
+            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = !canRetry(); });
             promptInput.dispatchEvent(new Event("input", {bubbles:true}));
         }
         if (readyToReview) {
@@ -2475,7 +2559,9 @@ if (
             status.style.margin = ".35rem 0 0";
             status.hidden = true;
             refresh.onclick = async () => {
-                if (refresh.disabled || !outcomeUnknown) return;
+                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || leftNewChat) return;
+                recoveryActionPending = true;
+                updateFresh();
                 refresh.disabled = true; status.hidden = true;
                 try {
                     const token = crypto.randomUUID();
@@ -2484,8 +2570,10 @@ if (
                     if (conversationIdInput.value) url.searchParams.set("conversation_id", conversationIdInput.value);
                     // A fresh GET must return this account/chat, not a login page or gateway error.
                     const response = await fetch(url.href, {cache:"no-store", redirect:"error"});
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     if (!response.ok || !(response.headers.get("content-type") || "").includes("text/html")) throw new Error();
                     const page = new DOMParser().parseFromString(await response.text(), "text/html");
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     const refreshed = page.querySelector("#prompt-form");
                     if (!refreshed || refreshed.dataset.recoveryCheck !== token ||
                         refreshed.dataset.recoveryUser !== form.dataset.recoveryUser ||
@@ -2500,15 +2588,22 @@ if (
                     // Unique URL + server-echoed token prevents an offline/cached page promoting Step 1.
                     location.assign(url.href);
                 } catch (_) {
+                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
                     recoveryRefreshToken = "";
                     rememberDraft(true);
                     status.textContent = "Couldn't refresh the chat. Check your connection and try again.";
                     status.hidden = false;
-                } finally { refresh.disabled = false; }
+                } finally {
+                    recoveryActionPending = false;
+                    refresh.disabled = false;
+                    updateFresh();
+                }
             };
             notice.append(refresh, status);
         }
+        notice.append(fresh, freshStatus);
         chat.appendChild(notice);
+        updateFresh();
     }
     const restoredDraft = readDraft(conversationIdInput.value);
     if (restoredDraft) {
@@ -2531,7 +2626,9 @@ if (
             sessionStorage.removeItem(legacyDraftKey);
             for (let index = sessionStorage.length - 1; index >= 0; index--) {
                 const key = sessionStorage.key(index);
-                if (key?.startsWith(draftPrefix)) sessionStorage.removeItem(key);
+                if (key?.startsWith(draftPrefix) || key?.startsWith("tarvx-edit-draft-" + chatPageConfig.userId + "-")) {
+                    sessionStorage.removeItem(key);
+                }
             }
         } catch (_) {}
     });
@@ -2539,7 +2636,7 @@ if (
     form.addEventListener("submit", async function (event) {
         event.preventDefault(); // Prevent the full-page refresh
 
-        if (outcomeUnknown) return;
+        if (outcomeUnknown || conversationSendBlocked()) return;
         if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
             if (fallbackDirty) {
                 fallbackStatus.textContent =
@@ -2642,13 +2739,14 @@ if (
             });
 
             const data = await response.json();
+            if (leftNewChat) return;
             if (!data || typeof data !== "object" || (response.ok &&
                 (data.outcome !== "saved" || typeof data.ai_message !== "string"))) {
                 throw new Error("Unrecognized chat result");
             }
             if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed)) {
                 // Bind a server-confirmed new conversation before preserving its draft.
-                if (data.is_new_conversation && data.conversation_id) {
+                if (!conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
                     conversationIdInput.value = String(data.conversation_id);
                     history.replaceState(null, "", "/?conversation_id=" + encodeURIComponent(data.conversation_id));
                 }
@@ -2751,6 +2849,8 @@ if (
                         retryButton.textContent = "↻ Retry";
 
                         userMessage.append(failedStatus, retryButton);
+                        if (data.user_message_id) userMessage.id = "message-" + data.user_message_id;
+                        document.dispatchEvent(new Event("tarvx-chat-updated"));
 
                         // Hide older consecutive identical failed messages
                         const allMessages = Array.from(
@@ -2784,7 +2884,10 @@ if (
             // Display the AI response
             const aiMessage = document.createElement("div");
             aiMessage.className = "message ai-message";
-            if (data.user_message_id) aiMessage.dataset.regenerationPrompt = data.user_message_id;
+            if (data.user_message_id) {
+                userMessage.id = "message-" + data.user_message_id;
+                aiMessage.dataset.regenerationPrompt = data.user_message_id;
+            }
 
             const aiName = document.createElement("strong");
             aiName.textContent = "AI";
@@ -2838,21 +2941,25 @@ if (
             window.requestConversationTitle?.(data);
 
         } catch (error) {
+            if (leftNewChat) return;
             showRecovery();
             scrollToLatest();
 
         } finally {
             isRequestInProgress = false;
+            if (leftNewChat) return;
+            const fresh = chat.querySelector(".recovery-start-fresh");
+            if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
             [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
                 .forEach(control => { control.disabled = false; });
             modelSelector.disabled =
                 modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
-                outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
+                conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
-                button.disabled = outcomeUnknown;
+                button.disabled = outcomeUnknown || !canRetry();
             });
             sendButton.textContent = "Send";
             loading.style.display = "none";
@@ -3203,11 +3310,19 @@ document.addEventListener("keydown", function (event) {
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
-            outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
 
     }
+    function updateConversationSendControls() {
+        updatePromptInput();
+        chat.querySelectorAll(".retry-button").forEach(button => {
+            button.disabled = outcomeUnknown || !canRetry();
+        });
+    }
+    document.addEventListener("tarvx-conversation-send-state", updateConversationSendControls);
     promptInput.addEventListener("input", updatePromptInput);
+    updateConversationSendControls();
 
 
 // -------------------------

@@ -1,7 +1,7 @@
 # Development terminal output
 
 Enabled only in the `python app.py` entry point, after the production-mode guard
-and before the existing LiveReload server, watches and `serve()` call.
+and before the threaded Flask/Werkzeug server starts.
 WSGI imports and offline test imports do not initialize this logging setup.
 No dependencies, persistent logs, business-event instrumentation or database
 changes are added.
@@ -21,8 +21,8 @@ After:  14:05:21  WARNING  [DATABASE]  Message search failed
 
 Only the existing confirmed title-generation/save events receive the SUCCESS
 presentation label. Their underlying Python logging levels are unchanged.
-“Starting development server” describes LiveReload's pre-bind announcement;
-it is not a fabricated successful-start or completed-chat event.
+The fixed loopback banner is a startup announcement, not a fabricated successful
+chat or database event.
 
 ## Privacy and framework integration
 
@@ -35,21 +35,26 @@ No request URLs, search/recovery query strings, provider exception strings,
 private values, filenames, messages or titles are printed. The only URL printed
 is the fixed loopback startup address.
 
-Setup uses public named-logger filters and a single safe stream handler. The
-filters route records directly and stop further handling because LiveReload
-adds its own handlers inside `serve()`. Repeated setup and those later handlers
-do not duplicate or print the original records. The root logger is untouched.
-The managed sources are the app logger, `ai_playground.chat_titles`, `livereload`,
-`tornado`, `tornado.access`, `tornado.application`, `tornado.general`, and
-`werkzeug`. This is not a global redactor for unrelated third-party/custom
-logging configurations.
+Setup uses public named-logger filters and a single safe stream handler. Filters
+stop further handling, so later framework handlers cannot print raw records.
+Repeated setup does not duplicate records; the root logger is untouched. Managed
+sources are the app logger, `ai_playground.chat_titles`, and `werkzeug`. This is
+not a global redactor for unrelated third-party/custom logging configurations.
 
-Successful Tornado access records (including static requests) and INFO-level
-LiveReload browser-connection chatter are suppressed. All warning/error records
-are retained, including HTTP 4xx/5xx. Unknown access formats are summarized,
-not selectively suppressed. File-change/reload events remain visible without
-paths. If the stream itself fails, the handler does not use logging's unsafe
-fallback that would dump the original message and arguments.
+`SafeDevelopmentRequestHandler` logs numeric response status without constructing
+an access-log string containing a URL. Successful access records and redundant
+framework startup chatter are quiet. HTTP 4xx/5xx retain status and severity;
+unknown warning/error formats receive safe generic summaries. If the output
+stream fails, the handler does not dump original messages or arguments.
+
+## Development runtime
+
+`python app.py` binds only `127.0.0.1:5000`, with Werkzeug request threads,
+`debug=True`, `use_reloader=False`, and `use_debugger=False`. The production-mode
+guard remains in place. LiveReload, its dependency pin, websocket endpoint and
+file watches are removed. Refresh the browser manually after template/static
+changes; restart the process after Python changes. No second reloader process or
+interactive debugger is started. Production WSGI imports remain unchanged.
 
 ## Verification
 
@@ -59,7 +64,15 @@ and exception summaries, warning/error visibility, repeated setup, late framewor
 handlers, root isolation and WSGI import behavior. The full offline runner
 includes this module.
 
-A real local LiveReload server was also exercised with mocked service clients:
+Historical evidence before the threaded-server change: a local LiveReload server
+was exercised with mocked service clients:
 HTTP 200s were quiet, a 404 retained its status without its query string, and a
 watched CSS change delivered a websocket reload notification. This does not
 verify live Gemini/Supabase or Windows on a physical Windows terminal.
+
+Current threaded-server evidence (2026-11-13): 18 logging unit tests passed as
+part of the 223-test offline suite. The real entry-point subprocess with mocked
+services passed 18 startup/concurrency/privacy assertions, including a quiet
+successful request, sanitized 404, no reload script, and status/cancellation
+responses while the synthetic provider was held. Physical Windows terminal
+behavior and real-service concurrency remain local acceptance items.

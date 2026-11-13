@@ -85,6 +85,8 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Check your message');
     }
     async function stepOne(page) {
+      assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).isVisible(),false,
+        'existing conversation recovery must not be disposable New Chat recovery');
       assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
       assert.equal(await page.locator('.error-message').count(),1,'one failure should render one notice');
       assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);

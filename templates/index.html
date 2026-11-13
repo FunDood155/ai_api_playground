@@ -488,9 +488,9 @@
 
                             <time
                                 class="message-time"
-                                datetime="{{ message.created_at }}"
+                                datetime="{{ message.version_created_at or message.created_at }}"
                             >
-                                {{ message.created_at }}
+                                {{ message.version_created_at or message.created_at }}
                             </time>
 
                             <p>{{ message.content }}</p>

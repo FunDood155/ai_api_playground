@@ -54,6 +54,8 @@ class RegenerationDatabase(IsolationDatabase):
         return RegenerationQuery(self, name)
 
     def rpc(self, name, params):
+        if name == "tarvx_regen_complete_linked":
+            raise APIError({"code": "PGRST202", "message": "Missing synthetic linked completion"})
         if not name.startswith("tarvx_regen_"):
             return super().rpc(name, params)
 

@@ -555,16 +555,18 @@
     </section>
     {% endif %}
 
-    {% if regeneration_stats is not none %}
-    <section class="panel" aria-label="Response regeneration usage">
-        <h2>Response regeneration usage</h2>
-        <p>{{ regeneration_stats.requests }} requests · {{ regeneration_stats.saved }} saved versions ·
-            {{ regeneration_stats.known_attempts }} recorded model attempts · {{ regeneration_stats.known_tokens }} known tokens</p>
+    {% for usage, heading in [(regeneration_stats, "Response regeneration usage"), (edit_stats, "Edited prompt generation usage")] %}
+    {% if usage is not none %}
+    <section class="panel" aria-label="{{ heading }}">
+        <h2>{{ heading }}</h2>
+        <p>{{ usage.requests }} requests · {{ usage.saved }} saved versions ·
+            {{ usage.known_attempts }} recorded model attempts · {{ usage.known_tokens }} known tokens</p>
         <p class="footer-note">Separate from the chat-turn totals, charts and CSV above.
-            {{ regeneration_stats.without_token_totals }} requests have no reported token total.
+            {{ usage.without_token_totals }} requests have no reported token total.
             Totals reflect recorded activity only and may exclude unresolved or deleted requests.</p>
     </section>
     {% endif %}
+    {% endfor %}
     {% if stats %}
     <p class="footer-note">Statistics are based on stored records. Missing historical tokens, durations and model IDs are never treated as zero. All reporting dates are UTC.</p>
     <script id="dashboard-chart-data" type="application/json">{{ stats.chart|tojson }}</script>

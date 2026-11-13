@@ -4,6 +4,8 @@ import os
 import sys
 import time
 
+from werkzeug.serving import WSGIRequestHandler
+
 # Match message templates, never interpolate arbitrary messages or their arguments.
 _EVENTS = {
     'Prompt failure cleanup unavailable': ('DATABASE', 'Prompt failure cleanup unavailable'),
@@ -11,11 +13,7 @@ _EVENTS = {
     'Message search failed': ('DATABASE', 'Message search failed'),
     'Unable to load selectable messages': ('DATABASE', 'Unable to load selectable messages'),
     'Unable to check model metadata': ('GEMINI', 'Unable to check model metadata'),
-    'Start watching changes': ('SERVER', 'Watching for file changes'),
-    'Start detecting changes': ('SERVER', 'Detecting file changes'),
-    'Watch current working directory': ('SERVER', 'Watching for file changes'),
     'Shutting down...': ('SERVER', 'Development server stopping'),
-    'Error sending message': ('SERVER', 'LiveReload message delivery failed'),
     '[AI Title] Empty model response': ('AI Title', 'Empty model response'),
     '[AI Title] Valid AI title generated': ('AI Title', 'Valid AI title generated'),
     '[AI Title] AI title saved successfully': ('AI Title', 'AI title saved successfully'),
@@ -41,8 +39,7 @@ _EXCEPTION_NAMES = frozenset({
     'TimeoutError', 'ConnectionError', 'OSError', 'APIError', 'ClientError', 'ServerError',
     'HTTPError', 'ReadTimeout', 'ConnectTimeout', 'RequestException', 'PermissionError',
 })
-_SOURCES = ('ai_playground.chat_titles', 'livereload', 'tornado', 'tornado.access',
-            'tornado.application', 'tornado.general', 'werkzeug')
+_SOURCES = ('ai_playground.chat_titles', 'werkzeug')
 _COLORS = {'INFO': '\033[34m', 'SUCCESS': '\033[32m', 'WARNING': '\033[33m', 'ERROR': '\033[31m'}
 
 
@@ -72,13 +69,24 @@ def _color_supported(stream):
 
 
 def _access_status(record):
-    # Tornado WSGI and RequestHandler both use this public access-log template.
-    if record.name == 'tornado.access' and record.msg == '%d %s %.2fms':
+    if record.name == 'werkzeug' and record.msg == 'HTTP response (%d)':
         args = record.args
-        if isinstance(args, tuple) and len(args) == 3 and type(args[0]) is int:
+        if isinstance(args, tuple) and len(args) == 1 and type(args[0]) is int:
             if 100 <= args[0] <= 599:
                 return args[0]
     return None
+
+
+class SafeDevelopmentRequestHandler(WSGIRequestHandler):
+    """Do not construct access-log strings containing request URLs or queries."""
+    def log_request(self, code='-', size='-'):
+        if type(code) is str and code.isascii() and code.isdecimal() and len(code) == 3:
+            code = int(code)
+        if type(code) is not int or not 100 <= code <= 599:
+            logging.getLogger('werkzeug').warning('HTTP response status unavailable')
+            return
+        level = logging.ERROR if code >= 500 else logging.WARNING if code >= 400 else logging.INFO
+        logging.getLogger('werkzeug').log(level, 'HTTP response (%d)', code)
 
 
 class DevelopmentFormatter(logging.Formatter):
@@ -110,11 +118,6 @@ class DevelopmentFormatter(logging.Formatter):
                     message += ', HTTP %d' % args[1]
         elif template == '[AI Title] Generated title rejected by validation: %s':
             category, message = 'AI Title', 'Generated title rejected by validation'
-        elif record.name == 'livereload' and template:
-            if template.startswith('Serving on http://'):
-                message = 'Starting development server'  # emitted before bind
-            elif template == 'Reload %s waiters: %s':
-                message = 'File change detected; notifying browsers'
         if record.exc_info and record.exc_info[0]:
             kind = getattr(record.exc_info[0], '__name__', '')
             message += ' (%s)' % (kind if kind in _EXCEPTION_NAMES else 'Exception')
@@ -133,8 +136,8 @@ class _SafeHandler(logging.StreamHandler):
 class _DevelopmentRoute(logging.Filter):
     """Route once through our handler using public logging APIs.
 
-    LiveReload adds a handler during serve(). Returning False here prevents its
-    later handler (or an ancestor handler) from printing the original record.
+    Returning False here prevents later framework handlers or ancestor handlers
+    from printing the original record.
     No framework methods or private attributes are patched.
     """
     def __init__(self, handler):
@@ -146,9 +149,8 @@ class _DevelopmentRoute(logging.Filter):
             status = _access_status(record)
             if status is not None and status < 400:
                 return False
-            if (record.name == 'livereload' and type(record.msg) is str
-                    and record.msg.startswith('Browser Connected:')):
-                return False
+            if record.name == 'werkzeug' and status is None:
+                return False  # The fixed local banner already describes startup.
         self.handler.handle(record)
         return False
 

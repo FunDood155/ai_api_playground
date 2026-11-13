@@ -30,61 +30,31 @@ def filter_duplicate_failed_messages(messages):
 def filter_successful_messages(messages):
     """Keep completed user/AI pairs, including successful retries."""
 
-    filtered = []
-    index = 0
-
-    while index < len(messages) - 1:
-        current = messages[index]
-        following = messages[index + 1]
-
-        valid_pair = (
-            current["role"] == "user"
-            and current.get("status") in ("completed", None)
-            and following["role"] == "ai"
-        )
-
-        if valid_pair:
-            filtered.extend([current, following])
-            index += 2
-        else:
-            index += 1
-
-    return filtered
+    return [m for group in build_export_groups(messages, "complete") if group["kind"] == "exchange"
+            for m in group["messages"]]
 
 
 def build_export_groups(messages, mode):
-    """Filter first, then group matching user/AI exchanges."""
-
-    if mode == "clean":
-        visible = filter_duplicate_failed_messages(messages)
-    elif mode == "successful":
-        visible = filter_successful_messages(messages)
-    else:
-        visible = messages
-
+    """Pair verified turns by link, preserving the read-only legacy grouping."""
+    visible = filter_duplicate_failed_messages(messages) if mode == "clean" else messages
+    linked = {row["reply_to_message_id"]: row for row in visible
+              if row["role"] == "ai" and row.get("reply_to_message_id") is not None}
+    consumed = set()
     groups = []
-    index = 0
-
-    while index < len(visible):
-        current = visible[index]
-
-        is_pair = (
-            current["role"] == "user"
-            and current.get("status") in ("completed", None)
-            and index + 1 < len(visible)
-            and visible[index + 1]["role"] == "ai"
-        )
-
-        size = 2 if is_pair else 1
-
-        groups.append({
-            "id": current["id"],
-            "kind": "exchange" if is_pair else "message",
-            "messages": visible[index:index + size]
-        })
-
-        index += size
-
+    for index, current in enumerate(visible):
+        if current["id"] in consumed or current.get("reply_to_message_id") in linked:
+            continue
+        following = visible[index+1] if index+1 < len(visible) else None
+        reply = None
+        if current["role"] == "user" and current.get("status") in ("completed", None):
+            reply = linked.get(current["id"])
+            if not reply and following and following["role"] == "ai" and not following.get("reply_to_message_id"):
+                reply = following
+        if reply:
+            consumed.add(reply["id"])
+        if reply or mode != "successful":
+            groups.append({"id": current["id"], "kind": "exchange" if reply else "message",
+                           "messages": [current, reply] if reply else [current]})
     return groups
 
 
@@ -201,8 +171,11 @@ def format_export_transcript(title, messages, export_format):
         if message["role"] == "user" and status in ("failed", "pending"):
             status_label = f" [{status}]"
 
+        if message.get("exchange_revision"):
+            status_label += f" [Exchange revision {message['exchange_revision']}]"
+
         if message.get("version_number"):
-            status_label = f" [Version {message['version_number']}]"
+            status_label += f" [Version {message['version_number']}]"
             if message.get("ai_model_id"):
                 status_label += f" [{message['ai_model_id']}]"
 
@@ -334,6 +307,8 @@ def build_export_payload(conversation_id, title, export_mode, selected, start, e
                 "ai_model_version": message.get("ai_model_version"),
                 "ai_model_attempts": message.get("ai_model_attempts"),
                 "ai_model_usage": message.get("ai_model_usage"),
+                **({key: message[key] for key in ("exchange_revision", "exchange_revision_id", "exchange_effective")}
+                   if "exchange_revision" in message else {}),
                 **({"version_number": message["version_number"], "version_id": message["version_id"],
                     "version_created_at": message.get("version_created_at") or message.get("created_at"),
                     "effective": message["selected"]} if "version_number" in message else {}),

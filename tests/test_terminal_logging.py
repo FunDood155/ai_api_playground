@@ -85,7 +85,7 @@ class TerminalLoggingTests(unittest.TestCase):
         ):
             colored = TTY()
             self.setup(colored)
-            self.app_logger.info('Start watching changes')
+            self.app_logger.info('Chat outcome could not be confirmed')
             self.assertIn('\033[34m', colored.getvalue())
             with patch.dict(os.environ, {'NO_COLOR': ''}):
                 opted_out = TTY()
@@ -134,12 +134,11 @@ class TerminalLoggingTests(unittest.TestCase):
         first = self.setup();second = self.setup()
         self.assertIs(first, second)
         raw = io.StringIO()
-        # LiveReload's actual serve() installs these handlers after our setup.
-        logging.getLogger('livereload').addHandler(logging.StreamHandler(raw))
-        logging.getLogger('tornado').addHandler(logging.StreamHandler(raw))
+        # Framework handlers installed after setup must never print raw records.
+        logging.getLogger('werkzeug').addHandler(logging.StreamHandler(raw))
         self.app_logger.warning('Message search failed')
-        logging.getLogger('livereload').error('secret framework details')
-        logging.getLogger('tornado.application').exception('secret framework details')
+        logging.getLogger('werkzeug').error('secret framework details')
+        logging.getLogger('werkzeug').exception('secret framework details')
         self.assertEqual(raw.getvalue(),'')
         self.assertEqual(self.output.getvalue().count('Development Server'),1)
         self.assertEqual(self.output.getvalue().count('Message search failed'),1)
@@ -153,7 +152,7 @@ class TerminalLoggingTests(unittest.TestCase):
         except ValueError:
             self.app_logger.exception(private, stack_info=True)
         self.app_logger.warning('Request failed (%s)',private)
-        logging.getLogger('livereload').error(private)
+        logging.getLogger('werkzeug').error(private)
         self.app_logger.warning('%s',private)
         output=self.output.getvalue()
         for value in ('SYNTHETIC_PASSWORD','prompt title','cookie','csrf','private.invalid','SECRET','Traceback','Stack ('):
@@ -169,30 +168,50 @@ class TerminalLoggingTests(unittest.TestCase):
         self.assertIn('ERROR',self.output.getvalue())
 
     def test_http_status_only_and_success_noise_control(self):
-        self.setup();access=logging.getLogger('tornado.access')
+        self.setup();access=logging.getLogger('werkzeug')
         for status in (200,204,304,400,401,403,404,409,429,500,502):
             level=logging.INFO if status<400 else (logging.WARNING if status<500 else logging.ERROR)
-            access.log(level,'%d %s %.2fms',status,'GET /?private=SECRET (127.0.0.1)',2.4)
+            access.log(level,'HTTP response (%d)',status)
         output=self.output.getvalue()
         for status in (200,204,304):self.assertNotIn('HTTP '+str(status),output)
         for status in (400,401,403,404,409,429,500,502):self.assertIn('HTTP '+str(status),output)
         self.assertNotIn('private',output);self.assertNotIn('SECRET',output)
-        access.warning('%d %s %.2fms',200,'private',0)
+        access.warning('HTTP response (%d)',200)
         self.assertIn('HTTP 200',self.output.getvalue(),'warnings must never be suppressed')
 
-    def test_livereload_noise_and_real_reload_events(self):
-        self.setup();logger=logging.getLogger('livereload')
-        logger.info('Browser Connected: http://private.invalid/?token=SECRET')
-        self.assertNotIn('Browser Connected',self.output.getvalue())
-        logger.warning('Browser Connected: http://private.invalid/?token=SECRET')
-        logger.info('Start watching changes')
-        logger.info('Reload %s waiters: %s',3,'/private/filename')
-        logger.info('Serving on http://private.invalid:5000')
+    def test_werkzeug_startup_noise_and_private_framework_warnings(self):
+        self.setup();logger=logging.getLogger('werkzeug')
+        logger.info(' * Running on http://private.invalid/?SECRET')
+        logger.warning('private framework warning: %s','SECRET')
         output=self.output.getvalue()
-        self.assertIn('WARNING',output);self.assertIn('Watching for file changes',output)
-        self.assertIn('notifying browsers',output);self.assertIn('Starting development server',output)
-        self.assertNotIn('private.invalid',output);self.assertNotIn('/private/filename',output)
+        self.assertIn('WARNING',output)
+        self.assertNotIn('private.invalid',output);self.assertNotIn('SECRET',output)
         self.assertNotIn('SUCCESS',output)
+
+    def test_request_handler_logs_only_status_without_reading_request_path(self):
+        from terminal_logging import SafeDevelopmentRequestHandler
+        self.setup()
+        handler=object.__new__(SafeDevelopmentRequestHandler)
+        # log_request deliberately does not require self.path/requestline.
+        for code in (200, '404', 503):
+            handler.log_request(code)
+        output=self.output.getvalue()
+        self.assertNotIn('HTTP 200',output)
+        self.assertIn('HTTP 404',output);self.assertIn('HTTP 503',output)
+        handler.log_request('invalid')
+        self.assertIn('WARNING',self.output.getvalue())
+
+    def test_development_entrypoint_is_threaded_loopback_without_reload(self):
+        with patch('dotenv.load_dotenv'), patch('google.genai.Client'), patch('supabase.create_client'), \
+             patch('flask.Flask.run') as run, patch('terminal_logging.setup_development_logging'), \
+             patch.dict(os.environ, {'APP_ENV':'testing','FLASK_SECRET_KEY':'offline-test-only',
+                    'GEMINI_API_KEY':'offline','SUPABASE_URL':'https://offline.invalid','SUPABASE_KEY':'offline'}, clear=True):
+            runpy.run_path(str(Path(__file__).resolve().parents[1]/'app.py'),run_name='__main__')
+        self.assertEqual(run.call_count,1)
+        self.assertEqual({key:run.call_args.kwargs[key] for key in
+            ('host','port','threaded','debug','use_reloader','use_debugger','load_dotenv')},
+            dict(host='127.0.0.1',port=5000,threaded=True,debug=True,
+                 use_reloader=False,use_debugger=False,load_dotenv=False))
 
     def test_safe_exception_types_and_numeric_provider_status(self):
         self.setup();logger=logging.getLogger('ai_playground.chat_titles')

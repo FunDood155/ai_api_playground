@@ -107,7 +107,7 @@ html[data-theme] .chat > :is(.user-message, .ai-message) > .message-time {
 }
 
 /* Compact copy action beneath the message content. */
-:is(.message, .ai-message-actions) > .copy-message-button {
+:is(.message, .ai-message-actions, .user-message-actions) > :is(.copy-message-button, .prompt-action-icon) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -126,35 +126,35 @@ html[data-theme] .chat > :is(.user-message, .ai-message) > .message-time {
     cursor: pointer;
     transition: color 0.15s, background-color 0.15s, opacity 0.15s;
 }
-:is(.message, .ai-message-actions) > .copy-message-button:hover {
+:is(.message, .ai-message-actions, .user-message-actions) > :is(.copy-message-button, .prompt-action-icon):hover {
     background: var(--hover);
     color: var(--text);
 }
-:is(.message, .ai-message-actions) > .copy-message-button .copy-message-icon {
+:is(.message, .ai-message-actions, .user-message-actions) > .copy-message-button .copy-message-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
 }
-:is(.message, .ai-message-actions) > .copy-message-button svg {
+:is(.message, .ai-message-actions, .user-message-actions) > :is(.copy-message-button, .prompt-action-icon) svg {
     width: 18px;
     height: 18px;
     flex-shrink: 0;
 }
-:is(.message, .ai-message-actions) > .copy-message-button .copy-message-feedback { display: none; }
-:is(.message, .ai-message-actions) > .copy-message-button[data-copy-state] .copy-message-feedback { display: inline; }
-html[data-theme] .copy-message-button:focus-visible {
+:is(.message, .ai-message-actions, .user-message-actions) > .copy-message-button .copy-message-feedback { display: none; }
+:is(.message, .ai-message-actions, .user-message-actions) > .copy-message-button[data-copy-state] .copy-message-feedback { display: inline; }
+html[data-theme] :is(.copy-message-button, .prompt-action-icon):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 @media (hover: hover) and (pointer: fine) {
     .message:not(:hover):not(:focus-within) > .copy-message-button,
-    .ai-message:not(:hover):not(:focus-within) > .ai-message-actions > .copy-message-button {
+    .ai-message:not(:hover):not(:focus-within) > .ai-message-actions > :is(.copy-message-button, .prompt-action-icon) {
         opacity: 0;
         pointer-events: none;
     }
 }
 @media (hover: none), (pointer: coarse), (any-pointer: coarse) {
-    :is(.message, .ai-message-actions) > .copy-message-button {
+    :is(.message, .ai-message-actions, .user-message-actions) > :is(.copy-message-button, .prompt-action-icon) {
         min-width: 44px;
         min-height: 44px;
         opacity: 1 !important;
@@ -162,7 +162,7 @@ html[data-theme] .copy-message-button:focus-visible {
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    :is(.message, .ai-message-actions) > .copy-message-button { transition: none; }
+    :is(.message, .ai-message-actions, .user-message-actions) > :is(.copy-message-button, .prompt-action-icon) { transition: none; }
 }
 
 textarea {
@@ -2538,3 +2538,65 @@ html[data-theme="tarvx"] :is(.starter-prompts button, .help-about-dialog, .help-
 .regenerate-response-button:focus-visible,
 .regeneration-controls button:focus-visible,
 .regeneration-status :is(button,a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Verified exchange actions use the same outside row as user Copy. */
+html[data-theme] .chat > .user-message > .user-message-actions {
+    position: absolute;
+    inset-block-start: calc(100% + 6px + var(--message-card-border));
+    inset-inline-end: calc(-1 * var(--message-card-border));
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+.user-message-actions::before {
+    content: "";
+    position: absolute;
+    inset: calc(-6px - var(--message-card-border)) 0 100%;
+}
+.user-message-actions > :is(.copy-message-button, .prompt-action-icon) { margin: 0; }
+.user-message-actions > .prompt-action-icon[hidden] { display: none; }
+.user-message-actions > .prompt-action-icon:disabled { opacity: .55; cursor: default; }
+.exchange-editor button {
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--panel-raised);
+    color: var(--text);
+    font-size: 12px;
+}
+.user-message-actions button:focus-visible, .exchange-editor :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+.exchange-editor {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    width: min(24rem, 100%);
+}
+.exchange-editor textarea {
+    flex-basis: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    resize: vertical;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .user-message:not(:hover):not(:focus-within) > .user-message-actions {
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+@media (hover: none), (pointer: coarse), (any-pointer: coarse) {
+    .exchange-editor button, .exchange-revision-controls button {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
