@@ -135,28 +135,28 @@ main(async ({scenario, open, base}) => {
     try {
       await user.getByRole('button',{name:'Save & Resend'}).click();
       await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
-      await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+      await page.getByText(/Canceling edit…/).waitFor();
       assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
       assert.equal(await user.locator(':scope > p').textContent(),before);
       assert.equal(await reply.locator('.ai-response').textContent(),previousReply);
       assert.equal(await composer.inputValue(),draft);
       const other = await context.newPage();
       await other.goto(base+'/?conversation_id=1');
-      await other.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+      await other.getByText(/Canceling edit…/).waitFor();
       assert.equal(await other.locator('.user-message > p').last().textContent(),before);
       await other.close();
     } finally {
       await control({release:'1'});
       await page.unroute(route);
     }
-    await page.getByText('Edit canceled. The previous exchange is unchanged.').waitFor();
+    await page.getByText('Edit canceled.').waitFor();
     await page.reload();
     assert.equal(await user.locator(':scope > p').textContent(),before);
     assert.equal(await reply.locator('.ai-response').textContent(),previousReply);
     assert.equal(await composer.inputValue(),draft);
   });
 
-  await scenario('verified actions fit seven themes in archived chats and retain the empty conversation', async (page, context) => {
+  await scenario('verified actions fit seven themes and an old RPC retains the empty conversation with a migration notice', async (page, context) => {
     await open(page, context);
     const csrf = await page.locator('#prompt-form [name=csrf_token]').inputValue();
     const updateTheme = async appearance => {
@@ -184,7 +184,8 @@ main(async ({scenario, open, base}) => {
     await composer.fill(draft);
     await page.getByRole('button',{name:deleteName}).tap();
     await confirmDelete(page).tap();
-    await page.locator('.empty-state').waitFor();
+    await page.getByText(/Install the empty-conversation deletion migration/).waitFor();
+    assert.equal(await page.locator('.message').count(),0);
     assert.match(page.url(),/conversation_id=1/);
     assert.match(page.url(),/view=archived/);
     assert.equal(await composer.inputValue(),draft);
@@ -229,7 +230,7 @@ main(async ({scenario, open, base}) => {
         await previewTab.goto(page.url());
         await previewTab.locator('.user-message').last().locator(':scope > p').getByText(text,{exact:true}).waitFor();
         await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
-        await page.getByText(/canceled edit is excluded from history/).waitFor();
+        await page.getByText(/Edit canceled\./).waitFor();
         await previewTab.evaluate(()=>window.dispatchEvent(new Event('focus')));
         const previousText=await user.locator(':scope > p').textContent();
         await previewTab.locator('.user-message').last().locator(':scope > p').getByText(previousText,{exact:true}).waitFor();
@@ -328,7 +329,7 @@ main(async ({scenario, open, base}) => {
       await user.getByRole('button',{name:'Cancel generation',exact:true}).focus();
       await page.keyboard.press('Enter');
       await user.getByRole('textbox',{name:editName}).waitFor({state:'detached',timeout:1000});
-      await page.getByText('Cancellation requested — confirming status.',{exact:true}).waitFor({timeout:1000});
+      await page.getByText('Canceling edit…',{exact:true}).waitFor({timeout:1000});
       const elapsed=await page.evaluate(()=>window.cancelTiming.closed-window.cancelTiming.clicked);
       assert.ok(elapsed>=0 && elapsed<500,'editor must close without a server round trip');
       console.log('TIMING Cancel click to editor removal: '+elapsed.toFixed(1)+'ms');
@@ -346,7 +347,7 @@ main(async ({scenario, open, base}) => {
       // Persisted pending state must survive navigation without sending again.
       await page.goto(base+'/');
       await page.goto(base+'/?conversation_id=1');
-      await page.getByText('Cancellation is unconfirmed. Check saved status.',{exact:true}).waitFor({timeout:1000});
+      await page.getByText('Canceling edit…',{exact:true}).waitFor({timeout:1000});
       assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
       assert.equal(await user.locator(':scope > p').textContent(),original);
       assert.equal(await composer.inputValue(),draft);
@@ -358,8 +359,10 @@ main(async ({scenario, open, base}) => {
     await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
     assert.equal(cancellationPosts,0);
     assert.equal(await probe(),true);
+    const confirmedCancel=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/edit/cancel'));
     await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    await confirmedCancel;
+    await page.getByText(/Canceling edit…/).waitFor();
     assert.equal(await probe(),true);
     assert.equal(cancellationPosts,1);
     assert.equal(editedPosts,0,'no extra Save request may be created');
@@ -368,7 +371,7 @@ main(async ({scenario, open, base}) => {
       const response=await fetch('/conversation/1/regeneration',{headers:{'X-CSRF-Token':token}});
       return (await response.json()).active===null;
     },csrf);
-    await page.getByRole('button',{name:'Check status',exact:true}).click();
+    await page.getByText('Edit canceled.',{exact:true}).waitFor();
     await page.reload();
     await user.getByRole('button',{name:editName}).waitFor();
     assert.equal(await user.locator(':scope > p').textContent(),original);
@@ -450,8 +453,10 @@ main(async ({scenario, open, base}) => {
     }
     await page.getByRole('button',{name:'Check status',exact:true}).click();
     await page.getByText('Cancellation was not confirmed. Check status or restore the edited draft.',{exact:true}).waitFor();
+    const confirmedCancel=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/edit/cancel'));
     await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    await confirmedCancel;
+    await page.getByText(/Canceling edit…/).waitFor();
     assert.equal(cancels,1);
     await control({release:'1'});
     await page.waitForFunction(async token=>{
@@ -523,7 +528,7 @@ main(async ({scenario, open, base}) => {
     await page.getByRole('button',{name:'Check status',exact:true}).click();
     await page.getByRole('button',{name:'Cancel generation',exact:true}).waitFor();
     await page.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    await page.getByText(/Canceling edit…/).waitFor();
     await assertBlocked();
     await page.goto(base+'/');
     await composer.fill('Synthetic other conversation while cancellation settles');
@@ -532,11 +537,10 @@ main(async ({scenario, open, base}) => {
     await page.waitForURL(url=>url.searchParams.has('conversation_id'));
     assert.notEqual(new URL(page.url()).searchParams.get('conversation_id'),'1');
     await page.goto(base+'/?conversation_id=1');
-    await page.getByText(/Edit canceled.*Gemini may still be running/).waitFor();
+    await page.getByText(/Canceling edit…/).waitFor();
     await assertBlocked();
     await control({release:'1'});
     await page.waitForFunction(async()=> (await (await fetch('/conversation/1/regeneration')).json()).active===null);
-    await page.getByRole('button',{name:'Check status',exact:true}).click();
     await page.waitForFunction(()=>!document.querySelector('#prompt-form button[type=submit]').disabled);
     assert.equal(await user.locator(':scope > p').textContent(),'Synthetic successful guard baseline');
     assert.equal(await user.getByText(/Preview/).count(),0);

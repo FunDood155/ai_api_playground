@@ -90,6 +90,17 @@
     }
 
     document.addEventListener("click", event => {
+        const link = event.target.closest(".conversation-row > a");
+        if (link && list.contains(link) && !event.defaultPrevented && event.button === 0 &&
+            !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !link.target) {
+            const url = new URL(link.href, location.href);
+            const id = url.pathname.match(/^\/conversation\/([1-9]\d*)$/)?.[1] ||
+                (url.pathname === "/" ? url.searchParams.get("conversation_id") : null);
+            if (url.origin === location.origin && id && !url.searchParams.has("jump_message_id") &&
+                (url.pathname.startsWith("/conversation/") || (url.searchParams.get("view") === "archived") === archived)) {
+                nextScroll = {top: list.scrollTop, archived, selected: id, at: Date.now()};
+            }
+        }
         if (isRequestInProgress && event.target.closest(".archive-navigation")) {
             event.preventDefault();
             return;

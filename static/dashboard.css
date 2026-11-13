@@ -216,6 +216,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .analytics-line-chart .chart-grid-line { stroke-dasharray:3 4; }
 .analytics-line-chart .chart-axis-label { fill:var(--muted); font-size:11px; }
 .analytics-line-chart .chart-dot { fill:var(--accent); pointer-events:none; }
+.analytics-line-chart .chart-observed-bar { fill:var(--accent); opacity:.65; }
 .analytics-line-chart .chart-hit { fill:transparent; cursor:crosshair; }
 .analytics-line-chart .chart-hit:focus { stroke:var(--accent); stroke-width:1.5; outline:none; }
 .analytics-line-chart .chart-tooltip { pointer-events:none; }

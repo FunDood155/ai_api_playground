@@ -6,7 +6,7 @@
     banner.hidden = true;
     const note = document.createElement("span");
     note.setAttribute("role", "status");
-    const check = button("Check status", () => refresh());
+    const check = button("Check status", () => { pollAttempts = 0; return refresh(); });
     const recover = button("Retry regeneration", () => recoverGeneration());
     const other = document.createElement("a");
     other.textContent = "Open that conversation";
@@ -39,13 +39,109 @@
     let cancelAttempt;
     let cancellationMessage;
     let recoveryDraft;
+    let deletedConversation = false;
+    let statusTimer;
+    let statusLoading = false;
+    let dismissedTerminal = "";
+    let terminalDeadline = 0;
+    let timedTerminal = "";
+    let cancellationWatch;
+    let cancellationError = false;
+    let cancellationExceptionText = "";
+    let pollTimer;
+    let pollAttempts = 0;
+    let pollErrors = 0;
+    let nextPollAt = 0;
+    let leftPage = false;
+    let statusRead;
+    let statusAbort;
+    let refreshWork;
+    let refreshQueued = false;
+
+    function watchKey() { return cancelKey() + "-status"; }
+    function saveWatch() {
+        try {
+            if (cancellationWatch) sessionStorage.setItem(watchKey(), JSON.stringify(cancellationWatch));
+            else sessionStorage.removeItem(watchKey());
+        } catch (_) { /* Current-page protection and server status still apply. */ }
+    }
+    function startWatch(id, request) {
+        cancellationWatch = {id, request};
+        pollAttempts = 0;
+        pollErrors = 0;
+        nextPollAt = Date.now() + 3000;
+        cancellationError = false;
+        cancellationExceptionText = "";
+        saveWatch();
+        schedulePoll();
+    }
+    function schedulePoll() {
+        clearTimeout(pollTimer);
+        if (!cancellationWatch || leftPage || document.hidden || refreshWork || statusRead) return;
+        if (pollAttempts >= 30) {
+            cancellationError = true;
+            cancellationExceptionText = "Cancellation couldn't be confirmed. Refresh the page or check status to continue.";
+            showStatus(cancellationExceptionText);
+            return;
+        }
+        pollTimer = setTimeout(() => {
+            if (!cancellationWatch || leftPage || document.hidden) return;
+            pollAttempts++;
+            refresh();
+        }, Math.max(0, nextPollAt - Date.now()));
+    }
+    function resumeChecks() {
+        if (document.hidden || leftPage) return;
+        if (cancellationWatch) {
+            if (pollAttempts >= 30) pollAttempts = 0;
+            schedulePoll();
+        } else if (!busy) refresh();
+    }
+    window.addEventListener("pagehide", () => {
+        leftPage = true;
+        clearTimeout(statusTimer);
+        clearTimeout(pollTimer);
+        statusAbort?.abort();
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) { leftPage = false; resumeChecks(); }
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) clearTimeout(pollTimer);
+        else resumeChecks();
+    });
+    window.addEventListener("online", resumeChecks);
+
+    async function readStatus(url) {
+        if (statusRead) {
+            if (statusRead.url === url) return statusRead.promise;
+            await statusRead.promise.catch(() => {});
+            return readStatus(url);
+        }
+        if (leftPage) throw new Error("Page left");
+        statusAbort = new AbortController();
+        const promise = api(url, undefined, statusAbort.signal);
+        statusRead = {url, promise};
+        try { return await promise; }
+        finally {
+            if (statusRead?.promise === promise) statusRead = null;
+            schedulePoll();
+        }
+    }
+
+    function statusCheckControl() {
+        check.textContent = statusLoading ? "Checking…" : "Check status";
+        check.setAttribute("aria-label", statusLoading ? "Checking saved status" : "Check status");
+        check.disabled = statusLoading || (!cancelAttempt && busy && !editor?.request && !snapshot?.active?.cancel_result);
+        banner.setAttribute("aria-busy", String(statusLoading));
+    }
 
     function syncSendGuard() {
         const here = conversationIdInput.value;
         const activeHere = snapshot?.active?.conversation_id === here;
         const terminal = ["saved", "failed", "superseded"].includes(snapshot?.requested);
         window.tarvxConversationSendGuard.update(here,
-            Boolean(cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
+            Boolean(deletedConversation || cancellationWatch || cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
     }
 
     function forgetRecoveryDraft() {
@@ -63,12 +159,12 @@
     }
 
     function cancelNotice(result) {
-        if (result === "restored") return "The edit had already saved. The previous exchange was restored; the canceled edit is excluded from history.";
         if (result === "saved_unchanged") return "The edit had already saved. The selection or conversation changed, so it was left as saved.";
         if (result === "ended") return "This generation already ended. Review the saved exchange.";
+        if (!["discarded", "restored"].includes(result)) return "Cancellation could not be confirmed. Check saved status.";
         return snapshot?.active?.cancel_result === "discarded"
-            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
-            : "Edit canceled. The previous exchange is unchanged.";
+            ? "Canceling edit…"
+            : "Edit canceled.";
     }
 
     async function cancelGeneration(id, request) {
@@ -84,6 +180,7 @@
         const attempt = {id, request, sending: true, fallback, draft: recoveryDraft};
         cancelAttempt = attempt;
         lastRequest = request;
+        startWatch(id, request);
         needsCheck = true;
         if (editor) keepEditDraft();
         clearEditor(true);
@@ -96,21 +193,21 @@
             // Read-only checks let the Save request claim its ID before the
             // cancel mutation. Never repeat the mutation after a lost reply.
             for (let n = 0; n < 10; n++) {
-                const status = await api(endpoint() + "?request_id=" + encodeURIComponent(request));
-                if (cancelAttempt !== attempt) return;
+                const status = await readStatus(endpoint() + "?request_id=" + encodeURIComponent(request));
+                if (leftPage || cancelAttempt !== attempt) return;
                 if (!status.ok) throw new Error("Status unavailable");
                 if (status.data.requested !== "not_found") break;
                 if (n === 9) throw new Error("The edit is not yet visible");
                 await new Promise(resolve => setTimeout(resolve, 125));
             }
-            if (cancelAttempt !== attempt) return;
+            if (leftPage || cancelAttempt !== attempt) return;
             const {ok, data} = await api(endpoint() + "/edit/cancel", {answer_id: id, request_id: request});
             if (!ok) throw new Error(data.error || "Cancellation unconfirmed");
             attempt.result = data.state;
         } catch (_) {
             // The server may have committed the cancellation despite a lost reply.
         }
-        if (cancelAttempt !== attempt) return; // A status check already confirmed it.
+        if (leftPage || cancelAttempt !== attempt) return; // A status check already confirmed it.
         attempt.sending = false;
         rememberCancellation();
         needsCheck = true;
@@ -134,6 +231,7 @@
             return;
         }
         const id = cancelAttempt.id;
+        if (cancellationWatch) { cancellationWatch.result = result; saveWatch(); }
         cancelAttempt = null;
         rememberCancellation();
         if (["discarded", "restored", "saved_unchanged", "ended"].includes(result)) forgetRecoveryDraft();
@@ -294,6 +392,30 @@
                 showStatus(data.error || "The deletion could not be confirmed. Check status.");
                 return;
             }
+            if (data.conversation_deleted === true) {
+                deletedConversation = true;
+                syncSendGuard();
+                document.getElementById("message-" + promptId)?.remove();
+                if (id) document.getElementById("message-" + id)?.remove();
+                // Persist before navigating. Never overwrite another New Chat draft.
+                let preserved = !promptInput.value;
+                if (promptInput.value && rememberDraft()) {
+                    try {
+                        const raw = sessionStorage.getItem(draftKey(""));
+                        sessionStorage.getItem(legacyDraftKey); // Verify reads before any move.
+                        const existing = readDraft("");
+                        if ((!existing && !raw) || (existing && !existing.text && !existing.unknown)) {
+                            sessionStorage.setItem(draftKey(""), JSON.stringify({
+                                id: "", text: promptInput.value, submitted: "", unknown: false, refreshToken: ""
+                            }));
+                            preserved = JSON.parse(sessionStorage.getItem(draftKey("")))?.text === promptInput.value;
+                        }
+                    } catch (_) { /* Keep the draft visible if storage is denied. */ }
+                }
+                if (preserved) location.assign("/new-chat");
+                else showStatus("Conversation deleted. Your draft is still here. Copy it before opening New Chat; browser storage may be unavailable or another New Chat draft is already saved.");
+                return;
+            }
             if (id && editor?.id === id) clearEditor();
             const scrollTop = window.scrollY;
             document.getElementById("message-" + promptId)?.remove();
@@ -306,12 +428,16 @@
                 history.replaceState(history.state, "", url);
             }
             document.dispatchEvent(new Event("tarvx-effective-history-changed"));
-            if (!chat.querySelector(".message") && rememberDraft()) {
-                location.reload();
+            if (typeof data.conversation_deleted !== "boolean") {
+                await refresh();
+                showStatus("Exchange deleted. Install the empty-conversation deletion migration to enable automatic removal of empty chats.");
                 return;
             }
-            await refresh();
-            showStatus(standalonePromptId ? "Failed prompt deleted." : "Exchange deleted.");
+            if (await refresh()) {
+                busy = false;
+                render();
+                showStatus(standalonePromptId ? "Failed prompt deleted." : "Exchange deleted.", true);
+            }
             promptInput.focus({preventScroll: true});
         } catch (_) {
             needsCheck = true;
@@ -445,9 +571,10 @@
         return "/conversation/" + encodeURIComponent(conversationIdInput.value) + "/regeneration";
     }
 
-    async function api(url, payload) {
+    async function api(url, payload, signal) {
         const headers = {"X-CSRF-Token": chatPageConfig.csrfToken};
         const options = {headers, cache: "no-store"};
+        if (signal) options.signal = signal;
         if (payload !== undefined) {
             headers["Content-Type"] = "application/json";
             options.method = "POST";
@@ -458,13 +585,14 @@
         return {ok: response.ok, data};
     }
 
-    function showStatus(text = "") {
+    function showStatus(text = "", completedAction = false) {
+        clearTimeout(statusTimer);
         syncSendGuard();
         const active = snapshot?.active;
         const isHere = active?.conversation_id === conversationIdInput.value;
         const recent = snapshot?.recent?.state;
         const stateText = active?.cancel_result === "discarded"
-            ? "Edit canceled. Gemini may still be running; generation stays blocked until it finishes or recovery is available."
+            ? (isHere ? "Canceling edit…" : "A generation request in another conversation is still active.")
             : active?.state === "running"
             ? (active.edit_prompt ? "An edited prompt is being sent." : "A response is being regenerated.")
             : active?.state === "unknown"
@@ -472,14 +600,16 @@
                 : recent === "failed" ? "Generation failed. Your saved exchange is unchanged." : "";
         const retryTime = active?.state === "unknown" && isHere && !active.can_retry
             ? " If unresolved, check again after " + new Date(active.retry_after).toLocaleTimeString() + "." : "";
-        const textToShow = text || (cancelAttempt
-            ? (cancelAttempt.sending ? "Cancellation requested — confirming status." : "Cancellation is unconfirmed. Check saved status.")
-            : stateText ? stateText + retryTime
+        const textToShow = text || (cancellationWatch && cancellationError
+            ? cancellationExceptionText || cancellationMessage || "Cancellation couldn't be confirmed. TARVX will check again; refresh the page if needed."
+            : cancelAttempt
+            ? "Canceling edit…"
+            : cancellationMessage || (cancellationWatch && !cancellationError ? "Canceling edit…" : stateText ? stateText + retryTime
             : snapshot?.requested_cancel ? cancelNotice(snapshot.requested_cancel)
-            : cancellationMessage || (busy ? "Working on the generation request…" : ""));
+            : (busy ? "Working on the generation request…" : "")));
         note.textContent = textToShow;
         banner.hidden = !textToShow;
-        check.disabled = !cancelAttempt && busy && !editor?.request && !active?.cancel_result;
+        statusCheckControl();
         restoreDraft.hidden = !recoveryDraft || Boolean(editor) || Boolean(cancelAttempt);
         restoreDraft.disabled = busy || needsCheck || recoveryDraft?.id !== snapshot?.answer_id;
         cancelActive.hidden = !(isHere && active?.edit_prompt && !active.cancel_result && !editor);
@@ -490,6 +620,38 @@
         recover.setAttribute("aria-label", recover.textContent);
         other.hidden = !active || isHere;
         if (!other.hidden) other.href = "/conversation/" + encodeURIComponent(active.conversation_id);
+        const terminal = snapshot?.requested_cancel;
+        const terminalKey = completedAction ? text + ":" + revision : lastRequest + ":" + terminal;
+        const safeTerminal = (completedAction || (["discarded", "restored"].includes(terminal) &&
+            textToShow === cancelNotice(terminal))) && !active && !editor && !recoveryDraft &&
+            !outcomeUnknown && !window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
+        const normalCancellation = !cancellationError && !cancellationMessage &&
+            (Boolean(cancellationWatch || cancelAttempt || (isHere && active?.cancel_result === "discarded")) || safeTerminal);
+        check.hidden = deletedConversation || safeTerminal || normalCancellation;
+        if (normalCancellation) {
+            recover.hidden = true;
+            cancelActive.hidden = true;
+            restoreDraft.hidden = true;
+            other.hidden = true;
+        }
+        if (safeTerminal) {
+            if (dismissedTerminal === terminalKey) banner.hidden = true;
+            else {
+                if (timedTerminal !== terminalKey) {
+                    timedTerminal = terminalKey;
+                    terminalDeadline = Date.now() + 4000;
+                }
+                statusTimer = setTimeout(() => {
+                    if (statusLoading || note.textContent !== textToShow ||
+                        window.tarvxConversationSendGuard.blocked(conversationIdInput.value)) return;
+                    dismissedTerminal = terminalKey;
+                    banner.hidden = true;
+                }, Math.max(0, terminalDeadline - Date.now()));
+            }
+        } else {
+            timedTerminal = "";
+            terminalDeadline = 0;
+        }
         if (!banner.hidden) chat.append(banner);
     }
 
@@ -575,16 +737,50 @@
         }
     }
 
-    async function refresh() {
+    function refresh() {
+        if (leftPage) return Promise.resolve(false);
+        if (refreshWork) {
+            revision++;
+            refreshQueued = true;
+            return refreshWork;
+        }
+        refreshWork = (async () => {
+            let found = false;
+            do {
+                refreshQueued = false;
+                found = await refreshSnapshot();
+            } while (refreshQueued && !leftPage);
+            return found;
+        })().then(found => {
+            if (cancellationWatch) {
+                pollErrors = found ? 0 : Math.min(3, pollErrors + 1);
+                nextPollAt = Date.now() + Math.min(15000, 3000 * 2 ** pollErrors);
+            }
+            return found;
+        }).finally(() => {
+            refreshWork = null;
+            schedulePoll();
+        });
+        return refreshWork;
+    }
+
+    async function refreshSnapshot() {
         if (!conversationIdInput.value) return false;
         const ticket = ++revision;
         needsCheck = true;
         syncSendGuard();
+        statusLoading = true;
         if (!snapshot && !cancelAttempt) {
             try {
+                const watched = JSON.parse(sessionStorage.getItem(watchKey()));
+                if (watched?.id && /^[0-9a-f-]{36}$/i.test(watched.request || "")) {
+                    cancellationWatch = watched;
+                    lastRequest = watched.request;
+                }
                 const stored = JSON.parse(sessionStorage.getItem(cancelKey()));
                 if (stored?.id && stored?.request) {
                     cancelAttempt = {...stored, sending: false};
+                    if (!cancellationWatch) startWatch(stored.id, stored.request);
                     recoveryDraft = stored.draft;
                     lastRequest = stored.request;
                     needsCheck = true;
@@ -593,17 +789,33 @@
                 }
             } catch (_) { /* Tab storage may be unavailable. */ }
         }
+        // Keep cancellation's current phase/warning stable during the request.
+        // Loading uses aria-busy (and the exceptional Check status button).
+        // Only a verified response may advance the normal two-message flow.
+        if (cancellationWatch || cancelAttempt || cancellationMessage || recoveryDraft || snapshot?.requested_cancel || snapshot?.active?.cancel_result) {
+            if (banner.hidden && cancellationWatch && !snapshot) showStatus();
+            statusCheckControl();
+        } else {
+            showStatus("Checking saved status…");
+        }
         try {
-            const {ok, data} = await api(endpoint() + (lastRequest ? "?request_id=" + encodeURIComponent(lastRequest) : ""));
-            if (ticket !== revision) return false;
+            const requestAtStart = lastRequest;
+            const {ok, data} = await readStatus(endpoint() + (requestAtStart ? "?request_id=" + encodeURIComponent(requestAtStart) : ""));
+            if (leftPage || ticket !== revision || requestAtStart !== lastRequest) return false;
             if (!ok) {
+                if (cancellationWatch) {
+                    cancellationError = true;
+                    cancellationExceptionText = data.error || "Unable to check regeneration status.";
+                }
                 // An absent migration must not disable the legacy chat.
                 // Never downgrade a known active or unresolved operation.
-                if (data.state === "unavailable" && !cancelAttempt && !busy && !snapshot?.active) {
+                if (data.state === "unavailable" && !cancellationWatch && !cancelAttempt && !busy && !snapshot?.active) {
                     needsCheck = false;
                     syncSendGuard();
+                    showStatus();
+                } else {
+                    showStatus(data.error || "Unable to check regeneration status.");
                 }
-                if (data.state !== "unavailable") showStatus(data.error || "Unable to check regeneration status.");
                 return false;
             }
             const first = !snapshot;
@@ -624,6 +836,35 @@
             needsCheck = false;
             const wasCanceling = Boolean(cancelAttempt);
             const cancellationNote = reconcileCancellation(data);
+            if (!cancellationWatch && data.active?.cancel_result === "discarded" &&
+                data.active.conversation_id === conversationIdInput.value) {
+                startWatch(String(data.active.answer_id), data.active.id);
+                lastRequest = data.active.id;
+            }
+            if (cancellationWatch) {
+                const result = data.requested_cancel;
+                const succeeded = ["discarded", "restored"].includes(result);
+                if (result) cancellationWatch.result = result;
+                if (succeeded) {
+                    cancellationError = false;
+                    cancellationMessage = null;
+                    if (!editor && recoveryDraft?.request === cancellationWatch.request) forgetRecoveryDraft();
+                }
+                if ((succeeded || ["saved_unchanged", "ended"].includes(result) ||
+                    ["saved_unchanged", "ended"].includes(cancellationWatch.result)) &&
+                    !data.active && !data.pending_send && ["saved", "failed", "superseded"].includes(data.requested)) {
+                    cancellationWatch = null;
+                    clearTimeout(pollTimer);
+                } else if (data.requested === "not_found" || data.requested === "unknown" ||
+                    data.active?.state === "unknown" || cancellationMessage) {
+                    cancellationError = true;
+                    cancellationExceptionText = cancellationMessage || "Cancellation couldn't be confirmed. TARVX will check again; refresh the page if needed.";
+                } else {
+                    cancellationError = false;
+                    cancellationExceptionText = "";
+                }
+                saveWatch();
+            }
             if (cancelAttempt) needsCheck = true;
             if (!wasCanceling && editor?.request && (editor.request === lastRequest &&
                 (data.requested === "saved" || data.requested_cancel) ||
@@ -648,12 +889,23 @@
                     } else if (draft) keepEditDraft();
                 } catch (_) { /* Tab storage may be unavailable. */ }
             }
-            showStatus(cancellationNote);
+            showStatus(cancellationWatch && cancellationError ? cancellationExceptionText :
+                cancellationWatch && !cancellationMessage ? "Canceling edit…" : cancellationNote);
             return true;
         } catch (_) {
+            if (leftPage) return false;
+            if (cancellationWatch) {
+                cancellationError = true;
+                cancellationExceptionText = "Unable to check regeneration status.";
+            }
             syncSendGuard();
             if (ticket === revision) showStatus("Unable to check regeneration status.");
             return false;
+        } finally {
+            if (ticket === revision) {
+                statusLoading = false;
+                statusCheckControl();
+            }
         }
     }
 
@@ -676,6 +928,11 @@
 
     async function perform(url, payload) {
         cancellationMessage = null;
+        if (payload.request_id && cancellationWatch?.request !== payload.request_id) {
+            cancellationWatch = null;
+            clearTimeout(pollTimer);
+            saveWatch();
+        }
         busy = true;
         needsCheck = true;
         if (payload.request_id) lastRequest = payload.request_id;
@@ -727,6 +984,6 @@
     }
 
     document.addEventListener("tarvx-chat-updated", refresh);
-    window.addEventListener("focus", () => { if (!busy) refresh(); });
+    window.addEventListener("focus", resumeChecks);
     refresh();
 })();
