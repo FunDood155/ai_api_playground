@@ -41,6 +41,11 @@ returned nonnegative integer token counts.
 
 Each ordinary Groq send makes one bounded request (90-second timeout, 4 MiB
 response limit), with no redirects, transport retries, streaming or tools.
+The existing `urllib` request explicitly sends `User-Agent: TARVX/1.0`.
+Before this patch, the user locally observed default-User-Agent model-catalog
+requests returning HTTP 403, while the same key with this header returned 200.
+This motivates the focused header fix; mocked tests and that catalog check do
+not establish successful live chat completions, which still require local acceptance.
 Groq's effective fallback is **Off**. Stored Gemini backup preferences are
 suspended and restored on switching back, never used to rescue Groq. Gemini's
 original model order and maximum three attempts are unchanged.

@@ -35,6 +35,10 @@ class GroqAdapterTests(TestCase):
         self.assertEqual(opener.open.call_count,1)
         req=opener.open.call_args.args[0];data=json.loads(req.data)
         self.assertEqual(req.full_url,ENDPOINT);self.assertEqual(opener.open.call_args.kwargs['timeout'],90)
+        self.assertEqual(req.get_method(),'POST')
+        self.assertEqual(dict(req.header_items()),{
+            'Authorization':'Bearer offline-groq-test-key',
+            'Content-type':'application/json', 'User-agent':'TARVX/1.0'})
         self.assertEqual(data['model'],API_MODEL);self.assertIs(data['stream'],False);self.assertIs(data['include_reasoning'],False)
         self.assertEqual([m['role'] for m in data['messages']],['system','user','assistant','user'])
         self.assertEqual(result.text,'Safe final text');self.assertNotIn('PRIVATE',str(result));self.assertNotIn('offline-groq',str(result))

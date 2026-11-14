@@ -46,7 +46,8 @@ class GroqProvider:
         messages = ([{'role':'system','content':instruction}] if instruction else []) + history + [{'role':'user','content':prompt}]
         body = {'model':API_MODEL, 'messages':messages, 'stream':False, 'include_reasoning':False}
         request = Request(ENDPOINT, data=json.dumps(body).encode('utf-8'), method='POST',
-                          headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json'})
+                          headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json',
+                                   'User-Agent':'TARVX/1.0'})
         try:
             # A new opener has no retry middleware, cookies or authentication handler.
             # Redirects are rejected, so the authorization header cannot follow them.
