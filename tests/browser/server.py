@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, speech=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, speech=False, voice=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -177,6 +177,42 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 elif mode=='mixed':db.records['messages'][1]['content']='Hello வணக்கம்'
             return jsonify(calls=len(speech_calls),waiting=speech_waiting.is_set(),chunks=speech_calls)
 
+    if voice:
+        from threading import Event
+        from groq_transcription import TranscriptionError, MODELS
+        voice_calls=[];voice_release=Event();voice_release.set();voice_waiting=Event()
+        voice_mode='reset'
+        from copy import deepcopy
+        initial_voice_messages=deepcopy(db.records['messages'])
+        initial_voice_conversations=deepcopy(db.records['conversations'])
+        fake_voice=module.transcription_client=Mock(configured=True)
+        def transcribe(data,mime,mode):
+            voice_calls.append({'bytes':len(data),'mime':mime,'mode':mode});voice_waiting.set()
+            if not voice_release.wait(30):raise TranscriptionError('Synthetic interrupted upload',503,'unknown')
+            voice_waiting.clear()
+            if voice_mode=='quota':raise TranscriptionError('Whisper rate or quota limit reached. Please try later.',429)
+            if voice_mode=='silence':raise TranscriptionError('No speech was transcribed. Record another phrase.',422)
+            if voice_mode=='unknown':raise TranscriptionError('Transcription outcome unknown. No automatic retry.',503,'unknown')
+            if voice_mode=='malformed':return {'text':{},'model_used':MODELS[mode]}
+            return {'text':'Voice <b>text</b> வணக்கம்' if voice_mode=='markup' else 'A synthetic transcript','model_used':MODELS[mode]}
+        fake_voice.transcribe.side_effect=transcribe
+        @module.app.post('/__test__/voice')
+        def voice_control():
+            from flask import request,jsonify
+            nonlocal voice_mode
+            mode=request.form.get('mode','reset')
+            if mode=='release':voice_release.set()
+            elif mode=='inspect':pass
+            else:
+                voice_mode=mode
+                if mode=='reset':
+                    voice_calls.clear();fake_voice.configured=True;voice_release.set()
+                    db.records['messages']=deepcopy(initial_voice_messages);db.records['conversations']=deepcopy(initial_voice_conversations);db.claims.clear()
+                    module.app.extensions['voice_input_guard'].entries.clear()
+                elif mode=='delay':voice_release.clear();voice_waiting.clear()
+                elif mode=='missing':fake_voice.configured=False
+            return jsonify(calls=len(voice_calls),waiting=voice_waiting.is_set(),requests=voice_calls)
+
     chat = Mock()
     if regeneration or exchanges or final_regressions:
         from threading import Event
@@ -248,10 +284,11 @@ if __name__ == '__main__':
     parser.add_argument('--support', action='store_true')
     parser.add_argument('--groq', action='store_true')
     parser.add_argument('--speech', action='store_true')
+    parser.add_argument('--voice', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, speech=args.speech), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

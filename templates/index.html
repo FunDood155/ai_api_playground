@@ -37,6 +37,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='prompt_automation.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='support_context.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='read_aloud.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='voice_input.css') }}">
 </head>
 
 <body class="tarvx-chat-page">
@@ -665,6 +666,34 @@
                     <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
                 </div>
 
+                <section class="voice-input" aria-label="Voice input">
+                    <div class="voice-input-launch">
+                        <button type="button" id="voice-start" aria-label="Start voice input" title="Record up to 60 seconds; Stop transcribes without sending the prompt">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg><span class="voice-input-label">Voice</span>
+                        </button>
+                        <button type="button" id="voice-settings-toggle" aria-label="Voice input settings" aria-controls="voice-panel" aria-expanded="false" title="Voice input settings">⌄</button>
+                    </div>
+                    <div id="voice-panel" hidden>
+                    <div class="voice-input-controls">
+                        <select id="voice-mode" aria-label="Voice transcription mode" title="Auto prefers Turbo; no automatic fallback">
+                            <option value="auto">Auto (recommended)</option>
+                            <option value="fast">Fast — Whisper V3 Turbo</option>
+                            <option value="accuracy">Accuracy — Whisper V3</option>
+                        </select>
+                        <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
+                        <button type="button" id="voice-stop" hidden>Stop recording</button>
+                        <button type="button" id="voice-cancel" aria-label="Cancel voice input" hidden>Cancel</button>
+                    </div>
+                    <span id="voice-status" role="status" aria-live="polite"></span>
+                    <div id="voice-preview" hidden>
+                        <label for="voice-transcript">Transcript preview — review before inserting</label>
+                        <textarea id="voice-transcript" readonly rows="3" aria-label="Voice transcript preview"></textarea>
+                        <button type="button" id="voice-insert">Insert into prompt</button>
+                        <button type="button" id="voice-discard">Discard transcript</button>
+                    </div>
+                    </div>
+                </section>
+
                 <div class="model-picker">
                     <label for="model-selector">AI model</label>
                     <div class="model-selector-group">
@@ -904,6 +933,7 @@
 
 <script src="{{ url_for('static', filename='support_context.js') }}"></script>
 <script src="{{ url_for('static', filename='read_aloud.js') }}"></script>
+<script src="{{ url_for('static', filename='voice_input.js') }}"></script>
 </body>
 
 </html>

@@ -356,7 +356,7 @@ async function main() {
     }
     async function compactKeyboard(page) {
       await editor(page).focus();
-      for(const id of ['improve-prompt','prompt-suggestions-toggle','model-selector','model-info-toggle','fallback-settings-toggle','send-button']) {
+      for(const id of ['improve-prompt','prompt-suggestions-toggle','voice-start','voice-settings-toggle','model-selector','model-info-toggle','fallback-settings-toggle','send-button']) {
         await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);
       }
     }

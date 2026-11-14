@@ -5,6 +5,8 @@ import secrets
 from groq_provider import GroqProvider
 from groq_speech import GroqSpeech
 from read_aloud import install_read_aloud
+from groq_transcription import GroqTranscription
+from voice_input import install_voice_input
 from feedback_support import install_support_routes
 from walkthrough import install_walkthrough_routes, tour_preferences
 from prompt_assistance import install_prompt_assistance_routes
@@ -63,6 +65,7 @@ client = genai.Client(
 # Optional provider: never prevents Gemini startup and never sends on construction.
 groq_client = GroqProvider(os.getenv("GROQ_API_KEY"))
 speech_client = GroqSpeech(os.getenv("GROQ_API_KEY"))
+transcription_client = GroqTranscription(os.getenv("GROQ_API_KEY"))
 
 # Supabase client configuration
 from supabase import create_client
@@ -174,6 +177,7 @@ install_prompt_assistance_routes(app, lambda: supabase, lambda: client)
 install_prompt_automation_routes(app, lambda: supabase)
 install_support_routes(app, lambda: supabase)
 install_read_aloud(app, lambda: supabase, lambda: speech_client)
+install_voice_input(app, lambda: transcription_client)
 
 
 def sidebar_view(source):

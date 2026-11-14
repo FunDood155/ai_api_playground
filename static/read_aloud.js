@@ -57,7 +57,7 @@
         } catch (error) { failed(run, error); }
     }
     async function start(message, view) {
-        if (window.tarvxTourActive || document.querySelector('dialog[open]')) return;
+        if (window.tarvxVoiceRecording || window.tarvxTourActive || document.querySelector('dialog[open]')) return;
         if (active?.message === message || Date.now()-(view.startedAt || 0)<750) return;
         view.startedAt=Date.now(); // also suppress a rapid second click after a fast rejection
         stop();
@@ -134,6 +134,7 @@
         if (anchor && new URL(anchor.href,location.href).origin===location.origin && anchor.href!==location.href) stop();
     },true);
     window.addEventListener('popstate',()=>stop());
+    document.addEventListener('tarvx-voice-start',()=>stop('Stopped for voice recording.'));
     window.addEventListener('pagehide',()=>stop());
     document.addEventListener('visibilitychange',()=>{ if(document.hidden)stop(); });
     sync();

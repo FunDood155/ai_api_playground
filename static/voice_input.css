@@ -1,0 +1,32 @@
+.chat-main #prompt-form .prompt-composer { position:relative; }
+.chat-main #prompt-form #prompt-input { padding-right:68px; }
+.chat-main #prompt-form .voice-input { position:absolute; top:18px; right:18px; z-index:6; font-size:11px; color:var(--muted); }
+.voice-input-launch { display:flex; gap:2px; }
+.voice-input-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+#voice-panel { position:absolute; top:calc(100% + 6px); right:0; width:min(280px,calc(100vw - 76px)); padding:10px; box-sizing:border-box; border:1px solid var(--border); border-radius:9px; background:var(--panel); box-shadow:0 8px 24px #0004; }
+#voice-panel.voice-above { top:auto; bottom:calc(100% + 6px); }
+#voice-panel { overflow-y:auto; overscroll-behavior:contain; }
+#voice-panel[hidden] { display:none; }
+.voice-input-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.chat-main #prompt-form .voice-input button,
+.chat-main #prompt-form #voice-mode {
+    font:inherit; font-size:11px; color:var(--text); background:var(--panel);
+    border:1px solid var(--border); border-radius:6px; margin:0; padding:6px 8px;
+}
+.chat-main #prompt-form #voice-start { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; padding:4px; }
+.chat-main #prompt-form #voice-mode { flex:1 1 100%; width:100%; max-width:100%; min-width:0; color-scheme:dark; }
+html[data-theme="light"] #voice-mode { color-scheme:light; }
+#voice-mode option { background:var(--panel); color:var(--text); }
+.voice-input button:focus-visible, #voice-mode:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.voice-input button:disabled, #voice-mode:disabled { opacity:.55; cursor:not-allowed; }
+#voice-status { display:block; margin-top:5px; overflow-wrap:anywhere; }
+#voice-status:empty { display:none; }
+#voice-preview { margin-top:8px; }
+#voice-preview label { display:block; margin-bottom:4px; }
+.chat-main #prompt-form #voice-transcript { display:block; width:100%; box-sizing:border-box; min-height:65px; max-height:150px; resize:vertical; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px; margin-bottom:6px; }
+#voice-preview[hidden], #voice-duration[hidden], .voice-input button[hidden] { display:none !important; }
+@media(max-width:600px) {
+    .chat-main #prompt-form .voice-input button, .chat-main #prompt-form #voice-mode { min-height:44px; }
+    .chat-main #prompt-form .voice-input { top:15px; right:15px; }
+    .chat-main #prompt-form #voice-start { width:32px; }
+}
