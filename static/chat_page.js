@@ -1736,8 +1736,8 @@ if (
     }
 
     const chat = document.querySelector(".chat");
-    // Keep keyboard order aligned with the textarea-first empty-chat layout.
-    if (chat.querySelector(".empty-state")) promptInput.parentNode.prepend(promptInput);
+    // Keep keyboard order aligned with the shared textarea-first compact layout.
+    promptInput.parentNode.prepend(promptInput);
     const csrfToken = chatPageConfig.csrfToken;
 
     // Manual navigation only: observing layout never initiates a scroll.
@@ -2691,8 +2691,7 @@ if (
         const emptyState = chat.querySelector(".empty-state");
         if (emptyState) {
             emptyState.remove();
-            // Restore the original populated-chat order before building FormData.
-            promptInput.parentNode.insertBefore(promptInput, document.querySelector(".composer-actions"));
+            // Keep the same textarea-first composer after the empty state is removed.
         }
 
         // Remove any previous error message

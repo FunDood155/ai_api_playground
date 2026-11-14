@@ -229,6 +229,9 @@ async function main() {
       });
       assert.equal(slashHandled,true);await guide(page).waitFor();
       await page.keyboard.press('Escape');await guide(page).waitFor({state:'hidden'});
+      // Native close dispatch restores launcher focus asynchronously. Wait before
+      // focusing the synthetic editor so that restoration cannot interrupt typing.
+      await page.waitForFunction(()=>document.activeElement.id==='keyboard-shortcuts-launcher');
       await page.evaluate(()=>{
         const editor=document.createElement('div');editor.id='shortcut-test-editor';
         editor.contentEditable='true';document.querySelector('.chat').prepend(editor);editor.focus();

@@ -15,11 +15,13 @@
         ['Compare alternatives', 'Compare the main alternatives and their trade-offs.'],
         ['Keep it concise', 'Keep the response concise while covering the essentials.']
     ];
-    let pending = null, undo = null, departed = false, queued = false;
+    const MAX_UNDO_STEPS = 32;
+    let pending = null, history = [], historyRevision = null, applying = false, departed = false, queued = false;
+    function clearHistory() { history = [];historyRevision = null; }
     const cid = () => conversationIdInput.value;
     const configKey = () => JSON.stringify([modelSelector.value, currentFallbackConfig()]);
     function reason() {
-        if (departed || !input.isConnected) return 'This composer is no longer active.';
+        if (departed || loggingOut || !input.isConnected) return 'This composer is no longer active.';
         if (window.tarvxTourActive || document.querySelector('dialog[open]')) return 'Finish the open guide or dialog first.';
         if (isRequestInProgress || outcomeUnknown || conversationSendBlocked() ||
             document.querySelector('.exchange-editor, .recovery-notice, .regeneration-status:not([hidden])'))
@@ -43,23 +45,27 @@
         say(message + ' Gemini may still consume quota.');
     }
     function undoEligible() {
-        return undo && !undo.invalid && undo.cid === cid() && undo.after === input.value && undo.revision === draftRevision;
+        const top = history.at(-1);
+        return top && top.cid === cid() && top.after === input.value && historyRevision === draftRevision;
     }
     function sync() {
         const blocked = reason();
         if (pending && (blocked || pending.cid !== cid() || pending.revision !== draftRevision || pending.before !== input.value || pending.config !== configKey()))
             cancel('Rewrite stopped; your latest draft was kept.');
-        const disabled = Boolean(blocked || pending);
+        if (history.length && (!undoEligible() || isRequestInProgress || outcomeUnknown || conversationSendBlocked() ||
+            document.querySelector('.exchange-editor, .recovery-notice, .regeneration-status:not([hidden])'))) clearHistory();
+        const full = history.length >= MAX_UNDO_STEPS;
+        const disabled = Boolean(blocked || pending || full);
         if (improve.disabled !== disabled) improve.disabled = disabled;
         if (toggle.disabled !== disabled) toggle.disabled = disabled;
-        improve.title = 'Uses Gemini quota. ' + (blocked || 'Replace this draft with a clearer prompt; Undo is available.');
+        improve.title = 'Uses Gemini quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
+        toggle.title = full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Add a fixed instruction without using Gemini.';
         if (disabled) closeMenu();
-        if (undo && undo.cid !== cid()) undo = null;
-        undoButton.hidden = !undo;
+        undoButton.hidden = history.length === 0;
         undoButton.disabled = Boolean(blocked || pending || !undoEligible());
-        const undoLabel = undo?.kind === 'suggestion' ? 'Undo suggestion' : 'Undo rewrite';
+        const undoLabel = 'Undo (' + history.length + ')';
         if (undoButton.textContent !== undoLabel) undoButton.textContent = undoLabel;
-        undoButton.title = undo && !undoEligible() ? 'Draft changed. Undo is unavailable so your newer text stays safe.' : 'Restore the exact draft before this change.';
+        undoButton.title = 'Undo the latest prompt-assistance change. Repeat to restore the starting draft.';
         const lines = input.value.split(/\r?\n/);
         for (const button of menu.querySelectorAll('[data-suggestion]')) {
             const applied = lines.includes(suggestions[Number(button.dataset.suggestion)][1]);
@@ -73,17 +79,28 @@
         if (queued) return;
         queued = true;queueMicrotask(() => { queued = false;sync(); });
     }
-    function replace(before, after, kind, focus = true) {
-        undo = null;
-        input.value = after;
-        input.dispatchEvent(new Event('input', {bubbles:true}));
-        undo = {before, after, kind, cid:cid(), revision:draftRevision};
+    function applyText(value) {
+        applying = true;
+        try {
+            input.value = value;
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+        } finally { applying = false; }
+        historyRevision = draftRevision;
+    }
+    function replace(before, after, focus = true) {
+        if (before === after) return false;
+        if (history.length && !undoEligible()) clearHistory();
+        if (history.length >= MAX_UNDO_STEPS) return false;
+        applyText(after);
+        history.push({before, after, cid:cid()});
         if (focus) input.focus({preventScroll:true});sync();
+        return true;
     }
     input.addEventListener('input', () => {
+        if (applying) return;
         if (pending) cancel('Draft changed; the rewrite will not replace it.');
-        if (undo && !undo.invalid) {
-            undo.invalid = true;say('Draft edited. Undo is unavailable to protect your newer text.');
+        if (history.length) {
+            clearHistory();say('Draft edited. Earlier Undo history was cleared to protect your newer text.');
         }
         schedule();
     });
@@ -94,20 +111,20 @@
         const added = document.createElement('span');added.className = 'suggestion-applied';
         button.append(text, added);menu.append(button);
         button.addEventListener('click', () => {
-            if (reason() || pending) return;
+            if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
             if (input.value.split(/\r?\n/).includes(snippet)) {
-                say('Already included. Use Undo suggestion or edit the draft to change it.');return;
+                say('Already included. Use Undo or edit the draft to change it.');return;
             }
             const before = input.value;
             const after = before + (before.endsWith('\n') ? '' : '\n') + snippet;
             if (after.length > input.maxLength) { say('That suggestion would exceed 32,000 characters.');return; }
-            replace(before, after, 'suggestion', false);say('Suggestion added.');
+            replace(before, after, false);say('Suggestion added.');
             // Stay open for additional choices; keep focus in the menu.
             button.focus({preventScroll:true});
         });
     }
     toggle.addEventListener('click', () => {
-        if (reason() || pending) return;
+        if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
         const open = menu.hidden;menu.hidden = !open;toggle.setAttribute('aria-expanded', String(open));
         if (open) menu.querySelector('button').focus({preventScroll:true});
     });
@@ -130,9 +147,12 @@
     }, true);
     document.addEventListener('focusin', event => { if (!root.contains(event.target)) closeMenu(); });
     // A normal Send remains available and cancels display of a pending rewrite.
-    form.addEventListener('submit', () => { cancel('Sending kept your current draft; the rewrite was stopped.');undo = null;sync(); }, true);
+    form.addEventListener('submit', () => { cancel('Sending kept your current draft; the rewrite was stopped.');clearHistory();sync(); }, true);
     for (const control of [modelSelector, fallbackModeSelect, fallbackFirst, fallbackSecond])
         control.addEventListener('change', () => { cancel('Model settings changed; the rewrite was stopped.');schedule(); });
+    document.querySelector('form[action="/logout"]')?.addEventListener('submit', () => {
+        cancel('Signing out stopped the rewrite.');clearHistory();sync();
+    });
     document.addEventListener('tarvx-conversation-send-state', sync);
     document.addEventListener('tarvx-chat-updated', sync);
     new MutationObserver(records => {
@@ -141,13 +161,14 @@
         attributeFilter:['disabled','hidden','open','class','inert','aria-busy','data-mode','value']});
     undoButton.addEventListener('click', () => {
         if (reason() || pending || !undoEligible()) { sync();return; }
-        const original = undo.before;undo = null;
-        input.value = original;input.dispatchEvent(new Event('input', {bubbles:true}));
-        say('Original draft restored.');closeMenu();input.focus({preventScroll:true});sync();
+        const step = history.pop();
+        applyText(step.before);
+        say(history.length ? 'Change undone.' : 'Starting draft restored.');
+        closeMenu();input.focus({preventScroll:true});sync();
     });
     improve.addEventListener('click', async () => {
-        if (reason() || pending) return;
-        closeMenu();undo = null;
+        if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
+        closeMenu();
         const settings = currentFallbackConfig();
         const job = {before:input.value, cid:cid(), revision:draftRevision, config:configKey(), controller:new AbortController()};
         pending = job;say('Improving…');sync();
@@ -171,7 +192,8 @@
             if (reason() || departed || job.cid !== cid() || job.revision !== draftRevision || job.before !== input.value || job.config !== configKey()) {
                 say('The draft or chat changed. The rewrite was not applied.');return;
             }
-            pending = null;replace(job.before, data.prompt, 'rewrite');say('Prompt improved');
+            pending = null;
+            say(replace(job.before, data.prompt) ? 'Prompt improved' : 'Prompt unchanged.');
         } catch (_) {
             if (pending === job) say('Rewrite could not be confirmed. Your draft was kept; Gemini quota may have been used. Retry only when you choose.');
         } finally {
@@ -180,7 +202,7 @@
             sync();
         }
     });
-    window.addEventListener('pagehide', () => { departed = true;cancel('Page left; the rewrite was stopped.');undo = null; });
-    window.addEventListener('pageshow', event => { if (event.persisted) { departed = false;undo = null;sync(); } });
+    window.addEventListener('pagehide', () => { departed = true;cancel('Page left; the rewrite was stopped.');clearHistory(); });
+    window.addEventListener('pageshow', event => { if (event.persisted) { departed = false;clearHistory();sync(); } });
     sync();
 })();

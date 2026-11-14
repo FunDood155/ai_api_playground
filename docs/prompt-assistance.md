@@ -4,11 +4,13 @@ These composition tools work in New Chat and owned saved conversations. They do
 not send a message, change history, or replace the existing New Chat starter cards.
 
 **Make Good Prompt** uses Gemini quota. It replaces an unchanged draft immediately
-when a successful rewrite arrives. **Undo rewrite** restores the exact original,
-including whitespace. Undo is a single temporary operation in the current page;
-it is not browser Ctrl+Z, a persistent history, or a separate draft store. A new
-rewrite or suggestion supersedes it. Editing the result makes Undo unavailable
-with an explanation, so newer work cannot be silently erased.
+when a successful rewrite arrives. A compact **Undo (N)** control restores the
+previous exact draft, including whitespace, and can be pressed repeatedly through
+successive suggestion additions and successful rewrites back to the starting draft.
+The history exists only in the current page; it is not browser Ctrl+Z, persistent
+history, or a separate draft store. Manual typing, pasting or external replacement
+clears the older chain, so editing back to identical text cannot revive stale Undo.
+A later assistance action starts a fresh chain from the newer draft.
 
 **Suggestions** is closed by default and contains six fixed entries:
 
@@ -23,18 +25,34 @@ with an explanation, so newer work cannot be silently erased.
 
 Suggestions make no provider request or database write. They preserve the current
 text and add a separate line. Exact matching lines are marked Added and are not
-appended twice. **Undo suggestion** removes only the latest addition by restoring
-its complete original snapshot, and only while that snapshot is still current.
-User-edited snippets are never removed by substring replacement. After manual
-edits, use the normal editor to change or remove text. The menu supports keyboard
-navigation, Escape, outside-click dismissal and touch. A compact desktop footer
-and mobile row preserve the existing composer, model/fallback and Send controls.
+appended twice. Undo restores each complete original snapshot in reverse order;
+Added indicators update after each restoration. User-edited snippets are never
+removed by substring replacement. After manual edits, use the normal editor to
+change or remove text. The menu supports keyboard navigation, Escape, outside-click
+dismissal and touch.
+
+The same compact composer is used in empty, populated and newly transitioned chats:
+textarea first, compact controls footer, model information hidden until explicitly
+opened, and restrained status/Undo text. Controls wrap at narrow widths. Only an
+empty chat uses the page-centering grid; populated timeline position, page width
+and existing scroll/navigation behavior are retained. There is one composer and
+one set of controls, with DOM/keyboard order preserved across the first send.
 
 ## Draft and request safety
 
 Both tools use ordinary textarea `input` events, so existing per-account,
 per-conversation draft storage remains authoritative. Refresh and conversation
 switching preserve the adjusted draft but discard temporary Undo state.
+
+History is bounded at **32 successful text changes**. At that limit, further
+assistance actions pause with an explanation; old snapshots are not evicted, so
+the starting draft remains recoverable. Undo frees a slot. An explicit manual edit
+starts a fresh chain. Failed, canceled, invalid and timed-out rewrites add no step
+and retain compatible previous history. Identical/no-op rewrite output adds no step.
+Undo followed by a new assistance action creates a new branch from the restored
+text; discarded later changes are not replayed. History clears on ordinary Send,
+conversation/context changes, navigation/reload, logout and active recovery/edit
+operations, while the existing app still owns draft persistence.
 
 Controls are unavailable for blank/oversized drafts, active send or recovery,
 unresolved conversation guards, active exchange editing/regeneration, unfinished
@@ -107,8 +125,11 @@ are recorded below after the final checks.
 Local Chrome acceptance remains required: rewrite and Undo in New Chat and an
 owned chat; preserve explicit constraints; edit/send/switch while a rewrite is
 pending; try an error without losing the draft; apply multiple suggestions and
-Undo the latest; verify refresh/draft switching and normal Send. Spot-check
+Undo repeatedly to the starting draft; verify failed rewrites retain earlier steps,
+manual edits clear stale steps, and refresh/draft switching and normal Send remain safe. Spot-check
 Stealth/Light, 320–390px layouts, keyboard dismissal and tour composer safeguards.
+
+### Original Group B implementation verification (historical)
 
 | Check | Result |
 | --- | --- |
@@ -139,3 +160,54 @@ and wait for asynchronous contenteditable text insertion before asserting its
 unchanged exact value. No production shortcut, scroll or draft logic was changed
 for those checks. Initial synthetic fixture/expectation errors were corrected;
 no assertions or protections were removed to obtain the final passing results.
+
+## Composer consistency and multi-step Undo refinement
+
+The compact control styles are shared under the existing prompt form, including
+theme-specific precedence. Empty-state page-centering rules are unchanged and
+remain empty-state-only. The textarea is first for all chats and stays first when
+the first send removes the greeting. No second composer or markup was introduced.
+
+The old single snapshot was replaced by the 32-step, in-page LIFO chain described
+above. Only successful text changes push snapshots; all original cancellation,
+draft-revision and quota protections remain. Compatible history survives failed
+rewrites and model-change cancellation, and manual edits or unsafe lifecycle
+transitions clear it. The unchanged backend makes no additional request or write
+on Undo.
+
+| Check | Final result |
+| --- | --- |
+| `python tools/run_tests.py` | 273 passed, 0 failed |
+| Prompt-assistance browser suite | 42 passed, 0 failed, 0 skipped |
+| New Chat browser suite | 36 passed, 0 failed, 0 skipped |
+| Keyboard shortcuts browser suite | 11 passed, 0 failed, 0 skipped |
+| Walkthrough browser suite | 41 passed, 0 failed, 0 skipped |
+| Exchange-edit browser suite | 9 passed, 0 failed, 0 skipped |
+| Regeneration browser suite | 12 passed, 0 failed, 0 skipped |
+| Smoke browser suite | 7 passed, 0 failed, 0 skipped |
+| Personalization browser suite | 25 passed, 0 failed, 0 skipped |
+
+All **183 browser scenarios** passed with no uncaught page errors. JavaScript
+syntax and added-line whitespace checks passed. New checks compare compact
+controls and keyboard order before/after first send and saved-chat refresh, in
+Stealth and Light at 1366/320/375/390px, without applying page centering to populated
+chats. Rendered New Chat/populated comparisons were visually reviewed. Expanded
+model information, fallback controls, suggestions, normal Send and Shift+Enter
+remain covered.
+
+Undo coverage includes mixed suggestion/rewrite chains, exact whitespace, Added
+indicators, Undo followed by another action, 32-step bounds without eviction,
+no-op rewrites, network/HTML/JSON/quota/timeout failures, model-change cancellation,
+manual-edit ABA invalidation, refresh/navigation, recovery, normal Send and logout.
+
+Initial runs exposed the old tests' expected stacked composer; those assertions
+were updated to the newly approved shared layout while retaining draft/recovery
+checks. A Stealth theme specificity issue was corrected in the shared component
+scope. A keyboard regression trace showed native dialog-close focus restoration
+interrupting synthetic typing after `gn`. The test now waits for launcher focus
+restoration before focusing its editor, preserving the exact `gn?` assertion; no
+production shortcut behavior was changed.
+
+These checks use synthetic services and existing pinned harness assets. No new
+repository dependencies, database schema or backend/model policy changes were
+needed. Local Chrome and live Gemini/Supabase acceptance remain with the user.

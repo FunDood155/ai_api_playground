@@ -180,7 +180,7 @@ async function main() {
       await page.locator('#prompt-input').evaluate(e=>{e.setSelectionRange(0,9);});
       assert.equal(await page.locator('#prompt-input').evaluate(e=>e.selectionEnd-e.selectionStart),9);
     },{viewport:{width:390,height:360},reducedMotion:'reduce'});
-    await scenario('first real fake-backed send returns to normal composer without reload',async(page,context)=>{
+    await scenario('first real fake-backed send preserves compact composer without reload',async(page,context)=>{
       await open(page,context);await page.evaluate(()=>{window.syntheticDocumentMarker='same-document';});
       await page.locator('#model-info-toggle').click();
       await page.locator('#prompt-input').fill('Synthetic first conversation');
@@ -191,11 +191,11 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#prompt-input').value==='');
       assert.equal(await page.evaluate(()=>window.syntheticDocumentMarker),'same-document');
       assert.equal(await page.locator('.empty-state').count(),0);
-      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.previousElementSibling.id),'fallback-settings');
-      assert.equal(await page.locator('#model-info-toggle').isVisible(),false);
+      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
+      assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
       assert.equal(await page.locator('#model-description').isVisible(),true);
-      assert.equal(await page.locator('.composer-hint').isVisible(),true);
-      assert.ok((await page.locator('#fallback-settings-toggle').innerText()).includes('Fallback settings'));
+      assert.equal(await page.locator('.composer-hint').isVisible(),false);
+      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
       assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
       const id=await page.locator('#conversation-id').inputValue();assert.ok(id);
       await page.reload();assert.equal(await page.locator('#conversation-id').inputValue(),id);
@@ -222,8 +222,8 @@ async function main() {
           assert.equal(calls,1);assert.equal(await page.locator('#send-button').isDisabled(),true);
           assert.equal(await page.locator('#model-selector').isDisabled(),true);
           assert.equal(await page.locator('.empty-state').count(),0);
-          assert.equal(await page.locator('#model-info-toggle').isVisible(),false);
-          assert.equal(await page.locator('#model-description').isVisible(),true);
+          assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
+          assert.equal(await page.locator('#model-description').isVisible(),false);
           release();await page.waitForSelector('.error-message');
           await page.waitForFunction(()=>document.querySelector('#loading').style.display==='none');
           assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
@@ -528,14 +528,16 @@ async function main() {
       assert.equal(await page.locator('.recovery-notice').count(),0);
     });
 
-    await scenario('populated conversation keeps baseline layout and model notices',async(page,context)=>{
+    await scenario('populated conversation uses shared compact controls without empty-page centering',async(page,context)=>{
       await open(page,context);await page.goto(base+'/?conversation_id=1');
       assert.equal(await page.locator('.empty-state').count(),0);
-      assert.equal(await page.locator('#model-info-toggle').isVisible(),false);
-      assert.equal(await page.locator('#model-description').isVisible(),true);
-      assert.equal(await page.locator('.composer-hint').isVisible(),true);
-      assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'block');
-      assert.ok((await page.locator('#fallback-settings-toggle').innerText()).includes('Fallback settings'));
+      assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
+      assert.equal(await page.locator('#model-description').isVisible(),false);
+      assert.equal(await page.locator('.composer-hint').isVisible(),false);
+      assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'grid');
+      assert.notEqual(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
+      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
+      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
     });
     await scenario('four exact starter prompts fill and preserve drafts without sending',async(page,context)=>{
       await open(page,context);
