@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, speech=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -141,6 +141,42 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         ))
         return '', 204
 
+    if speech:
+        from copy import deepcopy
+        from threading import Event
+        from test_read_aloud import wav_bytes
+        from groq_speech import SpeechError
+        speech_calls=[];speech_release=Event();speech_release.set();speech_waiting=Event()
+        speech_mode='reset'
+        initial_messages=deepcopy(db.records['messages'])
+        fake_speech=module.speech_client=Mock(configured=True)
+        def speak(text):
+            speech_calls.append(text);speech_waiting.set()
+            if not speech_release.wait(30):raise SpeechError('Synthetic interruption',503,'unknown')
+            speech_waiting.clear()
+            if speech_mode=='quota':raise SpeechError('Groq speech rate or quota limit reached. Please try later.',429)
+            if speech_mode=='unknown':raise SpeechError('Speech outcome unknown. No automatic retry.',503,'unknown')
+            return wav_bytes()
+        fake_speech.generate.side_effect=speak
+        @module.app.post('/__test__/speech')
+        def speech_control():
+            from flask import request,jsonify
+            nonlocal speech_mode
+            mode=request.form.get('mode','reset')
+            if mode=='release':speech_release.set()
+            elif mode=='inspect':pass
+            else:
+                speech_mode=mode
+                if mode=='reset':
+                    speech_calls.clear();db.records['messages']=deepcopy(initial_messages);db.claims.clear()
+                    fake_speech.configured=True;speech_release.set()
+                elif mode=='missing':fake_speech.configured=False
+                elif mode=='delay':speech_release.clear();speech_waiting.clear()
+                elif mode=='medium':db.records['messages'][1]['content']='A spoken sentence. '*22
+                elif mode=='long':db.records['messages'][1]['content']='x'*1201
+                elif mode=='mixed':db.records['messages'][1]['content']='Hello வணக்கம்'
+            return jsonify(calls=len(speech_calls),waiting=speech_waiting.is_set(),chunks=speech_calls)
+
     chat = Mock()
     if regeneration or exchanges or final_regressions:
         from threading import Event
@@ -211,10 +247,11 @@ if __name__ == '__main__':
     parser.add_argument('--automation', action='store_true')
     parser.add_argument('--support', action='store_true')
     parser.add_argument('--groq', action='store_true')
+    parser.add_argument('--speech', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, speech=args.speech), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -1,0 +1,105 @@
+/* Real UI + owned routes, synthetic WAV/provider and media APIs; no external calls. */
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const main=require('./regeneration.cjs');
+main(async({scenario,open})=>{
+  async function control(page,mode='reset') {
+    return page.evaluate(async mode=>(await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode})})).json(),mode);
+  }
+  async function setup(page,context,mode='reset') {
+    await page.addInitScript(()=>{
+      window.mockAudio=[];window.revokedAudio=[];
+      const revoke=URL.revokeObjectURL.bind(URL);URL.revokeObjectURL=url=>{window.revokedAudio.push(url);revoke(url);};
+      window.Audio=class {
+        constructor(){this.paused=true;window.mockAudio.push(this);}
+        play(){this.paused=false;return Promise.resolve();}
+        pause(){this.paused=true;}
+        removeAttribute(){this.src='';}
+        load(){}
+      };
+    });
+    await open(page,context);await control(page);if(mode!=='reset')await control(page,mode);
+    await page.reload();await page.getByRole('button',{name:'Read aloud',exact:true}).first().waitFor();
+  }
+  const status=page=>page.locator('.read-aloud-status').last();
+  async function play(page,index=0) {
+    const button=page.getByRole('button',{name:'Read aloud',exact:true}).nth(index);
+    await button.focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>[...document.querySelectorAll('.read-aloud-status')].some(n=>n.textContent.startsWith('Playing')));
+  }
+  await scenario('Gemini Read aloud is user-triggered, deduplicated, keyboard accessible, pausable and memory-only',async(page,context)=>{
+    await setup(page,context);await page.locator('#prompt-input').fill('Keep my unsent draft');
+    assert.equal((await control(page,'inspect')).calls,0);
+    await play(page);assert.equal((await control(page,'inspect')).calls,1);
+    await page.getByRole('button',{name:'Read aloud',exact:true}).evaluate(n=>{n.click();n.click();});
+    assert.equal((await control(page,'inspect')).calls,1);
+    await page.getByRole('button',{name:'Pause',exact:true}).click();assert.equal(await status(page).innerText(),'Paused.');
+    await page.getByRole('button',{name:'Resume',exact:true}).click();assert.match(await status(page).innerText(),/^Playing/);
+    await page.evaluate(()=>window.mockAudio.at(-1).onended());await page.getByText('Finished.',{exact:true}).waitFor();
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep my unsent draft');
+    assert.equal(await page.locator('.message').count(),2);assert.equal(await page.evaluate(()=>window.revokedAudio.length),1);
+  });
+  await scenario('medium reply requests next chunk only after ended and Stop prevents further requests',async(page,context)=>{
+    await setup(page,context,'medium');await play(page);
+    const first=await control(page,'inspect');assert.equal(first.calls,1);assert(first.chunks[0].length<=200);
+    await page.evaluate(()=>window.mockAudio.at(-1).onended());
+    await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Playing 2'));
+    assert.equal((await control(page,'inspect')).calls,2);
+    await page.getByRole('button',{name:'Stop',exact:true}).click();assert.match(await status(page).innerText(),/^Stopped/);
+    assert.equal(await page.evaluate(()=>window.mockAudio.at(-1).paused),true);assert.equal((await control(page,'inspect')).calls,2);
+  });
+  for(const mode of ['missing','quota','unknown','long','mixed'])await scenario(mode+' speech failure is explicit and never retried or sent to chat',async(page,context)=>{
+    await setup(page,context,mode);const before=await page.locator('.message').count();
+    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Failed:'));
+    const inspect=await control(page,'inspect');assert.equal(inspect.calls,['quota','unknown'].includes(mode)?1:0);
+    assert.equal(await page.locator('.message').count(),before);
+    if(mode==='long')assert.match(await status(page).innerText(),/1,200/);
+    if(mode==='mixed')assert.match(await status(page).innerText(),/English/);
+  });
+  await scenario('Stop aborts a held request and stale completion cannot begin audio or another chunk',async(page,context)=>{
+    await setup(page,context,'medium');await control(page,'delay');
+    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return (await r.json()).waiting;});
+    await page.getByRole('button',{name:'Stop',exact:true}).click();await control(page,'release');
+    await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return !(await r.json()).waiting;});
+    assert.match(await status(page).innerText(),/^Stopped/);assert.equal((await control(page,'inspect')).calls,1);
+    assert.equal(await page.evaluate(()=>window.mockAudio.every(a=>a.paused)),true);
+  });
+  await scenario('selecting a regenerated version stops audio and reads only the new effective reply',async(page,context)=>{
+    await setup(page,context);await play(page);
+    const reply=page.locator('#message-2');await reply.hover();await reply.getByRole('button',{name:'Regenerate',exact:true}).click();
+    await reply.getByText('2 / 2',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Stopped: response'));
+    await play(page);assert.equal((await control(page,'inspect')).chunks.at(-1),'Synthetic browser reply');
+    await reply.getByRole('button',{name:'Previous response version'}).click();
+    await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Stopped: response'));
+  });
+  await scenario('starting a second reply stops the first; deleting the active exchange releases audio',async(page,context)=>{
+    await setup(page,context);await page.locator('#prompt-input').fill('Another turn');await page.locator('#send-button').click();
+    await page.getByRole('button',{name:'Read aloud',exact:true}).nth(1).waitFor();
+    await play(page,0);await play(page,1);
+    assert.equal(await page.evaluate(()=>window.mockAudio.filter(a=>!a.paused).length),1);
+    const last=page.locator('.user-message').last();await last.hover();await last.getByRole('button',{name:'Delete sent prompt'}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Delete',exact:true}).click();
+    await page.waitForFunction(()=>window.mockAudio.every(a=>a.paused));
+  });
+  for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'])await scenario(model+' newly generated reply has independent Orpheus Read aloud without changing model or draft',async(page,context)=>{
+    await setup(page,context);await page.locator('#model-selector').selectOption(model);await page.waitForFunction(()=>!modelSaving);
+    await page.locator('#prompt-input').fill('Groq turn');await page.locator('#send-button').click();await page.waitForFunction(()=>!isRequestInProgress);
+    await page.getByRole('button',{name:'Read aloud',exact:true}).nth(1).waitFor();await page.locator('#prompt-input').fill('Untouched draft');
+    await play(page,1);assert.equal((await control(page,'inspect')).chunks.at(-1),'Synthetic Groq reply');
+    assert.equal(await page.locator('#model-selector').inputValue(),model);assert.equal(await page.locator('#prompt-input').inputValue(),'Untouched draft');
+    await page.reload();assert.equal(await page.getByRole('button',{name:'Read aloud',exact:true}).count(),2);
+    assert.equal((await control(page,'inspect')).calls,1);
+  });
+  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Read aloud controls fit '+width+'px with focus and draft preserved',async(page,context)=>{
+    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await page.locator('#prompt-input').fill('My draft');await play(page);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    const box=await page.getByRole('button',{name:'Read aloud',exact:true}).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'My draft');
+    if(process.env.SPEECH_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SPEECH_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+  },{viewport:{width,height:844}});
+},{speech:true,groq:true}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

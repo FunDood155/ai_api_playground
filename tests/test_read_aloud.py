@@ -1,0 +1,215 @@
+"""Read Aloud offline privacy, selection, limits and transport regressions."""
+import io
+import json
+import wave
+from copy import deepcopy
+from email.message import Message
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from groq_speech import GroqSpeech, SpeechError, ENDPOINT, MODEL, MAX_AUDIO_BYTES, valid_wav
+from groq_provider import NoRedirects
+from read_aloud import speech_chunks, digest, PlaybackPlans
+from support import load_test_app
+from exchange_fixture import ExchangeDatabase
+
+
+def wav_bytes():
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as wav:
+        wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000); wav.writeframes(b'\0\0'*240)
+    return buffer.getvalue()
+
+
+def transport(data=None, mime='audio/wav', status=200):
+    response=Mock();response.status=status;response.read.return_value=wav_bytes() if data is None else data
+    response.headers=Message();response.headers['Content-Type']=mime
+    response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+    opener=Mock();opener.open.return_value=response
+    return opener
+
+
+class SpeechTransportTests(TestCase):
+    def test_one_fixed_request_headers_and_valid_pcm_wav(self):
+        opener=transport()
+        with patch('groq_speech.build_opener',return_value=opener) as factory:
+            self.assertEqual(GroqSpeech('synthetic-speech-only').generate('Hello.'),wav_bytes())
+        self.assertIsInstance(factory.call_args.args[0],NoRedirects)
+        self.assertEqual(opener.open.call_count,1);req=opener.open.call_args.args[0]
+        self.assertEqual(req.full_url,ENDPOINT);self.assertEqual(req.get_method(),'POST')
+        self.assertEqual(dict(req.header_items()),{'Authorization':'Bearer synthetic-speech-only','Content-type':'application/json','User-agent':'TARVX/1.0'})
+        self.assertEqual(json.loads(req.data),dict(model=MODEL,input='Hello.',voice='autumn',response_format='wav'))
+        self.assertEqual(opener.open.call_args.kwargs,{'timeout':45})
+        self.assertEqual(opener.open.return_value.read.call_args.args,(MAX_AUDIO_BYTES+1,))
+
+    def test_missing_key_and_bad_input_never_send(self):
+        with patch('groq_speech.build_opener') as outbound:
+            with self.assertRaises(SpeechError):GroqSpeech(None).generate('Hello')
+            for text in ('', ' '*20, 'a'*201, None):
+                with self.assertRaises(SpeechError):GroqSpeech('synthetic').generate(text)
+            outbound.assert_not_called()
+
+    def test_provider_rejections_are_safe_single_attempts(self):
+        for code in (400,401,403,404,422,429,500,502,503,504,302,307):
+            opener=Mock();opener.open.side_effect=HTTPError(ENDPOINT,code,'PRIVATE KEY AND BODY',{},io.BytesIO(b'PRIVATE'))
+            with patch('groq_speech.build_opener',return_value=opener):
+                with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
+            self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
+            self.assertEqual(caught.exception.outcome,'unknown' if code in (504,302,307) else 'rejected')
+
+    def test_ambiguous_transports_and_invalid_audio_never_retry(self):
+        for error in (TimeoutError('PRIVATE'),URLError('PRIVATE')):
+            opener=Mock();opener.open.side_effect=error
+            with patch('groq_speech.build_opener',return_value=opener):
+                with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
+            self.assertEqual(caught.exception.outcome,'unknown');self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
+        for data,mime,status in [(b'not audio','audio/wav',200),(wav_bytes(),'text/html',200),(b'x'*(MAX_AUDIO_BYTES+1),'audio/wav',200),(wav_bytes()[:-2],'audio/wav',200),(wav_bytes(),'audio/wav',201)]:
+            opener=transport(data,mime,status)
+            with patch('groq_speech.build_opener',return_value=opener):
+                with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
+            self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
+        self.assertFalse(valid_wav(b'RIFF'+b'\0'*100))
+
+
+class SpeechTextTests(TestCase):
+    def test_normalization_preserves_words_without_markdown_or_directions(self):
+        text,chunks=speech_chunks('# Hello **world**\n\n[Visit](https://example.invalid) [cheerful]\n```python\nprint("Hello")\n```\n<script>PRIVATE</script>')
+        self.assertEqual(text,'Hello world Visit cheerful print("Hello")')
+        self.assertEqual(chunks,[text]);self.assertNotIn('PRIVATE',text)
+        self.assertIn('alert',speech_chunks('```html\n<script>alert(1)</script>\n```')[0])
+
+    def test_bounded_chunks_natural_boundaries_and_no_lost_content(self):
+        for source in ['Word. '*190, 'x'*1200, 'Sentence, with some words. '*35, 'café résumé 123. '*40]:
+            text,chunks=speech_chunks(source)
+            self.assertLessEqual(len(chunks),8);self.assertTrue(all(0<len(c)<=200 for c in chunks))
+            self.assertEqual(''.join(chunks).replace(' ',''),text.replace(' ',''))
+        self.assertEqual(speech_chunks('x'*200)[1],['x'*200])
+
+    def test_blank_non_english_mixed_and_over_limit_fail_before_speech(self):
+        for source in ['', '** **', '🙂', 'a'*1201, 'Hello வணக்கம்', '你好', 'x'*100001]:
+            with self.assertRaises(ValueError):speech_chunks(source)
+
+    def test_plan_claims_are_ordered_bounded_and_duplicates_terminal(self):
+        plans=PlaybackPlans();token=plans.prepare(1,1,'2','fingerprint',2)
+        plans.claim(1,1,'2','fingerprint',token,0)
+        for args in [(1,1,'2','fingerprint',token,0),(2,1,'2','fingerprint',token,1)]:
+            with self.assertRaises(SpeechError):plans.claim(*args)
+        with self.assertRaises(SpeechError):plans.prepare(1,1,'2','fingerprint',2)
+        plans.finish(1,True)
+        with self.assertRaises(SpeechError):plans.claim(1,1,'2','fingerprint',token,1)
+
+
+class ReadAloudRoutes(TestCase):
+    @classmethod
+    def setUpClass(cls):cls.module=load_test_app()
+
+    def setUp(self):
+        self.module.client.reset_mock()
+        self.db=self.module.supabase=ExchangeDatabase()
+        self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',model_id='gemini-3.6-flash',created_at='2026-11-15T00:00:00Z',fallback_mode='off',fallback_models=[]) for i in (1,2)]
+        self.db.records['messages']=[dict(id=1,conversation_id=1,role='user',status='completed',content='Question',verified_prompt=True,managed_prompt=True),dict(id=2,conversation_id=1,role='ai',status=None,content='Hello **world**.',reply_to_message_id=1),dict(id=3,conversation_id=2,role='user',status='completed',content='Foreign'),dict(id=4,conversation_id=2,role='ai',status=None,content='PRIVATE',reply_to_message_id=3)]
+        self.provider=self.module.speech_client=Mock(configured=True)
+        self.provider.generate.return_value=wav_bytes()
+        self.user=self.module.app.test_client()
+        with self.user.session_transaction() as session:session.update(user_id=1,username='Account 1',dashboard_csrf='test-token')
+
+    def post(self,body=None,cid=1,client=None,csrf='test-token'):
+        return (client or self.user).post('/conversation/'+str(cid)+'/read-aloud',json=body or self.body(),headers={'X-CSRF-Token':csrf})
+
+    def body(self):return dict(message_id='2',content_digest=digest(self.db.records['messages'][1]['content']))
+    def prepare(self):
+        result=self.post();self.assertEqual(result.status_code,200,result.json);return {**self.body(),'playback_id':result.json['playback_id'],'chunk_index':0}
+
+    def test_owned_plan_and_wav_are_private_read_only_and_provider_independent(self):
+        for model in ('gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'):
+            self.db.records['messages'][1]['ai_model_id']=model
+            before=deepcopy(self.db.records['messages']);body=self.prepare();result=self.post(body)
+            self.assertEqual(result.status_code,200);self.assertEqual(result.data,wav_bytes());self.assertEqual(result.mimetype,'audio/wav')
+            self.assertIn('no-store',result.headers['Cache-Control']);self.assertEqual(result.headers['Cross-Origin-Resource-Policy'],'same-origin')
+            self.assertEqual(self.db.records['messages'],before);self.assertEqual(self.db.rpc_calls,[])
+            self.assertEqual(self.provider.generate.call_args.args,('Hello world.',))
+        self.module.client.chats.create.assert_not_called()
+
+    def test_auth_csrf_foreign_roles_status_and_untrusted_text_block_outbound(self):
+        self.assertEqual(self.post(client=self.module.app.test_client()).status_code,401)
+        self.assertEqual(self.post(csrf='bad').status_code,403)
+        for body,cid in [({**self.body(),'message_id':'4'},1),({**self.body(),'message_id':'4'},2),({**self.body(),'text':'PRIVATE'},1),({**self.body(),'version_id':str(uuid4())},1),({**self.body(),'message_id':'1'},1)]:
+            self.assertIn(self.post(body,cid).status_code,(400,404))
+        for status in ('failed','pending','canceled','superseded'):
+            self.db.records['messages'][0]['status']=status
+            self.assertEqual(self.post().status_code,404)
+        self.db.records['messages'][0]['status']='completed'
+        for status in ('failed','pending','canceled','superseded'):
+            self.db.records['messages'][1]['status']=status
+            self.assertEqual(self.post().status_code,404)
+        self.provider.generate.assert_not_called()
+
+    def test_missing_key_long_blank_mixed_and_stale_reject_before_provider(self):
+        self.provider.configured=False;self.assertEqual(self.post().status_code,503);self.provider.configured=True
+        self.assertEqual(self.post(dict(message_id='2',content_digest='0'*64)).status_code,409)
+        for text in ('x'*1201,'** **','Hello வணக்கம்'):
+            self.db.records['messages'][1]['content']=text;self.assertEqual(self.post().status_code,400)
+        self.provider.generate.assert_not_called()
+
+    def test_sequential_chunks_duplicate_out_of_order_failure_no_replay(self):
+        self.db.records['messages'][1]['content']='Hello world. '*25
+        body=self.prepare();self.assertEqual(self.provider.generate.call_count,0)
+        self.assertEqual(self.post(dict(body,chunk_index=1)).status_code,409)
+        self.assertEqual(self.post(body).status_code,200)
+        self.assertEqual(self.post(body).status_code,409)
+        self.provider.generate.side_effect=SpeechError('Quota reached',429)
+        self.assertEqual(self.post(dict(body,chunk_index=1)).status_code,429)
+        self.assertEqual(self.post(dict(body,chunk_index=1)).status_code,409)
+        self.assertEqual(self.provider.generate.call_count,2)
+
+    def test_selection_changed_or_deleted_during_transport_never_returns_audio(self):
+        body=self.prepare()
+        def change(text):self.db.records['messages'][1]['content']='Changed';return wav_bytes()
+        self.provider.generate.side_effect=change
+        self.assertEqual(self.post(body).status_code,409)
+        self.assertEqual(self.post(body).status_code,409)
+        self.assertEqual(self.provider.generate.call_count,1)
+
+    def test_prompt_reference_for_new_and_legacy_responses(self):
+        for linked in (True,False):
+            if not linked:self.db.records['messages'][1].pop('reply_to_message_id',None)
+            result=self.post(dict(prompt_id='1',content_digest=digest('Hello **world**.')))
+            self.assertEqual(result.status_code,200,result.json);self.assertEqual(result.json['message_id'],'2')
+        self.provider.generate.assert_not_called()
+
+    def test_effective_edited_regenerated_and_canceled_history_is_authoritative(self):
+        # Use actual edit/version route fixtures to select completed variants.
+        self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Edited reply',model_version='synthetic',usage_metadata=None)
+        response=self.user.post('/conversation/1/regeneration/edit',json={'prompt_id':1,'prompt':'Edited question','request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(response.status_code,200,response.json)
+        self.assertEqual(self.post(self.body()).status_code,409)
+        selected=dict(message_id='2',content_digest=digest('Edited reply'))
+        plan=self.post(selected);self.assertEqual(plan.status_code,200,plan.json)
+        audio=self.post({**selected,'playback_id':plan.json['playback_id'],'chunk_index':0})
+        self.assertEqual(audio.status_code,200);self.assertEqual(self.provider.generate.call_args.args,('Edited reply',))
+
+    def test_canceled_edit_and_unselected_regeneration_cannot_be_spoken(self):
+        self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Edited reply',model_version='synthetic',usage_metadata=None)
+        rid=str(uuid4())
+        edit=self.user.post('/conversation/1/regeneration/edit',json={'prompt_id':1,'prompt':'Edited question','request_id':rid},headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(edit.status_code,200,edit.json)
+        cancel=self.user.post('/conversation/1/regeneration/edit/cancel',json={'answer_id':2,'request_id':rid},headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(cancel.json['state'],'restored')
+        self.assertEqual(self.post(dict(message_id='2',content_digest=digest('Edited reply'))).status_code,409)
+        self.assertEqual(self.post(self.body()).status_code,200)
+        self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='New selected reply',model_version='synthetic',usage_metadata=None)
+        regen=self.user.post('/conversation/1/regeneration',json={'answer_id':2,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(regen.status_code,200,regen.json)
+        self.assertEqual(self.post(self.body()).status_code,409)
+        self.assertEqual(self.post(dict(message_id='2',content_digest=digest('New selected reply'))).status_code,200)
+        self.provider.generate.assert_not_called()
+
+    def test_database_errors_are_not_reflected_and_invalid_bodies_do_not_generate(self):
+        for bad in ({'message_id':True,'content_digest':'0'*64},{'message_id':'9'*20,'content_digest':'0'*64},{'prompt_id':'3','content_digest':'0'*64}):
+            self.assertIn(self.post(bad).status_code,(400,404))
+        self.module.supabase=Mock();self.module.supabase.table.side_effect=ValueError('PRIVATE DB BODY AND KEY')
+        result=self.post();self.assertEqual(result.status_code,503);self.assertNotIn('PRIVATE',str(result.json))
+        self.provider.generate.assert_not_called()

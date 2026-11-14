@@ -3,6 +3,7 @@
 | Document | How to use it |
 | --- | --- |
 | [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
+| [Read Aloud](read-aloud.md) | User-triggered Orpheus speech, owned selections, chunk limits, playback and local acceptance. |
 | [Groq provider](groq-provider.md) | Three Groq text models, production/preview boundaries, optional configuration and local acceptance. |
 | [Prompt assistance](prompt-assistance.md) | Gemini draft rewriting, safe Undo, six static suggestions and verification limits. |
 | [Feedback & Support](feedback-support.md) | Private reports, feedback/reviews, diagnostic consent, rate limits and manual activation. |
