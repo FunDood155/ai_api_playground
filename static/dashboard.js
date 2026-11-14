@@ -119,7 +119,7 @@ if (modeSelect) {
     const backups = document.getElementById("backup-fields");
     const selects = backups ? backups.querySelectorAll("select") : [];
     function syncBackups() {
-        const groq = document.getElementById("default-model")?.value === "groq:openai/gpt-oss-20b";
+        const groq = document.getElementById("default-model")?.value.startsWith("groq:");
         const note = document.getElementById("default-provider-note");if (note) note.hidden=!groq;
         modeSelect.disabled=groq;
         const custom = !groq && modeSelect.value === "custom";

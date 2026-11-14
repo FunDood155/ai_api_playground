@@ -3,12 +3,12 @@
 const assert=require('node:assert/strict');
 const main=require('./regeneration.cjs');
 main(async({scenario,open})=>{
-  await scenario('Groq disables regenerate/edit-and-resend and restores Gemini controls while retaining version viewing',async(page,context)=>{
+  for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'])await scenario(model+' Groq disables regenerate/edit-and-resend and restores Gemini controls while retaining version viewing',async(page,context)=>{
     await open(page,context);
     const regenerate=page.locator('#message-2').getByRole('button',{name:'Regenerate',exact:true});
     const edit=page.locator('#message-1').getByRole('button',{name:'Edit sent prompt'});
     await regenerate.waitFor();
-    await page.locator('#model-selector').selectOption('groq:openai/gpt-oss-20b');
+    await page.locator('#model-selector').selectOption(model);
     await page.waitForFunction(()=>!modelSaving);
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='true');
     assert.equal(await edit.isDisabled(),true);

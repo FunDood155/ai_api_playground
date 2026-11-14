@@ -151,7 +151,7 @@ def create_conversation_chat(conversation_id, user_id, model_id, before_id=None)
             raise ValueError("Groq regeneration is not supported.")
         history = load_groq_history(supabase, conversation_id, user_id)
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
-        return groq_client.chat(history, instruction)
+        return groq_client.chat(history, instruction, model_id=model_id)
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
     instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
     config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}

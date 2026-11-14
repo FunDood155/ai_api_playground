@@ -2,7 +2,8 @@
 from copy import deepcopy
 from threading import Event
 from types import SimpleNamespace
-from groq_provider import GroqHTTPError, GroqUnknownOutcome, API_MODEL
+from groq_provider import GroqHTTPError, GroqUnknownOutcome, GroqProvider
+from model_fallback import GROQ_MODEL
 
 
 class FakeGroq:
@@ -13,14 +14,15 @@ class FakeGroq:
         self.release=Event();self.release.set()
         self.started=Event()
 
-    def chat(self, history, instruction=None):
+    def chat(self, history, instruction=None, model_id=GROQ_MODEL):
+        api_model=GroqProvider.api_model(model_id)
         def send(prompt):
-            self.calls.append({'history':deepcopy(history),'prompt':prompt,'instruction':instruction})
+            self.calls.append({'history':deepcopy(history),'prompt':prompt,'instruction':instruction,'model_id':model_id})
             self.started.set()
             if not self.release.wait(30):raise GroqUnknownOutcome('Synthetic interruption')
             failure=self.failure;self.failure=None
             if failure=='unknown':raise GroqUnknownOutcome('Synthetic interruption')
-            if failure=='empty':return SimpleNamespace(text='',model_version=API_MODEL,usage_metadata=None)
+            if failure=='empty':return SimpleNamespace(text='',model_version=api_model,usage_metadata=None)
             if failure:raise GroqHTTPError(int(failure))
-            return SimpleNamespace(text='Synthetic Groq **reply**',model_version=API_MODEL,usage_metadata=SimpleNamespace(total_token_count=9))
+            return SimpleNamespace(text='Synthetic Groq **reply**',model_version=api_model,usage_metadata=SimpleNamespace(total_token_count=9))
         return SimpleNamespace(send_message=send)

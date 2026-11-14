@@ -1,10 +1,18 @@
 # Groq provider (Feature 12B)
 
-TARVX offers **Groq · GPT-OSS 20B** alongside the three existing Gemini models.
-The internal ID is `groq:openai/gpt-oss-20b`; the fixed Groq API ID is
-`openai/gpt-oss-20b`. The default remains `gemini-3.6-flash`. Feature 12A is
-not included. No dependency or database migration is required: existing text
-model fields and the owner-checked completion RPC store the attribution.
+TARVX offers three Groq models alongside the three existing Gemini models.
+The default remains `gemini-3.6-flash`; skipped Feature 12A is not included.
+
+| Label | Internal ID | Groq API ID | Status |
+| --- | --- | --- | --- |
+| Groq · GPT-OSS 20B | `groq:openai/gpt-oss-20b` | `openai/gpt-oss-20b` | Production; existing |
+| Groq · GPT-OSS 120B | `groq:openai/gpt-oss-120b` | `openai/gpt-oss-120b` | Production |
+| Groq · Qwen 3.8 27B | `groq:qwen/qwen3.8-27b` | `qwen/qwen3.8-27b` | Preview; may be discontinued at short notice |
+
+All three use the same optional private server key and fixed chat endpoint.
+TARVX accepts only text in this feature, including for Qwen; no images, voice,
+tools, new dependency or database migration is added. Existing string fields and
+the owner-checked completion RPC store model-specific attribution.
 
 ## Configuration and model access
 
@@ -13,13 +21,17 @@ and restart Flask. Never share the key or commit `.env`. A missing Groq key
 leaves Gemini usable and blocks Groq before message creation. The availability
 panel reports configuration only; it does not validate the key, access or quota.
 
-Official Groq documentation reviewed on 2026-11-14 lists GPT-OSS 20B as a
-production text model. Groq offers a free plan and names this model as a
-replacement in its free/developer-tier deprecation guidance. Exact eligibility,
-quota and connectivity for the user's project remain unverified. No billing
-upgrade or live provider request was performed by Work.
+Official Groq documentation reviewed on 2026-11-15 lists both GPT-OSS models
+as production and Qwen 3.8 27B as preview. Groq's deprecation guidance names Qwen
+3.8 as a replacement for free/developer-tier usage; exact account access and
+quotas must be checked privately. The user reports real GPT-OSS 20B replies and
+follow-up context after the User-Agent fix. Live access for the two new models,
+remaining regressions and final acceptance are still outstanding. Work used no
+real credentials or live provider calls and performed no billing upgrade.
 
 - [Model](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+- [GPT-OSS 120B](https://console.groq.com/docs/model/openai/gpt-oss-120b)
+- [Qwen 3.8 27B](https://console.groq.com/docs/model/qwen/qwen3.8-27b)
 - [Supported models](https://console.groq.com/docs/models)
 - [Deprecations](https://console.groq.com/docs/deprecations)
 - [Limits](https://console.groq.com/docs/rate-limits)
@@ -42,10 +54,17 @@ returned nonnegative integer token counts.
 Each ordinary Groq send makes one bounded request (90-second timeout, 4 MiB
 response limit), with no redirects, transport retries, streaming or tools.
 The existing `urllib` request explicitly sends `User-Agent: TARVX/1.0`.
-Before this patch, the user locally observed default-User-Agent model-catalog
+Before the earlier User-Agent fix, the user observed default-User-Agent model-catalog
 requests returning HTTP 403, while the same key with this header returned 200.
-This motivates the focused header fix; mocked tests and that catalog check do
-not establish successful live chat completions, which still require local acceptance.
+That catalog check alone did not establish live chat success; the later
+user-confirmed 20B replies are recorded above. New-model live testing remains open.
+An explicit internal-to-API allowlist rejects arbitrary IDs before transport.
+The selected ID reaches the adapter and the returned model must match it exactly.
+GPT-OSS keeps `include_reasoning: false`; Qwen uses the documented
+`reasoning_format: hidden` instead (these parameters are never combined).
+Only final assistant content is returned; separate reasoning/tool fields are
+ignored. Unexpected inline `<think>` tags cause an unknown result without saving
+or automatic retry, rather than guessing which portion is safe final text.
 Groq's effective fallback is **Off**. Stored Gemini backup preferences are
 suspended and restored on switching back, never used to rescue Groq. Gemini's
 original model order and maximum three attempts are unchanged.
@@ -79,7 +98,7 @@ failures/unknown outcomes, Quick Prompts, Auto Repeat/Stop, defaults and all sev
 themes at desktop and narrow widths. See Work's completion report for executed
 regression suites and results. Mocks do not establish live integration.
 
-### Executed offline checks
+### Historical initial-integration offline checks
 
 | Check | Passed |
 | --- | ---: |
@@ -97,17 +116,40 @@ No real key, provider request or database connection was used. Other optional
 browser suites were not rerun for this feature; this is not local Chrome or live
 Supabase/Groq acceptance.
 
+### Two-model follow-up verification
+
+Run `python tools/run_tests.py`, `node tests/browser/groq_provider.cjs` and
+`node tests/browser/groq_auxiliary.cjs` using the existing harness prerequisites.
+The expanded checks cover exact routing and response matching, final-only
+Qwen extraction, all three model selectors/defaults, provider switching and
+saved attribution, per-model errors/availability, Quick Prompts/Auto Repeat,
+Gemini-only guards and responsive controls. See the implementation report for
+this follow-up's scope; the table above is earlier evidence.
+
+Follow-up results: **321 Python tests, 64 Groq chat/browser scenarios and 3
+auxiliary browser scenarios passed**, using only synthetic providers/credentials.
+JavaScript syntax and changed-line checks passed. Three light-theme layout cases
+were repeated for screenshots; the 320px view was visually reviewed. Browser
+regressions outside these focused suites were not rerun for this follow-up.
+
 ## Required local acceptance before merge
 
-1. Restart the locally configured app. Choose Groq, verify the fallback explanation,
-   send a short prompt and a follow-up, then refresh/reopen and check reply labels.
-2. Switch to Gemini, verify saved backups and send again. Check existing history,
+1. At both **Organization → Limits** and **Project → Limits**, add the two new
+   exact API model IDs to the allowed list while keeping GPT-OSS 20B allowed.
+   The handoff reports both lists previously allowed only 20B; catalog presence
+   does not establish permission. Keep the same key and do not upgrade billing.
+2. Restart the locally configured app. Send a short prompt and follow-up separately
+   with GPT-OSS 120B and Qwen, refresh/reopen and check labels/final-only content.
+   Switch 20B → 120B → Qwen in one conversation to check context continuity.
+3. Switch to Gemini, verify saved backups and send again. Check existing history,
    tone preferences, Gemini rewrite/regeneration and Feedback & Support context.
-3. Send a Quick Prompt and run one Auto Repeat iteration with Groq. Verify unsent
+4. Send a Quick Prompt and run one Auto Repeat iteration with Groq. Verify unsent
    draft preservation and Stop. Confirm Groq rewrite/edit-and-resend are explained
    and disabled while static suggestions/Undo remain usable.
-4. Inspect exports/analytics and your GroqCloud usage/limits privately. Confirm
+5. Inspect exports/analytics and your GroqCloud usage/limits privately. Confirm
    free-plan access and no billing upgrade. Report failures without secrets.
 
-Real Groq connectivity, project-specific access/quota, live Supabase completion
-and local Chrome acceptance remain unverified until these checks are performed.
+New-model Groq connectivity, project-specific access/quota, live Supabase
+completion regressions and final local Chrome acceptance remain unverified
+until these checks are performed. Prior user-confirmed 20B chat is not proof
+of either new model or final feature acceptance.

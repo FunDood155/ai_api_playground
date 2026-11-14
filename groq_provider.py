@@ -1,8 +1,10 @@
 """One fixed Groq text-chat endpoint. No SDK, redirects, retries or raw payload logs."""
 import json
+import re
 from types import SimpleNamespace
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
+from model_fallback import GROQ_MODEL, GROQ_API_MODELS
 
 API_MODEL = 'openai/gpt-oss-20b'
 ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions'
@@ -33,18 +35,32 @@ class GroqProvider:
     def configured(self):
         return bool(self._key.strip())
 
-    def chat(self, history, instruction=None):
+    def chat(self, history, instruction=None, model_id=GROQ_MODEL):
+        self.api_model(model_id)
         provider = self
         class Chat:
             def send_message(self, prompt):
-                return provider.generate(history, prompt, instruction)
+                return provider.generate(history, prompt, instruction, model_id=model_id)
         return Chat()
 
-    def generate(self, history, prompt, instruction=None):
+    @staticmethod
+    def api_model(model_id):
+        if not isinstance(model_id, str) or model_id not in GROQ_API_MODELS:
+            raise ValueError('Unsupported Groq model.')
+        return GROQ_API_MODELS[model_id]
+
+    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL):
+        api_model = self.api_model(model_id)
         if not self.configured:
             raise ValueError('Groq is not configured on this server.')
         messages = ([{'role':'system','content':instruction}] if instruction else []) + history + [{'role':'user','content':prompt}]
-        body = {'model':API_MODEL, 'messages':messages, 'stream':False, 'include_reasoning':False}
+        body = {'model':api_model, 'messages':messages, 'stream':False}
+        # GPT-OSS does not support reasoning_format. Qwen's hidden format
+        # returns only the final answer; never combine these two parameters.
+        if api_model == 'qwen/qwen3.8-27b':
+            body['reasoning_format'] = 'hidden'
+        else:
+            body['include_reasoning'] = False
         request = Request(ENDPOINT, data=json.dumps(body).encode('utf-8'), method='POST',
                           headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json',
                                    'User-Agent':'TARVX/1.0'})
@@ -58,7 +74,7 @@ class GroqProvider:
             if len(raw)>MAX_RESPONSE_BYTES:
                 raise ValueError
             data = json.loads(raw)
-            if not isinstance(data,dict) or data.get('model') != API_MODEL:
+            if not isinstance(data,dict) or data.get('model') != api_model:
                 raise ValueError
             choices=data.get('choices')
             if not isinstance(choices,list) or len(choices)!=1 or not isinstance(choices[0],dict):
@@ -75,13 +91,16 @@ class GroqProvider:
             text=text or ''
             if '\x00' in text:
                 raise ValueError
+            if re.search(r'<\s*/?\s*think\b', text, re.IGNORECASE):
+                # Do not guess where an unexpected inline reasoning trace ends.
+                raise ValueError
             usage=data.get('usage')
             usage=usage if isinstance(usage,dict) else {}
             normalized={}
             for source,target in [('prompt_tokens','prompt_token_count'),('completion_tokens','candidates_token_count'),('total_tokens','total_token_count')]:
                 value=usage.get(source)
                 if type(value) is int and value>=0:normalized[target]=value
-            return SimpleNamespace(text=text, model_version=API_MODEL, usage_metadata=SimpleNamespace(**normalized))
+            return SimpleNamespace(text=text, model_version=api_model, usage_metadata=SimpleNamespace(**normalized))
         except HTTPError as error:
             code=error.code
             error.close()

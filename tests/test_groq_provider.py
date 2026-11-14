@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
 from groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome, NoRedirects, API_MODEL, ENDPOINT
-from model_fallback import (MODEL_CATALOG, GROQ_MODEL, DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER,
+from model_fallback import (MODEL_CATALOG, GROQ_MODEL, GROQ_API_MODELS, DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER,
     resolve_model_attempts, normalize_backup_models, run_model_fallback)
 from conversation_history import load_groq_history
 from support import load_test_app
@@ -44,6 +44,53 @@ class GroqAdapterTests(TestCase):
         self.assertEqual(result.text,'Safe final text');self.assertNotIn('PRIVATE',str(result));self.assertNotIn('offline-groq',str(result))
         self.assertEqual(vars(result.usage_metadata),dict(prompt_token_count=3,candidates_token_count=5,total_token_count=8))
         self.assertIsNone(NoRedirects().redirect_request(req,None,307,'redirect',{},'https://untrusted.invalid'))
+
+    def test_all_three_models_use_exact_mapping_and_one_bounded_request(self):
+        self.assertEqual(GROQ_API_MODELS,{
+            'groq:openai/gpt-oss-20b':'openai/gpt-oss-20b',
+            'groq:openai/gpt-oss-120b':'openai/gpt-oss-120b',
+            'groq:qwen/qwen3.8-27b':'qwen/qwen3.8-27b'})
+        for internal,api in GROQ_API_MODELS.items():
+            with self.subTest(model=internal):
+                opener=self.setup_transport(dict(response_body(),model=api))
+                with patch('groq_provider.build_opener',return_value=opener) as factory:
+                    result=GroqProvider('offline-groq-test-key').chat([], 'Tone',model_id=internal).send_message('Prompt')
+                self.assertEqual(opener.open.call_count,1);self.assertIsInstance(factory.call_args.args[0],NoRedirects)
+                req=opener.open.call_args.args[0];body=json.loads(req.data)
+                self.assertEqual(req.full_url,ENDPOINT);self.assertEqual(req.get_method(),'POST')
+                self.assertEqual(req.get_header('User-agent'),'TARVX/1.0')
+                self.assertEqual(req.get_header('Authorization'),'Bearer offline-groq-test-key')
+                self.assertEqual(req.get_header('Content-type'),'application/json')
+                self.assertEqual(opener.open.call_args.kwargs['timeout'],90)
+                self.assertEqual(body['model'],api);self.assertIs(body['stream'],False)
+                if api.startswith('qwen/'):
+                    self.assertEqual(body['reasoning_format'],'hidden');self.assertNotIn('include_reasoning',body)
+                else:
+                    self.assertIs(body['include_reasoning'],False);self.assertNotIn('reasoning_format',body)
+                self.assertEqual(result.model_version,api);self.assertEqual(result.text,'Safe final text')
+                self.assertNotIn('PRIVATE TRACE',str(result))
+                self.assertEqual(body['messages'],[{'role':'system','content':'Tone'},{'role':'user','content':'Prompt'}])
+
+    def test_unsupported_model_never_constructs_transport(self):
+        for model in ['openai/gpt-oss-120b','groq:other','groq:qwen/qwen3-32b',None,[],{},'gemini-3.6-flash']:
+            with patch('groq_provider.build_opener') as transport:
+                with self.assertRaises(ValueError):GroqProvider('offline').generate([],'Prompt',model_id=model)
+                with self.assertRaises(ValueError):GroqProvider('offline').chat([],model_id=model)
+                transport.assert_not_called()
+
+    def test_all_models_reject_mismatched_response_and_inline_reasoning_without_retry(self):
+        for internal,api in GROQ_API_MODELS.items():
+            for content,returned in [('Answer','wrong-model'),('<think>PRIVATE</think>Answer',api),
+                                     ('<THINK>PRIVATE',api),('PRIVATE</think>Answer',api)]:
+                data=response_body();data['model']=returned;data['choices'][0]['message']['content']=content
+                opener=self.setup_transport(data)
+                with patch('groq_provider.build_opener',return_value=opener):
+                    with self.assertRaises(GroqUnknownOutcome):GroqProvider('offline').generate([],'Prompt',model_id=internal)
+                self.assertEqual(opener.open.call_count,1)
+        with self.assertRaises(ValueError):run_model_fallback(list(GROQ_API_MODELS),Mock())
+        for internal in GROQ_API_MODELS:
+            for mode in ['auto','custom','off']:
+                self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),[internal])
 
     def test_missing_key_never_opens_transport(self):
         with patch('groq_provider.build_opener') as transport:
@@ -81,7 +128,7 @@ class GroqAdapterTests(TestCase):
         self.assertFalse(hasattr(result,'reasoning'));self.assertFalse(hasattr(result,'tool_calls'))
 
     def test_only_one_groq_model_and_no_cross_provider_fallback(self):
-        self.assertEqual([m for m in MODEL_CATALOG if m.startswith('groq:')],[GROQ_MODEL])
+        self.assertEqual([m for m in MODEL_CATALOG if m.startswith('groq:')],list(GROQ_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
         self.assertEqual(AUTO_BACKUP_ORDER,('gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.8-flash'))
         for mode in ['auto','custom','off']:self.assertEqual(resolve_model_attempts(GROQ_MODEL,mode,['gemini-3.8-flash']),[GROQ_MODEL])
@@ -171,10 +218,11 @@ class GroqRoutes(TestCase):
 
     def test_availability_does_not_send_groq_id_to_gemini(self):
         response=self.user.get('/models/availability')
-        groq=next(m for m in response.json['models'] if m['model_id']==GROQ_MODEL);self.assertEqual(groq['status'],'not_checked')
+        groq=[m for m in response.json['models'] if m['model_id'] in GROQ_API_MODELS]
+        self.assertEqual(len(groq),3);self.assertTrue(all(m['status']=='not_checked' for m in groq))
         self.assertTrue(all(c.kwargs['model'].startswith('gemini-') for c in self.module.client.models.get.call_args_list))
         self.module.groq_client=GroqProvider(None)
-        self.assertEqual(next(m for m in self.user.get('/models/availability').json['models'] if m['model_id']==GROQ_MODEL)['status'],'not_configured')
+        self.assertTrue(all(m['status']=='not_configured' for m in self.user.get('/models/availability').json['models'] if m['model_id'] in GROQ_API_MODELS))
 
     def test_owned_effective_history_excludes_failed_pending_and_foreign_and_keeps_tone(self):
         self.db.records['messages']=[dict(id=i,conversation_id=cid,role=role,status=status,content=text) for i,cid,role,status,text in [
@@ -208,6 +256,43 @@ class GroqRoutes(TestCase):
         self.assertEqual(account['default_fallback_models'],['gemini-3.8-flash'])
         self.assertIn(GROQ_MODEL.encode(),self.user.get('/').data)
         self.assertEqual(self.db.records['conversations'][0]['model_id'],DEFAULT_GEMINI_MODEL)
+
+    def test_invalid_final_content_stays_unknown_without_persisting_assistant_or_replaying(self):
+        for internal,api in GROQ_API_MODELS.items():
+            for content,returned in [('<think>PRIVATE</think>Answer',api),('Answer','mismatched-model')]:
+                self.db.records['messages']=[]
+                data=response_body();data['model']=returned;data['choices'][0]['message']['content']=content
+                opener=GroqAdapterTests().setup_transport(data)
+                with patch('groq_provider.build_opener',return_value=opener):
+                    result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Hello'))
+                self.assertEqual(result.json['outcome'],'unknown');self.assertFalse(result.json['retry_allowed'])
+                self.assertNotIn('PRIVATE',str(result.json));self.assertEqual(opener.open.call_count,1)
+                self.assertFalse(any(m['role']=='ai' for m in self.db.records['messages']))
+                self.assertEqual(self.db.records['messages'][0]['status'],'pending')
+        self.module.client.chats.create.assert_not_called()
+
+    def test_three_model_switching_routes_exact_requests_history_and_persisted_labels(self):
+        for internal,api in GROQ_API_MODELS.items():
+            self.assertEqual(self.post('/conversation/1/model',{'model_id':internal}).status_code,200)
+            for turn in range(2):
+                opener=GroqAdapterTests().setup_transport(dict(response_body(),model=api))
+                with patch('groq_provider.build_opener',return_value=opener):
+                    result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Next '+api))
+                self.assertEqual(result.status_code,200,result.json);self.assertEqual(opener.open.call_count,1)
+                body=json.loads(opener.open.call_args.args[0].data);self.assertEqual(body['model'],api)
+                self.assertEqual(len([m for m in body['messages'] if m['role']=='user']),len(self.db.rpc_calls))
+                self.assertEqual(result.json['model_used'],internal);self.assertEqual(result.json['model_version'],api)
+                self.assertEqual(self.db.rpc_calls[-1][1]['p_model_id'],internal);self.assertEqual(result.json['attempt_count'],1)
+            page=self.user.get('/?conversation_id=1').get_data(as_text=True)
+            self.assertIn('value="'+internal+'"',page);self.assertIn(MODEL_CATALOG[internal]['label'],page)
+            self.assertEqual(self.db.records['conversations'][0]['fallback_mode'],'custom')
+        exported=self.user.get('/export-conversation/1?format=json').get_data(as_text=True)
+        dashboard=self.user.get('/dashboard?range=all').get_data(as_text=True)
+        for internal in GROQ_API_MODELS:
+            self.assertIn(internal,exported);self.assertIn(MODEL_CATALOG[internal]['label'],dashboard)
+        self.module.client.chats.create.assert_not_called()
+        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_GEMINI_MODEL}).status_code,200)
+        self.assertEqual(self.db.records['conversations'][0]['fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
 
     def test_groq_attribution_is_carried_by_json_exports_and_dashboard(self):
         with patch.object(self.module.groq_client,'generate',return_value=self.generated):

@@ -8,6 +8,11 @@ in this allowlist. Their presence here does NOT prove a particular key has quota
 from time import perf_counter
 
 GROQ_MODEL = "groq:openai/gpt-oss-20b"
+GROQ_API_MODELS = {
+    GROQ_MODEL: "openai/gpt-oss-20b",
+    "groq:openai/gpt-oss-120b": "openai/gpt-oss-120b",
+    "groq:qwen/qwen3.8-27b": "qwen/qwen3.8-27b",
+}
 
 DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
 MAX_MODEL_ATTEMPTS = 3
@@ -42,6 +47,20 @@ MODEL_CATALOG = {
         "description": "GroqCloud hosted text chat; one attempt, no backups or cross-provider fallback.",
         "speed": "Fast", "strength": "General text chat",
         "cost": "Free-plan option; subject to Groq project limits",
+        "free_tier": True, "provider": "groq",
+    },
+    "groq:openai/gpt-oss-120b": {
+        "label": "Groq · GPT-OSS 120B",
+        "description": "Production GroqCloud text chat; one attempt, no backups or cross-provider fallback.",
+        "speed": "Fast", "strength": "General text chat and reasoning",
+        "cost": "Subject to Groq project access and quota",
+        "free_tier": True, "provider": "groq",
+    },
+    "groq:qwen/qwen3.8-27b": {
+        "label": "Groq · Qwen 3.8 27B",
+        "description": "Preview GroqCloud model, text-only in TARVX; may be discontinued at short notice. One attempt, no backups.",
+        "speed": "Fast", "strength": "Text chat and coding",
+        "cost": "Subject to Groq project access and quota",
         "free_tier": True, "provider": "groq",
     },
 }
