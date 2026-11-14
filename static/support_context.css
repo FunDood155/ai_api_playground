@@ -1,0 +1,3 @@
+.support-report-action { margin:6px 0 12px; }
+.support-report-action button { width:auto; padding:5px 9px; font-size:12px; background:var(--panel); color:var(--muted); border:1px solid var(--border); border-radius:6px; }
+.support-report-action button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }

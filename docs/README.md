@@ -4,6 +4,7 @@
 | --- | --- |
 | [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
 | [Prompt assistance](prompt-assistance.md) | Gemini draft rewriting, safe Undo, six static suggestions and verification limits. |
+| [Feedback & Support](feedback-support.md) | Private reports, feedback/reviews, diagnostic consent, rate limits and manual activation. |
 | [Prompt automation](prompt-automation.md) | Right Tools, conversation Quick Prompts, browser Auto Repeat and manual migration. |
 | [User prompt navigation](user-prompt-navigation.md) | Previous/Next prompt controls, viewport tracking, responsive suspension and verification limits. |
 | [First-time guided tour](walkthrough.md) | Account eligibility, manual relaunch, migration activation and local acceptance. |
@@ -29,5 +30,6 @@ whether the first three scripts have been applied to any specific database.
 | [Dashboard profile](../migrations/20261020_dashboard_profile.sql) | Adds profile preferences, theme and account creation time fields. Applied status unverified. |
 | [Owner-checked completion](../migrations/20261030180938_prepare_owner_checked_completion.sql) | **Review only / not applied.** Prepares v2 completion and tightens database privileges behind preflight gates. Runtime role, independent-session verification and rollout approval are still required. |
 | [Guided tour state](../migrations/20261113180926_first_time_walkthrough.sql) | Additive status field. **Not applied by Work.** Historical accounts remain exempt. |
+| [Feedback & Support](../migrations/20261114181413_feedback_support.sql) | Private submissions and atomic rate-limit/duplicate guard. **Not executed by Work; backend role verification required.** |
 | [Tools configuration](../migrations/20261114103140_user_prompt_automation.sql) | Additive per-conversation configuration. **Not executed by Work.** |
 | [Welcome and tone preferences](../migrations/20261113174650_welcome_tones.sql) | Additive account preferences. **Not applied by Work.** |

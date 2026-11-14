@@ -35,6 +35,7 @@
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js" integrity="sha384-fGlgqlm/GUgiVEyV6lvBJbxjprBPT1g0VoE9o/FjCWntEwOQYGqANQdFeFlqbObP" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='prompt_automation.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='support_context.css') }}">
 </head>
 
 <body class="tarvx-chat-page">
@@ -161,6 +162,7 @@
                 Help &amp; About
             </button>
 
+            <a href="{{ url_for('support_page') }}" class="account-menu-item"><span aria-hidden="true">?</span> Feedback &amp; Support</a>
             <div class="account-menu-divider"></div>
 
             <form method="POST" action="{{ url_for('logout') }}" class="logout-form">
@@ -897,6 +899,7 @@
 <script src="{{ url_for('static', filename='user_prompt_navigation.js') }}"></script>
 <script src="{{ url_for('static', filename='prompt_automation.js') }}"></script>
 
+<script src="{{ url_for('static', filename='support_context.js') }}"></script>
 </body>
 
 </html>

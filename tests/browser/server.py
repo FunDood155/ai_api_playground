@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -64,6 +64,16 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         db.tools_migrated = True
         for row in db.records['conversations']:
             row['prompt_tools'] = default_tools()
+    if support:
+        from support_fixture import attach_support_store
+        attach_support_store(db)
+        @module.app.post('/__test__/support-reset')
+        def support_reset():
+            from flask import request, jsonify
+            db.support_rows.clear()
+            db.support_error = RuntimeError('synthetic private DB contents') if request.form.get('mode') == 'failure' else None
+            db.support_migrated = request.form.get('mode') != 'missing'
+            return jsonify(ok=True)
     module.supabase = db
     if walkthrough:
         db.tour_migrated = True
@@ -184,10 +194,11 @@ if __name__ == '__main__':
     parser.add_argument('--walkthrough', action='store_true')
     parser.add_argument('--personalization', action='store_true')
     parser.add_argument('--automation', action='store_true')
+    parser.add_argument('--support', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

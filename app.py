@@ -2,6 +2,7 @@ import os
 import json
 import csv
 import secrets
+from feedback_support import install_support_routes
 from walkthrough import install_walkthrough_routes, tour_preferences
 from prompt_assistance import install_prompt_assistance_routes
 from prompt_automation import install_prompt_automation_routes, transient_repeat_failure
@@ -92,7 +93,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt", "conversation_tools",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt", "conversation_tools", "support_page", "support_context", "submit_support",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -158,6 +159,7 @@ install_regeneration_routes(app, lambda: supabase,
 install_walkthrough_routes(app, lambda: supabase)
 install_prompt_assistance_routes(app, lambda: supabase, lambda: client)
 install_prompt_automation_routes(app, lambda: supabase)
+install_support_routes(app, lambda: supabase)
 
 
 def sidebar_view(source):

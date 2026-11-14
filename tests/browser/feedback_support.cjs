@@ -1,0 +1,169 @@
+/* Focused Feedback & Support UI checks with the existing fake server and Playwright runtime.
+ * Uses synthetic accounts only; no external requests or dependency installation.
+ * Environment prerequisites match smoke.cjs; no new dependencies required.
+ */
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {spawn}=require('node:child_process');
+async function main() {
+  let chromium;
+  try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
+  catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
+  const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
+    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization','--automation','--support'],{stdio:['ignore','pipe','pipe']});
+  let browser,timer,stderr='';let passed=0,failed=0;
+  server.stderr.on('data',b=>{stderr+=b;});
+  try {
+    const base=await new Promise((resolve,reject)=>{
+      let buffer='';timer=setTimeout(()=>reject(Error('Fake server timed out')),15000);
+      server.once('error',reject);server.once('exit',()=>reject(Error('Fake server exited: '+stderr)));
+      server.stdout.on('data',b=>{buffer+=b;const line=buffer.split('\n').find(s=>s.startsWith('{"url":'));
+        if(line){clearTimeout(timer);resolve(JSON.parse(line).url);}});
+    });
+    assert.equal(new URL(base).hostname,'127.0.0.1');
+    try {browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,
+      args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
+    catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
+    async function scenario(name,run,options={}) {
+      if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER)) return;
+      const context=await browser.newContext({viewport:{width:1366,height:768},...options});
+      const errors=[];
+      try {
+        await context.route('**/*',route=>{
+          const url=new URL(route.request().url());
+          if(url.origin===base)return route.continue();
+          const asset=process.env.BROWSER_ASSET_DIR;
+          if(asset&&url.href==='https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js')
+            return route.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:fs.readFileSync(path.join(asset,'marked/lib/marked.umd.js'))});
+          if(asset&&url.href==='https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js')
+            return route.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:fs.readFileSync(path.join(asset,'dompurify/dist/purify.min.js'))});
+          return route.abort();
+        });
+        const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
+        await run(page,context);assert.deepEqual(errors,[]);passed++;console.log('PASS '+name);
+      } catch(e) {failed++;console.error('FAIL '+name+': '+e.stack);
+        if(process.env.TOUR_SCREENSHOT_DIR&&context.pages()[0]) await context.pages()[0].screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'failure-'+name.replace(/[^a-z0-9]+/gi,'-')+'.png')});
+      }
+      finally {await context.close();}
+    }
+    let cookies;
+    async function login(page) {
+      if(cookies)await page.context().addCookies(cookies);
+      else {await page.goto(base+'/login');await page.locator('[name=username]').fill('Account 1');await page.locator('[name=password]').fill('offline-browser-only');await page.locator('.auth-submit').click();await page.waitForURL(base+'/');cookies=await page.context().cookies();}
+      await page.goto(base+'/?conversation_id=1');
+      await page.evaluate(()=>fetch('/__test__/support-reset',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken}}));
+    }
+    async function open(page) {await login(page);await page.goto(base+'/support');await page.locator('#support-title').waitFor();}
+    async function fill(page,kind='error') {
+      if(kind==='error')await page.locator('#support-feature').selectOption('chat');
+      else {await page.locator('#share-feedback').click();await page.locator('#support-kind').selectOption(kind);}
+      await page.locator('#support-title').fill(kind+' title');await page.locator('#support-details').fill('Synthetic user-provided details.');
+      if(kind==='review')await page.locator('[name=rating][value="5"]').check();
+    }
+    async function reset(page,mode) {
+      return page.evaluate(async mode=>(await fetch('/__test__/support-reset',{method:'POST',headers:{'X-CSRF-Token':document.querySelector('#support-csrf').value},body:new URLSearchParams({mode})})).status,mode);
+    }
+    await scenario('account Support entry preserves saved conversation draft and has no chat/provider submissions',async page=>{
+      await login(page);await page.locator('#prompt-input').fill('Protected unsent draft');
+      const posts=[];page.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname);});
+      await page.locator('#account-trigger').click();await page.locator('#account-menu a[href="/support"]').click();await page.waitForURL(base+'/support');
+      assert.equal(await page.locator('h1').textContent(),'Feedback & Support');assert.deepEqual(posts,[]);
+      await page.goBack();assert.equal(await page.locator('#prompt-input').inputValue(),'Protected unsent draft');
+    });
+    for(const width of [320,390])await scenario('mobile account entry opens Support without conflicting overlays at '+width,async page=>{
+      await login(page);await page.locator('#prompt-input').fill('Mobile draft');await page.locator('#sidebar-toggle').click();await page.locator('#account-trigger').click();
+      await page.locator('#account-menu a[href="/support"]').click();await page.waitForURL(base+'/support');assert.equal(await page.locator('#support-form').isVisible(),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await page.goBack();assert.equal(await page.locator('#prompt-input').inputValue(),'Mobile draft');
+    },{viewport:{width,height:844}});
+    for(const kind of ['error','feedback','suggestion','review']) await scenario(kind+' category preview and private saved receipt',async page=>{
+      await open(page);await fill(page,kind);const preview=JSON.parse(await page.locator('#support-preview').textContent());
+      assert.equal(preview.kind,kind);assert.equal(preview.rating,kind==='review'?5:null);assert.equal(preview.feature,kind==='error'?'chat':null);
+      let payload;page.on('request',r=>{if(r.url()===base+'/support/submissions')payload=r.postDataJSON();});
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();
+      assert.match(await page.locator('#support-success').textContent(),/Saved. Reference: [0-9a-f-]{36}/);
+      assert.equal(await page.locator('#support-success').evaluate(n=>n===document.activeElement),true);
+      assert.equal(await page.locator('#support-submit').isDisabled(),true);
+      assert(!('user_id' in payload));assert(!('status' in payload));assert(!('diagnostics' in payload));
+      assert.equal(payload.include_diagnostics,kind==='error');assert.equal(await page.locator('#support-title').inputValue(),kind+' title');
+    });
+    await scenario('review requires a star and other categories never submit one',async page=>{
+      await open(page);await page.locator('#share-feedback').click();await page.locator('#support-kind').selectOption('review');await page.locator('#support-title').fill('Review');await page.locator('#support-details').fill('Details');
+      let posts=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')posts++;});
+      await page.locator('#support-submit').click();assert.equal(posts,0);
+      await page.locator('[name=rating][value="1"]').check();await page.locator('#support-kind').selectOption('suggestion');
+      assert.equal(await page.locator('#review-rating').isVisible(),false);assert.equal(JSON.parse(await page.locator('#support-preview').textContent()).rating,null);
+    });
+    await scenario('diagnostics preview and opt-out exactly match allowed persisted intent',async page=>{
+      await open(page);await fill(page);let value=JSON.parse(await page.locator('#support-preview').textContent());
+      assert.deepEqual(Object.keys(value.diagnostics).sort(),['browser','build','feature','os']);
+      assert.equal(value.diagnostics.build,'not available');assert.equal(await page.locator('#conversation-consent').isVisible(),false);
+      await page.locator('#include-diagnostics').uncheck();value=JSON.parse(await page.locator('#support-preview').textContent());assert.equal(value.diagnostics,null);
+      let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.include_diagnostics,false);assert.equal(sent.include_conversation,false);
+    });
+    await scenario('contextual recovery Report action is manual, bounded and has no sensitive URL',async page=>{
+      await login(page);let submissions=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')submissions++;});
+      await page.evaluate(()=>{const n=document.createElement('div');n.className='recovery-notice';n.textContent='Private prompt and stack must not be attached';document.querySelector('.chat').append(n);});
+      await page.locator('.report-support-issue').waitFor();assert.equal(submissions,0);
+      await page.locator('.report-support-issue').click();await page.waitForURL(base+'/support/context');
+      assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#include-conversation').isChecked(),false);
+      await page.locator('#include-conversation').check();const preview=JSON.parse(await page.locator('#support-preview').textContent());
+      assert.equal(preview.diagnostics.conversation_id,'1');assert.equal(preview.diagnostics.error_code,'outcome_unknown');
+      assert(!JSON.stringify(preview).includes('Private prompt'));assert(!JSON.stringify(preview).includes('csrf'));assert.equal(submissions,0);
+      await fill(page);await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(submissions,1);
+    });
+    await scenario('pending duplicate clicks dispatch only one insert request',async page=>{
+      await open(page);await fill(page,'feedback');let held,posts=0;
+      await page.route(base+'/support/submissions',route=>{held=route;posts++;});
+      await page.locator('#support-submit').click();await page.waitForFunction(()=>document.querySelector('#support-submit').textContent==='Submitting…');
+      await page.locator('#support-form').evaluate(n=>{n.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}));n.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}));});assert.equal(posts,1);
+      await held.fulfill({status:200,contentType:'application/json',body:JSON.stringify({reference:'12345678-1234-1234-1234-123456789abc'})});await page.locator('#support-success').waitFor();
+    });
+    await scenario('lost receipt retries same token and returns one persisted reference',async page=>{
+      await open(page);await fill(page,'suggestion');let posts=0,first;
+      await page.route(base+'/support/submissions',async route=>{
+        posts++;if(posts===1){const response=await route.fetch();first=(await response.json()).reference;await route.abort();}else await route.continue();
+      });
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();assert.equal(await page.locator('#support-details').inputValue(),'Synthetic user-provided details.');
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert((await page.locator('#support-success').textContent()).includes(first));assert.equal(posts,2);
+    });
+    for(const mode of ['missing','failure']) await scenario(mode+' migration/DB save failure preserves entered text safely',async page=>{
+      await open(page);await fill(page);assert.equal(await reset(page,mode),200);
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();
+      assert((await page.locator('#support-error').textContent()).includes('manual Support migration'));
+      assert(!(await page.locator('#support-error').textContent()).includes('private DB'));assert.equal(await page.locator('#support-title').inputValue(),'error title');assert.equal(await page.locator('#support-submit').isEnabled(),true);
+    });
+    await scenario('malformed proxy response is never shown as raw HTML or exception text',async page=>{
+      await open(page);await fill(page);await page.route(base+'/support/submissions',route=>route.fulfill({status:500,contentType:'text/html',body:'<html>secret raw SQL or exception text</html>'}));
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();assert(!(await page.locator('#support-error').textContent()).includes('secret'));assert.equal(await page.locator('#support-title').inputValue(),'error title');
+    });
+    await scenario('persisted account limit returns clear 429 without touching chat',async page=>{
+      await open(page);const result=await page.evaluate(async()=>{
+        const getConfig=html=>JSON.parse(html.match(/<script id="support-config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+        const statuses=[];
+        for(let i=0;i<6;i++) {const cfg=getConfig(await(await fetch('/support')).text());const response=await fetch('/support/submissions',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('#support-csrf').value},body:JSON.stringify({kind:'feedback',title:'Feedback '+i,details:'Synthetic',feature:null,rating:null,include_diagnostics:false,include_conversation:false,submission_token:cfg.token})});statuses.push(response.status);}
+        return statuses;
+      });assert.deepEqual(result,[200,200,200,200,200,429]);
+      await fill(page);await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();assert((await page.locator('#support-error').textContent()).includes('five'));
+    });
+    await scenario('user text renders only as text in preview and success never echoes it',async page=>{
+      await open(page);await fill(page,'review');const text='<img src=x onerror="window.supportXss=true">';await page.locator('#support-title').fill(text);await page.locator('#support-details').fill('<script>window.supportXss=true</script>');
+      assert.equal(await page.locator('#support-preview img, #support-preview script').count(),0);assert.equal(await page.evaluate(()=>window.supportXss),undefined);
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert(!(await page.locator('#support-success').textContent()).includes('<img'));
+    });
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
+      await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      await page.locator('#share-feedback').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#support-title').evaluate(n=>n===document.activeElement),true);
+      await page.locator('#support-kind').selectOption('review');await fill(page,'review');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      const contrast=await page.locator('#support-kind').evaluate(n=>{const s=getComputedStyle(n);return s.color!==s.backgroundColor;});assert.equal(contrast,true);
+      for(const id of ['support-title','support-details','support-kind']){const box=await page.locator('#'+id).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);}
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+    },{viewport:{width,height:844}});
+    console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
+  }finally{clearTimeout(timer);if(browser)await browser.close();server.kill();}
+}
+main().then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});
