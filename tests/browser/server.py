@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -74,6 +74,21 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             db.support_error = RuntimeError('synthetic private DB contents') if request.form.get('mode') == 'failure' else None
             db.support_migrated = request.form.get('mode') != 'missing'
             return jsonify(ok=True)
+    if groq:
+        from groq_fixture import FakeGroq
+        provider = module.groq_client = FakeGroq()
+        @module.app.post('/__test__/groq')
+        def groq_control():
+            from flask import request, jsonify
+            mode=request.form.get('mode','reset')
+            if mode=='reset':
+                provider.configured=True;provider.failure=None;provider.calls.clear();provider.release.set();provider.started.clear()
+            elif mode=='missing':provider.configured=False
+            elif mode=='delay':provider.started.clear();provider.release.clear()
+            elif mode=='release':provider.release.set()
+            elif mode=='inspect':pass
+            else:provider.failure=mode
+            return jsonify(calls=len(provider.calls),waiting=provider.started.is_set() and not provider.release.is_set())
     module.supabase = db
     if walkthrough:
         db.tour_migrated = True
@@ -195,10 +210,11 @@ if __name__ == '__main__':
     parser.add_argument('--personalization', action='store_true')
     parser.add_argument('--automation', action='store_true')
     parser.add_argument('--support', action='store_true')
+    parser.add_argument('--groq', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

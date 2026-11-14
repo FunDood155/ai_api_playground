@@ -153,7 +153,7 @@
             ("Token tracking", [
                 ("Input tokens", stats.summary.input_tokens, "Known prompt tokens"),
                 ("Output tokens", stats.summary.output_tokens, "Known candidate tokens"),
-                ("Thinking tokens", stats.summary.thinking_tokens, "When reported by Gemini"),
+                ("Thinking tokens", stats.summary.thinking_tokens, "When reported by the provider"),
                 ("Total tokens", stats.summary.tokens, "Known total tokens")
             ]),
             ("Generation & fallback", [
@@ -514,7 +514,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="preferences">
             <div class="form-grid">
-                <div class="form-field"><label for="default-model">Default Gemini model</label>
+                <div class="form-field"><label for="default-model">Default AI model</label>
                     <select id="default-model" name="default_model_id">
                         {% for model_id, label in model_labels.items() %}
                         <option value="{{ model_id }}" {% if preferences.model == model_id %}selected{% endif %}>{{ label }}</option>
@@ -530,6 +530,7 @@
                 </div>
 
             </div>
+            <p id="default-provider-note" class="footer-note" hidden>Groq uses fallback Off and has no backups. Your stored Gemini fallback preferences are preserved.</p>
             <div class="form-grid" id="backup-fields" style="margin-top:15px" {% if preferences.mode != "custom" %}hidden{% endif %}>
                 {% for i in range(2) %}
                 <div class="form-field"><label for="backup-{{ i + 1 }}">Backup {{ i + 1 }}{% if i == 1 %} (optional){% endif %}</label>

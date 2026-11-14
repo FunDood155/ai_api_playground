@@ -2,7 +2,7 @@
 import base64
 from io import BytesIO
 
-from model_fallback import DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES, normalize_backup_models
+from model_fallback import DEFAULT_GEMINI_MODEL, MODEL_CATALOG, model_provider, FALLBACK_MODES, normalize_backup_models
 
 PRESET_AVATARS = {
     "initial": "Letter",
@@ -54,7 +54,7 @@ def safe_preferences(account):
     raw = account.get("default_fallback_models")
     raw = raw if isinstance(raw, list) else []
     try:
-        backups = normalize_backup_models(model, raw)
+        backups = normalize_backup_models(None if model_provider(model) == "groq" else model, raw)
     except ValueError:
         backups = []
     if mode == "custom" and not backups:
@@ -68,6 +68,11 @@ def validate_preferences(form):
     mode = form.get("default_fallback_mode", "")
     if model not in MODEL_CATALOG:
         raise ValueError("Choose a supported default model.")
+    if model_provider(model) == "groq":
+        if mode not in (*FALLBACK_MODES, "") or any(form.getlist("backup_models")):
+            raise ValueError("Groq has no backup models. Cross-provider fallback is not supported.")
+        # Preserve the user's stored Gemini preferences while selecting Groq.
+        return {"default_model_id": model}
     if mode not in FALLBACK_MODES:
         raise ValueError("Choose a supported fallback mode.")
     raw = [model_id for model_id in form.getlist("backup_models") if model_id]

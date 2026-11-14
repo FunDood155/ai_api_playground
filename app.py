@@ -2,6 +2,7 @@ import os
 import json
 import csv
 import secrets
+from groq_provider import GroqProvider
 from feedback_support import install_support_routes
 from walkthrough import install_walkthrough_routes, tour_preferences
 from prompt_assistance import install_prompt_assistance_routes
@@ -17,7 +18,7 @@ from conversation_export import (
     build_export_payload, build_export_previews, format_export_transcript,
     InvalidExportSelection, load_export_messages, parse_date_range, select_export_groups,
 )
-from conversation_history import load_chat_page_history, load_provider_history
+from conversation_history import load_chat_page_history, load_provider_history, load_groq_history
 from response_regeneration import (
     effective_query, exchange_rows, expand_complete_history, install_regeneration_routes, read_versions,
     regeneration_usage, selected_exchange, version_rows,
@@ -34,7 +35,7 @@ from datetime import datetime
 from io import BytesIO
 from pdf_export import create_conversation_pdf
 from model_fallback import (
-    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES,
+    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES, model_provider,
     normalize_backup_models, resolve_model_attempts,
     run_model_fallback, ModelAttemptsFailed,
     safe_usage_metadata, friendly_model_error,
@@ -56,6 +57,9 @@ client = genai.Client(
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
+
+# Optional provider: never prevents Gemini startup and never sends on construction.
+groq_client = GroqProvider(os.getenv("GROQ_API_KEY"))
 
 # Supabase client configuration
 from supabase import create_client
@@ -102,7 +106,7 @@ def private_authenticated_pages(response):
     return response
 
 
-GEMINI_MODELS = {
+MODEL_LABELS = {
     model_id: info["label"] for model_id, info in MODEL_CATALOG.items()
 }
 
@@ -142,6 +146,12 @@ def unknown_chat_outcome(conversation_id, title, is_new):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
+    if model_provider(model_id) == "groq":
+        if before_id is not None:
+            raise ValueError("Groq regeneration is not supported.")
+        history = load_groq_history(supabase, conversation_id, user_id)
+        instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
+        return groq_client.chat(history, instruction)
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
     instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
     config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}
@@ -251,7 +261,7 @@ def home():
                 ))
         conversation_title = saved_settings.get("title")
         saved_model = saved_settings.get("model_id")
-        if saved_model in GEMINI_MODELS:
+        if saved_model in MODEL_LABELS:
             conversation_model = saved_model
         saved_mode = saved_settings.get("fallback_mode")
         if saved_mode in FALLBACK_MODES:
@@ -272,9 +282,11 @@ def home():
             return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
 
         selected_model = request.form.get("model_id", conversation_model)
-        if selected_model not in GEMINI_MODELS:
+        if selected_model not in MODEL_LABELS:
             return jsonify({"error": "Unsupported AI model."}), 400
 
+        if model_provider(selected_model) == "groq" and not groq_client.configured:
+            return jsonify(outcome="rejected", retry_allowed=False, error_code="provider_unavailable", error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart; no message was sent."), 503
         is_new_conversation = conversation_id is None
 
         if is_new_conversation:
@@ -283,7 +295,11 @@ def home():
             submitted_backups = request.form.getlist("backup_models")
             if fallback_mode not in FALLBACK_MODES:
                 return jsonify({"error": "Unsupported fallback mode."}), 400
-            if fallback_mode == "custom":
+            if model_provider(selected_model) == "groq":
+                if fallback_mode != "off" or submitted_backups:
+                    return jsonify(error="Groq requires fallback Off and has no backup models."), 400
+                fallback_models = []
+            elif fallback_mode == "custom":
                 try:
                     fallback_models = normalize_backup_models(
                         selected_model, submitted_backups
@@ -449,7 +465,7 @@ def home():
                 "ai_message": response.text,
                 "user_message_id": str(message_id),
                 "model_used": used_model,
-                "model_used_label": GEMINI_MODELS[used_model],
+                "model_used_label": MODEL_LABELS[used_model],
                 "model_version": (
                     str(model_version) if model_version is not None else None
                 ),
@@ -488,7 +504,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
-                "auto_retry_safe": transient_repeat_failure(e),
+                "auto_retry_safe": model_provider(selected_model) == "gemini" and transient_repeat_failure(e),
                 "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,
@@ -518,7 +534,8 @@ def home():
         sidebar_view=view,
         conversation_id=conversation_id,
         selected_model=conversation_model,
-        gemini_models=GEMINI_MODELS,
+        model_labels=MODEL_LABELS,
+        groq_ready=groq_client.configured,
         model_catalog=MODEL_CATALOG,
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
@@ -893,7 +910,7 @@ def export_conversation(conversation_id):
         pdf_file = create_conversation_pdf(
             conversation["title"],
             messages,
-            model_labels=GEMINI_MODELS
+            model_labels=MODEL_LABELS
         )
 
         response = send_file(
@@ -955,7 +972,7 @@ def dashboard():
     edit_stats = None
     if active_tab in ("Overview", "Analytics", "Activity"):
         conversations, messages = load_user_history(supabase, session["user_id"])
-        stats = build_dashboard(conversations, messages, window, GEMINI_MODELS)
+        stats = build_dashboard(conversations, messages, window, MODEL_LABELS)
         regeneration_stats = regeneration_usage(supabase, session["user_id"], window)
         edit_stats = regeneration_usage(supabase, session["user_id"], window, edits=True)
 
@@ -974,7 +991,7 @@ def dashboard():
         preferences=safe_preferences(account),
         personalization=safe_personalization(account),
         personalization_ready=personalization_ready(account), tones=TONES, default_welcome=DEFAULT_WELCOME,
-        profile_ready=profile_ready(account), model_labels=GEMINI_MODELS,
+        profile_ready=profile_ready(account), model_labels=MODEL_LABELS,
         themes=THEMES, default_appearance=DEFAULT_APPEARANCE, appearance_ready="appearance" in account,
         presets=PRESET_AVATARS, csrf_token=session["dashboard_csrf"]
     ))
@@ -996,7 +1013,7 @@ def dashboard_export():
         return str(exc), 400
 
     conversations, messages = load_user_history(supabase, session["user_id"])
-    data = build_dashboard(conversations, messages, window, GEMINI_MODELS)
+    data = build_dashboard(conversations, messages, window, MODEL_LABELS)
     filename = "ai-playground-usage-" + window["key"] + "." + export_format
 
     if export_format == "json":
@@ -1094,6 +1111,8 @@ def dashboard_profile_update():
 
         elif action == "preferences":
             updates = validate_preferences(request.form)
+            if model_provider(updates.get("default_model_id")) == "groq" and not groq_client.configured:
+                raise ValueError("Groq is not configured on this server. Existing preferences were kept.")
 
         else:
             raise ValueError("Unsupported profile action.")
@@ -1313,9 +1332,11 @@ def set_conversation_model(conversation_id):
         return jsonify({"error": "Please log in again."}), 401
 
     model_id = request.form.get("model_id", "")
-    if model_id not in GEMINI_MODELS:
+    if model_id not in MODEL_LABELS:
         return jsonify({"error": "Unsupported AI model."}), 400
 
+    if model_provider(model_id) == "groq" and not groq_client.configured:
+        return jsonify(error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart."), 503
     existing = (
         supabase.table("conversations")
         .select("id, fallback_mode, fallback_models")
@@ -1380,6 +1401,8 @@ def set_conversation_fallback(conversation_id):
     if not existing.data:
         return jsonify({"error": "Conversation not found."}), 404
 
+    if model_provider(existing.data[0]["model_id"]) == "groq":
+        return jsonify(error="Groq has no backup models; its effective fallback is Off. Saved Gemini preferences are unchanged."), 400
     if mode == "custom":
         try:
             backups = normalize_backup_models(
@@ -1428,6 +1451,10 @@ def model_availability():
     # or permission to complete generation for this particular API key.
     statuses = []
     for model_id, info in MODEL_CATALOG.items():
+        if model_provider(model_id) == "groq":
+            statuses.append({"model_id":model_id, "label":info["label"],
+                "status":"not_checked" if groq_client.configured else "not_configured"})
+            continue
         status = "unknown"
         try:
             client.models.get(
@@ -1454,7 +1481,7 @@ def model_availability():
 
     response = jsonify({
         "models": statuses,
-        "notice": "Model found means Gemini recognizes the model. "
+        "notice": "Model found means Gemini recognizes the model. Groq checks report server configuration only, not key validity or model access. "
                   "We have not checked your remaining quota or whether "
                   "a new prompt will succeed."
     })

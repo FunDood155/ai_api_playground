@@ -4,7 +4,7 @@ import json
 from flask import jsonify, request, session
 from google.genai import types
 
-from model_fallback import (MODEL_CATALOG, FALLBACK_MODES, normalize_backup_models,
+from model_fallback import (model_provider, MODEL_CATALOG, FALLBACK_MODES, normalize_backup_models,
                             resolve_model_attempts, run_model_fallback,
                             ModelAttemptsFailed, friendly_model_error)
 
@@ -67,6 +67,8 @@ def install_prompt_assistance_routes(app, database, provider):
                 raise ValueError('Unsupported fallback mode.')
             if not isinstance(backups, list) or any(not isinstance(model, str) for model in backups):
                 raise ValueError('Invalid backup models.')
+            if model_provider(primary) != 'gemini':
+                raise ValueError('Make Good Prompt is Gemini-only. Choose a Gemini model to improve a draft.')
             backups = normalize_backup_models(primary, backups)
             if (mode == 'custom' and not backups) or (mode != 'custom' and backups):
                 raise ValueError('Choose a valid compatible fallback order.')

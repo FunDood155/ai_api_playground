@@ -5,7 +5,7 @@ from response_regeneration import effective_query
 from dashboard_metrics import PAGE_SIZE
 
 
-def load_provider_history(database, conversation_id, user_id, types, before_id=None):
+def load_completed_pairs(database, conversation_id, user_id, before_id=None):
     # Check ownership before rebuilding provider history from saved messages.
     conversation = (
         database
@@ -38,8 +38,7 @@ def load_provider_history(database, conversation_id, user_id, types, before_id=N
     history = []
 
     def append_pair(prompt, answer):
-        for role, row in (("user", prompt), ("model", answer)):
-            history.append(types.Content(role=role, parts=[types.Part.from_text(text=row["content"])]))
+        history.append((prompt["content"], answer["content"]))
 
     pending = None
     for row in messages:
@@ -51,6 +50,21 @@ def load_provider_history(database, conversation_id, user_id, types, before_id=N
         elif row["role"] == "ai" and not row.get("reply_to_message_id") and pending:
             append_pair(pending, row)
             pending = None
+    return history
+
+
+def load_provider_history(database, conversation_id, user_id, types, before_id=None):
+    history = []
+    for prompt, answer in load_completed_pairs(database, conversation_id, user_id, before_id):
+        for role, text in (("user", prompt), ("model", answer)):
+            history.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
+    return history
+
+
+def load_groq_history(database, conversation_id, user_id):
+    history = []
+    for prompt, answer in load_completed_pairs(database, conversation_id, user_id):
+        history.extend([{"role":"user", "content":prompt}, {"role":"assistant", "content":answer}])
     return history
 
 

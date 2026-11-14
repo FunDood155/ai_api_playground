@@ -7,7 +7,7 @@ from postgrest.exceptions import APIError
 
 from dashboard_metrics import attempts_for, fetch_pages, in_window, usage_for
 from model_fallback import (
-    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES, ModelAttemptsFailed, resolve_model_attempts, run_model_fallback, safe_usage_metadata,
+    DEFAULT_GEMINI_MODEL, MODEL_CATALOG, model_provider, FALLBACK_MODES, ModelAttemptsFailed, resolve_model_attempts, run_model_fallback, safe_usage_metadata,
 )
 from security_controls import valid_csrf
 
@@ -292,6 +292,14 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         if aid is None:
             return jsonify(error="Invalid reply ID."), 400
         uid = session["user_id"]
+        try:
+            owned = database().table("conversations").select("model_id").eq("id", conversation_id).eq("user_id", uid).execute().data
+            if not owned:
+                return jsonify(error="Conversation not found."), 404
+            if model_provider(owned[0].get("model_id")) == "groq":
+                return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose a Gemini model first."), 409
+        except Exception:
+            return unavailable()
         try:
             rid = request_uuid(data.get("request_id"))
             replace = data.get("replace")

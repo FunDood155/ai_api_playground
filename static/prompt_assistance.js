@@ -61,9 +61,10 @@
             document.querySelector('.exchange-editor, .recovery-notice'))) clearHistory();
         const full = history.length >= MAX_UNDO_STEPS;
         const disabled = Boolean(blocked || pending || full);
-        if (improve.disabled !== disabled) improve.disabled = disabled;
+        const rewriteBlocked = disabled || isGroqModel();
+        if (improve.disabled !== rewriteBlocked) improve.disabled = rewriteBlocked;
         if (toggle.disabled !== disabled) toggle.disabled = disabled;
-        improve.title = 'Uses Gemini quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
+        improve.title = isGroqModel() ? 'Make Good Prompt is Gemini-only. Choose a Gemini model first.' : 'Uses Gemini quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
         toggle.title = full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Add a fixed instruction without using Gemini.';
         if (disabled) closeMenu();
         undoButton.hidden = history.length === 0;
@@ -160,6 +161,7 @@
     });
     document.addEventListener('tarvx-conversation-send-state', sync);
     document.addEventListener('tarvx-chat-updated', sync);
+    document.addEventListener('tarvx-provider-changed', sync);
     new MutationObserver(records => {
         if (records.some(record => !root.contains(record.target))) schedule();
     }).observe(document.body, {subtree:true, childList:true, attributes:true,
@@ -172,6 +174,7 @@
         closeMenu();input.focus({preventScroll:true});sync();
     });
     improve.addEventListener('click', async () => {
+        if (isGroqModel()) { say('Make Good Prompt is Gemini-only. Choose a Gemini model first.');return; }
         if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
         closeMenu();
         const settings = currentFallbackConfig();

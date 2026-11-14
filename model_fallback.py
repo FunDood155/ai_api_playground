@@ -7,6 +7,8 @@ in this allowlist. Their presence here does NOT prove a particular key has quota
 
 from time import perf_counter
 
+GROQ_MODEL = "groq:openai/gpt-oss-20b"
+
 DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
 MAX_MODEL_ATTEMPTS = 3
 
@@ -35,7 +37,20 @@ MODEL_CATALOG = {
         "cost": "Free-tier option; subject to your account's quota",
         "free_tier": True,
     },
+    GROQ_MODEL: {
+        "label": "Groq · GPT-OSS 20B",
+        "description": "GroqCloud hosted text chat; one attempt, no backups or cross-provider fallback.",
+        "speed": "Fast", "strength": "General text chat",
+        "cost": "Free-plan option; subject to Groq project limits",
+        "free_tier": True, "provider": "groq",
+    },
 }
+
+
+def model_provider(model_id):
+    if not isinstance(model_id, str) or model_id not in MODEL_CATALOG:
+        return None
+    return MODEL_CATALOG[model_id].get("provider", "gemini")
 
 # Reviewed, stable preference list: compatible free-tier text models only.
 # Excluding the primary automatically gives a deterministic backup sequence.
@@ -53,6 +68,10 @@ def normalize_backup_models(primary, raw_models):
     """Validate a complete submitted custom order; never silently accept bad IDs."""
     if not isinstance(raw_models, list):
         raise ValueError("Backup models must be a list.")
+    if raw_models and model_provider(primary) == "groq":
+        raise ValueError("Groq backup models are unavailable. Cross-provider fallback is not supported.")
+    if any(model_provider(model) != "gemini" for model in raw_models):
+        raise ValueError("Backups must be supported Gemini models; cross-provider fallback is not supported.")
     if len(raw_models) > MAX_MODEL_ATTEMPTS - 1:
         raise ValueError("Choose no more than two backup models.")
     if any(model not in MODEL_CATALOG for model in raw_models):
@@ -71,6 +90,9 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
     if fallback_mode not in FALLBACK_MODES:
         raise ValueError("Unsupported fallback mode.")
 
+    if model_provider(primary) == "groq":
+        # Saved Gemini settings may be suspended while Groq is selected.
+        return [primary]
     if fallback_mode == "off":
         return [primary]
 
@@ -80,7 +102,7 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
         raw = custom_models if isinstance(custom_models, list) else []
         backups = [
             model for model in raw
-            if model in MODEL_CATALOG and model != primary
+            if model_provider(model) == "gemini" and model != primary
         ]
         backups = list(dict.fromkeys(backups))
     else:
@@ -116,6 +138,9 @@ def run_model_fallback(model_ids, invoke):
     exceptions are intentionally *not* treated as a reason to repeat a prompt.
     The SDK's internal HTTP retries must be disabled separately.
     """
+    providers = {model_provider(model) for model in model_ids}
+    if len(providers) > 1 or ("groq" in providers and len(model_ids) != 1):
+        raise ValueError("Cross-provider fallback is not supported; Groq permits one attempt.")
     attempts = []
     for index, model_id in enumerate(model_ids):
         start = perf_counter()
@@ -179,6 +204,18 @@ def safe_usage_metadata(response):
 def friendly_model_error(error):
     """Return a public error message and status; avoid reflecting API internals."""
     code = error.status_code
+    if error.attempts and model_provider(error.attempts[0].get("model_id")) == "groq":
+        if error.reason == "no_text":
+            return "Groq returned no usable assistant text. Rephrase the prompt or choose another model.", 502
+        if code in (401, 403):
+            return "Groq authentication or model access was denied. Check the server Groq key and project permissions.", 403
+        if code == 404:
+            return "This Groq model is unavailable for the configured project.", 503
+        if code == 429:
+            return "Groq rate or quota limit reached. Please try later.", 429
+        if code in (400, 422):
+            return "Groq rejected the text request. Check the prompt and conversation size.", 400
+        return "Groq is temporarily unavailable. No backup provider was called.", 503
     if error.reason == "no_text":
         return "The AI returned no usable text. Please rephrase your prompt.", 502
     if code in (400, 422):

@@ -1055,7 +1055,7 @@ body.sidebar-collapsed .conversation-menu {
     cursor: not-allowed;
 }
 
-#model-status {
+#model-status, #provider-note {
     display: block;
     color: var(--muted, #b8c8d6);
     font-size: 11px;
@@ -1064,7 +1064,7 @@ body.sidebar-collapsed .conversation-menu {
     overflow-wrap: anywhere;
 }
 
-#model-status:empty {
+#provider-note[hidden], #model-status:empty {
     display: none;
 }
 
@@ -2331,6 +2331,7 @@ html[data-theme] .jump-to-latest:focus-visible {
 .chat-main #prompt-form .fallback-settings-icon { flex:none; color:var(--accent); opacity:.85; }
 .chat-main #prompt-form #model-description { order:2; grid-column:1 / -1; margin:0; }
 .chat-main #prompt-form #model-description:not(.is-open) { display:none; }
+.chat-main #prompt-form #provider-note,
 .chat-main #prompt-form #model-status { order:3; grid-column:1 / -1; margin:0; }
 .chat-main #prompt-form #fallback-settings { order:4; grid-column:1 / -1; margin:0; min-width:0; }
 .chat-main #prompt-form .composer-actions { grid-column:2; align-self:end; margin:0; }

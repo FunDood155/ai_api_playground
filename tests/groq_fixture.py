@@ -1,0 +1,26 @@
+"""Synthetic Groq chat for browser checks. No keys or network."""
+from copy import deepcopy
+from threading import Event
+from types import SimpleNamespace
+from groq_provider import GroqHTTPError, GroqUnknownOutcome, API_MODEL
+
+
+class FakeGroq:
+    def __init__(self):
+        self.configured=True
+        self.calls=[]
+        self.failure=None
+        self.release=Event();self.release.set()
+        self.started=Event()
+
+    def chat(self, history, instruction=None):
+        def send(prompt):
+            self.calls.append({'history':deepcopy(history),'prompt':prompt,'instruction':instruction})
+            self.started.set()
+            if not self.release.wait(30):raise GroqUnknownOutcome('Synthetic interruption')
+            failure=self.failure;self.failure=None
+            if failure=='unknown':raise GroqUnknownOutcome('Synthetic interruption')
+            if failure=='empty':return SimpleNamespace(text='',model_version=API_MODEL,usage_metadata=None)
+            if failure:raise GroqHTTPError(int(failure))
+            return SimpleNamespace(text='Synthetic Groq **reply**',model_version=API_MODEL,usage_metadata=SimpleNamespace(total_token_count=9))
+        return SimpleNamespace(send_message=send)

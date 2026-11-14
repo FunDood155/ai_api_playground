@@ -1,0 +1,94 @@
+"""One fixed Groq text-chat endpoint. No SDK, redirects, retries or raw payload logs."""
+import json
+from types import SimpleNamespace
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import HTTPError
+
+API_MODEL = 'openai/gpt-oss-20b'
+ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions'
+TIMEOUT = 90
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+class GroqHTTPError(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__('Groq rejected the request.')
+
+
+class GroqUnknownOutcome(Exception):
+    pass
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class GroqProvider:
+    def __init__(self, key):
+        self._key = key if isinstance(key, str) else ''
+
+    @property
+    def configured(self):
+        return bool(self._key.strip())
+
+    def chat(self, history, instruction=None):
+        provider = self
+        class Chat:
+            def send_message(self, prompt):
+                return provider.generate(history, prompt, instruction)
+        return Chat()
+
+    def generate(self, history, prompt, instruction=None):
+        if not self.configured:
+            raise ValueError('Groq is not configured on this server.')
+        messages = ([{'role':'system','content':instruction}] if instruction else []) + history + [{'role':'user','content':prompt}]
+        body = {'model':API_MODEL, 'messages':messages, 'stream':False, 'include_reasoning':False}
+        request = Request(ENDPOINT, data=json.dumps(body).encode('utf-8'), method='POST',
+                          headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json'})
+        try:
+            # A new opener has no retry middleware, cookies or authentication handler.
+            # Redirects are rejected, so the authorization header cannot follow them.
+            with build_opener(NoRedirects()).open(request, timeout=TIMEOUT) as response:
+                if response.status != 200:
+                    raise GroqUnknownOutcome('Groq completion could not be confirmed.')
+                raw = response.read(MAX_RESPONSE_BYTES+1)
+            if len(raw)>MAX_RESPONSE_BYTES:
+                raise ValueError
+            data = json.loads(raw)
+            if not isinstance(data,dict) or data.get('model') != API_MODEL:
+                raise ValueError
+            choices=data.get('choices')
+            if not isinstance(choices,list) or len(choices)!=1 or not isinstance(choices[0],dict):
+                raise ValueError
+            choice=choices[0];message=choice.get('message')
+            if not isinstance(message,dict) or message.get('role')!='assistant' or choice.get('finish_reason') not in {'stop','length','tool_calls','content_filter'}:
+                raise ValueError
+            text=message.get('content')
+            if text is not None and not isinstance(text,str):
+                raise ValueError
+            # Separate reasoning, tool arguments and arbitrary JSON never become replies.
+            if message.get('tool_calls') or choice['finish_reason'] in {'tool_calls','content_filter'}:
+                text=''
+            text=text or ''
+            if '\x00' in text:
+                raise ValueError
+            usage=data.get('usage')
+            usage=usage if isinstance(usage,dict) else {}
+            normalized={}
+            for source,target in [('prompt_tokens','prompt_token_count'),('completion_tokens','candidates_token_count'),('total_tokens','total_token_count')]:
+                value=usage.get(source)
+                if type(value) is int and value>=0:normalized[target]=value
+            return SimpleNamespace(text=text, model_version=API_MODEL, usage_metadata=SimpleNamespace(**normalized))
+        except HTTPError as error:
+            code=error.code
+            error.close()
+            if code in {400,401,403,404,422,429,500,502,503}:
+                raise GroqHTTPError(code) from None
+            raise GroqUnknownOutcome('Groq completion could not be confirmed.') from None
+        except GroqHTTPError:
+            raise
+        except Exception:
+            # Includes transport/timeouts/parse failures: never classify as saved/failed.
+            raise GroqUnknownOutcome('Groq completion could not be confirmed. Review saved history before retrying.') from None

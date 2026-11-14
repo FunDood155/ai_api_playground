@@ -47,6 +47,18 @@ class SupportTests(TestCase):
             self.context_config = json.loads(re.search(r'<script id="support-config" type="application/json">(.*?)</script>',response.get_data(as_text=True),re.S).group(1))
         return response
 
+    def test_groq_context_and_consented_diagnostics_preserve_provider_qualified_id(self):
+        model='groq:openai/gpt-oss-20b'
+        self.db.records['conversations'][0]['model_id']=model
+        self.assertEqual(self.context(model_id=model).status_code,200)
+        cfg=self.context_config
+        self.assertEqual(cfg['context']['model_id'],model)
+        body=self.body();body.update(submission_token=cfg['token'],include_conversation=True)
+        self.assertEqual(self.post(body).status_code,200)
+        self.assertEqual(self.db.support_rows[-1]['diagnostics']['model_id'],model)
+        self.assertEqual(self.db.support_rows[-1]['diagnostics']['conversation_id'],'1')
+        self.module.create_conversation_chat.assert_not_called()
+
     def test_four_kinds_persist_only_allowed_fields_and_server_metadata(self):
         before=deepcopy(self.db.records)
         for kind in ('error','feedback','suggestion','review'):

@@ -277,6 +277,7 @@
     }
 
     function openEditor(id, draft, focus = true) {
+        if (isGroqModel()) return;
         if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
         if (!pair || id !== snapshot.answer_id || busy || needsCheck || isRequestInProgress) return;
@@ -321,6 +322,7 @@
     }
 
     async function submitEdit(replace) {
+        if (isGroqModel()) return;
         if (window.tarvxAutomationActive) return;
         const editing = editor;
         const pair = editing && currentExchange(editing.id);
@@ -531,7 +533,8 @@
             }
             displayPrompt(message, pair.shown.prompt);
             ui.edit.hidden = id !== snapshot.answer_id;
-            ui.edit.disabled = locked || Boolean(snapshot.active);
+            ui.edit.disabled = locked || Boolean(snapshot.active) || isGroqModel();
+            ui.edit.title = isGroqModel() ? "Save & Resend is Gemini-only; choose a Gemini model." : "Edit sent prompt";
             ui.remove.disabled = locked;
             ui.bar.hidden = exchange.revisions.length < 2;
             ui.count.textContent = "Exchange " + pair.shown.number + " / " + exchange.revisions.length +
@@ -738,7 +741,8 @@
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible;
-            ui.regenerate.setAttribute("aria-disabled", String(window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
+            ui.regenerate.title = isGroqModel() ? "Regeneration is Gemini-only; choose a Gemini model." : "Regenerate";
+            ui.regenerate.setAttribute("aria-disabled", String(isGroqModel() || window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
         }
     }
 
@@ -969,6 +973,7 @@
     }
 
     async function start(replace) {
+        if (isGroqModel()) return;
         if (window.tarvxAutomationActive) return;
         const id = snapshot?.answer_id;
         if (!id || busy || needsCheck || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
@@ -991,6 +996,7 @@
     }
 
     document.addEventListener("tarvx-chat-updated", refresh);
+    document.addEventListener("tarvx-provider-changed", () => { if (snapshot) { renderExchanges();render(); } });
     window.addEventListener("focus", resumeChecks);
     refresh();
 })();

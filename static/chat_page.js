@@ -1953,6 +1953,21 @@ if (
     function modelName(modelId) {
         return modelCatalog[modelId]?.label || modelId;
     }
+    function isGroqModel(id = modelSelector.value) { return modelCatalog[id]?.provider === "groq"; }
+    function providerUnavailable() { return isGroqModel() && !chatPageConfig.groqReady; }
+    function providerControls() {
+        const groq = isGroqModel(), note = document.getElementById("provider-note");
+        if (note) {
+            note.hidden = !groq;
+            note.textContent = (providerUnavailable() ? "Groq is not configured on this server. Set GROQ_API_KEY privately and restart. " : "") +
+                "Groq: one attempt, fallback Off. Make Good Prompt and regenerate/edit-and-resend are Gemini-only. Optional automatic titles still use Gemini.";
+        }
+        [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton].forEach(control => {
+            control.disabled = groq || isRequestInProgress || modelSaving || fallbackSaving;
+        });
+        document.dispatchEvent(new Event("tarvx-provider-changed"));
+    }
+
 
     function showModelDescription() {
         const info = modelCatalog[modelSelector.value];
@@ -1967,6 +1982,7 @@ if (
     }
 
     function currentFallbackConfig() {
+        if (isGroqModel()) return {mode:"off", backups:[]};
         const mode = fallbackModeSelect.value;
         const backups = mode === "custom" ? displayedBackups() : [];
         if (mode === "custom" && backups.length === 0) {
@@ -1982,15 +1998,20 @@ if (
     }
 
     function setFallbackControls() {
-        fallbackCustomList.hidden = fallbackModeSelect.value !== "custom";
+        fallbackCustomList.hidden = isGroqModel() || fallbackModeSelect.value !== "custom";
         [fallbackFirst, fallbackSecond].forEach(function (select) {
             Array.from(select.options).forEach(function (option) {
                 option.disabled = Boolean(
-                    option.value && option.value === modelSelector.value
+                    option.value && (option.value === modelSelector.value || modelCatalog[option.value]?.provider === "groq")
                 );
             });
         });
 
+        if (isGroqModel()) {
+            fallbackOrderPreview.textContent = "Groq: one attempt. Backup models and cross-provider fallback are unavailable. Saved Gemini settings are preserved.";
+            providerControls();return;
+        }
+        providerControls();
         let models = [modelSelector.value];
         if (fallbackModeSelect.value === "auto") {
             models.push(...automaticBackupOrder.filter(
@@ -2009,7 +2030,9 @@ if (
 
     function updateFallbackDirty() {
         setFallbackControls();
-        if (!conversationIdInput.value) {
+        if (isGroqModel()) {
+            fallbackDirty = false;fallbackStatus.textContent = "Effective fallback: Off. Saved Gemini preferences are unchanged.";
+        } else if (!conversationIdInput.value) {
             fallbackDirty = false;
             fallbackStatus.textContent =
                 "Settings will be saved when you send your first prompt.";
@@ -2025,7 +2048,7 @@ if (
         }
 
         sendButton.disabled =
-            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
         modelSelector.disabled =
             isRequestInProgress || modelSaving || fallbackSaving ||
@@ -2107,6 +2130,7 @@ if (
     // Share this save routine between the Save button and closing the panel.
     // The panel remains open if the settings are invalid or saving fails.
     async function saveFallbackSettings() {
+        if (isGroqModel()) { fallbackStatus.textContent="Groq fallback is Off; Gemini preferences are unchanged.";return true; }
         if (isRequestInProgress || modelSaving || fallbackSaving) {
             return false;
         }
@@ -2169,7 +2193,7 @@ if (
             modelSelector.disabled =
                 isRequestInProgress || modelSaving || fallbackDirty;
             sendButton.disabled =
-                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
+                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     }
@@ -2206,7 +2230,7 @@ if (
     modelAvailabilityButton.addEventListener("click", async function () {
         modelAvailabilityButton.disabled = true;
         modelAvailabilityResults.textContent =
-            "Checking which models Gemini recognizes...";
+            "Checking Gemini metadata and Groq server configuration...";
         try {
             const response = await fetch("/models/availability", {
                 cache: "no-store"
@@ -2221,6 +2245,8 @@ if (
                     ? "Model found — quota not checked"
                     : item.status === "unavailable"
                     ? "Model not available for this API key"
+                    : item.status === "not_configured" ? "Groq is not configured on this server"
+                    : item.status === "not_checked" ? "Groq configured — access and quota not checked"
                     : "Could not check model"
                 )
             );
@@ -2252,7 +2278,7 @@ if (
         if (!conversationId) {
             // The first prompt persists both preferred model and fallback.
             savedModel = selected;
-            correctBackupAfterPrimarySwitch();
+            if (isGroqModel()) updateFallbackDirty();else correctBackupAfterPrimarySwitch();
             modelStatus.textContent = "Model set for new chat.";
             return;
         }
@@ -2287,9 +2313,10 @@ if (
                 error.message || "Could not save model.";
         } finally {
             modelSaving = false;
+            providerControls();
             modelSelector.disabled = fallbackSaving || isRequestInProgress;
             sendButton.disabled =
-                conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
+                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     });
@@ -2323,7 +2350,7 @@ if (
         if (draft && draft !== originalPrompt) {
             if (!await confirmRetryReplacement(retryButton)) return;
             if (!retryButton.isConnected || retryButton.disabled || !canRetry() ||
-                conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
+                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
         }
 
         // Reuse the existing form submission and backend protections.
@@ -2647,7 +2674,7 @@ if (
     async function submitChat(override = null, source = "manual") {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
-        if (outcomeUnknown || conversationSendBlocked()) return;
+        if (providerUnavailable() || outcomeUnknown || conversationSendBlocked()) return;
         if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
             if (fallbackDirty) {
                 fallbackStatus.textContent =
@@ -2697,7 +2724,7 @@ if (
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
         loadingModelStatus.textContent =
-            " Preferred model first; compatible backups if needed.";
+            isGroqModel() ? " Groq: one provider attempt, no backups." : " Preferred model first; compatible backups if needed.";
 
         // Remove the empty-state message, if present
         const emptyState = chat.querySelector(".empty-state");
@@ -2763,7 +2790,7 @@ if (
                     (startedConversationId && String(data.conversation_id) !== startedConversationId)))) {
                 throw new Error("Unrecognized chat result");
             }
-            if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed)) {
+            if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed && data.outcome !== "rejected")) {
                 // Bind a server-confirmed new conversation before preserving its draft.
                 if (!conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
                     conversationIdInput.value = String(data.conversation_id);
@@ -2932,8 +2959,8 @@ if (
                 usedLabel.textContent =
                     data.model_used_label || modelName(data.model_used);
                 usedLabel.title = data.model_version
-                    ? "Gemini reported model version: " + data.model_version
-                    : "Gemini did not report a model version";
+                    ? "Provider reported model version: " + data.model_version
+                    : "Provider did not report a model version";
                 modelLine.appendChild(usedLabel);
 
                 if (data.fallback_used) {
@@ -2975,10 +3002,11 @@ if (
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
             [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
                 .forEach(control => { control.disabled = false; });
+            providerControls();
             modelSelector.disabled =
                 modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
-                conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
+                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
@@ -3002,8 +3030,8 @@ if (
         state: () => ({busy:isRequestInProgress, unknown:outcomeUnknown, request:activeChatRequest,
             preserveDraftUndo:preserveExternalDraft,
             conversationId:conversationIdInput.value,
-            modelBlocked:modelSaving || fallbackSaving || fallbackDirty,
-            blocked:outcomeUnknown || conversationSendBlocked() || modelSaving || fallbackSaving || fallbackDirty ||
+            modelBlocked:providerUnavailable() || modelSaving || fallbackSaving || fallbackDirty,
+            blocked:providerUnavailable() || outcomeUnknown || conversationSendBlocked() || modelSaving || fallbackSaving || fallbackDirty ||
                 Boolean(document.querySelector('.exchange-editor, .regeneration-status:not([hidden])'))}),
         submit: (prompt, source) => {
             if (!['quick','auto'].includes(source) || typeof prompt !== 'string' || !prompt.trim() || prompt.length>32000)
@@ -3351,7 +3379,7 @@ document.addEventListener("keydown", function (event) {
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
-            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
 
     }

@@ -238,7 +238,7 @@
             <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
             <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30 seconds (safe transient failures only)</label>
             <button type="button" id="auto-repeat-save">Save Auto Repeat</button>
-            <p class="tools-hint">Each repetition uses Gemini quota. Up to 15 calls, plus possible safe retries and existing model fallback.</p>
+            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Groq errors stop the run.</p>
             <button type="button" id="auto-repeat-start" disabled>Start</button>
             <button type="button" id="auto-repeat-stop" disabled>Stop</button>
             <p id="auto-repeat-status" role="status" aria-live="polite">Stopped — 0 completed</p>
@@ -576,7 +576,7 @@
                             <div class="ai-model-line">
                                 <span class="ai-model-label"
                                       title="API model version: {{ message.ai_model_version or 'Not reported' }}">
-                                    {{ gemini_models.get(message.ai_model_id, message.ai_model_id) }}
+                                    {{ model_labels.get(message.ai_model_id, message.ai_model_id) }}
                                 </span>
                                 {% if message.ai_preferred_model_id and message.ai_preferred_model_id != message.ai_model_id %}
                                 <span class="fallback-label">Backup response</span>
@@ -668,8 +668,8 @@
                     <label for="model-selector">AI model</label>
                     <div class="model-selector-group">
                         <select id="model-selector" name="model_id"
-                                aria-label="Select Gemini model">
-                            {% for model_id, model_name in gemini_models.items() %}
+                                aria-label="Select AI model">
+                            {% for model_id, model_name in model_labels.items() %}
                             <option value="{{ model_id }}"
                                     {% if model_id == selected_model %}selected{% endif %}>
                                 {{ model_name }}
@@ -691,6 +691,7 @@
                 </div>
 
                 <p id="model-description" class="model-description"></p>
+                <p id="provider-note" class="model-feedback" role="status" hidden></p>
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
 
@@ -724,7 +725,7 @@
                     <p id="fallback-order-preview" class="fallback-order-preview"></p>
 
                     <p class="fallback-explanation">
-                        The preferred model always goes first. Up to two free-tier
+                        For Gemini, the preferred model always goes first. Up to two free-tier
                         backups may be tried for eligible API errors. Your chosen
                         model never changes automatically. Free quotas depend on
                         your API key.
@@ -795,7 +796,7 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a Gemini model.</li>
+                <li>Select a model. Groq uses one text-chat model with no backups.</li>
                 <li>Optionally configure fallback choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
@@ -817,9 +818,9 @@
         </section>
         <section id="about-section" aria-labelledby="about-title" hidden>
             <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
-            <p>TARVX is an AI chat application for conversations with Google Gemini models. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
+            <p>TARVX is an AI chat application for conversations with Google Gemini and a Groq-hosted text model. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
             <h3>Technology</h3>
-            <p>Python, Flask, Google Gemini API, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
+            <p>Python, Flask, Google Gemini API, GroqCloud, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
             <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
         </section>
     </div>
@@ -879,7 +880,8 @@
         "tour": tour,
         "tourEndpoint": url_for("walkthrough_status"),
         "welcomeMessages": welcome_messages,
-        "rewriteEndpoint": url_for("improve_prompt")
+        "rewriteEndpoint": url_for("improve_prompt"),
+        "groqReady": groq_ready
     } | tojson }}
 </script>
 {% include "_walkthrough.html" %}

@@ -119,13 +119,18 @@ if (modeSelect) {
     const backups = document.getElementById("backup-fields");
     const selects = backups ? backups.querySelectorAll("select") : [];
     function syncBackups() {
-        const custom = modeSelect.value === "custom";
+        const groq = document.getElementById("default-model")?.value === "groq:openai/gpt-oss-20b";
+        const note = document.getElementById("default-provider-note");if (note) note.hidden=!groq;
+        modeSelect.disabled=groq;
+        const custom = !groq && modeSelect.value === "custom";
         if (backups) backups.hidden = !custom;
         selects.forEach(function (select) {
             select.disabled = !custom;
+            [...select.options].forEach(option=>{option.disabled=option.value.startsWith("groq:");});
         });
     }
     modeSelect.addEventListener("change", syncBackups);
+    document.getElementById("default-model")?.addEventListener("change", syncBackups);
     syncBackups();
 }
 

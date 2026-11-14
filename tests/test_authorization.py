@@ -237,7 +237,7 @@ class AuthorizationTests(unittest.TestCase):
             if query.name == 'conversations' and query.updates:
                 self.db.records['conversations'][0]['user_id'] = 2
         self.db.before_execute = lose_owner
-        other_model = next(mid for mid in self.module.GEMINI_MODELS if mid != 'gemini-3.6-flash')
+        other_model = next(mid for mid in self.module.MODEL_LABELS if mid != 'gemini-3.6-flash')
         with patch.object(self.module, 'create_conversation_chat') as provider:
             response = self.post('/', dict(conversation_id=1, prompt='stale', model_id=other_model))
             self.assertEqual(response.status_code, 404)
