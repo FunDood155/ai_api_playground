@@ -4,6 +4,7 @@ import csv
 import secrets
 from walkthrough import install_walkthrough_routes, tour_preferences
 from prompt_assistance import install_prompt_assistance_routes
+from prompt_automation import install_prompt_automation_routes, transient_repeat_failure
 from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
@@ -91,7 +92,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt", "conversation_tools",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -156,6 +157,7 @@ install_regeneration_routes(app, lambda: supabase,
                             capture_response_tone)
 install_walkthrough_routes(app, lambda: supabase)
 install_prompt_assistance_routes(app, lambda: supabase, lambda: client)
+install_prompt_automation_routes(app, lambda: supabase)
 
 
 def sidebar_view(source):
@@ -484,6 +486,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
+                "auto_retry_safe": transient_repeat_failure(e),
                 "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,

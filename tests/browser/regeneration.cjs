@@ -146,7 +146,7 @@ async function main(exchangeScenarios, options={}) {
       await warning.getByRole('button',{name:'Cancel'}).click();
       assert.equal(starts,1);
       await retry.click();await warning.getByRole('button',{name:'Retry regeneration'}).click();
-      await page.getByText('2 / 2',{exact:true}).waitFor();
+      await page.locator('.regeneration-controls').getByText('2 / 2',{exact:true}).waitFor();
       assert.equal(starts,2);
     });
 

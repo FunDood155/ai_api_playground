@@ -1,0 +1,28 @@
+/* Tools is independent of the left sidebar and never relocates composer controls. */
+.tools-launcher { position:fixed; right:12px; top:68px; z-index:1002; display:flex; align-items:flex-end; flex-direction:column; gap:5px; max-width:190px; }
+.tools-launcher button, #tools-sidebar button, #tools-prompt-editor button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:7px 10px; cursor:pointer; font-size:12px; }
+#tools-run-indicator { padding:6px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; font-size:11px; }
+#tools-run-indicator[hidden], #tools-sidebar[hidden], #tools-backdrop[hidden] { display:none; }
+#tools-sidebar { position:fixed; inset:0 0 0 auto; box-sizing:border-box; width:300px; max-width:calc(100vw - 20px); height:100dvh; padding:16px; overflow-y:auto; background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:1004; box-shadow:-4px 0 18px var(--shadow); }
+#tools-sidebar header { position:sticky; top:-16px; padding:8px 0; background:var(--panel); z-index:1; display:flex; justify-content:space-between; align-items:center; }
+#tools-sidebar h2 { font-size:18px; margin:0; }
+#tools-sidebar details { border-top:1px solid var(--border); padding:12px 0; }
+#tools-sidebar summary { cursor:pointer; font-size:14px; font-weight:600; }
+#tools-sidebar label, #tools-prompt-editor label { display:block; font-size:12px; margin:10px 0 5px; }
+#tools-sidebar textarea, #tools-sidebar input[type=number], #tools-prompt-editor textarea, #tools-prompt-editor input { box-sizing:border-box; width:100%; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; font:inherit; font-size:13px; }
+#tools-sidebar textarea { resize:vertical; max-height:35dvh; }
+#tools-sidebar .tools-check { display:flex; gap:6px; align-items:flex-start; }
+.tools-hint, #tools-settings-status { font-size:12px; line-height:1.45; color:var(--muted); }
+#quick-prompt-list { display:grid; gap:6px; margin:10px 0; }
+.quick-prompt-row { display:flex; gap:4px; min-width:0; }
+.quick-prompt-row .quick-send { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+#tools-sidebar button:disabled, #tools-prompt-editor button:disabled { opacity:.45; cursor:default; }
+#auto-repeat-status { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+#tools-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:1003; }
+#tools-prompt-editor { max-width:min(380px, calc(100vw - 40px)); width:100%; box-sizing:border-box; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:18px; }
+#tools-prompt-editor::backdrop { background:rgba(0,0,0,.55); }
+#tools-prompt-editor textarea { resize:vertical; max-height:40dvh; }
+#tools-editor-error { color:var(--muted); font-size:12px; }
+@media(min-width:1200px) { body.tools-open .chat-main { margin-right:300px; } body.tools-open .tools-launcher { right:312px; } }
+@media(max-width:700px) { .tools-launcher { top:62px; right:10px; } #tools-sidebar button { min-height:36px; } }
+@media(prefers-reduced-motion:reduce) { #tools-sidebar { transition:none; } }

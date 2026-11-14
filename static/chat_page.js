@@ -2638,8 +2638,14 @@ if (
         } catch (_) {}
     });
 
-    form.addEventListener("submit", async function (event) {
-        event.preventDefault(); // Prevent the full-page refresh
+    let chatRequestSerial = 0;
+    let preserveExternalDraft = false;
+    // Keep the untouched external-send draft's Undo context through asynchronous
+    // status reconciliation. Manual edits/submission retire that context.
+    promptInput.addEventListener("input", () => { preserveExternalDraft = false; });
+    let activeChatRequest = null;
+    async function submitChat(override = null, source = "manual") {
+        if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
         if (outcomeUnknown || conversationSendBlocked()) return;
         if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
@@ -2662,18 +2668,24 @@ if (
             }
         }
 
-        const prompt = promptInput.value.trim();
+        const prompt = override === null ? promptInput.value.trim() : override.trim();
 
         if (!prompt) {
             return;
         }
 
+        preserveExternalDraft = source !== "manual";
+        const requestId = ++chatRequestSerial;
+        const startedConversationId = conversationIdInput.value;
+        let verifiedResult = {outcome:"unknown"};
+        activeChatRequest = {requestId, source, startedConversationId};
         const submittedRevision = draftRevision;
         const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
         recoveryRefreshToken = "";
         rememberDraft(true); // An interruption from this point has an unknown outcome.
         isRequestInProgress = true;
+        document.dispatchEvent(new Event("tarvx-chat-request-state"));
         sendButton.disabled = true;
         modelSelector.disabled = true;
         [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
@@ -2730,6 +2742,7 @@ if (
         try {
             const requestBody = new FormData(form);
             requestBody.set("model_id", modelSelector.value);
+            requestBody.set("prompt", prompt);
             if (newChatFallback) {
                 requestBody.set("fallback_mode", newChatFallback.mode);
                 newChatFallback.backups.forEach(function (id) {
@@ -2743,9 +2756,11 @@ if (
             });
 
             const data = await response.json();
-            if (leftNewChat) return;
+            if (leftNewChat) return verifiedResult;
             if (!data || typeof data !== "object" || (response.ok &&
-                (data.outcome !== "saved" || typeof data.ai_message !== "string"))) {
+                (data.outcome !== "saved" || typeof data.ai_message !== "string" ||
+                    !/^[1-9]\d*$/.test(String(data.conversation_id)) ||
+                    (startedConversationId && String(data.conversation_id) !== startedConversationId)))) {
                 throw new Error("Unrecognized chat result");
             }
             if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed)) {
@@ -2755,7 +2770,7 @@ if (
                     history.replaceState(null, "", "/?conversation_id=" + encodeURIComponent(data.conversation_id));
                 }
                 showRecovery();
-                return;
+                return verifiedResult;
             }
 
             // Add a newly created conversation to the sidebar
@@ -2815,6 +2830,9 @@ if (
             }
 
             if (!response.ok) {
+                verifiedResult = {outcome:data.outcome === "failed" ? "failed" : "rejected",
+                    autoRetrySafe:data.outcome === "failed" && data.auto_retry_safe === true && data.retry_allowed === true &&
+                        String(data.conversation_id) === conversationIdInput.value && Boolean(data.user_message_id)};
                 submittedDraft = "";
                 rememberDraft(false);
                 if (data.error_code === "models_exhausted") {
@@ -2863,7 +2881,7 @@ if (
 
                         let previousIndex = allMessages.indexOf(userMessage) - 1;
 
-                        while (previousIndex >= 0) {
+                        while (source === "manual" && previousIndex >= 0) {
                             const previous = allMessages[previousIndex];
 
                             if (
@@ -2882,7 +2900,7 @@ if (
                     scrollToLatest();
                 }
 
-                return;
+                return verifiedResult;
             }
 
             // Display the AI response
@@ -2935,7 +2953,7 @@ if (
             chat.appendChild(aiMessage);
 
             // Clear the input after a successful response
-            if (draftRevision === submittedRevision) promptInput.value = "";
+            if (source === "manual" && draftRevision === submittedRevision) promptInput.value = "";
             submittedDraft = "";
             rememberDraft(false, true);
             updatePromptInput();
@@ -2943,15 +2961,16 @@ if (
             scrollToLatest();
             // Do not await optional naming: the response/spinner/focus finish normally.
             window.requestConversationTitle?.(data);
+            verifiedResult = {outcome:"saved", conversationId:String(data.conversation_id)};
 
         } catch (error) {
-            if (leftNewChat) return;
+            if (leftNewChat) return verifiedResult;
             showRecovery();
             scrollToLatest();
 
         } finally {
             isRequestInProgress = false;
-            if (leftNewChat) return;
+            if (leftNewChat) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
             [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
@@ -2968,10 +2987,28 @@ if (
             sendButton.textContent = "Send";
             loading.style.display = "none";
             loadingModelStatus.textContent = "";
-            promptInput.focus();
+            if (source === "manual") promptInput.focus();
+            const completed = {...activeChatRequest, ...verifiedResult, conversationId:conversationIdInput.value};
+            activeChatRequest = null;
+            document.dispatchEvent(new CustomEvent("tarvx-chat-request-complete", {detail:completed}));
             document.dispatchEvent(new Event("tarvx-chat-updated"));
             // A new conversation created from the empty Archive view belongs in Recent.
             if (fromEmptyArchive && conversationIdInput.value) window.location.reload();
+        }
+        return verifiedResult;
+    }
+    form.addEventListener("submit", event => { event.preventDefault();void submitChat(); });
+    window.tarvxChat = Object.freeze({
+        state: () => ({busy:isRequestInProgress, unknown:outcomeUnknown, request:activeChatRequest,
+            preserveDraftUndo:preserveExternalDraft,
+            conversationId:conversationIdInput.value,
+            modelBlocked:modelSaving || fallbackSaving || fallbackDirty,
+            blocked:outcomeUnknown || conversationSendBlocked() || modelSaving || fallbackSaving || fallbackDirty ||
+                Boolean(document.querySelector('.exchange-editor, .regeneration-status:not([hidden])'))}),
+        submit: (prompt, source) => {
+            if (!['quick','auto'].includes(source) || typeof prompt !== 'string' || !prompt.trim() || prompt.length>32000)
+                return Promise.resolve({outcome:"blocked"});
+            return submitChat(prompt, source);
         }
     });
 

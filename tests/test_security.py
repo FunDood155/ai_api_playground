@@ -129,12 +129,12 @@ class SecurityRouteTests(unittest.TestCase):
 
     def test_all_post_endpoints_in_audit(self):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
-            'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update', 'walkthrough_status', 'save_personalization', 'improve_prompt',
+            'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update', 'walkthrough_status', 'save_personalization', 'improve_prompt', 'conversation_tools',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
             'set_conversation_state', 'regenerate_response', 'delete_exchange', 'cancel_edited_generation', 'select_response_version'})
 
     def test_missing_wrong_unicode_tokens_rejected_before_side_effects(self):
-        urls = ['/prompt-assistance/rewrite', '/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',
+        urls = ['/conversation/1/tools', '/prompt-assistance/rewrite', '/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',
                 '/conversation/1/fallback', '/conversation/1/state', '/conversation/1/regeneration',
                 '/conversation/1/regeneration/selection', '/conversation/1/regeneration/edit',
                 '/conversation/1/regeneration/delete', '/walkthrough', '/dashboard/personalization', '/export-conversation/1', '/dashboard/profile', '/conversation/1/title', '/logout']

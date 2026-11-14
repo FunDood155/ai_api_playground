@@ -40,7 +40,7 @@
     function resetSelection() { selected = null;schedule(); }
     function overlaps(a, b) { return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top; }
     function blocked() {
-        return window.tarvxTourActive || document.querySelector('dialog[open], details.export-menu[open], #conversation-action-menu:not([hidden]), #prompt-suggestions-menu:not([hidden])') ||
+        return document.body.classList.contains('tools-open') || window.tarvxTourActive || document.querySelector('dialog[open], details.export-menu[open], #conversation-action-menu:not([hidden]), #prompt-suggestions-menu:not([hidden])') ||
             (matchMedia('(max-width: 700px)').matches && document.body.classList.contains('sidebar-open'));
     }
     function obscuresContent(box) {

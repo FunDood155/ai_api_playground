@@ -277,6 +277,7 @@
     }
 
     function openEditor(id, draft, focus = true) {
+        if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
         if (!pair || id !== snapshot.answer_id || busy || needsCheck || isRequestInProgress) return;
         if (editor?.id === id) { editor.input.focus(); return; }
@@ -320,6 +321,7 @@
     }
 
     async function submitEdit(replace) {
+        if (window.tarvxAutomationActive) return;
         const editing = editor;
         const pair = editing && currentExchange(editing.id);
         if (!pair || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
@@ -341,6 +343,7 @@
     }
 
     async function recoverGeneration() {
+        if (window.tarvxAutomationActive) return;
         const active = snapshot?.active;
         if (!active?.edit_prompt) return start(active?.id);
         if (busy || !active.can_retry || !await window.tarvxConfirm({
@@ -354,6 +357,7 @@
     }
 
     async function switchExchange(id, step) {
+        if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
         if (!pair || busy || needsCheck || isRequestInProgress || editor?.id === id) return;
         const next = pair.exchange.revisions[pair.exchange.revisions.indexOf(pair.shown) + step];
@@ -371,6 +375,7 @@
     }
 
     async function removeExchange(id, standalonePromptId = null) {
+        if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
         if ((!pair && !standalonePromptId) || busy || needsCheck || isRequestInProgress || outcomeUnknown || snapshot.pending_send ||
             snapshot.active?.conversation_id === conversationIdInput.value) return;
@@ -501,7 +506,7 @@
     }
 
     function renderExchanges() {
-        const locked = busy || needsCheck || snapshot.pending_send ||
+        const locked = window.tarvxAutomationActive || busy || needsCheck || snapshot.pending_send ||
             snapshot.active?.conversation_id === conversationIdInput.value;
         for (const id of Object.keys(snapshot.exchanges || {})) {
             const pair = currentExchange(id);
@@ -729,11 +734,11 @@
             if (versions[index]) display(message, versions[index]);
             ui.count.textContent = versions.length ? (index + 1) + " / " + versions.length : "";
             ui.bar.hidden = versions.length < 2;
-            const locked = busy || needsCheck || (eligible && snapshot.active?.conversation_id === conversationIdInput.value);
+            const locked = window.tarvxAutomationActive || busy || needsCheck || (eligible && snapshot.active?.conversation_id === conversationIdInput.value);
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible;
-            ui.regenerate.setAttribute("aria-disabled", String(busy || needsCheck || Boolean(snapshot.active)));
+            ui.regenerate.setAttribute("aria-disabled", String(window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
         }
     }
 
@@ -910,6 +915,7 @@
     }
 
     async function switchVersion(id, step) {
+        if (window.tarvxAutomationActive) return;
         if (busy || needsCheck || isRequestInProgress) return;
         if (id === snapshot?.answer_id && snapshot.active?.conversation_id === conversationIdInput.value) return;
         const pair = currentExchange(id);
@@ -963,6 +969,7 @@
     }
 
     async function start(replace) {
+        if (window.tarvxAutomationActive) return;
         const id = snapshot?.answer_id;
         if (!id || busy || needsCheck || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
         if (replace) {

@@ -18,6 +18,9 @@ class BrowserQuery(SearchQuery):
     def insert(self, values):
         if self.name == "users" and getattr(self.db, "tour_migrated", False):
             values = {"tour_status": "pending", **values}
+        if self.name == "conversations" and getattr(self.db, "tools_migrated", False):
+            from prompt_automation import default_tools
+            values = {"prompt_tools": default_tools(), **values}
         if self.name == "conversations":
             values = {"is_pinned": False, "is_archived": False, **values}
         return super().insert(values)
@@ -33,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -56,6 +59,11 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if exchanges or final_regressions:
         db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
         db.records["messages"][1]["reply_to_message_id"] = 1
+    if automation:
+        from prompt_automation import default_tools
+        db.tools_migrated = True
+        for row in db.records['conversations']:
+            row['prompt_tools'] = default_tools()
     module.supabase = db
     if walkthrough:
         db.tour_migrated = True
@@ -175,10 +183,11 @@ if __name__ == '__main__':
     parser.add_argument('--final-regressions', action='store_true')
     parser.add_argument('--walkthrough', action='store_true')
     parser.add_argument('--personalization', action='store_true')
+    parser.add_argument('--automation', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

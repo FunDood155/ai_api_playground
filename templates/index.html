@@ -34,6 +34,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js" integrity="sha384-fGlgqlm/GUgiVEyV6lvBJbxjprBPT1g0VoE9o/FjCWntEwOQYGqANQdFeFlqbObP" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='prompt_automation.css') }}">
 </head>
 
 <body class="tarvx-chat-page">
@@ -212,6 +213,44 @@
         hidden
     ></div>
 
+    <div class="tools-launcher">
+        <button type="button" id="tools-toggle" aria-controls="tools-sidebar" aria-expanded="false">Tools</button>
+        <div id="tools-run-indicator" hidden><span id="tools-run-summary"></span>
+            <button type="button" id="tools-stop-outside">Stop</button></div>
+    </div>
+    <div id="tools-backdrop" hidden></div>
+    <aside id="tools-sidebar" aria-labelledby="tools-heading" hidden>
+        <header><h2 id="tools-heading">Tools</h2><button type="button" id="tools-stop-header" hidden>Stop</button><button type="button" id="tools-close" aria-label="Close Tools">×</button></header>
+        <p id="tools-settings-status" role="status">Loading settings…</p>
+        <button type="button" id="tools-reload" hidden>Reload settings</button>
+        <details open><summary>Quick Prompts</summary>
+            <p class="tools-hint">One click sends once. Your composer draft stays untouched.</p>
+            <div id="quick-prompt-list"></div>
+            <button type="button" id="quick-prompt-add">Add Quick Prompt</button>
+        </details>
+        <details><summary>Auto Repeat</summary>
+            <p class="tools-hint">Browser only. Closing, refreshing or leaving stops the run. Sleep or network loss can interrupt it.</p>
+            <label for="auto-repeat-prompt">Dedicated prompt</label>
+            <textarea id="auto-repeat-prompt" maxlength="32000" rows="3" placeholder="Next"></textarea>
+            <label for="auto-repeat-count">Repetitions (1–15)</label>
+            <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
+            <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30 seconds (safe transient failures only)</label>
+            <button type="button" id="auto-repeat-save">Save Auto Repeat</button>
+            <p class="tools-hint">Each repetition uses Gemini quota. Up to 15 calls, plus possible safe retries and existing model fallback.</p>
+            <button type="button" id="auto-repeat-start" disabled>Start</button>
+            <button type="button" id="auto-repeat-stop" disabled>Stop</button>
+            <p id="auto-repeat-status" role="status" aria-live="polite">Stopped — 0 completed</p>
+        </details>
+    </aside>
+    <dialog id="tools-prompt-editor" aria-labelledby="tools-editor-heading">
+        <form id="tools-editor-form">
+            <h2 id="tools-editor-heading">Quick Prompt</h2>
+            <label for="tools-label">Button label</label><input id="tools-label" maxlength="40" required>
+            <label for="tools-message">Message</label><textarea id="tools-message" maxlength="32000" rows="4" required></textarea>
+            <p id="tools-editor-error" role="alert"></p>
+            <button type="submit">Save</button><button type="button" id="tools-editor-cancel">Cancel</button>
+        </form>
+    </dialog>
     <main class="chat-main">
 
         <div class="chat-toolbar">
@@ -856,6 +895,7 @@
 <script src="{{ url_for('static', filename='prompt_assistance.js') }}"></script>
 
 <script src="{{ url_for('static', filename='user_prompt_navigation.js') }}"></script>
+<script src="{{ url_for('static', filename='prompt_automation.js') }}"></script>
 
 </body>
 

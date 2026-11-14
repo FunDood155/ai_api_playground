@@ -52,8 +52,13 @@
         const blocked = reason();
         if (pending && (blocked || pending.cid !== cid() || pending.revision !== draftRevision || pending.before !== input.value || pending.config !== configKey()))
             cancel('Rewrite stopped; your latest draft was kept.');
-        if (history.length && (!undoEligible() || isRequestInProgress || outcomeUnknown || conversationSendBlocked() ||
-            document.querySelector('.exchange-editor, .recovery-notice, .regeneration-status:not([hidden])'))) clearHistory();
+        // External Quick/Auto sends preserve the untouched draft's Undo chain.
+        // Native manual submit already clears it in the form capture listener.
+        const externalDraft = window.tarvxChat?.state().preserveDraftUndo;
+        if (history.length && (!undoEligible() || outcomeUnknown ||
+            (!externalDraft && (isRequestInProgress || conversationSendBlocked() ||
+                document.querySelector('.regeneration-status:not([hidden])'))) ||
+            document.querySelector('.exchange-editor, .recovery-notice'))) clearHistory();
         const full = history.length >= MAX_UNDO_STEPS;
         const disabled = Boolean(blocked || pending || full);
         if (improve.disabled !== disabled) improve.disabled = disabled;
