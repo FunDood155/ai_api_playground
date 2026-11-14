@@ -477,6 +477,14 @@
             <span aria-hidden="true">↓</span>
         </button>
 
+        <nav id="user-prompt-navigation" class="user-prompt-navigation" aria-label="User prompt navigation" hidden>
+            <button type="button" id="previous-user-prompt" aria-label="Previous user prompt"
+                    aria-describedby="user-prompt-position" title="Previous user prompt" disabled>↑</button>
+            <output id="user-prompt-position" aria-live="off" aria-label="User prompt position">0 / 0</output>
+            <button type="button" id="next-user-prompt" aria-label="Next user prompt"
+                    aria-describedby="user-prompt-position" title="Next user prompt" disabled>↓</button>
+        </nav>
+
         <div class="chat">
 
             {% if messages %}
@@ -846,6 +854,8 @@
 <script src="{{ url_for('static', filename='walkthrough.js') }}"></script>
 
 <script src="{{ url_for('static', filename='prompt_assistance.js') }}"></script>
+
+<script src="{{ url_for('static', filename='user_prompt_navigation.js') }}"></script>
 
 </body>
 

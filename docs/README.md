@@ -4,6 +4,7 @@
 | --- | --- |
 | [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
 | [Prompt assistance](prompt-assistance.md) | Gemini draft rewriting, safe Undo, six static suggestions and verification limits. |
+| [User prompt navigation](user-prompt-navigation.md) | Previous/Next prompt controls, viewport tracking, responsive suspension and verification limits. |
 | [First-time guided tour](walkthrough.md) | Account eligibility, manual relaunch, migration activation and local acceptance. |
 | [Welcome messages and tones](welcome-tones.md) | Account personalization, manual migration, verification and local acceptance. |
 | [Account themes](app-themes.md) | Current theme behavior and local checks; historical test results are labeled. |
