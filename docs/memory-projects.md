@@ -64,7 +64,10 @@ Names are metadata only, never server paths. Renaming cannot change format.
 UTF-8 text, MIME/signature and document structures are checked. Executables,
 HTML/SVG/XML disguised as plain documents, general archives, active/embedded PDF
 content, encrypted PDFs and unsafe DOCX relationships/entities/macros are rejected.
-PDFs are limited to 100 pages. DOCX is limited to 200 members, 20 MiB expanded,
+PDFs are limited to 100 pages. Every permitted page is checked for the existing
+prohibited page actions/annotations even after text exceeds the AI budget. Once
+oversized, extracted text is discarded and later text extraction is skipped;
+metadata checks continue. Benign oversized PDFs remain private reference files. DOCX is limited to 200 members, 20 MiB expanded,
 5 MiB/member and 100:1 expansion, with a standard Word main part and a narrow
 internal member-type allowlist. Unsupported exotic Word/PDF structures fail closed.
 Nothing executes or renders uploaded code/HTML; previews use plain `textContent`.
@@ -129,15 +132,17 @@ past attached document automatically.
 
 ## Activation is NOT performed by Work
 
-The original Flask `SUPABASE_KEY` runtime role remains unknown and unchanged.
-It is not needed for offline development. Work never reads/configures a real key.
-The workspace client uses only optional `TARVX_WORKSPACE_SUPABASE_KEY` with existing
-`SUPABASE_URL`, and only when `TARVX_WORKSPACES_ENABLED=1`. Default is Off; there is
-no fallback to the original key or browser credentials. Publishable keys are
-rejected. Secret or approved legacy server-only credentials must prove
-`service_role` through the new status RPC at later activation. No Supabase Auth
-user JWT replaces that context: persistence/refresh are disabled on the separate
-client. Its transport has fixed timeouts, no redirects and no transport retries.
+The user identified the existing Flask `SUPABASE_KEY` as a modern `sb_secret_`
+key through a local prefix-only check without disclosing it. Its live effective
+request authorization remains unverified. Work never reads/configures a real key.
+The isolated workspace client reuses existing `SUPABASE_URL` and `SUPABASE_KEY`
+only when `TARVX_WORKSPACES_ENABLED=1`. Default is Off. There is no second
+credential dependency. Missing/malformed, publishable and legacy JWT keys are
+rejected for this modern secret-key design. The prefix alone cannot activate the
+feature: the client must prove `service_role` through the status RPC at later
+approved activation. No Supabase Auth user JWT replaces that context:
+persistence/refresh are disabled on the separate client. Its transport has fixed
+timeouts, no redirects and no transport retries.
 Flask integer-session ownership checks remain mandatory because this role bypasses RLS.
 
 Review-only migration: `migrations/20261115165135_memory_projects.sql`, generated
@@ -158,23 +163,30 @@ After separate authorization, the user/operator must:
    adds a restrictive denial for anon/authenticated access to this bucket only,
    preserving policies for other buckets. Never manipulate `storage.objects` rows
    directly. No public/signed URLs are used by the app.
-3. Privately configure the dedicated server-only secret (or explicitly approved
-   legacy service-role credential), then enable the flag only for the approved
-   activation test. Never post/print the key. Existing main-client configuration
-   remains unchanged. Restart workers without inheriting a Supabase user JWT.
+3. Reuse the already configured server-only `SUPABASE_KEY`; no new key is needed.
+   Enable the flag only for the separately approved activation test. Never
+   post/print the key. Existing main-client configuration remains unchanged;
+   the isolated workspace client must not inherit a Supabase user JWT.
 4. Run `flask --app app workspace-status` locally after authorization. It prints
    only a non-secret role/status. Require `workspace_role: service_role` and
    `ready: true`; this checks status-RPC privileges, RLS/browser denial and the
    private bucket/5 MiB setting. An unverified role or failure leaves routes inactive.
 5. Verify direct anon/authenticated Data API and Storage access is denied, including
    when other permissive bucket policies exist. Verify cross-user negative cases
-   through Flask. Inspect every new table/function privilege; do not substitute an
-   SQL Editor `postgres` result for the dedicated runtime role.
+   through Flask. Human-review the complete policy definition: target
+   `storage.objects`, RLS enabled, restrictive `FOR ALL`, exactly `anon` and
+   `authenticated`, with both `USING` and `WITH CHECK` excluding only
+   `tarvx-workspaces`. The status RPC verifies these catalog attributes and exact
+   `pg_get_expr(..., false)` output for both predicates. Unexpected deparsing or
+   an equivalent rewritten expression fails closed and needs review; never
+   bypass the check based on the policy name. Inspect every new table/function
+   privilege; do not substitute an SQL Editor `postgres` result for the actual
+   workspace runtime role.
 6. Use two local sessions/processes to validate quota reservations and grant replay
    against the real PostgreSQL transaction behavior. Then perform local acceptance
    below. Mocked locks/storage are not proof of live RPC or Storage integration.
 
-With flag Off/missing dedicated key/schema/bucket, new routes fail safely and
+With flag Off/missing existing backend secret/schema/bucket, new routes fail safely and
 ordinary chat remains usable without claiming memory was loaded. Once an active
 workspace is known/expected, an outage blocks that send before accepting a prompt,
 rather than silently omitting scoped memory. Disable the feature explicitly to
@@ -195,13 +207,18 @@ Run `python tools/run_tests.py` for offline network-denied Python tests. New
 uses the existing Playwright/Chromium loopback harness. Test-only workspace controls
 exist only in `tests/browser/server.py`. See Work’s completion report for executed
 regression suites/counts. SQL is statically parsed only, not applied/executed.
+`tests/test_workspace_security_checks.py` evaluates the actual extracted policy
+predicate against synthetic catalogs using SQLite function/array shims; it does
+not execute PostgreSQL or prove real catalog deparsing/role permissions. Real
+PostgreSQL readiness plus direct Data API/Storage negative tests as both browser
+roles remain required at separately approved activation.
 
 After schema/storage authorization: test creation/moves and memory scope with
 all providers and mixed fallback; full selected-version response saves, every
 export format/mode/filter, upload/preview/download/rename/delete, one file for one
 send and no later automatic access; changed/expired/replayed grants; two-account
 isolation, two-process quotas, Windows parsing, responsive themes, audio and existing
-UI regressions. Storage permissions, dedicated live role, PostgreSQL RPC behavior,
+UI regressions. Storage permissions, effective live role, PostgreSQL RPC behavior,
 real provider acceptance and local Chrome testing are pending user review.
 
 Official references reviewed for implementation:

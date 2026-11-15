@@ -36,16 +36,22 @@ def parse(raw,suffix):
         root=reader.trailer['/Root']
         if any(key in root for key in ('/OpenAction','/AA','/AcroForm')) or '/JavaScript' in root.get('/Names',{}) or '/EmbeddedFiles' in root.get('/Names',{}):
             raise ValueError('Active/embedded PDF content is unsupported.')
-        parts=[];size=0
+        parts=[];size=0;oversized=False
         for page in reader.pages:
             if '/AA' in page:raise ValueError('Active PDF page content is unsupported.')
             for ref in page.get('/Annots',[]):
                 annotation=ref.get_object();action=annotation.get('/A',{})
                 if '/AA' in annotation or (action and (action.get('/S')!='/URI' or not str(action.get('/URI','')).startswith(('https://','http://')))):
                     raise ValueError('Active PDF annotation content is unsupported.')
-            text=page.extract_text() or '';size+=len(text)
-            if size>MAX_TEXT: return {'extractable':False,'reason':'Full text exceeds the 12,000-character AI budget. Save a smaller document.'}
-            parts.append(text)
+            # Never skip later safety checks. Once oversized, retain/extract no
+            # further text, but still inspect every permitted page's metadata.
+            if not oversized:
+                text=page.extract_text() or '';size+=len(text)
+                if parts:size+=1  # Account for the newline inserted between pages.
+                if size>MAX_TEXT:
+                    oversized=True;parts.clear();text=''
+                else:parts.append(text)
+        if oversized:return {'extractable':False,'reason':'Full text exceeds the 12,000-character AI budget. Save a smaller document.'}
         text='\n'.join(parts)
     elif suffix=='.docx':
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:

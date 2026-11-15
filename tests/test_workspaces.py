@@ -45,7 +45,7 @@ class WorkspaceTests(TestCase):
 
     def test_off_missing_key_schema_role_or_public_bucket_leave_routes_inactive_and_chat_works(self):
         factory=Mock()
-        for env in ({},{'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'never-use'},{'TARVX_WORKSPACES_ENABLED':'1','TARVX_WORKSPACE_SUPABASE_KEY':'sb_publishable_fake'}):
+        for env in ({},{'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'never-use'},{'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'sb_publishable_fake'}):
             service=WorkspaceService.configured(env,factory);self.assertFalse(service.ready())
         factory.assert_not_called()
         for attr,value in [('schema',False),('role','anon'),('private',False)]:
@@ -58,9 +58,40 @@ class WorkspaceTests(TestCase):
 
     def test_dedicated_client_does_not_replace_existing_client_or_send_key_to_browser(self):
         old=self.module.supabase;factory=Mock(return_value=self.ws)
-        separate=WorkspaceService.configured({'TARVX_WORKSPACES_ENABLED':'1','TARVX_WORKSPACE_SUPABASE_KEY':'sb_secret_synthetic','SUPABASE_URL':'https://offline.invalid','SUPABASE_KEY':'ordinary-fake'},factory)
+        separate=WorkspaceService.configured({'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'sb_secret_synthetic','SUPABASE_URL':'https://offline.invalid'},factory)
         self.assertTrue(separate.ready());self.assertEqual(factory.call_args.args,('https://offline.invalid','sb_secret_synthetic'));self.assertIs(factory.call_args.kwargs['options'].httpx_client.follow_redirects,False);self.assertIs(self.module.supabase,old)
+        options=factory.call_args.kwargs['options'];self.assertFalse(options.auto_refresh_token);self.assertFalse(options.persist_session)
+        self.assertEqual(options.httpx_client.timeout.connect,20.0)
         self.assertNotIn('sb_secret',self.user.get('/').get_data(as_text=True))
+
+    def test_existing_secret_configuration_is_optional_isolated_and_fails_closed(self):
+        class ExistingOnly(dict):
+            def get(self,key,default=None):
+                if key=='TARVX_WORKSPACE_SUPABASE_KEY':raise AssertionError('Removed credential must never be consulted')
+                return super().get(key,default)
+        valid=ExistingOnly(TARVX_WORKSPACES_ENABLED='1',SUPABASE_KEY='sb_secret_synthetic',SUPABASE_URL='https://offline.invalid')
+        for key in (None,'','sb_secret_','sb_secret_bad key','sb_secret_bad\nkey','sb_secret_é','sb_publishable_fake','a.b.c',123):
+            factory=Mock();service=WorkspaceService.configured(ExistingOnly(valid,SUPABASE_KEY=key),factory)
+            self.assertFalse(service.ready());factory.assert_not_called()
+        for url in (None,'','http://offline.invalid','https://user@offline.invalid','https://offline.invalid/?x=1','https://[bad','https://offline.invalid:bad'):
+            factory=Mock();self.assertFalse(WorkspaceService.configured(ExistingOnly(valid,SUPABASE_URL=url),factory).ready());factory.assert_not_called()
+        factory=Mock();self.assertFalse(WorkspaceService.configured(ExistingOnly(valid,TARVX_WORKSPACES_ENABLED='0'),factory).ready());factory.assert_not_called()
+        self.assertFalse(WorkspaceService.configured(valid,Mock(side_effect=RuntimeError('synthetic failure'))).ready())
+        for role in ('anon','authenticated','unverified'):
+            self.ws.role=role;separate=WorkspaceService.configured(valid,Mock(return_value=self.ws));self.assertFalse(separate.ready())
+            separate.client=None
+        self.ws.role='service_role'
+        self.assertTrue(WorkspaceService.configured(valid,Mock(return_value=self.ws)).ready())
+
+    def test_missing_or_misconfigured_bucket_fails_closed_and_ordinary_chat_works(self):
+        original=self.ws.get_bucket
+        for replacement in (Mock(side_effect=RuntimeError('synthetic missing bucket')),
+                            Mock(return_value={'public':True,'file_size_limit':MAX_FILE}),
+                            Mock(return_value={'public':False,'file_size_limit':MAX_FILE+1})):
+            self.ws.get_bucket=replacement;self.service.activated=False
+            self.assertFalse(self.service.ready());self.assertEqual(self.action('overview').status_code,503)
+            self.assertEqual(self.send().status_code,200)
+        self.ws.get_bucket=original
 
     def test_auth_csrf_and_foreign_scope_ids_are_rejected_before_storage(self):
         pid=self.project(2);fid=self.file(uid=2)
@@ -210,6 +241,34 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.user.post('/workspace/upload',data=b'X'*(MAX_FILE+65537),headers={'X-CSRF-Token':'token','Content-Type':'application/octet-stream'}).status_code,413)
         self.assertEqual(self.post('/workspace/start-chat',{'project_id':pid}).status_code,404)
         self.assertEqual(len(self.db.records['conversations']),2)
+
+    def test_pdf_upload_checks_later_pages_before_reserving_or_storing(self):
+        from test_workspace_security_checks import pdf_document
+        for unsafe in ('page','annotation'):
+            before=len(self.ws.storage_calls)
+            response=self.user.post('/workspace/upload',data=dict(nonce=str(uuid4()),file=(io.BytesIO(pdf_document('X'*12001,unsafe)),'unsafe.pdf','application/pdf')),headers={'X-CSRF-Token':'token'})
+            self.assertEqual(response.status_code,400);self.assertEqual(self.ws.files,{})
+            self.assertEqual(len(self.ws.storage_calls),before)
+        response=self.user.post('/workspace/upload',data=dict(nonce=str(uuid4()),file=(io.BytesIO(pdf_document('X'*12001)),'large.pdf','application/pdf')),headers={'X-CSRF-Token':'token'})
+        self.assertEqual(response.status_code,200,response.json)
+        row=self.ws.files[response.json['id']];self.assertFalse(row['extractable'])
+        self.assertIn('12,000',row['reason']);self.assertEqual(self.user.get('/workspace/file/'+row['id']).status_code,200)
+
+    def test_unverified_policy_contract_blocks_readiness_without_breaking_chat(self):
+        from test_workspace_security_checks import StoragePolicyContractTests
+        contract=StoragePolicyContractTests();contract.setUpClass()
+        original=self.ws.rpc
+        for changes in ({},{'polpermissive':True},{'polroles':[11]},{'polqual':'true'},{'polwithcheck':'true'},{'polcmd':'r'}):
+            denied=contract.evaluate(**changes)
+            def rpc(name,params):
+                if name=='tarvx_workspace_status':return SimpleNamespace(execute=lambda:SimpleNamespace(data={'version':1,'role':'service_role','browser_denied':denied}))
+                return original(name,params)
+            self.ws.rpc=rpc;self.service.activated=False
+            self.assertEqual(self.service.ready(),not bool(changes))
+            if changes:
+                self.assertEqual(self.action('overview').status_code,503)
+                self.assertEqual(self.send().status_code,200)
+        self.ws.rpc=original
 
     def test_foreign_memory_edit_delete_and_project_rename_are_denied(self):
         pid=self.project(2);self.ws.apply(2,'memory_save',dict(cid=2,title='Private',content='Other user',nonce=str(uuid4())))

@@ -66,7 +66,18 @@ CREATE POLICY tarvx_workspace_browser_denial ON storage.objects AS RESTRICTIVE F
  USING(bucket_id<>'tarvx-workspaces') WITH CHECK(bucket_id<>'tarvx-workspaces');
 CREATE FUNCTION public.tarvx_workspace_status() RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $$
  SELECT jsonb_build_object('version',1,'role',CASE WHEN current_user='service_role' AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND rolbypassrls AND NOT rolsuper) THEN current_user ELSE 'unverified' END,'browser_denied',EXISTS(
- SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass AND polname='tarvx_workspace_browser_denial' AND NOT polpermissive)
+ -- Exact catalog contract, not just a policy name. Unexpected equivalent
+ -- deparsing also fails closed and requires operator review; never loosen this
+ -- check to accept an unreviewed expression. Role order is immaterial.
+ SELECT 1 FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+ WHERE p.polrelid='storage.objects'::regclass AND c.relrowsecurity
+ AND p.polname='tarvx_workspace_browser_denial' AND NOT p.polpermissive AND p.polcmd='*'
+ AND pg_catalog.cardinality(p.polroles)=2
+ AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='anon')=ANY(p.polroles)
+ AND (SELECT oid FROM pg_catalog.pg_roles WHERE rolname='authenticated')=ANY(p.polroles)
+ AND pg_catalog.pg_get_expr(p.polqual,p.polrelid,false)='(bucket_id <> ''tarvx-workspaces''::text)'
+ AND pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid,false)='(bucket_id <> ''tarvx-workspaces''::text)'
+ )
  AND (SELECT count(*)=5 AND bool_and(c.relrowsecurity) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('tarvx_projects','tarvx_project_chats','tarvx_memories','tarvx_files','tarvx_file_grants'))
  AND NOT EXISTS(SELECT 1 FROM (VALUES ('public.tarvx_projects'),('public.tarvx_project_chats'),('public.tarvx_memories'),('public.tarvx_files'),('public.tarvx_file_grants')) AS t(name) WHERE pg_catalog.has_table_privilege('anon',t.name,'SELECT,INSERT,UPDATE,DELETE') OR pg_catalog.has_table_privilege('authenticated',t.name,'SELECT,INSERT,UPDATE,DELETE'))
  AND pg_catalog.has_function_privilege(current_user,'public.tarvx_workspace(bigint,text,jsonb)','EXECUTE')

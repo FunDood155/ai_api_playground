@@ -40,4 +40,4 @@ whether the first three scripts have been applied to any specific database.
 | [Tools configuration](../migrations/20261114103140_user_prompt_automation.sql) | Additive per-conversation configuration. **Not executed by Work.** |
 | [Welcome and tone preferences](../migrations/20261113174650_welcome_tones.sql) | Additive account preferences. **Not applied by Work.** |
 
-Memory & Projects adds [review-only workspace SQL](../migrations/20261115165135_memory_projects.sql). **Not executed by Work.** Private bucket and dedicated credential activation require separate approval; see its guide.
+Memory & Projects adds [review-only workspace SQL](../migrations/20261115165135_memory_projects.sql). **Not executed by Work.** Private bucket/schema setup and feature activation require separate approval; the isolated workspace client reuses the existing server-only `SUPABASE_KEY`; see its guide.

@@ -34,12 +34,18 @@ class WorkspaceService:
 
     @classmethod
     def configured(cls,environment,factory):
-        # Never inspect/decode secrets or fall back to the established client/key.
+        # Reuse the existing backend secret, but never its mutable client/session.
         if environment.get('TARVX_WORKSPACES_ENABLED')!='1':return cls()
-        key=environment.get('TARVX_WORKSPACE_SUPABASE_KEY','')
-        if not isinstance(key,str) or not (key.startswith('sb_secret_') or key.count('.')==2):return cls(True)
+        key=environment.get('SUPABASE_KEY','')
+        if (not isinstance(key,str) or not key.startswith('sb_secret_')
+                or not key[10:] or not key.isascii()
+                or not all(c.isalnum() or c in '_-' for c in key[10:])):return cls(True)
         url=environment.get('SUPABASE_URL','')
-        parsed=urlsplit(url)
+        if not isinstance(url,str):return cls(True)
+        try:
+            parsed=urlsplit(url)
+            parsed.port  # Reject malformed/out-of-range ports without exposing the URL.
+        except ValueError:return cls(True)
         if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:return cls(True)
         transport=httpx.Client(timeout=20.0,follow_redirects=False,trust_env=False,transport=httpx.HTTPTransport(retries=0,trust_env=False))
         try:return cls(True,factory(url,key,options=ClientOptions(httpx_client=transport,auto_refresh_token=False,persist_session=False)))
@@ -60,7 +66,7 @@ class WorkspaceService:
         except Exception:return False
 
     def require_ready(self):
-        if not self.ready():raise WorkspaceError('Memory & Projects is inactive. Review and separately activate its dedicated credential, schema and private storage.',503)
+        if not self.ready():raise WorkspaceError('Memory & Projects is inactive. Verify the existing backend credential and separately approved schema/private Storage setup.',503)
 
     def rpc(self,uid,action,**data):
         try:
