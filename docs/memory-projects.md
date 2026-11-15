@@ -25,8 +25,16 @@ project and manage its chats, Project Memory and Project Dropbox together. Selec
 a project never moves the active chat; use the explicit Move/Unassign actions.
 Inline memory/upload editors keep forms compact and show their fixed save scope.
 Chat Memory applies only to the current saved conversation; without one, Projects
-and Common Dropbox remain usable. File previews are plain text, and pending file
-operations retain their recovery guidance.
+and Common Dropbox remain usable. Common files use compact filename-led rows
+with friendly sizes, explicit state and a per-file Actions disclosure. Preview,
+Download, Rename, Use once with AI and Delete retain their existing owner-checked
+routes. Only one disclosure opens at a time; Tab/arrow keys, Home/End, Escape and
+outside-click dismissal are supported with focus return. Long filenames remain
+readable and available in the full accessible label/title. Ineligible AI use is
+disabled with a visible explanation, including the 12,000-character extraction
+limit or missing saved chat. Pending uploads/deletions retain visible recovery
+guidance and the existing server-side delete safeguards. Project Dropbox keeps
+its inline controls. File previews remain plain text.
 
 The top-right **Tools** button opens the existing sidebar with four independent
 sections: Quick Prompts, Auto Repeat, Export Conversation and Keyboard Shortcuts.

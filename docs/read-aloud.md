@@ -151,7 +151,10 @@ Official references:
 ## Response-action presentation
 
 Read aloud remains in the same response-action row as Copy, Regenerate and
-Save to… where available. It uses the existing compact action sizing. Fine-pointer
+Save to… where available. All four primary actions share 32px desktop / 44px touch heights, centered
+content, typography and spacing; narrow screens can wrap. Save sits beside Read
+aloud. Initial insertion establishes their order; observers do not repeatedly
+move live controls, and replacement rows retain the existing playback binding. Fine-pointer
 desktop users reveal it by hovering the response or focusing its actions; opacity
 preserves layout and keyboard reachability. Touch/coarse-pointer users see it
 without hover and receive a 44px target. Loading/playback/paused/error status and

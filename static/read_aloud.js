@@ -97,7 +97,8 @@
             if (!actions) continue;
             if (ui.has(message)) {
                 const existing = ui.get(message).button;
-                if (actions.lastElementChild !== existing) actions.append(existing);
+                // Restore only a replaced action container; never reorder a live row.
+                if (existing.parentElement !== actions) actions.append(existing);
                 continue;
             }
             const button = document.createElement('button'); button.type = 'button'; button.className = 'read-aloud-button';

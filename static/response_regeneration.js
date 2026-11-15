@@ -728,7 +728,10 @@
                 const regenerate = button("Regenerate", () => start());
                 regenerate.className = "regenerate-response-button";
                 bar.append(previous, count, next);
-                message.querySelector(":scope > .ai-message-actions").append(regenerate, bar);
+                const actions = message.querySelector(":scope > .ai-message-actions");
+                const following = actions.querySelector(".workspace-save-response, .read-aloud-button");
+                actions.insertBefore(regenerate, following);
+                actions.insertBefore(bar, following);
                 ui = {bar, count, previous, next, regenerate};
                 controls.set(message, ui);
             }
