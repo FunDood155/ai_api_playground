@@ -40,10 +40,7 @@
     }
 
     function openExport() {
-        const summary = exportMenu.querySelector("summary");
-        if (!available(summary)) return false;
-        if (!exportMenu.open) summary.click();
-        return focus(summary);
+        return window.tarvxTools?.open('export') || false;
     }
 
     function openFallback() {
@@ -83,42 +80,30 @@
     };
 
     function overlayOpen() {
-        return !!document.querySelector('dialog[open], details.export-menu[open], #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
+        return !!document.querySelector('dialog[open], #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
             Array.from(sidebar.querySelectorAll(".rename-form")).some(available);
     }
 
     function openGuide() {
-        if (guide.open || overlayOpen() || document.body.classList.contains("sidebar-open")) return false;
-        guide.showModal();
-        return true;
+        if (overlayOpen() || document.body.classList.contains("sidebar-open")) return false;
+        return window.tarvxTools?.open('shortcuts') || false;
     }
 
-    // Let existing outside-click handlers dismiss menus before opening the guide.
-    launcher.addEventListener("click", () => setTimeout(openGuide, 0));
-    guide.addEventListener("close", () => launcher.focus());
-    guide.addEventListener("click", event => {
-        if (event.target !== guide) return;
-        const rect = guide.getBoundingClientRect();
-        if (event.clientX < rect.left || event.clientX > rect.right ||
-            event.clientY < rect.top || event.clientY > rect.bottom) guide.close();
-    });
-
-    // Capture only the Escape we own before existing document-level handlers.
+    // Preserve Alt-key guards; drawers own their Escape/focus dismissal.
     window.addEventListener("keydown", event => {
         if (window.tarvxTourActive) return;
         if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
             event.ctrlKey || event.metaKey || event.shiftKey || event.getModifierState("AltGraph")) return;
 
-        if (event.key === "Escape" && !event.altKey && guide.open) {
-            event.preventDefault();
-            event.stopPropagation();
-            guide.close();
-            return;
-        }
         if (!event.altKey || overlayOpen()) return;
 
         const key = event.code === "Slash" ? "/" : event.key.toLowerCase();
         if (document.body.classList.contains("sidebar-open") && !sidebarCommands.has(key)) return;
-        if (Object.hasOwn(commands, key) && commands[key]()) event.preventDefault();
+        if (Object.hasOwn(commands,key)) {
+            if (key!=='x' && key!=='/') {
+                window.tarvxTools?.close(false);window.tarvxWorkspace?.close(false);
+            }
+            if(commands[key]())event.preventDefault();
+        }
     }, true);
 })();

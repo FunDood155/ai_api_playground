@@ -1,27 +1,32 @@
-<dialog id="workspace-dialog" aria-labelledby="workspace-title">
-  <header><h2 id="workspace-title">Memory & Projects</h2><button id="workspace-close" type="button" aria-label="Close Memory and Projects">×</button></header>
+<div id="workspace-backdrop" hidden></div>
+<aside id="workspace-dialog" aria-labelledby="workspace-title" hidden>
+  <header><div><small class="workspace-eyebrow">YOUR WORKSPACE</small><h2 id="workspace-title">Memory & Projects</h2></div><button id="workspace-tools" type="button">Tools</button><button id="workspace-close" type="button" aria-label="Close Memory and Projects">×</button></header>
+  <div id="workspace-run-slot"></div>
+  <nav aria-label="Workspace destinations"><button type="button" data-workspace-view="projects">Projects</button><button type="button" data-workspace-view="memory">Chat Memory</button><button type="button" data-workspace-view="files">Common Dropbox</button></nav>
   <p id="workspace-status" role="status" aria-live="polite">Checking workspace availability…</p>
-  <button id="workspace-reload" type="button">Refresh workspace state</button>
-  <div id="workspace-active" hidden><p id="workspace-effective"></p>
-    <nav aria-label="Workspace views"><button type="button" data-workspace-view="projects">Projects</button><button type="button" data-workspace-view="memory">Memory</button><button type="button" data-workspace-view="files">Dropbox</button></nav>
-    <label for="workspace-project">Project / Common scope</label><select id="workspace-project"><option value="">Common Dropbox / no project</option></select>
-    <section id="workspace-projects"><p>Existing chats stay unassigned until explicitly moved. Nonempty projects cannot be deleted.</p>
-      <label for="workspace-project-name">Project name</label><input id="workspace-project-name" maxlength="80"><button id="workspace-project-create" type="button">Create project</button>
-      <div class="workspace-row"><button id="workspace-project-rename" type="button">Rename project</button><button id="workspace-project-delete" type="button">Delete empty project</button><button id="workspace-start" type="button">Start chat here</button></div>
-      <label for="workspace-chat">Owned conversation</label><select id="workspace-chat"></select><button id="workspace-move" type="button">Move / unassign chat</button><div id="workspace-chat-list"></div>
+  <button id="workspace-reload" type="button" class="workspace-subtle">Refresh workspace state</button>
+  <div id="workspace-active" hidden>
+    <p id="workspace-effective" class="workspace-note"></p>
+    <section id="workspace-projects">
+      <div class="workspace-section-title"><h3>Projects</h3><button type="button" id="workspace-project-new">+ Create project</button></div>
+      <label for="workspace-project">Selected project</label><select id="workspace-project"><option value="">Choose a project</option></select>
+      <details id="workspace-project-form"><summary>Project settings</summary><label for="workspace-project-name">Project name</label><input id="workspace-project-name" maxlength="80"><div class="workspace-row"><button id="workspace-project-create" type="button">Create project</button><button id="workspace-project-rename" type="button">Rename</button><button id="workspace-project-delete" type="button">Delete empty project</button></div></details>
+      <p id="workspace-project-empty" class="workspace-empty">Create or choose a project to organize its chats, memory and files. Selecting a project does not move your current chat.</p>
+      <div id="workspace-project-content" hidden>
+        <section class="workspace-card"><div class="workspace-section-title"><h3>Project Chats</h3><button id="workspace-start" type="button">+ Start chat</button></div><div id="workspace-chat-list"></div>
+          <details><summary>Move an existing chat here</summary><label for="workspace-chat">Owned conversation</label><select id="workspace-chat"></select><button id="workspace-move" type="button">Move chat to this project</button></details>
+        </section>
+        <section class="workspace-card"><div class="workspace-section-title"><h3>Project Memory</h3><button id="workspace-project-memory-add" type="button">+ Add memory</button></div><p class="workspace-note">Automatically used only by chats in this project.</p><div id="workspace-project-memory-list"></div></section>
+        <section class="workspace-card"><div class="workspace-section-title"><h3>Project Dropbox</h3><button id="workspace-project-upload-add" type="button">+ Upload file</button></div><p class="workspace-note">Private reference files. AI access requires consent for one manual send.</p><div id="workspace-project-file-list"></div></section>
+      </div>
     </section>
-    <section id="workspace-memory" hidden><p>Only this chat’s memory and its project’s memory are automatically supplied to AI. You control every entry. Limits: 12 entries per scope, 4,000 characters each, 16,000 effective content characters per send.</p>
-      <label for="workspace-memory-scope">Memory scope</label><select id="workspace-memory-scope"><option value="chat">Current conversation only</option><option value="project">Selected project only</option></select>
-      <label for="workspace-memory-title">Title</label><input id="workspace-memory-title" maxlength="120">
-      <label for="workspace-memory-content">Exact memory content</label><textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea>
-      <button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel edit</button><div id="workspace-memory-list"></div>
-    </section>
-    <section id="workspace-files" hidden><p>Dropbox is private reference storage. Files are never automatically read by AI. Limit: 5 MiB/file, 50 MiB/account. Text/source, PDF and DOCX; no OCR.</p>
-      <label for="workspace-upload">Upload a local file into this Dropbox</label><input id="workspace-upload" type="file" accept=".txt,.md,.csv,.json,.py,.js,.java,.pdf,.docx"><button id="workspace-upload-save" type="button">Upload once</button>
-      <div id="workspace-file-list"></div><pre id="workspace-file-preview" tabindex="0"></pre>
-    </section>
+    <section id="workspace-memory" hidden><div class="workspace-section-title"><h3>Chat Memory</h3><button id="workspace-chat-memory-add" type="button">+ Add memory</button></div><p class="workspace-note">Belongs only to the current saved conversation. Project memory is managed inside Projects.</p><div id="workspace-memory-list"></div></section>
+    <section id="workspace-files" hidden><div class="workspace-section-title"><h3>Common Dropbox</h3><button id="workspace-common-upload-add" type="button">+ Upload file</button></div><p class="workspace-note">Your account-wide library. Private by default; never automatically supplied to AI.</p><div id="workspace-file-list"></div></section>
+    <section id="workspace-memory-editor" class="workspace-card" hidden><h3 id="workspace-memory-heading">Memory entry</h3><p class="workspace-note">12 entries per scope · 4,000 characters each · 16,000 effective characters per send.</p><label for="workspace-memory-title">Title</label><input id="workspace-memory-title" maxlength="120"><label for="workspace-memory-content">Exact memory content</label><textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea><div class="workspace-row"><button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel</button></div></section>
+    <section id="workspace-upload-editor" class="workspace-card" hidden><h3 id="workspace-upload-heading">Upload a file</h3><p class="workspace-note">5 MiB/file · 50 MiB/account. TXT, MD, CSV, JSON, source, PDF and DOCX; no OCR.</p><label for="workspace-upload">Local file</label><input id="workspace-upload" type="file" accept=".txt,.md,.csv,.json,.py,.js,.java,.pdf,.docx"><div class="workspace-row"><button id="workspace-upload-save" type="button">Upload once</button><button id="workspace-upload-cancel" type="button">Cancel</button></div></section>
+    <section id="workspace-preview" class="workspace-card" hidden><div class="workspace-section-title"><h3>File preview</h3><button id="workspace-preview-close" type="button">Close preview</button></div><pre id="workspace-file-preview" tabindex="0"></pre></section>
   </div>
-</dialog>
+</aside>
 <dialog id="workspace-response-dialog" aria-labelledby="workspace-response-title"><header><h2 id="workspace-response-title">Save selected response</h2><button id="workspace-response-close" type="button" aria-label="Close response saving">×</button></header>
   <p>Save the full currently selected response. Memory is supplied to AI automatically in its scope; Dropbox is private reference only.</p>
   <label for="workspace-response-name">Memory title</label><input id="workspace-response-name" value="Saved response" maxlength="120">

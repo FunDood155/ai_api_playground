@@ -896,7 +896,7 @@ if (
 
     // Close when clicking outside
     document.addEventListener("click", function (event) {
-        if (!exportMenu.contains(event.target)) {
+        if (!exportMenu.closest("#tools-sidebar") && !exportMenu.contains(event.target)) {
             exportMenu.open = false;
         }
     });
@@ -2847,6 +2847,8 @@ if (
 
                 // Enable exporting the newly created conversation
                 exportMenu.hidden = false;
+                document.getElementById("tools-export-empty").hidden = true;
+                exportMenu.querySelector(".export-options").hidden = false;
                 updateExportLinks(conversationId);
 
                 // New-chat fallback settings were saved with this first prompt.

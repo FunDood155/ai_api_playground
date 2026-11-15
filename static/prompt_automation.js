@@ -23,10 +23,15 @@
         $('auto-repeat-status').textContent = text;
         $('tools-run-summary').textContent = text;
     }
+    function chatInert(value) {
+        [...document.querySelector('.chat-main').children].filter(n => !n.matches('.chat-toolbar, dialog')).forEach(n => { n.inert=value; });
+    }
     function showTools(open, focus = true) {
+        const fresh=panel.hidden && open;
         if (open && (window.tarvxTourActive || document.querySelector('dialog[open]'))) return;
         if (open) {
-            $('export-menu').open = false;
+            window.tarvxWorkspace?.close(false);
+            if (fresh) panel.querySelectorAll(':scope > details').forEach(d => { d.open=false; });
             if (!$('prompt-suggestions-menu').hidden) $('prompt-suggestions-toggle').click();
         }
         if (open && narrow.matches && document.body.classList.contains('sidebar-open')) $('sidebar-toggle').click();
@@ -38,7 +43,7 @@
         panel.setAttribute('role', narrow.matches ? 'dialog' : 'complementary');
         if (open && narrow.matches) panel.setAttribute('aria-modal', 'true');else panel.removeAttribute('aria-modal');
         // Modal-like inertness without moving or rebuilding existing content.
-        document.querySelector('.chat-main').inert = open && narrow.matches;
+        chatInert(open && narrow.matches);
         $('conversation-sidebar').inert = open && narrow.matches ? true :
             (matchMedia('(max-width:700px)').matches ? !document.body.classList.contains('sidebar-open') : document.body.classList.contains('sidebar-collapsed'));
         window.dispatchEvent(new Event('resize'));
@@ -47,20 +52,30 @@
     window.addEventListener('resize', () => {
         if (panel.hidden) return;
         backdrop.hidden = !narrow.matches;
-        document.querySelector('.chat-main').inert = narrow.matches;
+        chatInert(narrow.matches);
         if (narrow.matches) {
             $('conversation-sidebar').inert = true;
             document.body.style.overflow = 'hidden';
         }
     });
+    window.tarvxTools={close:focus=>showTools(false,focus),open(section){
+        showTools(true,false);if(panel.hidden)return false;
+        const target=$(section==='export'?'export-menu':section==='shortcuts'?'keyboard-shortcuts-guide':section);
+        if(target){target.open=true;target.querySelector('summary').focus({preventScroll:true});}else close.focus({preventScroll:true});
+        return true;
+    }};
     toggle.addEventListener('click', () => showTools(panel.hidden));
+    ['selected-export-dialog','export-preview-dialog'].forEach(id=>$(id).addEventListener('close',()=>setTimeout(()=>{
+        if(!document.querySelector('dialog[open]')&&!window.tarvxTourActive)window.tarvxTools.open('export');
+    },0)));
+    $('tools-workspace').addEventListener('click',()=>window.tarvxWorkspace?.open('projects'));
     close.addEventListener('click', () => showTools(false));backdrop.addEventListener('click', () => showTools(false));
     narrow.addEventListener('change', () => showTools(!panel.hidden, false));
     document.addEventListener('keydown', event => {
-        if (panel.hidden || editor.open) return;
+        if (panel.hidden || editor.open || event.defaultPrevented || document.querySelector('dialog[open]')) return;
         if (event.key === 'Escape') { event.preventDefault();showTools(false); }
         if (event.key === 'Tab' && narrow.matches) {
-            const nodes = [...panel.querySelectorAll('button, textarea, input, summary')].filter(n => !n.disabled && n.getClientRects().length);
+            const nodes = [...panel.querySelectorAll('button, textarea, input, select, summary, a[href]')].filter(n => !n.disabled && n.getClientRects().length);
             const first = nodes[0], last = nodes[nodes.length-1];
             if (event.shiftKey && document.activeElement === first) { event.preventDefault();last.focus(); }
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault();first.focus(); }
@@ -72,7 +87,7 @@
     });
     function sync() {
         queued = false;if (departed) return;
-        if (!panel.hidden && (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), details.export-menu[open], #prompt-suggestions-menu:not([hidden])'))) showTools(false,false);
+        if (!panel.hidden && (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])'))) showTools(false,false);
         const state = busy(), active = Boolean(run);
         const guarded = state.blocked || state.busy || saving || binding || active || !ready || !boundId;
         list.querySelectorAll('.quick-send').forEach(b => { disabled(b,guarded || editor.open); });

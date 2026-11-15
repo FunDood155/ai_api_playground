@@ -1,4 +1,4 @@
-# Memory & Projects — offline implementation, activation pending
+# Memory & Projects — workspace UI, scopes and activation
 
 This child feature is based on `feature/openrouter_models` commit
 `12e94f06533445ae0201f26b66e39b23b0275046`. It retains the nine text models,
@@ -19,7 +19,31 @@ indexing, embeddings, OCR, model tools or background jobs. Workspace data is
 user-controlled reference context, not privileged system instructions. Models
 cannot authorize database/file operations by responding with instructions.
 
-The sidebar opens projects, memory and distinct Project/Common Dropbox views.
+The sidebar opens a responsive right-side workspace panel with three destinations:
+**Projects**, **Chat Memory** and **Common Dropbox**. Within Projects, select a
+project and manage its chats, Project Memory and Project Dropbox together. Selecting
+a project never moves the active chat; use the explicit Move/Unassign actions.
+Inline memory/upload editors keep forms compact and show their fixed save scope.
+Chat Memory applies only to the current saved conversation; without one, Projects
+and Common Dropbox remain usable. File previews are plain text, and pending file
+operations retain their recovery guidance.
+
+The top-right **Tools** button opens the existing sidebar with four independent
+sections: Quick Prompts, Auto Repeat, Export Conversation and Keyboard Shortcuts.
+All start collapsed on each fresh opening; expanding another section retains
+entered fields and does not close adjacent sections. **Alt+X** opens Tools/Export;
+**Alt+/** opens Tools/Keyboard Shortcuts. New chats show a saved-chat requirement
+instead of invalid export links. Export previews/selections retain native dialogs.
+
+Tools and Workspace are mutually exclusive. Desktop drawers are nonmodal and
+reserve only their own width; narrow overlays contain focus, close on Escape or
+exposed backdrop, and restore focus to a visible launcher. Panel-header switches
+are available when the other launcher is covered. Switching panels does not stop
+armed/running Auto Repeat; status and Stop remain accessible in Tools or the
+workspace header. Genuine consent/save/export dialogs retain the existing safety
+guards. All seven themes use the existing tokens; reduced-motion settings are
+respected.
+
 Project membership uses a new linkage table: existing conversations remain
 unassigned, with their IDs, model settings and messages untouched. Create/rename
 projects, start a chat using existing account defaults, or move/unassign owned
@@ -145,19 +169,24 @@ persistence/refresh are disabled on the separate client. Its transport has fixed
 timeouts, no redirects and no transport retries.
 Flask integer-session ownership checks remain mandatory because this role bypasses RLS.
 
-Review-only migration: `migrations/20261115165135_memory_projects.sql`, generated
-with the CLI’s local-only `migration new` command. It was not executed. Known
+Migration source: `migrations/20261115165135_memory_projects.sql`, generated
+with the CLI’s local-only `migration new` command. After the security correction,
+the user separately authorized its execution. It was applied to the project as
+`20261115184419_memory_projects`; do not reapply it. This UI task changes no SQL
+or live resources. Known
 existing user/conversation/message ID types were checked read-only as bigint in
-the earlier preflight. No live bucket exists from this Work implementation.
+the earlier preflight. Bucket provisioning is user/Main Chat work; its current state was not inspected
+or changed during the UI task.
 
 After separate authorization, the user/operator must:
 
 1. Review SQL, bigint references, constraints, per-user locking, RLS and grants.
-   Apply once transactionally through the approved process. It deliberately does
+   The migration above is already applied; do not run it again. For a separate
+   fresh environment, apply once through its separately approved process. It deliberately does
    not use `IF NOT EXISTS` to hide a conflicting partial schema. No existing
    application table grants/policies or historical data are relaxed/rewritten.
-2. Create exactly one **private** bucket named `tarvx-workspaces` through Storage
-   Dashboard/API, with a **5,242,880-byte** file limit and the supported MIME types
+2. Verify exactly one **private** bucket named `tarvx-workspaces`; provision it
+   through Storage Dashboard/API only if absent and separately approved, with a **5,242,880-byte** file limit and the supported MIME types
    in `workspace_extract.MIMES` (add documented text MIME aliases only if needed).
    Do not create a public bucket or browser upload/download policies. The migration
    adds a restrictive denial for anon/authenticated access to this bucket only,
@@ -206,7 +235,9 @@ Run `python tools/run_tests.py` for offline network-denied Python tests. New
 `tests/test_workspaces.py` uses synthetic RPC/storage; `tests/browser/workspaces.cjs`
 uses the existing Playwright/Chromium loopback harness. Test-only workspace controls
 exist only in `tests/browser/server.py`. See Work’s completion report for executed
-regression suites/counts. SQL is statically parsed only, not applied/executed.
+regression suites/counts. The initial SQL checks were static; the later separately authorized application
+verified the live table grants/RLS and policy predicate. This UI task performs no
+live SQL checks or activation.
 `tests/test_workspace_security_checks.py` evaluates the actual extracted policy
 predicate against synthetic catalogs using SQLite function/array shims; it does
 not execute PostgreSQL or prove real catalog deparsing/role permissions. Real
@@ -228,3 +259,25 @@ Official references reviewed for implementation:
 - https://supabase.com/docs/guides/storage/schema/design
 - https://supabase.com/docs/reference/python/storage-from-upload
 - https://pypi.org/project/pypdf/7.1.0/
+
+## Short local UI acceptance (user-run)
+
+1. On this feature branch, verify ordinary chat with Workspace inactive first.
+   Use real workspace operations only after the separate activation checks above.
+2. Open Projects; create/select a project, explicitly move/start a chat, add/edit
+   Project Memory and upload/preview/rename/download/delete a project file. Confirm
+   that selecting another project alone does not move the chat. Unassign a chat
+   and verify its own Chat Memory remains separate.
+3. Open Chat Memory and Common Dropbox separately. Save a complete selected AI
+   response to each intended destination. Grant one stored file to one manual
+   send, review the displayed recipient chain and verify the next send has no
+   automatic file attachment. Change the draft/model to check consent revocation.
+4. Open Tools: all four sections start closed, several can stay expanded together,
+   and entered fields survive adjacent toggles. Test Alt+X, Alt+/, export modes,
+   dates, selected messages, preview, downloads and both Dropbox destinations.
+5. Arm/run a short Auto Repeat, switch between Tools and Workspace, confirm status
+   persists and use Stop. Check Escape, focus return and mobile backdrop dismissal.
+6. Repeat the layout checks in all seven themes on desktop, narrow and short-height
+   Chrome windows. Confirm composer, models/fallback, audio and conversation sidebar
+   behavior still match your normal workflow. Mocked browser checks do not establish
+   real Supabase/provider acceptance.

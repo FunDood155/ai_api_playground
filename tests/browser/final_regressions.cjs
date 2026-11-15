@@ -287,7 +287,7 @@ main(async({scenario,open,base})=>{
       assert.equal((await context.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:theme}})).status(),200);
       for(const width of [1366,390]) {
         await page.setViewportSize({width,height:844});await page.goto(base+'/?conversation_id=1');
-        await page.locator('.export-menu summary').click();
+        await page.locator('#tools-toggle').click();await page.locator('.export-menu summary').click();
         const links=page.locator('.export-options a');assert.equal(await links.count(),4);
         for(const link of await links.all()) {
           assert.match(await link.getAttribute('href'),/^\/export-conversation\/1\?format=(txt|md|pdf|json)/);

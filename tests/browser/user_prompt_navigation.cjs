@@ -213,11 +213,11 @@ async function main() {
     await scenario('Help, shortcuts, export and active tour overlays suspend controls and restore them without moving the page',async(page)=>{
       await login(page);await fixture(page);await nav(page).waitFor();
       const y=await page.evaluate(()=>scrollY);
-      await page.locator('#keyboard-shortcuts-launcher').click();await page.locator('#keyboard-shortcuts-guide').waitFor();
+      await page.locator('#tools-toggle').click();await page.locator('#keyboard-shortcuts-launcher').click();await page.locator('#keyboard-shortcuts-guide').waitFor();
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       await page.keyboard.press('Escape');await nav(page).waitFor();assert.equal(await page.evaluate(()=>scrollY),y);
-      await page.locator('#export-menu summary').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
-      await page.keyboard.press('Escape');await nav(page).waitFor();
+      await page.locator('#tools-toggle').click();await page.locator('#export-menu summary').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
+      await page.keyboard.press('Escape');await page.keyboard.press('Escape');await nav(page).waitFor();
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       await page.locator('#help-about-dialog').getByRole('button',{name:'Close',exact:true}).click();await nav(page).waitFor();

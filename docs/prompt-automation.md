@@ -1,7 +1,11 @@
 # Tools: Quick Prompts and browser Auto Repeat
 
-Tools is a separate right sidebar, closed on every page load. Its launcher stays
-available independently of Conversations. At 1200px and wider, opening it reserves
+Tools is a separate right sidebar, launched from the top-right chat header. Its
+four independent sections (Quick Prompts, Auto Repeat, Export Conversation and
+Keyboard Shortcuts) start collapsed whenever the panel is newly opened. Multiple
+sections may remain expanded without resetting forms. Alt+X and Alt+/ open the
+matching section. Export requires a saved conversation; new chats show guidance.
+The launcher stays available independently of Conversations. At 1200px and wider, opening it reserves
 300px on the right; below that it is a dismissible overlay with focus containment,
 ESC/backdrop dismissal and inert background content. Mobile Conversations closes
 before Tools opens. Existing composer controls stay in place. Prompt navigation
@@ -89,7 +93,10 @@ within each attempt; that established policy is preserved.
 Stop cancels future sends/countdowns immediately. An already dispatched request
 may still finish and save; Stopping says this explicitly and a late saved reply
 can increment completion once. Stop remains available in the sticky Tools header
-and near the launcher when closed. A late manual reply cannot revive a stopped
+and near the launcher when closed. Switching to Memory & Projects preserves
+armed/running execution and moves the same status/Stop control into its header;
+switching back restores the launcher control. Native sensitive dialogs continue
+to obey the existing automation guards. A late manual reply cannot revive a stopped
 armed sequence. Leaving, reload, logout and pagehide stop execution; browser Back
 reloads a cached page instead of resuming it.
 

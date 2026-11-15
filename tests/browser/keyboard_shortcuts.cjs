@@ -60,7 +60,7 @@ async function main() {
     const blur=page=>page.evaluate(()=>document.activeElement.blur());
     const focusId=page=>page.evaluate(()=>document.activeElement.id);
     const guide=page=>page.locator('#keyboard-shortcuts-guide');
-    const launcher=page=>page.getByRole('button',{name:'Keyboard shortcuts'});
+    const launcher=page=>page.locator('#keyboard-shortcuts-launcher');
     const themes=['tarvx','dark','light','espresso','aqua','forest','plum'];
 
     await scenario('new chat, dashboard, composer, model, fallback and export shortcuts',async(page,context)=>{
@@ -88,7 +88,7 @@ async function main() {
       await chord(page,'m');
       assert.deepEqual(await page.locator('#prompt-input').evaluate(e=>[e.value,e.selectionStart,e.selectionEnd]),['existing draft',2,6]);
       const newRequest=page.waitForRequest(base+'/new-chat');await chord(page,'n');await newRequest;await page.waitForURL(base+'/');
-      await chord(page,'x');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
+      await chord(page,'x');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),true);assert.equal(await page.locator('#tools-export-empty').isVisible(),true);await page.keyboard.press('Escape');await page.keyboard.press('Escape');
       await chord(page,'u');await page.waitForURL(base+'/dashboard');
       assert.equal(await launcher(page).count(),0);
     });
@@ -160,31 +160,31 @@ async function main() {
         await page.goto(base+'/?conversation_id=1');
         for(const theme of themes){
           await page.locator('html').evaluate((e,t)=>e.dataset.theme=t,theme);
-          assert.equal(await launcher(page).isVisible(),true);
+          await page.locator('#tools-toggle').click();assert.equal(await launcher(page).isVisible(),true);
           await launcher(page).click();
           await guide(page).waitFor();
           assert.equal(await guide(page).getByRole('term').count(),12);
           assert.deepEqual(await guide(page).locator('dd').allTextContents(),[
-            'Alt + N','Alt + A','Alt + M','Alt + Q','Alt + L','Alt + / or keyboard button',
+            'Alt + N','Alt + A','Alt + M','Alt + Q','Alt + L','Alt + / or Tools → Keyboard Shortcuts',
             'Alt + X','Alt + P','Alt + R','Alt + U','Alt + J / Alt + K','Esc',
           ]);
-          assert.equal(await guide(page).evaluate(e=>e.matches(':modal')&&e.contains(document.activeElement)),true);
+          assert.equal(await guide(page).evaluate(e=>e.open&&e.contains(document.activeElement)),true);
           const box=await guide(page).boundingBox();
-          assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=740);
+          assert.ok(box.x>=0&&box.x+box.width<=width);assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
           assert.equal(await guide(page).evaluate(e=>e.scrollWidth<=e.clientWidth),true);
           await page.keyboard.press('Tab');await page.keyboard.press('Tab');
-          assert.equal(await guide(page).evaluate(e=>e.contains(document.activeElement)),true);
+          if(width<1200)assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.contains(document.activeElement)),true);
           await page.keyboard.press('Escape');
           await guide(page).waitFor({state:'hidden'});
-          await page.waitForFunction(()=>document.activeElement.id==='keyboard-shortcuts-launcher');
+          await page.waitForFunction(()=>document.activeElement.id==='tools-toggle');
         }
         await chord(page,'/');
         await guide(page).waitFor();
-        await guide(page).getByRole('button',{name:'Close'}).click();
+        await page.locator('#tools-close').click();
         await guide(page).waitFor({state:'hidden'});
-        await launcher(page).click();await guide(page).waitFor();
-        await page.mouse.click(2,2);await guide(page).waitFor({state:'hidden'});
-        await page.waitForFunction(()=>document.activeElement.id==='keyboard-shortcuts-launcher');
+        await page.locator('#tools-toggle').click();await launcher(page).click();await guide(page).waitFor();
+        if(width<1200)await page.locator('#tools-backdrop').click({position:{x:2,y:2}});else await page.locator('#tools-close').click();await guide(page).waitFor({state:'hidden'});
+        await page.waitForFunction(()=>document.activeElement.id==='tools-toggle');
       },{viewport:{width,height:740},isMobile:width<700,hasTouch:width<700});
     }
 
@@ -231,7 +231,7 @@ async function main() {
       await page.keyboard.press('Escape');await guide(page).waitFor({state:'hidden'});
       // Native close dispatch restores launcher focus asynchronously. Wait before
       // focusing the synthetic editor so that restoration cannot interrupt typing.
-      await page.waitForFunction(()=>document.activeElement.id==='keyboard-shortcuts-launcher');
+      await page.waitForFunction(()=>document.activeElement.id==='tools-toggle');
       await page.evaluate(()=>{
         const editor=document.createElement('div');editor.id='shortcut-test-editor';
         editor.contentEditable='true';document.querySelector('.chat').prepend(editor);editor.focus();
@@ -243,10 +243,9 @@ async function main() {
       await page.locator('#shortcut-test-editor').evaluate(e=>e.remove());
       await page.locator('#model-selector').evaluate(e=>e.disabled=true);
       await chord(page,'p');assert.notEqual(await focusId(page),'model-selector');
-      await page.locator('#export-menu summary').click();
-      await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
-      await chord(page,'n');assert.match(page.url(),/conversation_id=1/);
-      await page.keyboard.press('Escape');
+      await page.locator('#tools-toggle').click();await page.locator('#export-menu summary').click();
+      await chord(page,'/');assert.equal(await guide(page).evaluate(e=>e.open),true);
+      await page.keyboard.press('Escape');await page.keyboard.press('Escape');
       await page.locator('#selected-export-dialog').evaluate(e=>e.showModal());
       await chord(page,'/');assert.equal(await guide(page).isVisible(),false);
       await page.keyboard.press('Escape');assert.equal(await page.locator('#selected-export-dialog').isVisible(),false);

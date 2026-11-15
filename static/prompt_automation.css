@@ -26,3 +26,19 @@
 @media(min-width:1200px) { body.tools-open .chat-main { margin-right:300px; } body.tools-open .tools-launcher { right:312px; } }
 @media(max-width:700px) { .tools-launcher { top:62px; right:10px; } #tools-sidebar button { min-height:36px; } }
 @media(prefers-reduced-motion:reduce) { #tools-sidebar { transition:none; } }
+/* Header utility consolidation: four independent, initially closed sections. */
+.chat-toolbar .tools-launcher{position:static;max-width:none;margin-left:auto;flex-direction:row;align-items:center;z-index:auto;}
+.chat-toolbar #tools-run-indicator{max-width:190px;}
+#tools-sidebar .export-menu{margin-left:0;position:static;}
+#tools-sidebar .export-menu summary{background:transparent;padding:0;font-size:14px;}
+#tools-sidebar .export-options{position:static;width:100%;min-width:0;margin-top:12px;box-shadow:none;background:var(--panel);}
+#tools-sidebar .export-options select{max-width:100%;background:var(--bg);color:var(--text);}
+#tools-sidebar .export-date-range{flex-wrap:wrap;}
+#tools-sidebar .keyboard-shortcuts-list{display:block;font-size:12px;}
+#tools-sidebar .keyboard-shortcuts-list>div{display:flex;justify-content:space-between;gap:8px;margin:10px 0;}
+#tools-sidebar .keyboard-shortcuts-list dd{margin:0;text-align:right;}
+#tools-sidebar .keyboard-shortcuts-existing,#keyboard-shortcuts-description{font-size:12px;color:var(--muted);}
+#tools-sidebar header{flex-wrap:wrap;gap:6px;}
+#tools-sidebar #tools-workspace{font-size:11px;}
+@media(min-width:1200px){body.tools-open .tools-launcher{right:auto;}}
+@media(max-width:700px){.chat-toolbar #tools-run-indicator{position:absolute;right:8px;top:58px;max-width:180px;z-index:1002;}}
