@@ -293,11 +293,15 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             return jsonify(error="Invalid reply ID."), 400
         uid = session["user_id"]
         try:
-            owned = database().table("conversations").select("model_id").eq("id", conversation_id).eq("user_id", uid).execute().data
+            owned = database().table("conversations").select("model_id, fallback_mode, fallback_models").eq("id", conversation_id).eq("user_id", uid).execute().data
             if not owned:
                 return jsonify(error="Conversation not found."), 404
-            if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"}:
-                return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose a Gemini model first."), 409
+            resolve_model_attempts(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
+                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
+            mixed_backups = owned[0].get("fallback_mode") == "custom" and any(
+                model_provider(mid) != "gemini" for mid in (owned[0].get("fallback_models") or []))
+            if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"} or mixed_backups:
+                return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose Gemini primary and backups first."), 409
         except Exception:
             return unavailable()
         try:

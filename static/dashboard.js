@@ -121,17 +121,29 @@ if (modeSelect) {
     function syncBackups() {
         const model = document.getElementById("default-model")?.value || "";
         const nonGemini = /^(groq|openrouter):/.test(model);
-        const note = document.getElementById("default-provider-note");if (note) { note.hidden=!nonGemini; note.textContent=(model.startsWith("openrouter:") ? "OpenRouter" : "Groq") + " uses fallback Off and has no backups. Your stored Gemini fallback preferences are preserved."; }
-        modeSelect.disabled=nonGemini;
-        const custom = !nonGemini && modeSelect.value === "custom";
-        if (backups) backups.hidden = !custom;
+        const custom = modeSelect.value === "custom";
+        const note = document.getElementById("default-provider-note");
+        if (note) { note.hidden=false; note.textContent = nonGemini && !custom ? "Effective fallback is Off. Choose Custom to enable ordered backups; existing stored Automatic settings do not route across providers." : "Custom can send owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared account quota. Failed attempts may consume quota."; }
+        const automatic = modeSelect.querySelector('[value="auto"]');
+        automatic.disabled=false;automatic.textContent=nonGemini ? "Automatic — effective Off; choose Custom" : "Automatic";
+        modeSelect.disabled=false;
+        if (backups) backups.hidden=!custom;
+        const plan=document.getElementById("default-fallback-order");
+        const chosen=[model,...(custom?[...selects].map(select=>select.value).filter(Boolean):!nonGemini&&modeSelect.value==="auto"?['gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.8-flash'].filter(id=>id!==model):[])];
+        if(plan)plan.textContent="Attempt order: " + chosen.map(id=>document.querySelector('#default-model option[value="'+CSS.escape(id)+'"]')?.textContent || id).join(" → ") + " (maximum 3)";
         selects.forEach(function (select) {
-            select.disabled = !custom;
-            [...select.options].forEach(option=>{option.disabled=/^(groq|openrouter):/.test(option.value);});
+            select.disabled=!custom;
+            const other=[...selects].find(s=>s!==select)?.value;
+            [...select.options].forEach(option=>{option.disabled=Boolean(option.value && (option.value===model || option.value===other));});
         });
     }
+    selects.forEach(select=>select.addEventListener("change",syncBackups));
     modeSelect.addEventListener("change", syncBackups);
-    document.getElementById("default-model")?.addEventListener("change", syncBackups);
+    document.getElementById("default-model")?.addEventListener("change", () => {
+        const model=document.getElementById("default-model").value;
+        const kept=[...selects].map(select=>select.value).filter(id=>id && id!==model);
+        selects.forEach((select,i)=>{select.value=kept[i] || "";});syncBackups();
+    });
     syncBackups();
 }
 

@@ -70,6 +70,8 @@ def install_prompt_assistance_routes(app, database, provider):
             if model_provider(primary) != 'gemini':
                 raise ValueError('Make Good Prompt is Gemini-only. Choose a Gemini model to improve a draft.')
             backups = normalize_backup_models(primary, backups)
+            if mode == 'custom' and any(model_provider(mid) != 'gemini' for mid in backups):
+                raise ValueError('Make Good Prompt requires Gemini-only primary and backups. Change fallback settings first.')
             if (mode == 'custom' and not backups) or (mode != 'custom' and backups):
                 raise ValueError('Choose a valid compatible fallback order.')
             raw = data['conversation_id']

@@ -46,14 +46,10 @@ class ModelFallbackTests(unittest.TestCase):
             "gemini-3.5-flash-lite",
         ])
 
-    def test_custom_order_filters_new_primary_after_switch(self):
-        order = resolve_model_attempts(
-            "gemini-3.8-flash", "custom",
-            ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
-        )
-        self.assertEqual(order, [
-            "gemini-3.8-flash", "gemini-3.5-flash-lite",
-        ])
+    def test_invalid_persisted_custom_order_fails_closed(self):
+        with self.assertRaises(ValueError):
+            resolve_model_attempts("gemini-3.8-flash", "custom",
+                ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
 
     def test_off_means_no_fallback(self):
         self.assertEqual(

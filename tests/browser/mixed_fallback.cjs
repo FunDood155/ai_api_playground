@@ -1,0 +1,74 @@
+/* Explicit Custom plans with deterministic synthetic provider/DB responses. */
+'use strict';
+const assert=require('node:assert/strict');
+const G='gemini-3.6-flash',Q='groq:openai/gpt-oss-20b',O='openrouter:baidu/ernie-5.5-flash-preview:free';
+require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,login,choose,send,base})=>{
+  async function control(page,data={}) {
+    return page.evaluate(async data=>(await fetch('/__test__/mixed',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).json(),data);
+  }
+  async function open(page) {await login(page);await control(page,{reset:true});await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>!window.tarvxChat.state().blocked);}
+  async function configure(page,order) {
+    await choose(page,order[0]);
+    if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();
+    await page.locator('#fallback-mode').selectOption('custom');
+    await page.locator('#fallback-first').selectOption(order[1]);
+    await page.locator('#fallback-second').selectOption(order[2]||'');
+    await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty&&!customReviewRequired());
+    assert((await page.locator('#fallback-order-preview').textContent()).includes(' → '));
+  }
+  const models=[G,'gemini-3.8-flash','gemini-3.5-flash-lite',Q,'groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b',O,'openrouter:nvidia/nemotron-3.5-lightning:free','openrouter:particle-ai/particle-1:free'];
+  for(let i=0;i<models.length;i++)await scenario('Custom dropdown accepts all providers and excludes primary/duplicates '+models[i],async page=>{
+    await open(page);const order=[models[i],models[(i+3)%9],models[(i+6)%9]];await configure(page,order);
+    assert.equal(await page.locator('#fallback-first option').count(),10);
+    assert.equal(await page.locator('#fallback-first').evaluate((el,id)=>[...el.options].find(o=>o.value===id).disabled,order[0]),true);
+    assert.equal(await page.locator('#fallback-second').evaluate((el,id)=>[...el.options].find(o=>o.value===id).disabled,order[1]),true);
+    assert.match(await page.locator('#fallback-settings').innerText(),/owned conversation context.*each selected provider/s);
+    await page.locator('#prompt-input').fill('Keep draft');await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
+    assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-first').inputValue(),order[1]);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft');
+  });
+  for(const order of [[G,Q,O],[G,O,Q],[Q,G,O],[Q,O,G],[O,G,Q],[O,Q,G]])await scenario('ordered failover persists actual producer '+order.join(' → '),async page=>{
+    await open(page);await configure(page,order);await control(page,{failures:{[order[0]]:429,[order[1]]:503}});
+    await send(page,'One explicit prompt');const state=await control(page);
+    assert.deepEqual(state.calls.map(c=>c.model),order);assert.equal(await page.locator('.message.user-message').count(),2);assert.equal(await page.locator('.message.ai-message').count(),2);
+    const label=await page.evaluate(id=>modelCatalog[id].label,order[2]);assert.equal((await page.locator('.ai-model-label').last().innerText()).trim(),label);
+    await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);assert.equal((await page.locator('.ai-model-label').last().innerText()).trim(),label);
+  });
+  for(const primary of [G,Q,O])await scenario('success never sends the configured backups '+primary,async page=>{
+    await open(page);await configure(page,[primary,...[G,Q,O].filter(m=>m!==primary)]);await send(page,'Primary succeeds');assert.deepEqual((await control(page)).calls.map(c=>c.model),[primary]);
+  });
+  await scenario('legacy suspended Custom requires review and keeps reviewed order across refresh',async page=>{
+    await open(page);await choose(page,Q);
+    await page.evaluate(async({G,O})=>fetch('/conversation/1/fallback',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams([['fallback_mode','custom'],['backup_models',G],['backup_models',O]])}),{G,O});
+    await page.reload();assert.equal(await page.evaluate(()=>customReviewRequired()),true);
+    await page.locator('#prompt-input').fill('Preserve draft');await page.locator('#prompt-form').evaluate(el=>el.requestSubmit());assert.equal((await control(page)).calls.length,0);
+    if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!customReviewRequired());
+    await page.reload();assert.equal(await page.evaluate(()=>customReviewRequired()),false);assert.equal(await page.locator('#prompt-input').inputValue(),'Preserve draft');
+  });
+  for(const primary of [Q,O])await scenario('Automatic is effective Off for non-Gemini '+primary,async page=>{
+    await open(page);await choose(page,primary);await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+    assert.match(await page.locator('#fallback-order-preview').innerText(),/Effective Off; choose Custom/);await send(page,'Automatic remains one');assert.deepEqual((await control(page)).calls.map(c=>c.model),[primary]);
+  });
+  for(const code of [400,401,402,403,422,'empty','unknown'])await scenario('unsafe or uncertain outcome never advances '+code,async page=>{
+    await open(page);await configure(page,[O,Q,G]);await control(page,{failures:{[O]:code}});await send(page,'Safe stop');assert.deepEqual((await control(page)).calls.map(c=>c.model),[O]);assert.equal(await page.locator('#prompt-input').inputValue(),'Safe stop');
+  });
+  await scenario('missing backup config blocks save and later unavailable attempt stops before transport',async page=>{
+    await open(page);await configure(page,[G,Q,O]);
+    await page.evaluate(()=>fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'missing'})}));
+    await page.reload();if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-save').click();assert.match(await page.locator('#fallback-status').innerText(),/not configured/);await control(page,{failures:{[G]:429}});await send(page,'Missing backup');assert.deepEqual((await control(page)).calls.map(c=>c.model),[G]);assert.match(await page.locator('.error-message').innerText(),/not configured/);
+    await page.evaluate(()=>fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'reset'})}));
+  });
+  await scenario('Gemini primary with mixed backups disables Gemini-only auxiliary actions and automatic retry',async page=>{
+    await open(page);await configure(page,[G,Q,O]);await page.locator('#prompt-input').fill('Draft');assert.equal(await page.locator('#improve-prompt').isDisabled(),true);
+    await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='true');assert.equal(await page.getByRole('button',{name:'Edit sent prompt'}).isDisabled(),true);
+    await page.locator('#tools-toggle').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);
+  });
+  for(const primary of [Q,O])await scenario('profile persists mixed defaults and new-chat exact order '+primary,async page=>{
+    await open(page);await page.goto(base+'/dashboard?tab=profile');await page.locator('#default-model').selectOption(primary);await page.locator('#default-fallback-mode').selectOption('custom');await page.locator('#backup-1').selectOption(G);await page.locator('#backup-2').selectOption(primary===Q?O:Q);
+    assert.match(await page.locator('#default-fallback-order').innerText(),/ → /);await page.getByRole('button',{name:'Save preferences',exact:true}).click();await page.waitForURL(/tab=profile/);await page.goto(base+'/');assert.equal(await page.locator('#model-selector').inputValue(),primary);assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+  });
+  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1366])await scenario(theme+' mixed Custom fits '+width,async page=>{
+    await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await configure(page,[O,Q,G]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    const input=await page.locator('#prompt-input').boundingBox();assert(input.width>120);assert.equal(await page.locator('#fallback-mode').isEnabled(),true);
+    if(process.env.MIX_SCREENSHOT_DIR&&theme==='light')await page.screenshot({path:process.env.MIX_SCREENSHOT_DIR+'/light-'+width+'.png',fullPage:true});
+  },{viewport:{width,height:844}});
+}}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

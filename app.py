@@ -43,7 +43,7 @@ from model_fallback import (
     DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES, model_provider,
     normalize_backup_models, resolve_model_attempts,
     run_model_fallback, ModelAttemptsFailed,
-    safe_usage_metadata, friendly_model_error,
+    safe_usage_metadata, friendly_model_error, ModelUnavailable,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -153,7 +153,21 @@ def unknown_chat_outcome(conversation_id, title, is_new):
     }), 503
 
 
+def model_configured(model_id):
+    provider = model_provider(model_id)
+    return (groq_client.configured if provider == "groq" else
+            openrouter_client.configured if provider == "openrouter" else provider == "gemini")
+
+
+def require_configured_models(model_ids):
+    for model_id in model_ids:
+        if not model_configured(model_id):
+            raise ValueError(MODEL_LABELS[model_id] + " is not configured on this server. Configure it privately or choose another model.")
+
+
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
+    if not model_configured(model_id):
+        raise ModelUnavailable()
     if model_provider(model_id) in {"groq", "openrouter"}:
         if before_id is not None:
             raise ValueError("Regeneration is Gemini-only.")
@@ -272,14 +286,14 @@ def home():
                 ))
         conversation_title = saved_settings.get("title")
         saved_model = saved_settings.get("model_id")
-        if saved_model in MODEL_LABELS:
+        if isinstance(saved_model, str) and saved_model in MODEL_LABELS:
             conversation_model = saved_model
         saved_mode = saved_settings.get("fallback_mode")
         if saved_mode in FALLBACK_MODES:
             fallback_mode = saved_mode
         saved_backups = saved_settings.get("fallback_models")
-        if isinstance(saved_backups, list):
-            fallback_models = saved_backups
+        # Malformed conversation settings must not inherit a different profile chain.
+        fallback_models = saved_backups if isinstance(saved_backups, list) else []
 
     error = None
 
@@ -308,11 +322,7 @@ def home():
             submitted_backups = request.form.getlist("backup_models")
             if fallback_mode not in FALLBACK_MODES:
                 return jsonify({"error": "Unsupported fallback mode."}), 400
-            if model_provider(selected_model) in {"groq", "openrouter"}:
-                if fallback_mode != "off" or submitted_backups:
-                    return jsonify(error="Groq and OpenRouter require fallback Off and have no backup models."), 400
-                fallback_models = []
-            elif fallback_mode == "custom":
+            if fallback_mode == "custom":
                 try:
                     fallback_models = normalize_backup_models(
                         selected_model, submitted_backups
@@ -327,6 +337,15 @@ def home():
                 if submitted_backups:
                     return jsonify({"error": "Unexpected backup models."}), 400
                 fallback_models = []
+
+            try:
+                new_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
+                require_configured_models(new_order)
+                if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in new_order):
+                    if request.form.getlist("confirmed_models") != new_order:
+                        raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
+            except ValueError as error:
+                return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
 
             result = supabase.table("conversations").insert({
                 "title": fallback_title(prompt),
@@ -346,7 +365,14 @@ def home():
                     mid for mid in fallback_models if mid != selected_model
                 ]
                 if not fallback_models:
-                    fallback_mode = "auto"
+                    return jsonify(error="The selected primary removes the only backup. Save Off or choose a different Custom backup first."), 400
+            try:
+                changed_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
+                if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in changed_order):
+                    if request.form.getlist("confirmed_models") != changed_order:
+                        raise ValueError("Review and save the changed Custom order before sending.")
+            except ValueError as error:
+                return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
             model_update = supabase.table("conversations").update({
                 "model_id": selected_model,
                 "fallback_mode": fallback_mode,
@@ -357,6 +383,14 @@ def home():
 
             if not model_update.data:
                 return jsonify({"error": "Conversation not found."}), 404
+
+        try:
+            model_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
+            if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in model_order):
+                if request.form.getlist("confirmed_models") != model_order:
+                    raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
+        except ValueError as error:
+            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
 
         # Recheck after creation/settings changes before accepting an inserted ID.
         try:
@@ -394,10 +428,6 @@ def home():
         completion_started = False
 
         try:
-            model_order = resolve_model_attempts(
-                selected_model, fallback_mode, fallback_models
-            )
-
             def invoke_model(model_id):
                 # Every attempt gets a fresh chat reconstructed from only
                 # this authenticated conversation's completed exchanges.
@@ -517,7 +547,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
-                "auto_retry_safe": model_provider(selected_model) == "gemini" and transient_repeat_failure(e),
+                "auto_retry_safe": all(model_provider(mid) == "gemini" for mid in model_order) and transient_repeat_failure(e),
                 "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,
@@ -1125,6 +1155,7 @@ def dashboard_profile_update():
 
         elif action == "preferences":
             updates = validate_preferences(request.form)
+            require_configured_models(resolve_model_attempts(updates["default_model_id"], updates["default_fallback_mode"], updates["default_fallback_models"]))
             if model_provider(updates.get("default_model_id")) == "openrouter" and not openrouter_client.configured:
                 raise ValueError("OpenRouter is not configured on this server. Existing preferences were kept.")
             if model_provider(updates.get("default_model_id")) == "groq" and not groq_client.configured:
@@ -1375,7 +1406,11 @@ def set_conversation_model(conversation_id):
         # Remove any backup that is now the preferred model.
         backups = [mid for mid in backups if mid != model_id]
         if not backups:
-            mode = "auto"
+            return jsonify(error="The selected primary removes the only backup. Save Off or choose a different Custom backup first."), 400
+        try:
+            normalize_backup_models(model_id, backups)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
 
     result = (
         supabase.table("conversations")
@@ -1419,8 +1454,6 @@ def set_conversation_fallback(conversation_id):
     if not existing.data:
         return jsonify({"error": "Conversation not found."}), 404
 
-    if model_provider(existing.data[0]["model_id"]) in {"groq", "openrouter"}:
-        return jsonify(error="Groq and OpenRouter have no backup models; their effective fallback is Off. Saved Gemini preferences are unchanged."), 400
     if mode == "custom":
         try:
             backups = normalize_backup_models(
@@ -1437,6 +1470,11 @@ def set_conversation_fallback(conversation_id):
         if raw_backups:
             return jsonify({"error": "Remove backups for this mode."}), 400
         backups = []
+
+    try:
+        require_configured_models(resolve_model_attempts(existing.data[0]["model_id"], mode, backups))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     result = (
         supabase.table("conversations")

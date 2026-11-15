@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, speech=False, voice=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, speech=False, voice=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -78,7 +78,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         from groq_fixture import FakeGroq
         provider = module.groq_client = FakeGroq()
         @module.app.post('/__test__/groq')
-        def groq_control():
+        def groq_control(provider=provider):
             from flask import request, jsonify
             mode=request.form.get('mode','reset')
             if mode=='reset':
@@ -93,7 +93,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         from openrouter_fixture import FakeOpenRouter
         provider = module.openrouter_client = FakeOpenRouter()
         @module.app.post('/__test__/openrouter')
-        def openrouter_control():
+        def openrouter_control(provider=provider):
             from flask import request, jsonify
             mode=request.form.get('mode','reset')
             if mode=='reset':
@@ -284,6 +284,38 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             return SimpleNamespace(text='Explain clearly, preserving the original requirements: ' + kwargs['contents'])
         return SimpleNamespace(text='Synthetic Browser Chat Title')
     module.client.models.generate_content.side_effect = generate_content
+    if mixed:
+        from flask import request, jsonify
+        from model_fallback import MODEL_CATALOG
+        from copy import deepcopy
+        calls, failures = [], {}
+        initial_messages = deepcopy(db.records['messages'])
+        class MixedFailure(Exception):
+            def __init__(self,code):self.code=code
+        def mixed_chat(model, history, instruction=None):
+            def send(prompt):
+                calls.append(dict(model=model,history=str(history),prompt=prompt))
+                failure=failures.get(model)
+                if failure == 'unknown':raise TimeoutError('synthetic unknown')
+                if failure == 'empty':return SimpleNamespace(text='',model_version=model,usage_metadata=None)
+                if failure:raise MixedFailure(int(failure))
+                return SimpleNamespace(text='Synthetic mixed **reply**',model_version=model,usage_metadata=SimpleNamespace(total_token_count=8))
+            return SimpleNamespace(send_message=send)
+        module.client.chats.create.side_effect=lambda **kwargs:mixed_chat(kwargs['model'],kwargs['history'])
+        module.groq_client.chat=lambda history,instruction=None,model_id=None:mixed_chat(model_id,history,instruction)
+        module.openrouter_client.chat=lambda history,instruction=None,model_id=None:mixed_chat(model_id,history,instruction)
+        @module.app.post('/__test__/mixed')
+        def mixed_control():
+            data=request.get_json(silent=True) or {}
+            if data.get('reset'):
+                calls.clear();failures.clear();db.records['messages']=deepcopy(initial_messages)
+                db.records['conversations']=[dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
+                from prompt_automation import default_tools
+                db.records['conversations'][0]['prompt_tools']=default_tools()
+                db.records['users'][0].update(default_model_id='gemini-3.6-flash',default_fallback_mode='off',default_fallback_models=[])
+            if 'failures' in data:failures.update(data['failures'])
+            if data.get('clear_calls'):calls.clear()
+            return jsonify(calls=calls,models=list(MODEL_CATALOG))
     return module.app
 
 
@@ -299,12 +331,13 @@ if __name__ == '__main__':
     parser.add_argument('--support', action='store_true')
     parser.add_argument('--groq', action='store_true')
     parser.add_argument('--openrouter', action='store_true')
+    parser.add_argument('--mixed', action='store_true')
     parser.add_argument('--speech', action='store_true')
     parser.add_argument('--voice', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -87,10 +87,11 @@ class GroqAdapterTests(TestCase):
                 with patch('groq_provider.build_opener',return_value=opener):
                     with self.assertRaises(GroqUnknownOutcome):GroqProvider('offline').generate([],'Prompt',model_id=internal)
                 self.assertEqual(opener.open.call_count,1)
-        with self.assertRaises(ValueError):run_model_fallback(list(GROQ_API_MODELS),Mock())
+        self.assertEqual(run_model_fallback(list(GROQ_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(GROQ_API_MODELS)))
         for internal in GROQ_API_MODELS:
-            for mode in ['auto','custom','off']:
+            for mode in ['auto','off']:
                 self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),[internal])
+            self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in GROQ_API_MODELS if mid!=internal]),[internal]+[mid for mid in GROQ_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
         with patch('groq_provider.build_opener') as transport:
@@ -127,15 +128,16 @@ class GroqAdapterTests(TestCase):
         self.assertEqual(result.text,'');self.assertEqual(vars(result.usage_metadata),{})
         self.assertFalse(hasattr(result,'reasoning'));self.assertFalse(hasattr(result,'tool_calls'))
 
-    def test_only_one_groq_model_and_no_cross_provider_fallback(self):
+    def test_groq_catalog_and_explicit_custom_policy(self):
         self.assertEqual([m for m in MODEL_CATALOG if m.startswith('groq:')],list(GROQ_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
         self.assertEqual(AUTO_BACKUP_ORDER,('gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.8-flash'))
-        for mode in ['auto','custom','off']:self.assertEqual(resolve_model_attempts(GROQ_MODEL,mode,['gemini-3.8-flash']),[GROQ_MODEL])
+        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(GROQ_MODEL,mode,['gemini-3.8-flash']),[GROQ_MODEL])
+        self.assertEqual(resolve_model_attempts(GROQ_MODEL,'custom',['gemini-3.8-flash']),[GROQ_MODEL,'gemini-3.8-flash'])
         for primary,backups in [(DEFAULT_GEMINI_MODEL,[GROQ_MODEL]),(GROQ_MODEL,[DEFAULT_GEMINI_MODEL])]:
-            with self.assertRaises(ValueError):normalize_backup_models(primary,backups)
+            self.assertEqual(normalize_backup_models(primary,backups),backups)
         invoked=Mock()
-        with self.assertRaises(ValueError):run_model_fallback([GROQ_MODEL,DEFAULT_GEMINI_MODEL],invoked)
+        with self.assertRaises(ValueError):run_model_fallback([GROQ_MODEL,GROQ_MODEL],invoked)
         invoked.assert_not_called()
 
 
@@ -145,7 +147,7 @@ class GroqRoutes(TestCase):
 
     def setUp(self):
         self.db=self.module.supabase=IsolationDatabase()
-        self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',created_at='2026-11-15T00:00:00Z',model_id=DEFAULT_GEMINI_MODEL,fallback_mode='custom',fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite']) for i in (1,2)]
+        self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',created_at='2026-11-15T00:00:00Z',model_id=DEFAULT_GEMINI_MODEL,fallback_mode='off',fallback_models=[]) for i in (1,2)]
         self.module.client=Mock();self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Gemini fake',model_version='fake',usage_metadata=None)
         self.module.groq_client=GroqProvider('offline-groq')
         self.generated=SimpleNamespace(text='Groq fake',model_version=API_MODEL,usage_metadata=SimpleNamespace(total_token_count=5))
@@ -174,15 +176,16 @@ class GroqRoutes(TestCase):
         self.assertEqual(self.db.rpc_calls[-1][1]['p_model_usage']['total_token_count'],5)
 
     def test_switching_preserves_gemini_settings_and_never_changes_past_metadata(self):
+        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
         before=deepcopy(self.db.records['messages'])
         self.assertEqual(self.post('/conversation/1/model',{'model_id':GROQ_MODEL}).status_code,200)
         self.assertEqual(self.db.records['conversations'][0]['fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
-        self.assertEqual(self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':DEFAULT_GEMINI_MODEL}).status_code,400)
+        self.assertEqual(self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':GROQ_MODEL}).status_code,400)
         self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_GEMINI_MODEL}).status_code,200)
         self.assertEqual(self.db.records['conversations'][0]['fallback_mode'],'custom');self.assertEqual(self.db.records['messages'],before)
         self.assertEqual(self.post('/conversation/2/model',{'model_id':GROQ_MODEL}).status_code,404)
 
-    def test_new_groq_chat_rejects_cross_provider_fallback_before_insert(self):
+    def test_new_groq_custom_requires_explicit_order_review_before_insert(self):
         before=deepcopy(self.db.records)
         self.assertEqual(self.send('',fallback_mode='custom',backup_models=DEFAULT_GEMINI_MODEL).status_code,400)
         self.assertEqual(self.db.records,before)
@@ -251,7 +254,7 @@ class GroqRoutes(TestCase):
     def test_groq_profile_default_preserves_gemini_backup_preferences(self):
         account=self.db.records['users'][0]
         account.update(default_model_id=DEFAULT_GEMINI_MODEL,default_fallback_mode='custom',default_fallback_models=['gemini-3.8-flash'])
-        response=self.post('/dashboard/profile',{'action':'preferences','default_model_id':GROQ_MODEL})
+        response=self.post('/dashboard/profile',{'action':'preferences','default_model_id':GROQ_MODEL,'default_fallback_mode':'custom','backup_models':['gemini-3.8-flash']})
         self.assertEqual(response.status_code,302);self.assertEqual(account['default_model_id'],GROQ_MODEL)
         self.assertEqual(account['default_fallback_models'],['gemini-3.8-flash'])
         self.assertIn(GROQ_MODEL.encode(),self.user.get('/').data)
@@ -272,12 +275,13 @@ class GroqRoutes(TestCase):
         self.module.client.chats.create.assert_not_called()
 
     def test_three_model_switching_routes_exact_requests_history_and_persisted_labels(self):
+        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
         for internal,api in GROQ_API_MODELS.items():
             self.assertEqual(self.post('/conversation/1/model',{'model_id':internal}).status_code,200)
             for turn in range(2):
                 opener=GroqAdapterTests().setup_transport(dict(response_body(),model=api))
                 with patch('groq_provider.build_opener',return_value=opener):
-                    result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Next '+api))
+                    result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Next '+api,confirmed_models=[internal,'gemini-3.8-flash','gemini-3.5-flash-lite']))
                 self.assertEqual(result.status_code,200,result.json);self.assertEqual(opener.open.call_count,1)
                 body=json.loads(opener.open.call_args.args[0].data);self.assertEqual(body['model'],api)
                 self.assertEqual(len([m for m in body['messages'] if m['role']=='user']),len(self.db.rpc_calls))

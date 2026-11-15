@@ -240,7 +240,7 @@
             <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
             <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30 seconds (safe transient failures only)</label>
             <button type="button" id="auto-repeat-save">Save Auto Repeat</button>
-            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Groq and OpenRouter errors stop the run.</p>
+            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Explicit Custom backups apply within each repetition. Non-Gemini and mixed-provider errors stop the run without retrying the chain.</p>
             <button type="button" id="auto-repeat-start" disabled>Start</button>
             <button type="button" id="auto-repeat-stop" disabled>Stop</button>
             <p id="auto-repeat-status" role="status" aria-live="polite">Stopped — 0 completed</p>
@@ -727,6 +727,7 @@
 
                 <section id="fallback-settings" class="fallback-settings" hidden
                          aria-label="Model fallback settings">
+                    <p class="fallback-explanation">Custom sends owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared limits. Failed attempts may consume quota. Avoid confidential or personal data.</p>
                     <label for="fallback-mode">If the preferred model fails</label>
                     <select id="fallback-mode">
                         <option value="auto">Automatic backups (default)</option>
@@ -755,10 +756,9 @@
                     <p id="fallback-order-preview" class="fallback-order-preview"></p>
 
                     <p class="fallback-explanation">
-                        For Gemini, the preferred model always goes first. Up to two free-tier
-                        backups may be tried for eligible API errors. Your chosen
-                        model never changes automatically. Free quotas depend on
-                        your API key.
+                        The primary is tried first. Custom uses only your ordered backups
+                        for eligible failures. Automatic backups are Gemini-only. The preferred
+                        selection never changes; replies show the model that answered.
                     </p>
 
                     <div class="fallback-controls">
@@ -826,7 +826,7 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Groq and OpenRouter use one text-chat model per send with no backups.</li>
+                <li>Select a model. Custom supports one or two ordered backups across the nine text models. Automatic backups remain Gemini-only.</li>
                 <li>Optionally configure fallback choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>

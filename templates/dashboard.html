@@ -530,7 +530,8 @@
                 </div>
 
             </div>
-            <p id="default-provider-note" class="footer-note" hidden>Groq uses fallback Off and has no backups. Your stored Gemini fallback preferences are preserved.</p>
+            <p id="default-provider-note" class="footer-note" hidden>Choose Custom to configure ordered backups across supported providers.</p>
+            <p id="default-fallback-order" class="footer-note"></p>
             <div class="form-grid" id="backup-fields" style="margin-top:15px" {% if preferences.mode != "custom" %}hidden{% endif %}>
                 {% for i in range(2) %}
                 <div class="form-field"><label for="backup-{{ i + 1 }}">Backup {{ i + 1 }}{% if i == 1 %} (optional){% endif %}</label>

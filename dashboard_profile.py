@@ -2,7 +2,7 @@
 import base64
 from io import BytesIO
 
-from model_fallback import DEFAULT_GEMINI_MODEL, MODEL_CATALOG, model_provider, FALLBACK_MODES, normalize_backup_models
+from model_fallback import DEFAULT_GEMINI_MODEL, MODEL_CATALOG, FALLBACK_MODES, normalize_backup_models
 
 PRESET_AVATARS = {
     "initial": "Letter",
@@ -46,7 +46,7 @@ def profile_ready(account):
 def safe_preferences(account):
     account = account or {}
     model = account.get("default_model_id")
-    if model not in MODEL_CATALOG:
+    if not isinstance(model, str) or model not in MODEL_CATALOG:
         model = DEFAULT_GEMINI_MODEL
     mode = account.get("default_fallback_mode")
     if mode not in FALLBACK_MODES:
@@ -54,11 +54,9 @@ def safe_preferences(account):
     raw = account.get("default_fallback_models")
     raw = raw if isinstance(raw, list) else []
     try:
-        backups = normalize_backup_models(None if model_provider(model) in {"groq", "openrouter"} else model, raw)
+        backups = normalize_backup_models(None, raw)
     except ValueError:
         backups = []
-    if mode == "custom" and not backups:
-        mode = "auto"
     return {"model": model, "mode": mode, "backups": backups,
             "appearance": account.get("appearance") if account.get("appearance") in APPEARANCES else "dark"}
 
@@ -66,13 +64,8 @@ def safe_preferences(account):
 def validate_preferences(form):
     model = form.get("default_model_id", "")
     mode = form.get("default_fallback_mode", "")
-    if model not in MODEL_CATALOG:
+    if not isinstance(model, str) or model not in MODEL_CATALOG:
         raise ValueError("Choose a supported default model.")
-    if model_provider(model) in {"groq", "openrouter"}:
-        if mode not in (*FALLBACK_MODES, "") or any(form.getlist("backup_models")):
-            raise ValueError("Groq and OpenRouter have no backup models. Cross-provider fallback is not supported.")
-        # Preserve the user's stored Gemini preferences while selecting a non-Gemini model.
-        return {"default_model_id": model}
     if mode not in FALLBACK_MODES:
         raise ValueError("Choose a supported fallback mode.")
     raw = [model_id for model_id in form.getlist("backup_models") if model_id]

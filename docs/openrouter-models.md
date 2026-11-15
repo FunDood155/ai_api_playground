@@ -49,9 +49,10 @@ Confirmed HTTP 400/422, 401/403, 402, 404, 429 and 5xx failures produce safe
 OpenRouter-specific notices without raw error bodies or secrets. Ambiguous
 transport/timeouts/redirects, invalid envelopes (including HTTP-200 error-only
 bodies) and uncertain database acknowledgments use existing unknown-outcome
-reconciliation. Review saved history before retrying. No automatic retry is
-performed for OpenRouter, including during Auto Repeat. Browser Stop prevents
-the next iteration but cannot cancel an upstream request already sent.
+reconciliation. Review saved history before retrying. No transport retry is
+performed for OpenRouter. TARVX can advance an explicit Custom plan after a safe
+confirmed failure; Auto Repeat does not retry mixed/non-Gemini chains. Browser
+Stop prevents the next iteration but cannot cancel an upstream request already sent.
 
 ## Existing workflows
 
@@ -61,11 +62,14 @@ are excluded; the new prompt is appended once. Completion persistence and
 model attribution use existing owner-checked routes/RPCs and string metadata.
 New/saved chat selection, dashboard defaults, exports, analytics, Quick Prompts,
 static suggestions/Undo, draft preservation and manual recovery remain available.
-OpenRouter's effective fallback is Off with one attempt. Saved Gemini fallback
-preferences are suspended and preserved, then restored when switching back.
-Cross-provider and OpenRouter-to-OpenRouter backups are rejected server-side.
+OpenRouter supports explicitly configured Custom backups across all nine models,
+including other OpenRouter models. Off and non-Gemini Automatic remain one attempt.
+Previously suspended Custom plans require review before activation; valid stored
+choices survive model changes. See [Custom fallback](model-fallback.md) for review,
+privacy and safe stopping rules. OpenRouter's own provider fallback stays disabled.
 
-Make Good Prompt, regeneration and edit-and-resend remain Gemini-only, guarded
+Make Good Prompt, regeneration and edit-and-resend require Gemini-only primary
+and backups, guarded
 in both UI and server. Optional automatic titles remain an independent Gemini
 operation. All existing Gemini and Groq models, Groq Read Aloud and Whisper
 Voice Input keep their existing behavior and configuration.

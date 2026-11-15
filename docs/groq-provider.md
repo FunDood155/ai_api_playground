@@ -51,7 +51,7 @@ analytics. Only nonempty assistant text is saved; separate reasoning, tool
 calls and arbitrary provider JSON are discarded. Usage is recorded only for
 returned nonnegative integer token counts.
 
-Each ordinary Groq send makes one bounded request (90-second timeout, 4 MiB
+Each Groq model attempt makes one bounded request (90-second timeout, 4 MiB
 response limit), with no redirects, transport retries, streaming or tools.
 The existing `urllib` request explicitly sends `User-Agent: TARVX/1.0`.
 Before the earlier User-Agent fix, the user observed default-User-Agent model-catalog
@@ -65,12 +65,14 @@ GPT-OSS keeps `include_reasoning: false`; Qwen uses the documented
 Only final assistant content is returned; separate reasoning/tool fields are
 ignored. Unexpected inline `<think>` tags cause an unknown result without saving
 or automatic retry, rather than guessing which portion is safe final text.
-Groq's effective fallback is **Off**. Stored Gemini backup preferences are
-suspended and restored on switching back, never used to rescue Groq. Gemini's
-original model order and maximum three attempts are unchanged.
+Groq supports explicitly configured **Custom** ordered backups across the nine
+supported text models. Off and non-Gemini Automatic remain one attempt; Automatic
+does not cross providers. Valid stored Custom lists are preserved on model changes,
+and previously suspended plans require review before activation. Gemini's Automatic
+order and the three-attempt cap remain unchanged. See [Custom fallback](model-fallback.md).
 
-Make Good Prompt, regeneration and edit-and-resend are **Gemini-only** in this
-feature. Groq selection disables these controls with an explanation, and server
+Make Good Prompt, regeneration and edit-and-resend require **Gemini-only primary
+and backups**. Groq or mixed Custom selection disables these controls, and server
 guards reject bypasses before provider calls or regeneration claims. Static
 suggestions, Undo, viewing versions and deleting exchanges remain available.
 Optional automatic chat titles remain an independent **Gemini** operation.
@@ -80,9 +82,10 @@ server rejection and no usable text produce safe failure notices. Timeouts,
 transport interruptions, malformed responses and uncertain persistence acknowledgments
 use the existing unknown-outcome/reconciliation flow. Review saved history before
 retrying; a browser Stop cannot cancel an already submitted provider request.
-Auto Repeat stops on Groq errors, including rate limits; its automatic retry
-option is available only with Gemini. Manual retry after confirmed failure remains
-an explicit user decision. No automatic cross-provider fallback occurs.
+Auto Repeat uses explicitly configured Custom backups, then stops on unresolved
+Groq/mixed errors; retry-once is available only with Gemini-only plans. Manual
+retry after confirmed failure remains an explicit user decision. No automatic
+cross-provider routing occurs; Custom runs only the explicitly selected order.
 
 ## Verification
 
@@ -158,5 +161,6 @@ of either new model or final feature acceptance.
 
 The separate [OpenRouter free models](openrouter-models.md) integration uses its
 own optional key and adapter. Groq retains its three models, request headers,
-reasoning controls and single-attempt policy. Neither provider falls back to
-the other or to Gemini; saved Gemini preferences remain suspended.
+reasoning controls and one transport request per model attempt. Custom can now
+explicitly include either provider or Gemini. Off and non-Gemini Automatic remain
+one attempt; there is no implicit provider switching. See [Custom fallback](model-fallback.md).

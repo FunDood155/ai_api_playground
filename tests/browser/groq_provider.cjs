@@ -14,7 +14,7 @@ async function main(options={}) {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization','--automation','--groq',...(isOpenRouter?['--openrouter']:[])],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization','--automation','--groq',...(isOpenRouter?['--openrouter']:[]),...(options.mixed?['--mixed','--exchanges']:[])],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -70,12 +70,16 @@ async function main(options={}) {
     }
     async function choose(page,model=GROQ) {await page.locator('#model-selector').selectOption(model);await page.waitForFunction(()=>!modelSaving);}
     async function send(page,text) {await page.locator('#prompt-input').fill(text);await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);}
+    if(options.run) {
+      await options.run({scenario,login,choose,send,base});
+      console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
+    }
     await scenario('three Gemini models/default intact, three Groq choices, skipped 12A absent',async page=>{
       await login(page);assert.equal(await page.locator('#model-selector').inputValue(),GEMINI);
       assert.deepEqual(await page.locator('#model-selector option').evaluateAll(ns=>ns.map(n=>n.value)),[GEMINI,'gemini-3.8-flash','gemini-3.5-flash-lite',...groqModels,...orModels]);
       await choose(page);if(isOpenRouter)assert.match(await page.locator('#provider-note').textContent(),/avoid confidential or personal data.*NVIDIA logging/);assert.equal(await page.locator('#provider-note').isVisible(),true);assert((await page.locator('#provider-note').textContent()).includes('Gemini-only'));
-      await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-mode').isDisabled(),true);assert.equal(await page.locator('#fallback-save').isDisabled(),true);
-      assert((await page.locator('#fallback-order-preview').textContent()).includes('one attempt'));
+      await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.locator('#fallback-save').isDisabled(),false);
+      assert(!(await page.locator('#fallback-order-preview').textContent()).includes(' → '));
     });
     await scenario('Groq sends a saved reply and follow-up, then Gemini switch preserves attribution',async page=>{
       await login(page);await choose(page);await send(page,'First Groq request');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[0]);
@@ -104,9 +108,9 @@ async function main(options={}) {
       let posts=0;page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});await page.locator('#prompt-form').evaluate(n=>n.requestSubmit());assert.equal(posts,0);
       await choose(page,GEMINI);assert.equal(await page.locator('#send-button').isEnabled(),true);await send(page,'Gemini still works');assert.equal(posts,1);
     });
-    for(const model of models)await scenario('switching providers suspends and restores saved Gemini custom backups '+model,async page=>{
+    for(const model of models)await scenario('switching providers preserves Custom backups and requires explicit review '+model,async page=>{
       await login(page,true);await page.locator('#prompt-input').fill('Unsent draft');await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-second').selectOption('gemini-3.5-flash-lite');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
-      await choose(page,model);await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-mode').isDisabled(),true);
+      await choose(page,model);await page.reload();await page.waitForFunction(()=>!modelSaving);assert.equal(await page.evaluate(()=>customReviewRequired()),true);await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-mode').isDisabled(),false);await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!customReviewRequired());
       await choose(page,GEMINI);assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent draft');
     });
     for(const model of models)await scenario('Groq rewrite disabled while static suggestions and Undo remain available '+model,async page=>{
@@ -129,7 +133,7 @@ async function main(options={}) {
       await login(page,true);await choose(page,model);await page.evaluate(async()=>{await fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[{label:'Next',prompt:'Quick next'}],auto_repeat:{prompt:'Auto next',count:2,retry_once:false}})});});
       await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#prompt-input').fill('Unsent stays here');await page.locator('#tools-toggle').click();await page.locator('.quick-send').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
       await page.locator('#tools-sidebar details').nth(1).locator('summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Finished'));
-      assert.equal((await control(page,'inspect')).calls,3);assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent stays here');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[models.indexOf(model)]);assert.equal(await page.locator('#fallback-mode').isDisabled(),true);
+      assert.equal((await control(page,'inspect')).calls,3);assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent stays here');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[models.indexOf(model)]);assert.equal(await page.locator('#fallback-mode').isDisabled(),false);
     });
     if(isOpenRouter)for(const model of models)await scenario('OpenRouter Auto Repeat stops on quota failure without automatic retry '+model,async page=>{
       await login(page,true);await choose(page,model);
@@ -149,14 +153,14 @@ async function main(options={}) {
       assert((await page.locator('#auto-repeat-status').textContent()).startsWith('Stopping'));await control(page,'release');await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Stopped'));assert.equal((await control(page,'inspect')).calls,1);
     });
     for(const model of models)await scenario('Groq profile default affects new chats and keeps existing Gemini conversation '+model,async page=>{
-      await login(page,true);await page.goto(base+'/dashboard?tab=profile');await page.locator('#default-model').selectOption(model);assert.equal(await page.locator('#default-fallback-mode').isDisabled(),true);
+      await login(page,true);await page.goto(base+'/dashboard?tab=profile');await page.locator('#default-model').selectOption(model);assert.equal(await page.locator('#default-fallback-mode').isDisabled(),false);
       await page.getByRole('button',{name:'Save preferences',exact:true}).click();await page.waitForURL(/tab=profile/);await page.goto(base+'/');assert.equal(await page.locator('#model-selector').inputValue(),model);
       await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#model-selector').inputValue(),GEMINI);
       await page.goto(base+'/dashboard?tab=profile');await page.locator('#default-model').selectOption(GEMINI);await page.getByRole('button',{name:'Save preferences',exact:true}).click();await page.waitForURL(/tab=profile/);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Groq selector, explanation and disabled backups fit '+width+'px',async page=>{
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Groq selector, explanation and Custom controls fit '+width+'px',async page=>{
       await login(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await choose(page,models[width===320?1:2]);await page.locator('#model-info-toggle').click();await page.locator('#fallback-settings-toggle').click();await page.locator('#prompt-input').fill('Typed draft');
-      assert.equal(await page.locator('#improve-prompt').isDisabled(),true);assert.equal(await page.locator('#fallback-mode').isDisabled(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      assert.equal(await page.locator('#improve-prompt').isDisabled(),true);assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const box=await page.locator('#model-selector').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
       if(process.env.GROQ_SCREENSHOT_DIR&&['tarvx','light'].includes(theme)){await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:path.join(process.env.GROQ_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});}
     },{viewport:{width,height:844}});
