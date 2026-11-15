@@ -131,10 +131,11 @@ class SecurityRouteTests(unittest.TestCase):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
             'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update', 'walkthrough_status', 'save_personalization', 'improve_prompt', 'conversation_tools', 'support_context', 'submit_support', 'read_aloud', 'transcribe_audio',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
+            'workspace_action', 'workspace_start_chat', 'workspace_upload', 'workspace_delete_file', 'workspace_response', 'workspace_grant', 'workspace_export',
             'set_conversation_state', 'regenerate_response', 'delete_exchange', 'cancel_edited_generation', 'select_response_version'})
 
     def test_missing_wrong_unicode_tokens_rejected_before_side_effects(self):
-        urls = ['/audio/transcribe', '/conversation/1/read-aloud', '/support/context', '/support/submissions', '/conversation/1/tools', '/prompt-assistance/rewrite', '/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',
+        urls = ['/workspace/action', '/workspace/start-chat', '/workspace/upload', '/workspace/response', '/workspace/grant', '/workspace/export/1', '/audio/transcribe', '/conversation/1/read-aloud', '/support/context', '/support/submissions', '/conversation/1/tools', '/prompt-assistance/rewrite', '/', '/rename-conversation/1', '/delete-conversation/1', '/conversation/1/model',
                 '/conversation/1/fallback', '/conversation/1/state', '/conversation/1/regeneration',
                 '/conversation/1/regeneration/selection', '/conversation/1/regeneration/edit',
                 '/conversation/1/regeneration/delete', '/walkthrough', '/dashboard/personalization', '/export-conversation/1', '/dashboard/profile', '/conversation/1/title', '/logout']

@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, speech=False, voice=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -316,6 +316,25 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if 'failures' in data:failures.update(data['failures'])
             if data.get('clear_calls'):calls.clear()
             return jsonify(calls=calls,models=list(MODEL_CATALOG))
+    if workspaces:
+        from workspace_service import WorkspaceService
+        from workspace_fixture import WorkspaceFixture
+        from copy import deepcopy
+        fixture=WorkspaceFixture(db)
+        module.workspace_service=WorkspaceService(True,fixture)
+        initial=deepcopy(db.records)
+        @module.app.post('/__test__/workspace')
+        def workspace_control():
+            from flask import request,jsonify
+            data=request.get_json(silent=True) or {}
+            if data.get('mode')=='reset':
+                db.records=deepcopy(initial);fixture.projects.clear();fixture.members.clear();fixture.memories.clear();fixture.files.clear();fixture.grants.clear();fixture.objects.clear();fixture.private=True;fixture.schema=True;fixture.role='service_role';module.workspace_service.enabled=True
+                module.client.chats.create.reset_mock()
+            if data.get('mode')=='off':module.workspace_service.enabled=False
+            if data.get('mode')=='public':fixture.private=False
+            if data.get('mode')=='missing':fixture.schema=False
+            history=str(module.client.chats.create.call_args.kwargs.get('history',[])) if module.client.chats.create.call_args else ''
+            return jsonify(files=list(fixture.files.values()),memories=list(fixture.memories.values()),projects=list(fixture.projects.values()),history=history,grants=list(fixture.grants.values()))
     return module.app
 
 
@@ -332,12 +351,13 @@ if __name__ == '__main__':
     parser.add_argument('--groq', action='store_true')
     parser.add_argument('--openrouter', action='store_true')
     parser.add_argument('--mixed', action='store_true')
+    parser.add_argument('--workspaces', action='store_true')
     parser.add_argument('--speech', action='store_true')
     parser.add_argument('--voice', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -1,0 +1,35 @@
+<dialog id="workspace-dialog" aria-labelledby="workspace-title">
+  <header><h2 id="workspace-title">Memory & Projects</h2><button id="workspace-close" type="button" aria-label="Close Memory and Projects">×</button></header>
+  <p id="workspace-status" role="status" aria-live="polite">Checking workspace availability…</p>
+  <button id="workspace-reload" type="button">Refresh workspace state</button>
+  <div id="workspace-active" hidden><p id="workspace-effective"></p>
+    <nav aria-label="Workspace views"><button type="button" data-workspace-view="projects">Projects</button><button type="button" data-workspace-view="memory">Memory</button><button type="button" data-workspace-view="files">Dropbox</button></nav>
+    <label for="workspace-project">Project / Common scope</label><select id="workspace-project"><option value="">Common Dropbox / no project</option></select>
+    <section id="workspace-projects"><p>Existing chats stay unassigned until explicitly moved. Nonempty projects cannot be deleted.</p>
+      <label for="workspace-project-name">Project name</label><input id="workspace-project-name" maxlength="80"><button id="workspace-project-create" type="button">Create project</button>
+      <div class="workspace-row"><button id="workspace-project-rename" type="button">Rename project</button><button id="workspace-project-delete" type="button">Delete empty project</button><button id="workspace-start" type="button">Start chat here</button></div>
+      <label for="workspace-chat">Owned conversation</label><select id="workspace-chat"></select><button id="workspace-move" type="button">Move / unassign chat</button><div id="workspace-chat-list"></div>
+    </section>
+    <section id="workspace-memory" hidden><p>Only this chat’s memory and its project’s memory are automatically supplied to AI. You control every entry. Limits: 12 entries per scope, 4,000 characters each, 16,000 effective content characters per send.</p>
+      <label for="workspace-memory-scope">Memory scope</label><select id="workspace-memory-scope"><option value="chat">Current conversation only</option><option value="project">Selected project only</option></select>
+      <label for="workspace-memory-title">Title</label><input id="workspace-memory-title" maxlength="120">
+      <label for="workspace-memory-content">Exact memory content</label><textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea>
+      <button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel edit</button><div id="workspace-memory-list"></div>
+    </section>
+    <section id="workspace-files" hidden><p>Dropbox is private reference storage. Files are never automatically read by AI. Limit: 5 MiB/file, 50 MiB/account. Text/source, PDF and DOCX; no OCR.</p>
+      <label for="workspace-upload">Upload a local file into this Dropbox</label><input id="workspace-upload" type="file" accept=".txt,.md,.csv,.json,.py,.js,.java,.pdf,.docx"><button id="workspace-upload-save" type="button">Upload once</button>
+      <div id="workspace-file-list"></div><pre id="workspace-file-preview" tabindex="0"></pre>
+    </section>
+  </div>
+</dialog>
+<dialog id="workspace-response-dialog" aria-labelledby="workspace-response-title"><header><h2 id="workspace-response-title">Save selected response</h2><button id="workspace-response-close" type="button" aria-label="Close response saving">×</button></header>
+  <p>Save the full currently selected response. Memory is supplied to AI automatically in its scope; Dropbox is private reference only.</p>
+  <label for="workspace-response-name">Memory title</label><input id="workspace-response-name" value="Saved response" maxlength="120">
+  <label for="workspace-response-destination">Save to</label><select id="workspace-response-destination"><option value="chat_memory">In-Chat Memory</option><option value="project_memory">Project Memory</option><option value="project_dropbox">Project Dropbox</option><option value="common_dropbox">Common Dropbox</option></select>
+  <label for="workspace-response-content">Complete selected response</label><textarea id="workspace-response-content" readonly rows="8"></textarea><p id="workspace-response-status" role="status"></p><button id="workspace-response-save" type="button">Save once</button>
+</dialog>
+<dialog id="workspace-consent-dialog" aria-labelledby="workspace-consent-title"><header><h2 id="workspace-consent-title">One-send file access</h2><button id="workspace-consent-close" type="button" aria-label="Cancel file consent">×</button></header>
+  <p>This file’s complete extracted text may be sent once to every model listed below, including eligible sequential backups. OpenRouter free endpoints have upstream data-use policies. No later turn, retry, tool, title, speech or automation receives this file automatically.</p>
+  <pre id="workspace-recipient-order"></pre><label><input id="workspace-file-consent" type="checkbox"> I authorize this file for this exact prompt and entire displayed recipient chain, once.</label>
+  <button id="workspace-consent-save" type="button">Attach for one manual send</button><p id="workspace-consent-status" role="status"></p>
+</dialog>

@@ -38,6 +38,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='support_context.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='read_aloud.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='voice_input.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='workspaces.css') }}">
 </head>
 
 <body class="tarvx-chat-page">
@@ -935,6 +936,8 @@
 <script src="{{ url_for('static', filename='support_context.js') }}"></script>
 <script src="{{ url_for('static', filename='read_aloud.js') }}"></script>
 <script src="{{ url_for('static', filename='voice_input.js') }}"></script>
+{% include "_workspaces.html" %}
+<script src="{{ url_for('static', filename='workspaces.js') }}" defer></script>
 </body>
 
 </html>

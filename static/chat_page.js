@@ -2791,6 +2791,10 @@ if (
             const requestBody = new FormData(form);
             requestBody.set("model_id", modelSelector.value);
             requestBody.set("prompt", prompt);
+            requestBody.set("send_source", source);
+            if (window.tarvxWorkspace?.available()) requestBody.set("workspace_expected", "1");
+            const workspaceGrant = window.tarvxWorkspace?.takeGrant(source);
+            if (workspaceGrant) requestBody.set("workspace_grant", workspaceGrant);
             if (fallbackModeSelect.value === "custom" && !customReviewRequired()) {
                 [modelSelector.value,...displayedBackups()].forEach(id => requestBody.append("confirmed_models",id));
             }

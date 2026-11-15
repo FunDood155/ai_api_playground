@@ -5,6 +5,7 @@
 | [Testing infrastructure](testing-infrastructure.md) | Current offline and browser test instructions, final local acceptance, and historical Phase 4 evidence. Includes the model/fallback checks from the retired test plan. |
 | [Voice Input](voice-input.md) | Explicit Whisper recording, safe draft insertion, upload/privacy limits and local acceptance. |
 | [Read Aloud](read-aloud.md) | User-triggered Orpheus speech, owned selections, chunk limits, playback and local acceptance. |
+| [Memory & Projects](memory-projects.md) | Dedicated default-Off workspaces, memory scopes, private Dropboxes, one-send consent and review-only activation. |
 | [Custom model fallback](model-fallback.md) | Explicit ordered backups across nine models, Gemini-only Automatic, review/privacy and safe stopping. |
 | [OpenRouter free models](openrouter-models.md) | Three allowlisted free text endpoints, optional configuration, privacy and local acceptance. |
 | [Groq provider](groq-provider.md) | Three Groq text models, production/preview boundaries, optional configuration and local acceptance. |
@@ -38,3 +39,5 @@ whether the first three scripts have been applied to any specific database.
 | [Feedback & Support](../migrations/20261114181413_feedback_support.sql) | Private submissions and atomic rate-limit/duplicate guard. **Not executed by Work; backend role verification required.** |
 | [Tools configuration](../migrations/20261114103140_user_prompt_automation.sql) | Additive per-conversation configuration. **Not executed by Work.** |
 | [Welcome and tone preferences](../migrations/20261113174650_welcome_tones.sql) | Additive account preferences. **Not applied by Work.** |
+
+Memory & Projects adds [review-only workspace SQL](../migrations/20261115165135_memory_projects.sql). **Not executed by Work.** Private bucket and dedicated credential activation require separate approval; see its guide.

@@ -1,0 +1,20 @@
+#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog {box-sizing:border-box;width:min(660px,calc(100vw - 24px));max-height:85vh;border:1px solid var(--border,#42524b);border-radius:12px;background:var(--panel,#17201c);color:var(--text,#eee);padding:18px;overflow:auto;font:13px/1.5 Arial,sans-serif;}
+#workspace-dialog::backdrop,#workspace-response-dialog::backdrop,#workspace-consent-dialog::backdrop{background:#0009;}
+:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) header{display:flex;justify-content:space-between;align-items:center;gap:10px;}
+:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) h2{font-size:17px;margin:0;}
+:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) :is(input:not([type=checkbox]),select,textarea){box-sizing:border-box;display:block;width:100%;max-width:100%;margin:5px 0 10px;padding:8px;border:1px solid var(--border,#42524b);border-radius:6px;background:var(--input-bg,var(--bg,#111));color:var(--text,#eee);font:inherit;}
+:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) button,.workspace-launch,.workspace-save-response,.workspace-attach,.workspace-export{font:inherit;padding:6px 9px;border:1px solid var(--border,#42524b);border-radius:6px;background:var(--panel-raised,#25362c);color:var(--text,#eee);cursor:pointer;}
+:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) button:disabled{opacity:.5;cursor:default;}
+.workspace-row,#workspace-active nav{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0;}
+.workspace-item{padding:10px 0;border-bottom:1px solid var(--border,#42524b);overflow-wrap:anywhere;}
+.workspace-item p{white-space:pre-wrap;max-height:170px;overflow:auto;}
+:is(#workspace-dialog,#workspace-consent-dialog) pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;}
+#workspace-sidebar{font-size:12px;margin:8px 0;}
+#workspace-sidebar-list{max-height:140px;overflow:auto;}
+#workspace-sidebar-list button{display:block;width:100%;text-align:left;margin:4px 0;overflow-wrap:anywhere;}
+.workspace-save-response{font-size:11px;opacity:0;}
+.ai-message:hover .workspace-save-response,.workspace-save-response:focus-visible{opacity:1;}
+#workspace-attachment{font-size:11px;overflow-wrap:anywhere;}
+@media(hover:none){.workspace-save-response{opacity:1;}}
+/* Keep the established guided-tour sidebar geometry, including short screens. */
+body:has(#walkthrough-dialog[open]) #workspace-sidebar{display:none;}

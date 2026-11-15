@@ -2,6 +2,8 @@ import os
 import json
 import csv
 import secrets
+from workspace_service import WorkspaceService, WorkspaceError
+from workspace_routes import install_workspaces
 from groq_provider import GroqProvider
 from openrouter_provider import OpenRouterProvider
 from groq_speech import GroqSpeech
@@ -75,6 +77,7 @@ from postgrest.exceptions import APIError as PostgrestAPIError
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 supabase = create_client(supabase_url, supabase_key)
+workspace_service = WorkspaceService.configured(os.environ, create_client)
 
 
 # Flask configuration
@@ -166,16 +169,24 @@ def require_configured_models(model_ids):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
+    context = g.get("workspace_context") if has_request_context() else None
+    if before_id is not None and has_request_context() and "workspace_context" not in g:
+        context = workspace_service.context(user_id, conversation_id, None, [model_id], "", "auxiliary")
+        g.workspace_context = context
+    if context:
+        workspace_service.verify_context(user_id, context)
     if not model_configured(model_id):
         raise ModelUnavailable()
     if model_provider(model_id) in {"groq", "openrouter"}:
         if before_id is not None:
             raise ValueError("Regeneration is Gemini-only.")
         history = load_groq_history(supabase, conversation_id, user_id)
+        if context: history = history + [{"role":"user", "content":context["text"]}]
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
         provider_client = openrouter_client if model_provider(model_id) == "openrouter" else groq_client
         return provider_client.chat(history, instruction, model_id=model_id)
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
+    if context: history = history + [types.Content(role="user", parts=[types.Part.from_text(text=context["text"])])]
     instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
     config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}
     return client.chats.create(model=model_id, history=history, **config)
@@ -298,6 +309,15 @@ def home():
     error = None
 
     if request.method == "POST":
+        consumed_grant = None
+        grant_id = request.form.get("workspace_grant")
+        if grant_id:
+            try:
+                workspace_service.require_ready()
+                from workspace_service import opaque
+                consumed_grant = workspace_service.rpc(session["user_id"], "grant_consume", id=opaque(grant_id))
+            except WorkspaceError as error:
+                return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
         prompt = request.form.get("prompt", "").strip()
 
         if not prompt:
@@ -397,6 +417,12 @@ def home():
             require_owned_conversation(conversation_id, session["user_id"])
         except PermissionError:
             return jsonify({"error": "Conversation not found."}), 404
+
+        try:
+            g.workspace_context = workspace_service.context(session["user_id"], conversation_id,
+                consumed_grant, model_order, prompt, request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
+        except WorkspaceError as error:
+            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
 
         # Save the user's prompt
         try:
@@ -547,7 +573,7 @@ def home():
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
-                "auto_retry_safe": all(model_provider(mid) == "gemini" for mid in model_order) and transient_repeat_failure(e),
+                "auto_retry_safe": not consumed_grant and all(model_provider(mid) == "gemini" for mid in model_order) and transient_repeat_failure(e),
                 "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,
@@ -898,7 +924,7 @@ def export_conversation(conversation_id):
         messages, export_mode, start, end
     )
 
-    selected = request.method == "POST"
+    selected = request.method == "POST" and (request.endpoint != "workspace_export" or request.form.get("selection") == "selected")
 
     if selected:
         if request.form.get("selection") != "selected":
@@ -1636,6 +1662,9 @@ def delete_conversation(conversation_id):
 
     # Keep the current chat open if a different chat was deleted.
     return sidebar_redirect(sidebar_return_id(excluding=conversation_id), sidebar_view(request.form))
+
+install_workspaces(app, lambda: workspace_service, lambda: supabase, lambda cid: export_conversation(cid))
+
 
 if __name__ == "__main__":
     if app.config["APP_ENV"] == "production":

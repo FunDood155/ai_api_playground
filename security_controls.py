@@ -54,6 +54,10 @@ def configure_security(app, environment):
 
     @app.before_request
     def protect_mutations():
+        if (request.endpoint or "").startswith("workspace_"):
+            request.max_content_length = (5 * 1024 * 1024 + 65536) if request.endpoint == "workspace_upload" else 128 * 1024
+            if request.content_length and request.content_length > request.max_content_length:
+                return jsonify(error="Workspace request exceeds its size limit."), 413
         # URL converters accept arbitrary-size integers; PostgreSQL bigint does not.
         cid = (request.view_args or {}).get("conversation_id")
         if cid is not None and not 1 <= cid <= 9223372036854775807:
@@ -69,7 +73,7 @@ def configure_security(app, environment):
         expected = session.get("dashboard_csrf")
         supplied = request.headers.get("X-CSRF-Token")
         # Voice uploads require a header token: reject before multipart parsing.
-        if not supplied and request.endpoint != "transcribe_audio":
+        if not supplied and request.endpoint not in {"transcribe_audio", "workspace_upload"}:
             supplied = request.form.get("csrf_token", "")
         if valid_csrf(expected, supplied):
             return None
