@@ -68,7 +68,6 @@
     ['selected-export-dialog','export-preview-dialog'].forEach(id=>$(id).addEventListener('close',()=>setTimeout(()=>{
         if(!document.querySelector('dialog[open]')&&!window.tarvxTourActive)window.tarvxTools.open('export');
     },0)));
-    $('tools-workspace').addEventListener('click',()=>window.tarvxWorkspace?.open('projects'));
     close.addEventListener('click', () => showTools(false));backdrop.addEventListener('click', () => showTools(false));
     narrow.addEventListener('change', () => showTools(!panel.hidden, false));
     document.addEventListener('keydown', event => {

@@ -63,7 +63,7 @@ main(async({scenario,open})=>{
     await setup(page,context,'medium');await control(page,'delay');
     await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');
     await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return (await r.json()).waiting;});
-    await page.getByRole('button',{name:'Stop',exact:true}).click();await control(page,'release');
+    await page.locator('#prompt-input').focus();await page.mouse.move(0,0);assert.equal(await page.locator('.read-aloud-button').evaluate(e=>getComputedStyle(e).opacity),'1');await page.getByRole('button',{name:'Stop',exact:true}).click();await control(page,'release');
     await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return !(await r.json()).waiting;});
     assert.match(await status(page).innerText(),/^Stopped/);assert.equal((await control(page,'inspect')).calls,1);
     assert.equal(await page.evaluate(()=>window.mockAudio.every(a=>a.paused)),true);
@@ -94,6 +94,20 @@ main(async({scenario,open})=>{
     await page.reload();assert.equal(await page.getByRole('button',{name:'Read aloud',exact:true}).count(),2);
     assert.equal((await control(page,'inspect')).calls,1);
   });
+  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const touch of [false,true])await scenario(theme+' Read aloud action aligns and supports '+(touch?'touch':'desktop hover and focus'),async(page,context)=>{
+    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    const message=page.locator('#message-2'),button=message.locator('.read-aloud-button'),copy=message.locator('.copy-message-button');
+    await page.locator('#prompt-input').focus();await page.mouse.move(0,0);
+    assert.equal(await button.evaluate(e=>e.parentElement.classList.contains('ai-message-actions')),true);
+    assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),touch?'1':'0');
+    const before=await button.boundingBox();if(!touch){await message.hover();assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),'1');await page.mouse.move(0,0);await button.focus();assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),'1');}
+    const after=await button.boundingBox();assert(Math.abs(before.height-after.height)<1);assert(Math.abs(before.y-after.y)<1);
+    const cb=await copy.boundingBox();assert(Math.abs((after.y+after.height/2)-(cb.y+cb.height/2))<2);assert.equal(after.height,touch?44:32);
+    await play(page);await page.locator('#prompt-input').focus();await page.mouse.move(0,0);assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),'1');assert.equal(await page.getByRole('button',{name:'Pause',exact:true}).isVisible(),true);
+    await page.getByRole('button',{name:'Pause',exact:true}).click();await page.locator('#prompt-input').focus();assert.equal(await page.getByRole('button',{name:'Resume',exact:true}).isVisible(),true);
+    await page.evaluate(()=>window.mockAudio.at(-1).onerror());await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Failed:'));await page.locator('#prompt-input').focus();assert.equal(await page.locator('.read-aloud-panel').isVisible(),true);assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),'1');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Read aloud controls fit '+width+'px with focus and draft preserved',async(page,context)=>{
     await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await page.locator('#prompt-input').fill('My draft');await play(page);

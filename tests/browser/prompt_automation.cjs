@@ -139,7 +139,7 @@ async function main() {
       await page.locator('#prompt-input').fill('Original manual');await page.locator('#send-button').click();
       await page.waitForFunction(()=>window.tarvxChat.state().busy);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');assert.equal(posts.length,1);
-      await page.locator('#tools-workspace').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);assert.match(await page.locator('#tools-run-summary').textContent(),/Armed/);await page.locator('#workspace-tools').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
+      await page.locator('.workspace-launch').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);assert.match(await page.locator('#tools-run-summary').textContent(),/Armed/);await page.locator('#workspace-tools').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
       await saved(held);await statusIs(page,'Finished');assert.equal(posts.length,3);
     });
     for(const outcome of ['failed','unknown']) await scenario('armed original '+outcome+' stops without automated send',async page=>{

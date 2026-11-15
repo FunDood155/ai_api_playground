@@ -37,8 +37,12 @@ instead of invalid export links. Export previews/selections retain native dialog
 
 Tools and Workspace are mutually exclusive. Desktop drawers are nonmodal and
 reserve only their own width; narrow overlays contain focus, close on Escape or
-exposed backdrop, and restore focus to a visible launcher. Panel-header switches
-are available when the other launcher is covered. Switching panels does not stop
+exposed backdrop, and restore focus to a visible launcher. Use the main sidebar
+Memory & Projects entry to open Workspace; on narrow screens close Tools first.
+The workspace header retains its Tools switch. The redundant Tools-header
+Workspace shortcut and composer Dropbox launcher have been removed. File
+selection stays in Project/Common Dropbox, while a granted file still shows its
+one-send indicator and Remove action beside the composer. Switching panels does not stop
 armed/running Auto Repeat; status and Stop remain accessible in Tools or the
 workspace header. Genuine consent/save/export dialogs retain the existing safety
 guards. All seven themes use the existing tokens; reduced-motion settings are

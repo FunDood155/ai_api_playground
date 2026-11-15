@@ -39,6 +39,10 @@
 #tools-sidebar .keyboard-shortcuts-list dd{margin:0;text-align:right;}
 #tools-sidebar .keyboard-shortcuts-existing,#keyboard-shortcuts-description{font-size:12px;color:var(--muted);}
 #tools-sidebar header{flex-wrap:wrap;gap:6px;}
-#tools-sidebar #tools-workspace{font-size:11px;}
 @media(min-width:1200px){body.tools-open .tools-launcher{right:auto;}}
 @media(max-width:700px){.chat-toolbar #tools-run-indicator{position:absolute;right:8px;top:58px;max-width:180px;z-index:1002;}}
+
+/* Restore native disclosure semantics/markers only for Export inside Tools. */
+#tools-sidebar .export-menu > summary{display:list-item;list-style-type:disclosure-closed;list-style-position:inside;}
+#tools-sidebar .export-menu[open] > summary{list-style-type:disclosure-open;}
+#tools-sidebar .export-menu > summary::-webkit-details-marker{display:inline;}

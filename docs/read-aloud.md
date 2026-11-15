@@ -147,3 +147,13 @@ Official references:
 - https://console.groq.com/docs/model/canopylabs/orpheus-v1-english
 - https://console.groq.com/docs/rate-limits
 - https://console.groq.com/docs/api-reference
+
+## Response-action presentation
+
+Read aloud remains in the same response-action row as Copy, Regenerate and
+Save to… where available. It uses the existing compact action sizing. Fine-pointer
+desktop users reveal it by hovering the response or focusing its actions; opacity
+preserves layout and keyboard reachability. Touch/coarse-pointer users see it
+without hover and receive a 44px target. Loading/playback/paused/error status and
+Pause/Resume/Stop remain available when the pointer leaves. Audio requests,
+selected-response ownership and cancellation behavior are unchanged.
