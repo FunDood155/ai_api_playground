@@ -1,6 +1,7 @@
 """Read Aloud offline privacy, selection, limits and transport regressions."""
 import io
 import json
+import struct
 import wave
 from copy import deepcopy
 from email.message import Message
@@ -10,7 +11,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from groq_speech import GroqSpeech, SpeechError, ENDPOINT, MODEL, MAX_AUDIO_BYTES, valid_wav
+from groq_speech import GroqSpeech, SpeechError, ENDPOINT, MODEL, MAX_AUDIO_BYTES, valid_wav, normalize_wav
 from groq_provider import NoRedirects
 from read_aloud import speech_chunks, digest, PlaybackPlans
 from support import load_test_app
@@ -22,6 +23,22 @@ def wav_bytes():
     with wave.open(buffer, 'wb') as wav:
         wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000); wav.writeframes(b'\0\0'*240)
     return buffer.getvalue()
+
+
+def pcm_format(channels=1, rate=24000, bits=16, tag=1):
+    alignment = channels*(bits//8)
+    return struct.pack('<HHIIHH', tag, channels, rate, rate*alignment, alignment, bits)
+
+
+def riff_chunk(kind, payload, size=None):
+    length = len(payload) if size is None else size
+    return kind + length.to_bytes(4, 'little') + payload + (b'\0' if len(payload)%2 else b'')
+
+
+def synthetic_wav(payload=b'\x01\x02'*240, fmt=None, unknown=False, before=b'', after=b''):
+    chunks = before + riff_chunk(b'fmt ', pcm_format() if fmt is None else fmt)
+    chunks += riff_chunk(b'data', payload, 0xFFFFFFFF if unknown else None) + after
+    return b'RIFF' + (0xFFFFFFFF if unknown else len(chunks)+4).to_bytes(4, 'little') + b'WAVE' + chunks
 
 
 def transport(data=None, mime='audio/wav', status=200):
@@ -72,6 +89,96 @@ class SpeechTransportTests(TestCase):
                 with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
         self.assertFalse(valid_wav(b'RIFF'+b'\0'*100))
+
+
+class WavCompatibilityTests(TestCase):
+    def test_ordinary_pcm_variants_metadata_and_padding_preserve_exact_bytes(self):
+        extensible = pcm_format(channels=2,bits=32,tag=0xFFFE) + struct.pack('<HHI',22,24,3) + bytes.fromhex('0100000000001000800000aa00389b71')
+        cases = [wav_bytes(), synthetic_wav(),
+                 synthetic_wav(fmt=pcm_format()+b'\0\0',before=riff_chunk(b'JUNK',b'odd')),
+                 synthetic_wav(payload=b'123456789',fmt=pcm_format(bits=24),after=riff_chunk(b'LIST',b'abc')),
+                 synthetic_wav(payload=b'123',fmt=pcm_format(bits=8)),
+                 synthetic_wav(payload=b'12345678'*10,fmt=extensible),
+                 synthetic_wav(before=riff_chunk(b'fact',struct.pack('<I',240)))]
+        for data in cases:
+            with self.subTest(length=len(data)):
+                self.assertTrue(valid_wav(data));self.assertIs(normalize_wav(data),data)
+
+    def test_paired_placeholders_normalize_actual_frames_without_changing_pcm(self):
+        payload=b'\x01\x02'*240
+        for before in (b'',riff_chunk(b'JUNK',b'odd')+riff_chunk(b'LIST',b'INFOmeta')):
+            unknown=synthetic_wav(payload=payload,unknown=True,before=before)
+            expected=synthetic_wav(payload=payload,before=before)
+            self.assertFalse(valid_wav(unknown))
+            normalized=normalize_wav(unknown)
+            self.assertEqual(normalized,expected);self.assertTrue(valid_wav(normalized))
+            with wave.open(io.BytesIO(normalized),'rb') as audio:
+                self.assertEqual((audio.getnchannels(),audio.getframerate(),audio.getsampwidth(),audio.getnframes()),(1,24000,2,240))
+                self.assertEqual(audio.readframes(241),payload)
+            self.assertEqual(int.from_bytes(normalized[4:8],'little')+8,len(normalized))
+
+    def test_placeholder_odd_pcm_padding_is_inferred_only_when_unique(self):
+        unknown=synthetic_wav(payload=b'123456789',fmt=pcm_format(bits=24),unknown=True,before=riff_chunk(b'JUNK',b'x'))
+        expected=synthetic_wav(payload=b'123456789',fmt=pcm_format(bits=24),before=riff_chunk(b'JUNK',b'x'))
+        self.assertEqual(normalize_wav(unknown),expected)
+        # 8-bit mono with a final zero could mean a pad or another full sample.
+        with self.assertRaises(ValueError):normalize_wav(synthetic_wav(payload=b'123',fmt=pcm_format(bits=8),unknown=True))
+        with self.assertRaises(ValueError):normalize_wav(synthetic_wav(unknown=True)[:-1])
+
+    def test_mocked_200_returns_normalized_wav_in_one_unchanged_request(self):
+        opener=transport(synthetic_wav(unknown=True,before=riff_chunk(b'JUNK',b'abc')))
+        with patch('groq_speech.build_opener',return_value=opener) as factory:
+            audio=GroqSpeech('synthetic-speech-only').generate('Hello.')
+        self.assertEqual(audio,synthetic_wav(before=riff_chunk(b'JUNK',b'abc')))
+        self.assertEqual(opener.open.call_count,1);self.assertIsInstance(factory.call_args.args[0],NoRedirects)
+        req=opener.open.call_args.args[0]
+        self.assertEqual(req.full_url,ENDPOINT);self.assertEqual(req.get_method(),'POST')
+        self.assertEqual(dict(req.header_items()),{'Authorization':'Bearer synthetic-speech-only','Content-type':'application/json','User-agent':'TARVX/1.0'})
+        self.assertEqual(json.loads(req.data),dict(model=MODEL,input='Hello.',voice='autumn',response_format='wav'))
+        self.assertEqual(opener.open.call_args.kwargs,{'timeout':45})
+
+    def test_partial_sentinels_malformed_layouts_and_incomplete_payload_fail_closed(self):
+        ordinary=synthetic_wav();unknown=synthetic_wav(unknown=True)
+        riff_only=bytearray(ordinary);riff_only[4:8]=b'\xff'*4
+        data_only=bytearray(ordinary);data_only[40:44]=b'\xff'*4
+        bad_fmt=bytearray(unknown);bad_fmt[16:20]=b'\xff'*4
+        fmt_chunk=riff_chunk(b'fmt ',pcm_format());data_chunk=riff_chunk(b'data',b'1234')
+        def raw(chunks):return b'RIFF'+(len(chunks)+4).to_bytes(4,'little')+b'WAVE'+chunks
+        cases=[bytes(riff_only),bytes(data_only),bytes(bad_fmt), ordinary[:-2], unknown[:-1],
+               synthetic_wav(payload=b'',unknown=True), b'RF64'+unknown[4:], unknown[:8]+b'NOPE'+unknown[12:],
+               raw(data_chunk+fmt_chunk),raw(fmt_chunk),raw(fmt_chunk+fmt_chunk+data_chunk),
+               raw(fmt_chunk+data_chunk+data_chunk),raw(fmt_chunk+data_chunk+b'JUNK'),
+               raw(fmt_chunk+b'data'+(3).to_bytes(4,'little')+b'abc'),
+               synthetic_wav(before=riff_chunk(b'\0BAD',b'ab')),
+               synthetic_wav(before=riff_chunk(b'fact',b'12')),
+               synthetic_wav(unknown=True,before=riff_chunk(b'JUNK',b'1234',size=0xFFFFFFFF)),
+               synthetic_wav(unknown=True,before=riff_chunk(b'fact',b'\xff'*4)),
+               synthetic_wav(before=riff_chunk(b'fact',struct.pack('<I',999))),
+               raw(fmt_chunk+b'data'+(0xFFFFFFFE).to_bytes(4,'little')+b'12')]
+        for data in cases:
+            self.assertFalse(valid_wav(data))
+            with self.assertRaises(ValueError):normalize_wav(data)
+            opener=transport(data)
+            with patch('groq_speech.build_opener',return_value=opener):
+                with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
+            self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
+
+    def test_pcm_properties_duration_and_size_remain_bounded(self):
+        formats=[pcm_format(tag=3),pcm_format(channels=0),pcm_format(channels=3),pcm_format(rate=1),
+                 pcm_format(bits=12),pcm_format(bits=64),pcm_format()+b'\1\0']
+        for offset,value in [(4,b'\xff'*4),(8,b'\xff'*4),(12,b'\xff'*2)]:
+            bad=bytearray(pcm_format());bad[offset:offset+len(value)]=value;formats.append(bytes(bad))
+        invalid_extensible=pcm_format(tag=0xFFFE)+struct.pack('<HHI',22,16,4)+b'\xff'*16
+        formats.append(invalid_extensible)
+        for fmt in formats:
+            for unknown in (False,True):
+                with self.assertRaises(ValueError):normalize_wav(synthetic_wav(fmt=fmt,unknown=unknown))
+        for unknown in (False,True):
+            boundary=synthetic_wav(payload=b'12'*(8000*120),fmt=pcm_format(rate=8000),unknown=unknown)
+            self.assertTrue(valid_wav(normalize_wav(boundary)))
+            for data in [synthetic_wav(payload=b'12'*(8000*120+1),fmt=pcm_format(rate=8000),unknown=unknown),
+                         synthetic_wav(payload=b'12'*(MAX_AUDIO_BYTES//2),unknown=unknown)]:
+                with self.assertRaises(ValueError):normalize_wav(data)
 
 
 class SpeechTextTests(TestCase):

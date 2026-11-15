@@ -1,6 +1,7 @@
 """Fixed, bounded Orpheus WAV transport. No chat calls, retries or audio storage."""
 import io
 import json
+import struct
 import wave
 from urllib.request import Request, build_opener
 from urllib.error import HTTPError
@@ -18,20 +19,100 @@ class SpeechError(Exception):
         self.status, self.outcome = status, outcome
 
 
-def valid_wav(data):
+def _wav_layout(data, allow_placeholder=False):
+    """Validate chunk structure/PCM and locate the actual data length field.
+
+    Only the paired unknown RIFF/data sizes are repairable. Unknown data must
+    be the terminal chunk, with a uniquely inferable frame-aligned payload.
+    """
     if not isinstance(data, bytes) or not 44 <= len(data) <= MAX_AUDIO_BYTES:
-        return False
-    if data[:4] != b'RIFF' or data[8:12] != b'WAVE' or int.from_bytes(data[4:8], 'little') + 8 != len(data):
-        return False
+        raise ValueError
+    if data[:4] != b'RIFF' or data[8:12] != b'WAVE':
+        raise ValueError
+    riff_size = int.from_bytes(data[4:8], 'little')
+    placeholder = riff_size == 0xFFFFFFFF
+    if placeholder:
+        if not allow_placeholder: raise ValueError
+    elif riff_size + 8 != len(data):
+        raise ValueError
+    offset = 12
+    pcm = payload = fact_frames = None
+    while offset < len(data):
+        if offset + 8 > len(data): raise ValueError
+        kind = data[offset:offset+4]
+        if not all(32 <= byte <= 126 for byte in kind): raise ValueError
+        size = int.from_bytes(data[offset+4:offset+8], 'little')
+        start = offset + 8
+        if kind == b'data' and size == 0xFFFFFFFF:
+            if not placeholder or pcm is None or payload is not None: raise ValueError
+            # Infer padding as well as data length. Ambiguous layouts fail closed.
+            candidates = []
+            for pad in (0, 1):
+                actual = len(data) - start - pad
+                if (actual > 0 and actual % pcm[1] == 0 and actual % 2 == pad
+                        and (not pad or data[-1] == 0)):
+                    candidates.append(actual)
+            if len(candidates) != 1: raise ValueError
+            payload = (offset+4, start, candidates[0])
+            offset = len(data)
+            continue
+        if size == 0xFFFFFFFF or start + size + size % 2 > len(data):
+            raise ValueError
+        if kind == b'fmt ':
+            if pcm is not None or payload is not None or size not in (16, 18, 40): raise ValueError
+            tag, channels, rate, byte_rate, alignment, bits = struct.unpack_from('<HHIIHH', data, start)
+            if not (channels in (1, 2) and 8000 <= rate <= 96000 and bits in (8, 16, 24, 32)
+                    and alignment == channels*(bits//8) and byte_rate == rate*alignment):
+                raise ValueError
+            if tag == 1:
+                if size not in (16, 18) or (size == 18 and data[start+16:start+18] != b'\0\0'): raise ValueError
+            elif tag == 0xFFFE:
+                if size != 40: raise ValueError
+                extra, valid_bits, mask = struct.unpack_from('<HHI', data, start+16)
+                if (extra != 22 or not 1 <= valid_bits <= bits or mask.bit_count() not in (0, channels) or mask & ~0x3FFFF
+                        or data[start+24:start+40] != bytes.fromhex('0100000000001000800000aa00389b71')):
+                    raise ValueError
+            else:
+                raise ValueError
+            pcm = (rate, alignment)
+        elif kind == b'data':
+            if placeholder or pcm is None or payload is not None: raise ValueError
+            payload = (offset+4, start, size)
+        elif kind == b'fact':
+            if fact_frames is not None or size < 4: raise ValueError
+            fact_frames = int.from_bytes(data[start:start+4], 'little')
+        offset = start + size + size % 2
+    if pcm is None or payload is None: raise ValueError
+    frames, incomplete = divmod(payload[2], pcm[1])
+    if incomplete or not 0 < frames <= pcm[0]*120 or (fact_frames is not None and fact_frames != frames):
+        raise ValueError
+    return payload, placeholder
+
+
+def valid_wav(data):
+    """Strict validation: unknown header sizes are never valid playable output."""
     try:
+        payload, _ = _wav_layout(data)
         with wave.open(io.BytesIO(data), 'rb') as audio:
-            frames, channels, width = audio.getnframes(), audio.getnchannels(), audio.getsampwidth()
-            if not (0 < frames <= audio.getframerate()*120 and channels in (1, 2) and width in (1, 2, 3, 4)
-                    and 8000 <= audio.getframerate() <= 96000 and audio.getcomptype() == 'NONE'):
-                return False
-            return len(audio.readframes(frames)) == frames*channels*width
+            frames = payload[2] // (audio.getnchannels()*audio.getsampwidth())
+            return (audio.getcomptype() == 'NONE' and audio.getnframes() == frames
+                    and len(audio.readframes(frames)) == payload[2])
     except Exception:
         return False
+
+
+def normalize_wav(data):
+    """Repair only validated paired placeholders, in memory, then validate strictly."""
+    if valid_wav(data):
+        return data
+    payload, placeholder = _wav_layout(data, allow_placeholder=True)
+    if not placeholder: raise ValueError
+    normalized = bytearray(data)
+    normalized[4:8] = (len(data)-8).to_bytes(4, 'little')
+    normalized[payload[0]:payload[0]+4] = payload[2].to_bytes(4, 'little')
+    normalized = bytes(normalized)
+    if not valid_wav(normalized): raise ValueError
+    return normalized
 
 
 class GroqSpeech:
@@ -56,9 +137,7 @@ class GroqSpeech:
                 if response.status != 200 or response.headers.get_content_type() not in {'audio/wav', 'audio/x-wav', 'audio/wave'}:
                     raise ValueError
                 data = response.read(MAX_AUDIO_BYTES+1)
-            if not valid_wav(data):
-                raise ValueError
-            return data
+            return normalize_wav(data)
         except HTTPError as error:
             code = error.code
             error.close()

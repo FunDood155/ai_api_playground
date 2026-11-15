@@ -71,6 +71,27 @@ worker without their plan fail closed; seamless multi-worker playback requires
 worker affinity and remains unverified. A lost response is not replayed with the
 same plan. No deployment configuration is changed in this feature.
 
+### Orpheus unknown-size WAV compatibility
+
+The user reported a successful upstream HTTP 200 WAV whose RIFF and data size
+fields both contained `0xFFFFFFFF`; the older strict validator treated those
+streaming placeholders as literal lengths and rejected it. The adapter now
+recognizes only that paired placeholder layout, walks RIFF chunk boundaries
+(including metadata/padding), validates PCM properties and derives finite frame
+counts/duration from received bytes. A terminal data chunk with uniquely
+inferable padding is required. It updates only the two size fields in memory,
+then reruns strict WAV validation before returning audio. Ordinary valid WAV
+bytes are preserved unchanged. Partial sentinels, inconsistent/ambiguous layouts,
+non-PCM data, incomplete frames, excessive duration and oversized audio still
+fail closed with no retry. No HTTP, owner/CSRF, playback or Whisper behavior is
+changed. Unknown lengths cannot establish whether whole frames were omitted
+upstream; this does not invent missing samples or prove live audio quality.
+
+The existing verification table below predates this repair; the Work completion
+report records the fix-specific reruns. Regression fixtures are synthetic and
+memory-only. Real audible browser playback
+of the repaired response remains required; mocked success is not live acceptance.
+
 ## Configuration and local acceptance
 
 The optional server-side `GROQ_API_KEY` is reused; never share or commit it.
