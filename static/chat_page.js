@@ -1953,17 +1953,21 @@ if (
     function modelName(modelId) {
         return modelCatalog[modelId]?.label || modelId;
     }
-    function isGroqModel(id = modelSelector.value) { return modelCatalog[id]?.provider === "groq"; }
-    function providerUnavailable() { return isGroqModel() && !chatPageConfig.groqReady; }
+    function isNonGeminiModel(id = modelSelector.value) { return ["groq", "openrouter"].includes(modelCatalog[id]?.provider); }
+    function providerName(id = modelSelector.value) { return modelCatalog[id]?.provider === "openrouter" ? "OpenRouter" : "Groq"; }
+    function providerUnavailable() {
+        return modelCatalog[modelSelector.value]?.provider === "openrouter" ? !chatPageConfig.openrouterReady : isNonGeminiModel() && !chatPageConfig.groqReady;
+    }
     function providerControls() {
-        const groq = isGroqModel(), note = document.getElementById("provider-note");
+        const nonGemini = isNonGeminiModel(), name = providerName(), note = document.getElementById("provider-note");
         if (note) {
-            note.hidden = !groq;
-            note.textContent = (providerUnavailable() ? "Groq is not configured on this server. Set GROQ_API_KEY privately and restart. " : "") +
-                "Groq: one attempt, fallback Off. Make Good Prompt and regenerate/edit-and-resend are Gemini-only. Optional automatic titles still use Gemini.";
+            note.hidden = !nonGemini;
+            note.textContent = (providerUnavailable() ? name + " is not configured on this server. Set " + (name === "OpenRouter" ? "OPENROUTER_API_KEY" : "GROQ_API_KEY") + " privately and restart. " : "") +
+                name + ": one attempt, fallback Off. Make Good Prompt and regenerate/edit-and-resend are Gemini-only. Optional automatic titles still use Gemini." +
+                (name === "OpenRouter" ? " Free endpoints: avoid confidential or personal data; provider data-use policies apply, including NVIDIA logging. Access and quota are unverified." : "");
         }
         [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton].forEach(control => {
-            control.disabled = groq || isRequestInProgress || modelSaving || fallbackSaving;
+            control.disabled = nonGemini || isRequestInProgress || modelSaving || fallbackSaving;
         });
         document.dispatchEvent(new Event("tarvx-provider-changed"));
     }
@@ -1982,7 +1986,7 @@ if (
     }
 
     function currentFallbackConfig() {
-        if (isGroqModel()) return {mode:"off", backups:[]};
+        if (isNonGeminiModel()) return {mode:"off", backups:[]};
         const mode = fallbackModeSelect.value;
         const backups = mode === "custom" ? displayedBackups() : [];
         if (mode === "custom" && backups.length === 0) {
@@ -1998,17 +2002,17 @@ if (
     }
 
     function setFallbackControls() {
-        fallbackCustomList.hidden = isGroqModel() || fallbackModeSelect.value !== "custom";
+        fallbackCustomList.hidden = isNonGeminiModel() || fallbackModeSelect.value !== "custom";
         [fallbackFirst, fallbackSecond].forEach(function (select) {
             Array.from(select.options).forEach(function (option) {
                 option.disabled = Boolean(
-                    option.value && (option.value === modelSelector.value || modelCatalog[option.value]?.provider === "groq")
+                    option.value && (option.value === modelSelector.value || isNonGeminiModel(option.value))
                 );
             });
         });
 
-        if (isGroqModel()) {
-            fallbackOrderPreview.textContent = "Groq: one attempt. Backup models and cross-provider fallback are unavailable. Saved Gemini settings are preserved.";
+        if (isNonGeminiModel()) {
+            fallbackOrderPreview.textContent = providerName() + ": one attempt. Backup models and cross-provider fallback are unavailable. Saved Gemini settings are preserved.";
             providerControls();return;
         }
         providerControls();
@@ -2030,7 +2034,7 @@ if (
 
     function updateFallbackDirty() {
         setFallbackControls();
-        if (isGroqModel()) {
+        if (isNonGeminiModel()) {
             fallbackDirty = false;fallbackStatus.textContent = "Effective fallback: Off. Saved Gemini preferences are unchanged.";
         } else if (!conversationIdInput.value) {
             fallbackDirty = false;
@@ -2130,7 +2134,7 @@ if (
     // Share this save routine between the Save button and closing the panel.
     // The panel remains open if the settings are invalid or saving fails.
     async function saveFallbackSettings() {
-        if (isGroqModel()) { fallbackStatus.textContent="Groq fallback is Off; Gemini preferences are unchanged.";return true; }
+        if (isNonGeminiModel()) { fallbackStatus.textContent=providerName() + " fallback is Off; Gemini preferences are unchanged.";return true; }
         if (isRequestInProgress || modelSaving || fallbackSaving) {
             return false;
         }
@@ -2230,7 +2234,7 @@ if (
     modelAvailabilityButton.addEventListener("click", async function () {
         modelAvailabilityButton.disabled = true;
         modelAvailabilityResults.textContent =
-            "Checking Gemini metadata and Groq server configuration...";
+            "Checking Gemini metadata and Groq/OpenRouter server configuration...";
         try {
             const response = await fetch("/models/availability", {
                 cache: "no-store"
@@ -2245,8 +2249,8 @@ if (
                     ? "Model found — quota not checked"
                     : item.status === "unavailable"
                     ? "Model not available for this API key"
-                    : item.status === "not_configured" ? "Groq is not configured on this server"
-                    : item.status === "not_checked" ? "Groq configured — access and quota not checked"
+                    : item.status === "not_configured" ? providerName(item.model_id) + " is not configured on this server"
+                    : item.status === "not_checked" ? providerName(item.model_id) + " configured — access and quota not checked"
                     : "Could not check model"
                 )
             );
@@ -2278,7 +2282,7 @@ if (
         if (!conversationId) {
             // The first prompt persists both preferred model and fallback.
             savedModel = selected;
-            if (isGroqModel()) updateFallbackDirty();else correctBackupAfterPrimarySwitch();
+            if (isNonGeminiModel()) updateFallbackDirty();else correctBackupAfterPrimarySwitch();
             modelStatus.textContent = "Model set for new chat.";
             return;
         }
@@ -2724,7 +2728,7 @@ if (
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
         loadingModelStatus.textContent =
-            isGroqModel() ? " Groq: one provider attempt, no backups." : " Preferred model first; compatible backups if needed.";
+            isNonGeminiModel() ? " " + providerName() + ": one provider attempt, no backups." : " Preferred model first; compatible backups if needed.";
 
         // Remove the empty-state message, if present
         const emptyState = chat.querySelector(".empty-state");

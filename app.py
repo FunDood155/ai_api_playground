@@ -3,6 +3,7 @@ import json
 import csv
 import secrets
 from groq_provider import GroqProvider
+from openrouter_provider import OpenRouterProvider
 from groq_speech import GroqSpeech
 from read_aloud import install_read_aloud
 from groq_transcription import GroqTranscription
@@ -64,6 +65,7 @@ client = genai.Client(
 
 # Optional provider: never prevents Gemini startup and never sends on construction.
 groq_client = GroqProvider(os.getenv("GROQ_API_KEY"))
+openrouter_client = OpenRouterProvider(os.getenv("OPENROUTER_API_KEY"))
 speech_client = GroqSpeech(os.getenv("GROQ_API_KEY"))
 transcription_client = GroqTranscription(os.getenv("GROQ_API_KEY"))
 
@@ -152,12 +154,13 @@ def unknown_chat_outcome(conversation_id, title, is_new):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
-    if model_provider(model_id) == "groq":
+    if model_provider(model_id) in {"groq", "openrouter"}:
         if before_id is not None:
-            raise ValueError("Groq regeneration is not supported.")
+            raise ValueError("Regeneration is Gemini-only.")
         history = load_groq_history(supabase, conversation_id, user_id)
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
-        return groq_client.chat(history, instruction, model_id=model_id)
+        provider_client = openrouter_client if model_provider(model_id) == "openrouter" else groq_client
+        return provider_client.chat(history, instruction, model_id=model_id)
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
     instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
     config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}
@@ -295,6 +298,8 @@ def home():
 
         if model_provider(selected_model) == "groq" and not groq_client.configured:
             return jsonify(outcome="rejected", retry_allowed=False, error_code="provider_unavailable", error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart; no message was sent."), 503
+        if model_provider(selected_model) == "openrouter" and not openrouter_client.configured:
+            return jsonify(outcome="rejected", retry_allowed=False, error_code="provider_unavailable", error="OpenRouter is not configured on this server. Set OPENROUTER_API_KEY privately and restart; no message was sent."), 503
         is_new_conversation = conversation_id is None
 
         if is_new_conversation:
@@ -303,9 +308,9 @@ def home():
             submitted_backups = request.form.getlist("backup_models")
             if fallback_mode not in FALLBACK_MODES:
                 return jsonify({"error": "Unsupported fallback mode."}), 400
-            if model_provider(selected_model) == "groq":
+            if model_provider(selected_model) in {"groq", "openrouter"}:
                 if fallback_mode != "off" or submitted_backups:
-                    return jsonify(error="Groq requires fallback Off and has no backup models."), 400
+                    return jsonify(error="Groq and OpenRouter require fallback Off and have no backup models."), 400
                 fallback_models = []
             elif fallback_mode == "custom":
                 try:
@@ -544,6 +549,7 @@ def home():
         selected_model=conversation_model,
         model_labels=MODEL_LABELS,
         groq_ready=groq_client.configured,
+        openrouter_ready=openrouter_client.configured,
         model_catalog=MODEL_CATALOG,
         auto_backup_order=AUTO_BACKUP_ORDER,
         fallback_mode=fallback_mode,
@@ -1119,6 +1125,8 @@ def dashboard_profile_update():
 
         elif action == "preferences":
             updates = validate_preferences(request.form)
+            if model_provider(updates.get("default_model_id")) == "openrouter" and not openrouter_client.configured:
+                raise ValueError("OpenRouter is not configured on this server. Existing preferences were kept.")
             if model_provider(updates.get("default_model_id")) == "groq" and not groq_client.configured:
                 raise ValueError("Groq is not configured on this server. Existing preferences were kept.")
 
@@ -1345,6 +1353,8 @@ def set_conversation_model(conversation_id):
 
     if model_provider(model_id) == "groq" and not groq_client.configured:
         return jsonify(error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart."), 503
+    if model_provider(model_id) == "openrouter" and not openrouter_client.configured:
+        return jsonify(error="OpenRouter is not configured on this server. Set OPENROUTER_API_KEY privately and restart."), 503
     existing = (
         supabase.table("conversations")
         .select("id, fallback_mode, fallback_models")
@@ -1409,8 +1419,8 @@ def set_conversation_fallback(conversation_id):
     if not existing.data:
         return jsonify({"error": "Conversation not found."}), 404
 
-    if model_provider(existing.data[0]["model_id"]) == "groq":
-        return jsonify(error="Groq has no backup models; its effective fallback is Off. Saved Gemini preferences are unchanged."), 400
+    if model_provider(existing.data[0]["model_id"]) in {"groq", "openrouter"}:
+        return jsonify(error="Groq and OpenRouter have no backup models; their effective fallback is Off. Saved Gemini preferences are unchanged."), 400
     if mode == "custom":
         try:
             backups = normalize_backup_models(
@@ -1459,6 +1469,10 @@ def model_availability():
     # or permission to complete generation for this particular API key.
     statuses = []
     for model_id, info in MODEL_CATALOG.items():
+        if model_provider(model_id) == "openrouter":
+            statuses.append({"model_id":model_id, "label":info["label"],
+                "status":"not_checked" if openrouter_client.configured else "not_configured"})
+            continue
         if model_provider(model_id) == "groq":
             statuses.append({"model_id":model_id, "label":info["label"],
                 "status":"not_checked" if groq_client.configured else "not_configured"})
@@ -1489,7 +1503,7 @@ def model_availability():
 
     response = jsonify({
         "models": statuses,
-        "notice": "Model found means Gemini recognizes the model. Groq checks report server configuration only, not key validity or model access. "
+        "notice": "Model found means Gemini recognizes the model. Groq and OpenRouter checks report server configuration only, not key validity or model access. "
                   "We have not checked your remaining quota or whether "
                   "a new prompt will succeed."
     })

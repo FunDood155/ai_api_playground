@@ -14,6 +14,12 @@ GROQ_API_MODELS = {
     "groq:qwen/qwen3.8-27b": "qwen/qwen3.8-27b",
 }
 
+OPENROUTER_API_MODELS = {
+    "openrouter:baidu/ernie-5.5-flash-preview:free": "baidu/ernie-5.5-flash-preview:free",
+    "openrouter:nvidia/nemotron-3.5-lightning:free": "nvidia/nemotron-3.5-lightning:free",
+    "openrouter:particle-ai/particle-1:free": "particle-ai/particle-1:free",
+}
+
 DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
 MAX_MODEL_ATTEMPTS = 3
 
@@ -63,6 +69,27 @@ MODEL_CATALOG = {
         "cost": "Subject to Groq project access and quota",
         "free_tier": True, "provider": "groq",
     },
+    "openrouter:baidu/ernie-5.5-flash-preview:free": {
+        "label": "OpenRouter · ERNIE 5.5 Flash Preview",
+        "description": "Free text endpoint; one attempt, no backups. Avoid confidential or personal data; provider data-use policies apply.",
+        "speed": "Provider dependent", "strength": "General chat and reasoning",
+        "cost": "Free endpoint; access and quota unverified; availability may change",
+        "free_tier": True, "provider": "openrouter",
+    },
+    "openrouter:nvidia/nemotron-3.5-lightning:free": {
+        "label": "OpenRouter · Nemotron 3.5 Lightning",
+        "description": "Free text endpoint; one attempt, no backups. Avoid confidential or personal data; provider data-use policies apply.",
+        "speed": "Provider dependent", "strength": "Fast general tasks",
+        "cost": "Free endpoint; access and quota unverified; availability may change",
+        "free_tier": True, "provider": "openrouter",
+    },
+    "openrouter:particle-ai/particle-1:free": {
+        "label": "OpenRouter · Particle-1",
+        "description": "Free text endpoint; one attempt, no backups. Avoid confidential or personal data; provider data-use policies apply.",
+        "speed": "Provider dependent", "strength": "Coding help",
+        "cost": "Free endpoint; access and quota unverified; availability may change",
+        "free_tier": True, "provider": "openrouter",
+    },
 }
 
 
@@ -87,8 +114,8 @@ def normalize_backup_models(primary, raw_models):
     """Validate a complete submitted custom order; never silently accept bad IDs."""
     if not isinstance(raw_models, list):
         raise ValueError("Backup models must be a list.")
-    if raw_models and model_provider(primary) == "groq":
-        raise ValueError("Groq backup models are unavailable. Cross-provider fallback is not supported.")
+    if raw_models and model_provider(primary) in {"groq", "openrouter"}:
+        raise ValueError("Non-Gemini backup models are unavailable. Cross-provider fallback is not supported.")
     if any(model_provider(model) != "gemini" for model in raw_models):
         raise ValueError("Backups must be supported Gemini models; cross-provider fallback is not supported.")
     if len(raw_models) > MAX_MODEL_ATTEMPTS - 1:
@@ -109,8 +136,8 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
     if fallback_mode not in FALLBACK_MODES:
         raise ValueError("Unsupported fallback mode.")
 
-    if model_provider(primary) == "groq":
-        # Saved Gemini settings may be suspended while Groq is selected.
+    if model_provider(primary) in {"groq", "openrouter"}:
+        # Saved Gemini settings may be suspended while a non-Gemini model is selected.
         return [primary]
     if fallback_mode == "off":
         return [primary]
@@ -158,8 +185,8 @@ def run_model_fallback(model_ids, invoke):
     The SDK's internal HTTP retries must be disabled separately.
     """
     providers = {model_provider(model) for model in model_ids}
-    if len(providers) > 1 or ("groq" in providers and len(model_ids) != 1):
-        raise ValueError("Cross-provider fallback is not supported; Groq permits one attempt.")
+    if len(providers) > 1 or (providers & {"groq", "openrouter"} and len(model_ids) != 1):
+        raise ValueError("Cross-provider fallback is not supported; non-Gemini providers permit one attempt.")
     attempts = []
     for index, model_id in enumerate(model_ids):
         start = perf_counter()
@@ -223,6 +250,20 @@ def safe_usage_metadata(response):
 def friendly_model_error(error):
     """Return a public error message and status; avoid reflecting API internals."""
     code = error.status_code
+    if error.attempts and model_provider(error.attempts[0].get("model_id")) == "openrouter":
+        if error.reason == "no_text":
+            return "OpenRouter returned no usable assistant text. Rephrase the prompt or choose another model.", 502
+        if code in (401, 403):
+            return "OpenRouter authentication, guardrail or model access was denied. Check your server key and allowed free models privately.", 403
+        if code == 402:
+            return "OpenRouter rejected this request because of credits or account limits. No paid model or backup was requested.", 402
+        if code == 404:
+            return "This OpenRouter free model is unavailable. No backup model was called.", 503
+        if code == 429:
+            return "OpenRouter rate or quota limit reached. Please try later.", 429
+        if code in (400, 422):
+            return "OpenRouter rejected the text request. Check the prompt and conversation size.", 400
+        return "OpenRouter is temporarily unavailable. No backup provider was called.", 503
     if error.attempts and model_provider(error.attempts[0].get("model_id")) == "groq":
         if error.reason == "no_text":
             return "Groq returned no usable assistant text. Rephrase the prompt or choose another model.", 502

@@ -296,7 +296,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             owned = database().table("conversations").select("model_id").eq("id", conversation_id).eq("user_id", uid).execute().data
             if not owned:
                 return jsonify(error="Conversation not found."), 404
-            if model_provider(owned[0].get("model_id")) == "groq":
+            if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"}:
                 return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose a Gemini model first."), 409
         except Exception:
             return unavailable()

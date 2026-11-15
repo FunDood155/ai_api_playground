@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const main=require('./regeneration.cjs');
 main(async({scenario,open})=>{
-  for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'])await scenario(model+' Groq disables regenerate/edit-and-resend and restores Gemini controls while retaining version viewing',async(page,context)=>{
+  for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b','openrouter:baidu/ernie-5.5-flash-preview:free','openrouter:nvidia/nemotron-3.5-lightning:free','openrouter:particle-ai/particle-1:free'])await scenario(model+' Groq disables regenerate/edit-and-resend and restores Gemini controls while retaining version viewing',async(page,context)=>{
     await open(page,context);
     const regenerate=page.locator('#message-2').getByRole('button',{name:'Regenerate',exact:true});
     const edit=page.locator('#message-1').getByRole('button',{name:'Edit sent prompt'});
@@ -21,4 +21,4 @@ main(async({scenario,open})=>{
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='false');
     assert.equal(await edit.isEnabled(),true);
   });
-},{groq:true}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});
+},{groq:true,openrouter:true}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

@@ -119,14 +119,15 @@ if (modeSelect) {
     const backups = document.getElementById("backup-fields");
     const selects = backups ? backups.querySelectorAll("select") : [];
     function syncBackups() {
-        const groq = document.getElementById("default-model")?.value.startsWith("groq:");
-        const note = document.getElementById("default-provider-note");if (note) note.hidden=!groq;
-        modeSelect.disabled=groq;
-        const custom = !groq && modeSelect.value === "custom";
+        const model = document.getElementById("default-model")?.value || "";
+        const nonGemini = /^(groq|openrouter):/.test(model);
+        const note = document.getElementById("default-provider-note");if (note) { note.hidden=!nonGemini; note.textContent=(model.startsWith("openrouter:") ? "OpenRouter" : "Groq") + " uses fallback Off and has no backups. Your stored Gemini fallback preferences are preserved."; }
+        modeSelect.disabled=nonGemini;
+        const custom = !nonGemini && modeSelect.value === "custom";
         if (backups) backups.hidden = !custom;
         selects.forEach(function (select) {
             select.disabled = !custom;
-            [...select.options].forEach(option=>{option.disabled=option.value.startsWith("groq:");});
+            [...select.options].forEach(option=>{option.disabled=/^(groq|openrouter):/.test(option.value);});
         });
     }
     modeSelect.addEventListener("change", syncBackups);

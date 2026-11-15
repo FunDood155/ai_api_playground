@@ -79,7 +79,7 @@
         list.querySelectorAll('.quick-edit, .quick-delete').forEach(b => { disabled(b,saving || active || !ready); });
         disabled(add,!ready || saving || active || settings.quick_prompts.length >= 5);
         [prompt,count,retry,saveAuto].forEach(n => { disabled(n,saving || active || !ready); });
-        disabled(retry,saving || active || !ready || isGroqModel());
+        disabled(retry,saving || active || !ready || isNonGeminiModel());
         const canArm = state.busy && state.request?.source === 'manual' && !state.unknown && !state.modelBlocked;
         disabled(start,active || saving || binding || !ready || dirty || !settings.auto_repeat.prompt ||
             (!boundId && !(canArm && staged)) || (!canArm && (state.busy || state.blocked)) ||
@@ -189,7 +189,7 @@
         // Restore through existing model/fallback guards, then let their renderers refresh.
         if (!busy().busy) {
             modelSelector.disabled = modelSaving || fallbackSaving || fallbackDirty;
-            [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=isGroqModel(); });
+            [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=isNonGeminiModel(); });
             sendButton.disabled=providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         }
         changed();schedule();

@@ -153,3 +153,10 @@ New-model Groq connectivity, project-specific access/quota, live Supabase
 completion regressions and final local Chrome acceptance remain unverified
 until these checks are performed. Prior user-confirmed 20B chat is not proof
 of either new model or final feature acceptance.
+
+## OpenRouter coexistence
+
+The separate [OpenRouter free models](openrouter-models.md) integration uses its
+own optional key and adapter. Groq retains its three models, request headers,
+reasoning controls and single-attempt policy. Neither provider falls back to
+the other or to Gemini; saved Gemini preferences remain suspended.

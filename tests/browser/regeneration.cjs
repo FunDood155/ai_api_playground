@@ -12,7 +12,7 @@ async function main(exchangeScenarios, options={}) {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),options.final?'--final-regressions':exchangeScenarios?'--exchanges':'--regeneration',...(options.groq?['--groq']:[]),...(options.speech?['--speech']:[]),...(options.voice?['--voice']:[])],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),options.final?'--final-regressions':exchangeScenarios?'--exchanges':'--regeneration',...(options.groq?['--groq']:[]),...(options.openrouter?['--openrouter']:[]),...(options.speech?['--speech']:[]),...(options.voice?['--voice']:[])],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {

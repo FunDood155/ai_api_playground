@@ -7,12 +7,14 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
-async function main() {
+async function main(options={}) {
+  const isOpenRouter=options.openrouter===true;
+  const provider=isOpenRouter?"OpenRouter":"Groq", controlPath=isOpenRouter?"openrouter":"groq";
   let chromium;
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization','--automation','--groq'],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization','--automation','--groq',...(isOpenRouter?['--openrouter']:[])],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -27,6 +29,7 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      name=name.replaceAll("Groq",provider).replace("20B to 120B to Qwen",isOpenRouter?"ERNIE to Nemotron to Particle":"20B to 120B to Qwen");
       if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER)) return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
@@ -49,11 +52,13 @@ async function main() {
       finally {await context.close();}
     }
     let cookies;
-    const GROQ='groq:openai/gpt-oss-20b', GEMINI='gemini-3.6-flash';
-    const models=[GROQ,'groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'];
-    const labels=['Groq · GPT-OSS 20B','Groq · GPT-OSS 120B','Groq · Qwen 3.8 27B'];
+    const orModels=['openrouter:baidu/ernie-5.5-flash-preview:free','openrouter:nvidia/nemotron-3.5-lightning:free','openrouter:particle-ai/particle-1:free'];
+    const GROQ=isOpenRouter?orModels[0]:'groq:openai/gpt-oss-20b', GEMINI='gemini-3.6-flash';
+    const groqModels=['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'];
+    const models=isOpenRouter?orModels:groqModels;
+    const labels=isOpenRouter?['OpenRouter · ERNIE 5.5 Flash Preview','OpenRouter · Nemotron 3.5 Lightning','OpenRouter · Particle-1']:['Groq · GPT-OSS 20B','Groq · GPT-OSS 120B','Groq · Qwen 3.8 27B'];
     async function control(page,mode='reset') {
-      return page.evaluate(async mode=>(await fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode})})).json(),mode);
+      return page.evaluate(async ({mode,controlPath})=>(await fetch('/__test__/'+controlPath,{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode})})).json(),{mode,controlPath});
     }
     async function login(page,saved=false) {
       if(cookies)await page.context().addCookies(cookies);
@@ -67,17 +72,17 @@ async function main() {
     async function send(page,text) {await page.locator('#prompt-input').fill(text);await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);}
     await scenario('three Gemini models/default intact, three Groq choices, skipped 12A absent',async page=>{
       await login(page);assert.equal(await page.locator('#model-selector').inputValue(),GEMINI);
-      assert.deepEqual(await page.locator('#model-selector option').evaluateAll(ns=>ns.map(n=>n.value)),[GEMINI,'gemini-3.8-flash','gemini-3.5-flash-lite',...models]);
-      await choose(page);assert.equal(await page.locator('#provider-note').isVisible(),true);assert((await page.locator('#provider-note').textContent()).includes('Gemini-only'));
+      assert.deepEqual(await page.locator('#model-selector option').evaluateAll(ns=>ns.map(n=>n.value)),[GEMINI,'gemini-3.8-flash','gemini-3.5-flash-lite',...groqModels,...orModels]);
+      await choose(page);if(isOpenRouter)assert.match(await page.locator('#provider-note').textContent(),/avoid confidential or personal data.*NVIDIA logging/);assert.equal(await page.locator('#provider-note').isVisible(),true);assert((await page.locator('#provider-note').textContent()).includes('Gemini-only'));
       await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-mode').isDisabled(),true);assert.equal(await page.locator('#fallback-save').isDisabled(),true);
       assert((await page.locator('#fallback-order-preview').textContent()).includes('one attempt'));
     });
     await scenario('Groq sends a saved reply and follow-up, then Gemini switch preserves attribution',async page=>{
-      await login(page);await choose(page);await send(page,'First Groq request');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),'Groq · GPT-OSS 20B');
+      await login(page);await choose(page);await send(page,'First Groq request');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[0]);
       await send(page,'Follow-up');assert.equal((await control(page,'inspect')).calls,2);
-      const url=page.url();await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),GROQ);assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),'Groq · GPT-OSS 20B');
+      const url=page.url();await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),GROQ);assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[0]);
       await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await choose(page,GEMINI);await send(page,'Back to Gemini');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),'Gemini 3.6 Flash');
-      assert.equal(await page.locator('.ai-model-label').filter({hasText:'Groq'}).count(),2);assert.equal(page.url(),url);
+      assert.equal(await page.locator('.ai-model-label').filter({hasText:provider}).count(),2);assert.equal(page.url(),url);
     });
     await scenario('20B to 120B to Qwen to Gemini retains history, labels and selected model after refresh',async page=>{
       await login(page);
@@ -111,10 +116,10 @@ async function main() {
       await choose(page,GEMINI);assert.equal(await page.locator('#improve-prompt').isEnabled(),true);
     });
     for(const model of models)await scenario('availability reports Groq configuration without checking access or calling Gemini with a Groq ID '+model,async page=>{
-      await login(page);await choose(page,model);await page.locator('#fallback-settings-toggle').click();await page.locator('#model-availability-check').click();await page.waitForFunction(()=>document.querySelector('#model-availability-results').textContent.includes('Groq configured'));
+      await login(page);await choose(page,model);await page.locator('#fallback-settings-toggle').click();await page.locator('#model-availability-check').click();await page.waitForFunction(provider=>document.querySelector('#model-availability-results').textContent.includes(provider+' configured'),provider);
       assert((await page.locator('#model-availability-results').textContent()).includes('access and quota not checked'));
     });
-    for(const model of models)for(const code of ['401','403','404','429','503','empty','unknown']) await scenario('Groq '+model+' '+code+' failure has one attempt, no cross-provider fallback and safe recovery',async page=>{
+    for(const model of models)for(const code of (isOpenRouter?['400','401','402','403','404','422','429','500','502','503','504','empty','unknown']:['401','403','404','429','503','empty','unknown'])) await scenario('Groq '+model+' '+code+' failure has one attempt, no cross-provider fallback and safe recovery',async page=>{
       await login(page,true);await choose(page,model);await control(page,code);await send(page,'Synthetic failure request');
       const state=await control(page,'inspect');assert.equal(state.calls,1);
       if(code==='unknown')assert.equal(await page.locator('.recovery-notice').count(),1);else assert.equal(await page.locator('.status-failed').count()>=1,true);
@@ -125,6 +130,18 @@ async function main() {
       await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#prompt-input').fill('Unsent stays here');await page.locator('#tools-toggle').click();await page.locator('.quick-send').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
       await page.locator('#tools-sidebar details').nth(1).locator('summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Finished'));
       assert.equal((await control(page,'inspect')).calls,3);assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent stays here');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[models.indexOf(model)]);assert.equal(await page.locator('#fallback-mode').isDisabled(),true);
+    });
+    if(isOpenRouter)for(const model of models)await scenario('OpenRouter Auto Repeat stops on quota failure without automatic retry '+model,async page=>{
+      await login(page,true);await choose(page,model);
+      await page.evaluate(()=>fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[],auto_repeat:{prompt:'Next',count:3,retry_once:true}})}));
+      await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
+      await page.locator('#prompt-input').fill('Keep unsent draft');await page.locator('#tools-toggle').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await control(page,'429');assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);
+      await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();
+      await page.waitForFunction(()=>!window.tarvxAutomationActive&&!window.tarvxChat.state().busy);
+      assert.equal((await control(page,'inspect')).calls,1);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Keep unsent draft');
+      assert.equal(await page.locator('.status-failed').count()>=1,true);
     });
     await scenario('Stop during Groq request allows saved completion but prevents the next step',async page=>{
       await login(page,true);await choose(page);await page.evaluate(()=>fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[],auto_repeat:{prompt:'Next',count:3,retry_once:false}})}));
@@ -146,4 +163,5 @@ async function main() {
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   }finally{clearTimeout(timer);if(browser)await browser.close();server.kill();}
 }
-main().then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});
+module.exports=main;
+if(require.main===module)main().then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

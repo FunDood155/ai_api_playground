@@ -127,7 +127,7 @@ async function main() {
           await fits(page);
           await page.keyboard.press('Space');assert.equal(await page.locator('#model-description').isVisible(),false);
           const options=await page.locator('#model-selector option').evaluateAll(es=>es.map(e=>e.value));
-          const selected=await page.locator('#model-selector option').evaluateAll(es=>[...es].sort((a,b)=>b.textContent.length-a.textContent.length)[0].value);await page.locator('#model-selector').selectOption(selected);
+          const selected=await page.locator('#model-selector option').evaluateAll(es=>[...es].filter(e=>e.value.startsWith("gemini-")).sort((a,b)=>b.textContent.length-a.textContent.length)[0].value);await page.locator('#model-selector').selectOption(selected);
           assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
           assert.equal(await page.locator('#model-status').isVisible(),true);
           await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
@@ -679,7 +679,7 @@ async function main() {
           await about.focus();await page.keyboard.press('Space');
           assert.equal(await about.getAttribute('aria-pressed'),'true');
           assert.equal(await dialog.getByRole('heading',{name:'TARVX — AI API Playground'}).isVisible(),true);
-          assert.match(await dialog.locator('#about-section').innerText(),/Python, Flask, Google Gemini API, GroqCloud, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript/);
+          assert.match(await dialog.locator('#about-section').innerText(),/Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript/);
           assert.equal(await dialog.getByRole('region',{name:'Guide content'}).evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
           await page.keyboard.press('Alt+/');
           assert.equal(await page.locator('dialog[open]').count(),1);

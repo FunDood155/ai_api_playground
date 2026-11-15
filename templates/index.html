@@ -240,7 +240,7 @@
             <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
             <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30 seconds (safe transient failures only)</label>
             <button type="button" id="auto-repeat-save">Save Auto Repeat</button>
-            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Groq errors stop the run.</p>
+            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Groq and OpenRouter errors stop the run.</p>
             <button type="button" id="auto-repeat-start" disabled>Start</button>
             <button type="button" id="auto-repeat-stop" disabled>Stop</button>
             <p id="auto-repeat-status" role="status" aria-live="polite">Stopped — 0 completed</p>
@@ -826,7 +826,7 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Groq uses one text-chat model with no backups.</li>
+                <li>Select a model. Groq and OpenRouter use one text-chat model per send with no backups.</li>
                 <li>Optionally configure fallback choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
@@ -848,9 +848,9 @@
         </section>
         <section id="about-section" aria-labelledby="about-title" hidden>
             <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
-            <p>TARVX is an AI chat application for conversations with Google Gemini and a Groq-hosted text model. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
+            <p>TARVX is an AI chat application for conversations with Google Gemini and Groq/OpenRouter text models. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
             <h3>Technology</h3>
-            <p>Python, Flask, Google Gemini API, GroqCloud, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
+            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
             <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
         </section>
     </div>
@@ -911,7 +911,8 @@
         "tourEndpoint": url_for("walkthrough_status"),
         "welcomeMessages": welcome_messages,
         "rewriteEndpoint": url_for("improve_prompt"),
-        "groqReady": groq_ready
+        "groqReady": groq_ready,
+        "openrouterReady": openrouter_ready
     } | tojson }}
 </script>
 {% include "_walkthrough.html" %}

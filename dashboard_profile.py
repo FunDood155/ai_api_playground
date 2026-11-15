@@ -54,7 +54,7 @@ def safe_preferences(account):
     raw = account.get("default_fallback_models")
     raw = raw if isinstance(raw, list) else []
     try:
-        backups = normalize_backup_models(None if model_provider(model) == "groq" else model, raw)
+        backups = normalize_backup_models(None if model_provider(model) in {"groq", "openrouter"} else model, raw)
     except ValueError:
         backups = []
     if mode == "custom" and not backups:
@@ -68,10 +68,10 @@ def validate_preferences(form):
     mode = form.get("default_fallback_mode", "")
     if model not in MODEL_CATALOG:
         raise ValueError("Choose a supported default model.")
-    if model_provider(model) == "groq":
+    if model_provider(model) in {"groq", "openrouter"}:
         if mode not in (*FALLBACK_MODES, "") or any(form.getlist("backup_models")):
-            raise ValueError("Groq has no backup models. Cross-provider fallback is not supported.")
-        # Preserve the user's stored Gemini preferences while selecting Groq.
+            raise ValueError("Groq and OpenRouter have no backup models. Cross-provider fallback is not supported.")
+        # Preserve the user's stored Gemini preferences while selecting a non-Gemini model.
         return {"default_model_id": model}
     if mode not in FALLBACK_MODES:
         raise ValueError("Choose a supported fallback mode.")
