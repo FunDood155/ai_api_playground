@@ -19,16 +19,17 @@ MODEL_FEATURES = {'chat', 'gemini', 'prompt_assistance', 'prompt_automation'}
 UNAVAILABLE = 'Support is unavailable. Check the manual Support migration and backend role permissions. Your text has not been cleared; saving was not confirmed.'
 
 
-def clean_text(value, maximum, label):
-    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
-        raise ValueError(f'{label} must contain 1–{maximum} characters.')
+def clean_text(value, maximum, label, *, optional=False):
+    if not isinstance(value, str) or (not optional and not value.strip()) or len(value) > maximum:
+        minimum = 0 if optional else 1
+        raise ValueError(f'{label} must contain {minimum}–{maximum} characters.')
     if any(ord(c) < 32 and c not in '\n\r\t' for c in value):
         raise ValueError(f'{label} contains unsupported control characters.')
     try:
         value.encode('utf-8')
     except UnicodeEncodeError:
         raise ValueError(f'{label} contains unsupported characters.') from None
-    return value
+    return value.strip() if optional else value
 
 
 def browser_info(raw):
@@ -142,7 +143,7 @@ def install_support_routes(app, database):
             if not isinstance(kind, str) or kind not in KINDS:
                 raise ValueError('Choose a supported submission category.')
             title = clean_text(data['title'], 120, 'Title')
-            details = clean_text(data['details'], 3000, 'Details')
+            details = clean_text(data['details'], 3000, 'Details', optional=True)
             feature, rating = data['feature'], data['rating']
             if kind == 'error':
                 if not isinstance(feature, str) or feature not in FEATURES or rating is not None:

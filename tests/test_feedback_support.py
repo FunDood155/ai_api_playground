@@ -89,13 +89,45 @@ class SupportTests(TestCase):
         self.assertEqual(self.post(None).status_code,413)
         self.assertEqual(self.db.support_rows,[])
 
-    def test_nonblank_sizes_and_controls(self):
-        base=self.body()
-        for field,maxlen in [('title',120),('details',3000)]:
-            for value in ('','   ',None,[], 'x'*(maxlen+1),'bad\x00value','\ud800'):
-                bad=dict(base);bad[field]=value;self.assertEqual(self.post(bad).status_code,400)
-        self.assertEqual(self.user.post('/support/submissions',data='x'*32769,content_type='application/json',headers={'X-CSRF-Token':'test-token'}).status_code,413)
-        base.update(title='x'*120,details='x'*3000);self.assertEqual(self.post(base).status_code,200)
+    def test_each_kind_accepts_empty_details_and_required_title_boundaries(self):
+        for kind in ('error', 'feedback', 'suggestion', 'review'):
+            with self.subTest(kind=kind):
+                body = self.body(kind)
+                body['details'] = ''
+                for title in ('', '   ', 'x' * 121):
+                    self.assertEqual(self.post(dict(body, title=title)).status_code, 400)
+                body['title'] = 'x' * 120
+                self.assertEqual(self.post(body).status_code, 200)
+                self.assertEqual(self.db.support_rows[-1]['details'], '')
+                self.assertEqual(self.db.support_rows[-1]['title'], body['title'])
+
+    def test_each_kind_normalizes_whitespace_details_and_duplicate_retry(self):
+        for kind in ('error', 'feedback', 'suggestion', 'review'):
+            with self.subTest(kind=kind):
+                body = dict(self.body(kind), details=' \t\r\n ')
+                first = self.post(body)
+                self.assertEqual(first.status_code, 200)
+                self.assertEqual(self.db.support_rows[-1]['details'], '')
+                self.assertEqual(self.post(dict(body, details='')).json['reference'], first.json['reference'])
+                self.assertEqual(self.post(dict(body, details='Changed')).status_code, 409)
+        self.assertEqual(len(self.db.support_rows), 4)
+
+    def test_sizes_types_unicode_and_controls_remain_strict(self):
+        base = self.body()
+        for field, maximum in [('title', 120), ('details', 3000)]:
+            for value in (None, [], 'x' * (maximum + 1), 'bad\x00value', '\x01', '\ud800'):
+                with self.subTest(field=field, value_type=type(value).__name__):
+                    self.assertEqual(self.post(dict(base, **{field: value})).status_code, 400)
+        self.assertEqual(self.db.support_calls, [])
+        self.assertEqual(self.user.post('/support/submissions', data='x' * 32769,
+            content_type='application/json', headers={'X-CSRF-Token': 'test-token'}).status_code, 413)
+        for kind in ('error', 'feedback', 'suggestion', 'review'):
+            body = dict(self.body(kind), details='x' * 3000)
+            self.assertEqual(self.post(body).status_code, 200)
+            self.assertEqual(len(self.db.support_rows[-1]['details']), 3000)
+        body = dict(self.body('feedback'), details=' \nUse Unicode ☃ safely.\t ')
+        self.assertEqual(self.post(body).status_code, 200)
+        self.assertEqual(self.db.support_rows[-1]['details'], 'Use Unicode ☃ safely.')
 
     def test_all_five_integer_ratings_and_other_category_rules(self):
         for n in range(1,6):
@@ -114,7 +146,7 @@ class SupportTests(TestCase):
             bad=dict(body,submission_token=token);self.assertEqual(self.post(bad).status_code,400)
         self.assertEqual(self.post(body,client=self.other).status_code,400);self.assertEqual(self.db.support_rows,[])
 
-    def test_safe_context_preview_and_owned_conversation_rechecked(self):
+    def test_safe_context_and_owned_conversation_rechecked(self):
         self.assertEqual(self.context().status_code,200)
         cfg=self.context_config;self.assertEqual(cfg['context']['conversation_id'],'1');self.assertEqual(cfg['context']['error_code'],'outcome_unknown')
         body=self.body();body['submission_token']=cfg['token'];body['include_conversation']=True
@@ -134,7 +166,7 @@ class SupportTests(TestCase):
             self.assertEqual(self.post(body).status_code,200)
             self.assertEqual(self.db.support_rows[-1]['diagnostics']['conversation_id'],cid)
 
-    def test_native_context_post_renders_preview_without_redirect_or_submission(self):
+    def test_native_context_post_renders_form_without_redirect_or_submission(self):
         response=self.user.post('/support/context',data=dict(feature='chat',error_code='chat_error',conversation_id='1',model_id='gemini-3.6-flash',csrf_token='test-token'))
         self.assertEqual(response.status_code,200);self.assertNotIn('Location',response.headers)
         self.assertIn(b'Feedback &amp; Support',response.data);self.assertIn(b'chat_error',response.data)
@@ -167,8 +199,10 @@ class SupportTests(TestCase):
         self.assertEqual(self.post(self.body('review',self.other),self.other).status_code,200)
 
     def test_missing_migration_database_and_parse_failures_are_private(self):
-        body=self.body()
-        for error in (APIError({'code':'PGRST202','message':'secret SQL details'}),RuntimeError('private ticket contents')):
+        body=dict(self.body(), details='')
+        for error in (APIError({'code':'PGRST202','message':'secret SQL details'}),
+                      APIError({'code':'23514','message':'secret SQL details: support_submissions_details_check'}),
+                      RuntimeError('private ticket contents')):
             self.db.support_error=error
             with self.assertNoLogs(self.module.app.logger,level='WARNING'):
                 response=self.post(body)

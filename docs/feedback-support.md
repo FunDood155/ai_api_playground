@@ -2,10 +2,13 @@
 
 The authenticated account menu opens `/support`, a standalone page with Report an
 error and Share feedback. Categories are error, general feedback, feature
-suggestion and app review; reviews require an integer 1–5-star rating. Titles
-are limited to 120 Unicode characters and details to 3,000 server-side (native
-browser maxlength also bounds UTF-16 input). Unsupported control characters and
-invalid Unicode are rejected. No Gemini call is made by Support.
+suggestion and app review. Every type requires a nonblank Title (maximum 120
+Unicode characters). Details is optional for every type (maximum 3,000 characters);
+empty or whitespace-only Details becomes the empty string, never null. Nonempty
+Details is trimmed. Unsupported control characters and invalid Unicode remain
+rejected before trimming. Native maxlength also bounds UTF-16 input. Error reports
+require an Affected feature; app reviews require an integer 1–5-star rating. Other
+types cannot submit a rating. No Gemini call is made by Support.
 
 The developer views/manages submissions only in Supabase Dashboard/Table Editor.
 There is no app admin inbox, public review feed, submission history/read endpoint,
@@ -23,7 +26,7 @@ at `c5f0b1c292a209a2a37b36a17866715bca4b31fe` on the new
 for this work. The inherited Feature 8 migration's live application status is
 not established here.
 
-## Privacy, preview and authentication
+## Privacy and authentication
 
 `POST /support/submissions` accepts only kind/title/details, the error feature
 or review rating, two boolean diagnostic consent fields and a server-signed form
@@ -36,8 +39,9 @@ Responses are private/no-store. Descriptions and raw database errors are not
 logged. User-entered descriptions can still contain personal information: the
 form warns against secrets and does not silently redact or reinterpret them.
 
-The preview uses text rendering and shows the exact intended business fields.
-Database-generated time/reference are labeled as unassigned until saving.
+There is no Submission Preview or JSON display. The compact form keeps an
+explicit required Title, optional Details, contextual labels/placeholders and a
+short warning against secrets. Receipt references are shown only after saving.
 Optional error diagnostics consist of browser family/major version, OS family,
 build (`not available`), selected affected feature, a known error category when
 available, a known relevant model selector snapshot, and an explicitly opted-in
@@ -99,6 +103,35 @@ path always uses the submitted default. No dashboard management route exists.
 The migration is transactional and intended for one reviewed manual application;
 it deliberately does not silently reuse an unknown pre-existing table/function.
 
+## Optional Details follow-up migration (prepared, not executed)
+
+`migrations/20261116204931_support_optional_details.sql` changes **only** the
+`support_submissions_details_check` constraint to accept 0–3,000 characters.
+It preserves `details NOT NULL`, every existing row, other constraints, RLS,
+permissions, indexes and the Support RPC. Do not rewrite or reapply the original
+Support migration, reset data, or relax permissions as a workaround.
+
+Read-only catalog inspection of the intended TARVX project confirmed the
+original validated constraint name and definition, `details text NOT NULL`,
+and the existing RPC's `p_details text` pass-through. The RPC itself imposes no
+nonblank Details rule and therefore needs no replacement. These checks did not
+read submitted content or change the database.
+
+The follow-up runs transactionally with a five-second lock timeout. Under a table
+lock it requires the existing table, text/non-null Details column, RPC signature,
+and exactly the original validated Details CHECK definition. A missing or altered
+schema, an already-applied replacement, or another Details CHECK stops the
+transaction for review. It deliberately does not silently drop an unknown rule.
+
+**Activation is pending separate approval.** Until that migration is applied,
+live empty-Details submissions may return the existing safe unavailable/setup
+error; the entered form and nonce remain intact for a deliberate unchanged retry.
+Flask never applies this SQL automatically. After approval, apply just this
+follow-up once to the verified existing Support schema. Confirm Details remains
+NOT NULL, its new CHECK is validated, and unrelated constraints, RLS and grants
+remain intact before local acceptance. No new environment variable or secret is
+needed.
+
 ## Rate limit, duplicates and ambiguous results
 
 The database RPC takes a transaction-scoped advisory lock per account, checks
@@ -118,6 +151,27 @@ form token for a deliberate retry. After a lost response, retry the **unchanged*
 form to recover its receipt. To submit another item, open a new form deliberately.
 
 ## Verification and remaining acceptance
+
+The focused form simplification was offline-tested on 2026-11-17: the full Python
+suite passed 478 tests and the Support browser suite passed 44 scenarios. These
+include empty/whitespace Details for every kind, Title boundaries, Details size/
+Unicode/control validation, rating and affected-feature requirements, category
+text preservation, diagnostics consent, account isolation, deduplication, lost
+receipts, unavailable saves, rate limits, keyboard controls and all seven themes
+at desktop/320/390px, plus touch targets and native keyboard star selection.
+Sidebar/project and User API Keys browser regressions passed 33 and 62 scenarios.
+The new migration parsed as four SQL statements and one
+PL/pgSQL block; it was **not executed**. Desktop error and Light mobile review
+screenshots were visually inspected. No repository dependency was added.
+
+Live empty-Details submissions remain **blocked pending separate migration
+approval/application**. Afterwards, verify a disposable error report, feedback
+and rated review without Details, receipts and database fields without duplicates;
+keep the five-per-hour limit in mind. Confirm unchanged retry recovery, explicit
+conversation-reference consent and normal account-menu/chat-error entry points
+in local Chrome. Mocked services do not establish live Supabase success.
+
+The following results describe the original implementation, before this follow-up.
 
 Offline checks on 2026-11-14:
 

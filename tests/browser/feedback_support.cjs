@@ -78,14 +78,14 @@ async function main() {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await page.goBack();assert.equal(await page.locator('#prompt-input').inputValue(),'Mobile draft');
     },{viewport:{width,height:844}});
-    for(const kind of ['error','feedback','suggestion','review']) await scenario(kind+' category preview and private saved receipt',async page=>{
-      await open(page);await fill(page,kind);const preview=JSON.parse(await page.locator('#support-preview').textContent());
-      assert.equal(preview.kind,kind);assert.equal(preview.rating,kind==='review'?5:null);assert.equal(preview.feature,kind==='error'?'chat':null);
+    for(const kind of ['error','feedback','suggestion','review']) await scenario(kind+' category and private saved receipt',async page=>{
+      await open(page);await fill(page,kind);assert.equal(await page.locator('#support-preview, .preview, pre').count(),0);
       let payload;page.on('request',r=>{if(r.url()===base+'/support/submissions')payload=r.postDataJSON();});
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();
       assert.match(await page.locator('#support-success').textContent(),/Saved. Reference: [0-9a-f-]{36}/);
       assert.equal(await page.locator('#support-success').evaluate(n=>n===document.activeElement),true);
       assert.equal(await page.locator('#support-submit').isDisabled(),true);
+      assert.equal(payload.kind,kind);assert.equal(payload.rating,kind==='review'?5:null);assert.equal(payload.feature,kind==='error'?'chat':null);
       assert(!('user_id' in payload));assert(!('status' in payload));assert(!('diagnostics' in payload));
       assert.equal(payload.include_diagnostics,kind==='error');assert.equal(await page.locator('#support-title').inputValue(),kind+' title');
     });
@@ -94,13 +94,14 @@ async function main() {
       let posts=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')posts++;});
       await page.locator('#support-submit').click();assert.equal(posts,0);
       await page.locator('[name=rating][value="1"]').check();await page.locator('#support-kind').selectOption('suggestion');
-      assert.equal(await page.locator('#review-rating').isVisible(),false);assert.equal(JSON.parse(await page.locator('#support-preview').textContent()).rating,null);
+      assert.equal(await page.locator('#review-rating').isVisible(),false);assert.equal(await page.locator('[name=rating][value="1"]').isDisabled(),true);
+      let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.rating,null);
     });
-    await scenario('diagnostics preview and opt-out exactly match allowed persisted intent',async page=>{
-      await open(page);await fill(page);let value=JSON.parse(await page.locator('#support-preview').textContent());
-      assert.deepEqual(Object.keys(value.diagnostics).sort(),['browser','build','feature','os']);
-      assert.equal(value.diagnostics.build,'not available');assert.equal(await page.locator('#conversation-consent').isVisible(),false);
-      await page.locator('#include-diagnostics').uncheck();value=JSON.parse(await page.locator('#support-preview').textContent());assert.equal(value.diagnostics,null);
+    await scenario('diagnostics remain optional and opt-out omits all context',async page=>{
+      await open(page);await fill(page);
+      assert.equal(await page.locator('#conversation-consent').isVisible(),false);
+      await page.locator('#include-diagnostics').uncheck();assert.equal(await page.locator('#include-conversation').isDisabled(),true);
       let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.include_diagnostics,false);assert.equal(sent.include_conversation,false);
     });
@@ -110,10 +111,35 @@ async function main() {
       await page.locator('.report-support-issue').waitFor();assert.equal(submissions,0);
       await page.locator('.report-support-issue').click();await page.waitForURL(base+'/support/context');
       assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#include-conversation').isChecked(),false);
-      await page.locator('#include-conversation').check();const preview=JSON.parse(await page.locator('#support-preview').textContent());
-      assert.equal(preview.diagnostics.conversation_id,'1');assert.equal(preview.diagnostics.error_code,'outcome_unknown');
-      assert(!JSON.stringify(preview).includes('Private prompt'));assert(!JSON.stringify(preview).includes('csrf'));assert.equal(submissions,0);
-      await fill(page);await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(submissions,1);
+      await page.locator('#include-conversation').check();assert.equal(submissions,0);
+      let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
+      await fill(page);await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(submissions,1);assert.equal(sent.include_conversation,true);assert(!JSON.stringify(sent).includes('Private prompt'));assert(!('diagnostics' in sent));
+    });
+    for(const kind of ['error','feedback','suggestion','review']) await scenario(kind+' accepts blank Details while required fields stay enforced',async page=>{
+      await open(page);await fill(page,kind);
+      assert.equal(await page.locator('#support-title').getAttribute('required'),'');
+      assert.equal(await page.locator('#support-details').getAttribute('required'),null);
+      assert.match(await page.locator('label[for=support-details]').textContent(),/Optional/);
+      await page.locator('#support-details').fill(' \t ');await page.locator('#support-title').fill('   ');
+      let sent,posts=0;page.on('request',r=>{if(r.url()===base+'/support/submissions'){sent=r.postDataJSON();posts++;}});
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();assert.equal(posts,0);
+      await page.locator('#support-title').fill('Required title');
+      if(kind==='error'){
+        await page.locator('#support-feature').selectOption('');await page.locator('#support-submit').click();assert.equal(posts,0);
+        await page.locator('#support-feature').selectOption('other');
+      }
+      await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.details,'');assert.equal(posts,1);
+    });
+    await scenario('category switches preserve entered text and required labels',async page=>{
+      await open(page);await fill(page);const labels={feedback:'Feedback title',suggestion:'Feature idea',review:'Review title'};
+      await page.locator('#share-feedback').click();
+      for(const kind of ['feedback','suggestion','review']){
+        await page.locator('#support-kind').selectOption(kind);assert.equal(await page.locator('#support-title-label').textContent(),labels[kind]);
+        assert.equal(await page.locator('#support-title').inputValue(),'error title');assert.equal(await page.locator('#support-details').inputValue(),'Synthetic user-provided details.');
+        assert.equal(await page.locator('#support-diagnostics').isVisible(),false);assert.equal(await page.locator('#support-feature').isDisabled(),true);
+      }
+      await page.locator('#report-error').click();assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#support-title-label').textContent(),'What went wrong?');
+      assert.equal(await page.locator('#support-preview, .preview, pre').count(),0);
     });
     await scenario('pending duplicate clicks dispatch only one insert request',async page=>{
       await open(page);await fill(page,'feedback');let held,posts=0;
@@ -149,15 +175,25 @@ async function main() {
       });assert.deepEqual(result,[200,200,200,200,200,429]);
       await fill(page);await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();assert((await page.locator('#support-error').textContent()).includes('five'));
     });
-    await scenario('user text renders only as text in preview and success never echoes it',async page=>{
+    await scenario('user text remains input text and success never echoes it',async page=>{
       await open(page);await fill(page,'review');const text='<img src=x onerror="window.supportXss=true">';await page.locator('#support-title').fill(text);await page.locator('#support-details').fill('<script>window.supportXss=true</script>');
-      assert.equal(await page.locator('#support-preview img, #support-preview script').count(),0);assert.equal(await page.evaluate(()=>window.supportXss),undefined);
+      assert.equal(await page.locator('#support-form img, #support-form script').count(),0);assert.equal(await page.evaluate(()=>window.supportXss),undefined);
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert(!(await page.locator('#support-success').textContent()).includes('<img'));
     });
+    await scenario('touch rating labels stay accessible and keyboard arrows select stars',async page=>{
+      await open(page);await fill(page,'review');
+      for(const choice of await page.locator('.star-choice').all())assert((await choice.boundingBox()).height>=44);
+      await page.locator('[name=rating][value="1"]').focus();await page.keyboard.press('Space');await page.keyboard.press('ArrowRight');
+      assert.equal(await page.locator('[name=rating][value="2"]').isChecked(),true);
+      await page.locator('#support-details').fill('');await page.locator('#support-submit').tap();await page.locator('#support-success').waitFor();
+    },{viewport:{width:320,height:844},hasTouch:true,isMobile:true});
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
       await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
       await page.locator('#share-feedback').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#support-title').evaluate(n=>n===document.activeElement),true);
-      await page.locator('#support-kind').selectOption('review');await fill(page,'review');
+      await page.locator('#report-error').click();await fill(page);
+      for(const id of ['support-title','support-details','support-feature','support-submit']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&theme==='tarvx'&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'error-'+width+'.png'),fullPage:true});
+      await fill(page,'review');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const contrast=await page.locator('#support-kind').evaluate(n=>{const s=getComputedStyle(n);return s.color!==s.backgroundColor;});assert.equal(contrast,true);
       for(const id of ['support-title','support-details','support-kind']){const box=await page.locator('#'+id).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);}

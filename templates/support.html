@@ -12,39 +12,37 @@
 <body>
 <main class="support-page">
     <header><div><p class="eyebrow">TARVX</p><h1>Feedback &amp; Support</h1></div><a href="{{ url_for('home') }}">← Back to chat</a></header>
-    <p class="intro">Report a problem or help shape TARVX. Your submissions are private to the developer.</p>
+    <p class="intro">Report a problem or share an idea.</p>
     <nav class="support-tabs" aria-label="Submission type">
-        <button type="button" id="report-error" aria-pressed="true" aria-controls="support-form">Report an error</button>
-        <button type="button" id="share-feedback" aria-pressed="false" aria-controls="support-form">Share feedback</button>
+        <button type="button" id="report-error" aria-pressed="true" aria-controls="support-form">Report an Error</button>
+        <button type="button" id="share-feedback" aria-pressed="false" aria-controls="support-form">Share Feedback</button>
     </nav>
     <form id="support-form">
         <input type="hidden" id="support-csrf" value="{{ csrf_token }}">
         <div id="feedback-category" hidden><label for="support-kind">Category</label>
             <select id="support-kind"><option value="feedback">General feedback</option><option value="suggestion">Feature suggestion</option><option value="review">App review</option></select>
         </div>
-        <div id="error-feature"><label for="support-feature">Affected feature</label>
+        <div id="error-feature"><label for="support-feature">Affected feature <span class="required-note">(Required)</span></label>
             <select id="support-feature" required><option value="">Choose a feature</option>{% for key, label in features.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
         </div>
-        <label for="support-title" id="support-title-label">What went wrong?</label>
+        <label for="support-title"><span id="support-title-label">What went wrong?</span> <span class="required-note">(Required)</span></label>
         <input id="support-title" maxlength="120" required aria-describedby="support-title-hint">
-        <small id="support-title-hint">A short title, up to 120 characters.</small>
-        <label for="support-details">Details</label>
-        <textarea id="support-details" rows="6" maxlength="3000" required aria-describedby="support-privacy"></textarea>
-        <p id="support-privacy" class="hint">Up to 3,000 characters. Your description may contain personal information. Do not include passwords, API keys, tokens or other secrets. Chat content and logs are never attached automatically.</p>
-        <fieldset id="review-rating" hidden><legend>App rating (required for reviews)</legend>
-            {% for value in range(1,6) %}<label class="star-choice"><input type="radio" name="rating" value="{{ value }}"> {{ value }} <span aria-hidden="true">★</span></label>{% endfor %}
+        <small id="support-title-hint">Up to 120 characters.</small>
+        <label for="support-details">Details <span class="required-note">(Optional)</span></label>
+        <textarea id="support-details" rows="3" maxlength="3000" aria-describedby="support-privacy"></textarea>
+        <p id="support-privacy" class="hint">Up to 3,000 characters. Do not include passwords, API keys or other secrets.</p>
+        <fieldset id="review-rating" hidden><legend>App rating (Required)</legend>
+            {% for value in range(1,6) %}<label class="star-choice"><input type="radio" name="rating" value="{{ value }}" aria-label="{{ value }} {{ 'star' if value == 1 else 'stars' }}"> {{ value }} <span aria-hidden="true">★</span></label>{% endfor %}
         </fieldset>
-        <section id="support-diagnostics" aria-labelledby="diagnostics-title">
-            <h2 id="diagnostics-title">Diagnostics</h2>
-            <label class="check"><input id="include-diagnostics" type="checkbox" checked> Include the safe diagnostic fields shown below</label>
-            <label class="check" id="conversation-consent" hidden><input id="include-conversation" type="checkbox"> Include this conversation reference (ownership rechecked on submit)</label>
-            <p class="hint">Browser and OS are bounded, unverified browser-reported context. The selected feature and your description are user-provided. Model context is a selector snapshot, not proof of which model answered. Build is unavailable. User ownership, reference, status and UTC submission time are assigned or checked by the server.</p>
+        <section id="support-diagnostics" aria-label="Optional diagnostics">
+            <label class="check"><input id="include-diagnostics" type="checkbox" checked> Include basic diagnostics</label>
+            <label class="check" id="conversation-consent" hidden><input id="include-conversation" type="checkbox"> Include this conversation reference</label>
+            <p class="hint">Browser, operating system and limited error context only. No chat messages or logs.</p>
         </section>
-        <details class="preview" open><summary>Submission preview</summary><p class="hint">These are the fields intended for submission. Reference and UTC time are generated only when saved.</p><pre id="support-preview"></pre></details>
         <p id="support-error" role="alert" hidden></p>
         <div id="support-success" role="status" tabindex="-1" hidden></div>
         <button type="submit" id="support-submit">Submit report</button>
-        <p class="hint">Submit sends only this form and the previewed context. Receipt does not promise a review or response. Limit: five submissions per account per hour.</p>
+        <p class="hint">Private to the developer. Up to five submissions per hour.</p>
         <a id="support-another" href="{{ url_for('support_page') }}" hidden>Open a new form</a>
     </form>
 </main>
