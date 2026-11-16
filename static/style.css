@@ -388,7 +388,7 @@ html[data-theme] .conversation-row :is(a, button):focus-visible { outline-offset
     align-items: center;
     gap: 8px;
     padding: 8px;
-    margin: 6px 0;
+    margin: 2px 0 8px;
     font-size: 13px;
 }
 #conversation-action-menu {
@@ -2679,7 +2679,13 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 
 /* Compact account-scoped sidebar disclosures; all seven themes use existing tokens. */
 .sidebar-group-toggle,.sidebar-project-toggle,.sidebar-project-manage { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
-.sidebar-group-toggle { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:32px; padding:3px 0; text-align:left; font-size:11px; letter-spacing:.09em; text-transform:uppercase; }
+.sidebar-group-toggle { display:flex; align-items:center; gap:8px; justify-content:space-between; width:100%; min-height:32px; margin:0; padding:3px 0; box-sizing:border-box; text-align:left; font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text); }
+[data-sidebar-group] > h4 { margin:14px 8px 3px; }
+[data-sidebar-group]:first-of-type > h4 { margin-top:4px; }
+[data-sidebar-group="projects"] > h4 { margin-bottom:0; }
+.sidebar-section-label { flex:none; }
+.sidebar-section-divider { flex:1; min-width:12px; height:1px; background:var(--border); opacity:.65; }
+.sidebar-project-toggle,.sidebar-project-manage,.sidebar-project-more { margin:0; box-sizing:border-box; }
 .sidebar-chevron { flex:none; margin-left:5px; transform:rotate(0); }
 [aria-expanded="false"]>.sidebar-chevron { transform:rotate(-90deg); }
 .sidebar-project-header { display:flex; align-items:center; min-width:0; gap:2px; }
@@ -2696,8 +2702,8 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 .sidebar-project-manage svg { width:14px; height:14px; vertical-align:middle; }
 
 /* Sidebar owns project organization; details remain in the right drawer. */
-.sidebar-project-tools { display:flex; align-items:center; gap:4px; padding:3px 8px 8px; }
-.sidebar-project-tools button,.sidebar-project-more { font:inherit; color:var(--muted); background:transparent; border:0; cursor:pointer; border-radius:6px; min-height:34px; padding:5px; }
+.sidebar-project-tools { display:flex; align-items:center; gap:4px; padding:0 8px 3px; }
+.sidebar-project-tools button,.sidebar-project-more { margin:0; box-sizing:border-box; font:inherit; color:var(--muted); background:transparent; border:0; cursor:pointer; border-radius:6px; min-height:34px; padding:5px; }
 .sidebar-project-tools button:first-child { text-align:left; flex:1; font-size:12px; }
 .sidebar-project-tools button:disabled { opacity:.55; cursor:default; }
 .sidebar-project-more { flex:none; min-width:28px; font-size:18px; }
