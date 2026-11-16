@@ -96,7 +96,7 @@ class SidebarTests(unittest.TestCase):
             self.assertIn(f'data-sidebar-toggle="{name}" aria-expanded="true" aria-controls="sidebar-{name}-content"',html)
         self.assertEqual(html.count('id="workspace-launch"'),1)
         self.assertNotIn('id="workspace-sidebar"',html)
-        self.assertIn('data-workspace-launch-label>Memory &amp; Projects',html)
+        self.assertIn('data-workspace-launch-label>Memory',html)
         _, response=self.parse('/?view=archived')
         self.assertNotIn('data-sidebar-toggle=',response.get_data(as_text=True))
 

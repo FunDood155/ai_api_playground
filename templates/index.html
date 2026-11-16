@@ -147,7 +147,7 @@
 
         <!-- Account popup -->
         <div class="account-menu" id="account-menu" hidden>
-            <button type="button" class="account-menu-item" data-api-keys-open>My API Keys</button>
+            <button type="button" class="account-menu-item" data-api-keys-open><span aria-hidden="true">🔑</span> My API Keys</button>
 
             <a href="{{ url_for('dashboard') }}" class="account-menu-item">
                 <span>📊</span>
@@ -156,7 +156,7 @@
 
             <button type="button" id="workspace-launch" class="account-menu-item workspace-launch" aria-controls="workspace-dialog" aria-expanded="false">
                 <span aria-hidden="true">🧠</span>
-                <span data-workspace-launch-label>Memory &amp; Projects</span>
+                <span data-workspace-launch-label>Memory</span>
             </button>
 
             <button type="button" class="account-menu-item">
