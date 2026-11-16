@@ -39,6 +39,26 @@ await scenario('blocked preference storage degrades safely with working controls
 await scenario('failed overview retains ordinary chats and truthful error instead of empty projects',async page=>{
  await login(page);await control(page,'reset');await page.route(base+'/workspace/action',route=>route.request().postDataJSON()?.action==='overview'?route.fulfill({status:503,json:{error:'PRIVATE INTERNAL'}}):route.continue());await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>document.querySelector('#sidebar-project-status').textContent.includes('could not'));assert(!((await page.locator('#sidebar-project-status').innerText()).includes('PRIVATE')));assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').count(),1);await group(page,'pinned').click();await group(page,'recent').click();
 });
+await scenario('overview failure exposes contextual refresh and successful read restores controls without writes',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');
+ let fail=true,writes=0;
+ await page.route(base+'/workspace/action',route=>{
+  const action=route.request().postDataJSON()?.action;if(action!=='overview')writes++;
+  return action==='overview'&&fail?route.fulfill({status:503,json:{error:'Private failure'}}):route.continue();
+ });
+ await page.goto(base+'/?conversation_id=1');await page.locator('#sidebar-project-recovery').waitFor();
+ assert.equal(await page.locator('.sidebar-project-tools #sidebar-project-refresh').count(),0);
+ assert.equal(await page.locator('#sidebar-project-refresh').isEnabled(),true);
+ fail=false;await page.locator('#sidebar-project-refresh').click();await page.locator('#sidebar-project-recovery').waitFor({state:'hidden'});
+ await folder(page).waitFor();assert.equal(await page.locator('#sidebar-project-new').isEnabled(),true);assert.equal(writes,0);
+});
+await scenario('failed initial availability can be explicitly rechecked instead of stranding Projects',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');let checks=0;
+ await page.route(base+'/workspace/status',route=>++checks===1?route.fulfill({status:503,json:{error:'Unavailable'}}):route.continue());
+ await page.goto(base+'/?conversation_id=1');await page.locator('#sidebar-project-recovery').waitFor();
+ await page.locator('#sidebar-project-refresh').click();await folder(page).waitFor();await page.locator('#sidebar-project-recovery').waitFor({state:'hidden'});
+ assert.equal(checks,2);assert.equal(await page.locator('#sidebar-project-new').isEnabled(),true);
+});
 await scenario('two accounts keep private project names and disclosure preferences isolated',async page=>{
  await open(page);await group(page,'projects').click();async function logout(){await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');}async function signIn(name){await page.locator('[name=username]').fill(name);await page.locator('[name=password]').fill('offline-browser-only');await page.locator('.auth-submit').click();await page.waitForURL(base+'/');await page.locator('[data-sidebar-project]').first().waitFor({state:'attached'});}
  await logout();await signIn('Account 2');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'true');assert.equal(await page.locator('[data-sidebar-project="'+A+'"]').count(),0);assert(!((await page.locator('.conversation-list').innerText()).includes('Alpha')));await logout();await signIn('Account 1');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'false');

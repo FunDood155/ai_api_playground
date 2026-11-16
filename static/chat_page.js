@@ -1927,6 +1927,15 @@ if (
 
     const modelCatalog = chatPageConfig.modelCatalog;
     const modelDescription = document.getElementById("model-description");
+    const routeDetails = document.getElementById("route-details");
+    const routeSummary = document.getElementById("route-summary");
+    const routeRisk = document.getElementById("route-risk");
+    const routeRiskText = document.getElementById("route-risk-text");
+    document.getElementById("route-risk-details").addEventListener("click", function () {
+        routeDetails.open = true;
+        routeDetails.querySelector("summary").focus({preventScroll:true});
+    });
+    routeDetails.addEventListener("toggle", function () { scheduleComposerAlignment(); });
     const modelInfoToggle = document.getElementById("model-info-toggle");
     modelInfoToggle.addEventListener("click", function () {
         const expanded = modelInfoToggle.getAttribute("aria-expanded") !== "true";
@@ -2007,6 +2016,17 @@ if (
         const nonGemini = isNonGeminiModel(), name = providerName(), note = document.getElementById("provider-note");
         if (note) {
             const order=effectiveOrder();
+            const unavailable = order.some(id => !automaticBackupOrder.includes(id));
+            const invalid = new Set(order).size !== order.length || (fallbackModeSelect.value === 'custom' && order.length < 2);
+            const crossProvider = new Set(order.map(id => modelCatalog[id]?.provider || 'gemini')).size > 1;
+            const upstreamPolicy = order.some(id => modelCatalog[id]?.provider === 'openrouter');
+            routeSummary.textContent = unavailable || invalid ? 'Review selected route' : order.length+' model recipient'+(order.length===1?'':'s');
+            const warnings = [];
+            if (unavailable || invalid) warnings.push('Review unavailable models or fallback order before sending.');
+            if (crossProvider) warnings.push('Cross-provider context sharing.');
+            if (upstreamPolicy) warnings.push('OpenRouter data policies apply.');
+            routeRiskText.textContent = warnings.join(' ');
+            routeRisk.hidden = warnings.length === 0;
             const source=id=>!automaticBackupOrder.includes(id)?'unavailable — review fallback':chatPageConfig.providerSources?.[modelCatalog[id]?.provider || 'gemini']==='personal'?'My Key':'TARVX Key';
             note.hidden=false;
             note.textContent = providerUnavailable() ? 'Saved primary is disabled or unavailable. Choose an eligible model; history is unchanged.' :

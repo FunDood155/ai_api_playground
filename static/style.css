@@ -2653,12 +2653,14 @@ html[data-theme] .chat > .user-message > .user-message-actions {
     .prompt-assistance button { min-height:40px; }
     #prompt-suggestions-menu { position:fixed; bottom:auto; top:15dvh; left:50%; transform:translateX(-50%); max-height:65dvh; width:min(280px, calc(100vw - 32px)); }
 }
-@media (min-width:1000px) {
-    /* Share the compact footer row on wide screens without adding a separate row. */
-    .chat-main #prompt-form .prompt-composer { grid-template-columns:minmax(0, 250px) minmax(0, 1fr) auto; }
-    .chat-main #prompt-form .prompt-assistance { grid-column:1; grid-row:2; }
-    .chat-main #prompt-form .model-picker { grid-column:2; grid-row:2; }
-    .chat-main #prompt-form .composer-actions { grid-column:3; grid-row:2; }
+/* DOM and visual control order match: model/fallback, assistance, then Send. */
+.chat-main #prompt-form .composer-control-row { grid-column:1 / -1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; min-width:0; }
+.chat-main #prompt-form .composer-control-row .model-picker { flex:1 1 245px; min-width:0; }
+.chat-main #prompt-form .composer-control-row .prompt-assistance { flex:1 1 225px; min-width:0; }
+.chat-main #prompt-form .composer-control-row .composer-actions { flex:0 0 auto; margin:0 0 0 auto; }
+@media (max-width:600px) {
+    .chat-main #prompt-form .composer-control-row .model-picker { flex-basis:100%; }
+    .chat-main #prompt-form .composer-control-row .prompt-assistance { flex-basis:160px; }
 }
 
 /* Read-only user-prompt navigation uses the outer viewport gutter, never chat layout. */
@@ -2728,3 +2730,33 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 @media(pointer:coarse) { .sidebar-project-tools button,.sidebar-project-more { min-height:44px; min-width:36px; } }
 
 #project-org-feedback { margin:6px 8px; font-size:12px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+
+/* Fine-tuning #2: matching sidebar navigation rows and contextual recovery. */
+.conversation-menu > :is(.new-chat, .archive-navigation) {
+    display:flex; align-items:center; flex:none; gap:8px;
+    min-height:40px; margin:0; padding:8px 18px; box-sizing:border-box;
+    font-size:13px; line-height:1.4; font-weight:400;
+}
+.conversation-menu > :is(.new-chat, .archive-navigation) .sidebar-control-icon { flex:0 0 16px; width:16px; height:16px; }
+.conversation-menu > :is(.new-chat, .archive-navigation):hover { background:var(--hover); color:var(--text); }
+.conversation-menu > :is(.new-chat, .archive-navigation):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+@media(pointer:coarse) { .conversation-menu > :is(.new-chat, .archive-navigation) { min-height:44px; } }
+#sidebar-project-recovery { margin:6px 8px 10px; padding:8px; border:1px solid var(--border); border-radius:7px; }
+#sidebar-project-recovery[hidden] { display:none; }
+#sidebar-project-recovery-status { margin:0 0 6px; color:var(--muted); font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+#sidebar-project-refresh { margin:0; min-height:36px; padding:6px 9px; border:1px solid var(--border); border-radius:6px; background:var(--panel-raised); color:var(--text); font:inherit; font-size:12px; }
+#sidebar-project-refresh:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media(pointer:coarse) { #sidebar-project-refresh { min-height:44px; } }
+
+/* Full routing/policy information stays available before sending. */
+.chat-main #prompt-form .route-details { order:3; grid-column:1 / -1; min-width:0; color:var(--muted); font-size:11px; }
+.route-details > summary { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; width:fit-content; max-width:100%; cursor:pointer; list-style:none; }
+.route-details > summary::-webkit-details-marker { display:none; }
+.route-details-label { display:inline-flex; align-items:center; gap:4px; color:var(--accent); }
+.route-details[open] .route-details-label > span { transform:rotate(180deg); }
+.route-details > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
+.chat-main #prompt-form .route-details #provider-note { margin:6px 0 0; overflow-wrap:anywhere; }
+.chat-main #prompt-form .route-risk { order:3; grid-column:1 / -1; margin:0; min-width:0; color:var(--text); font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
+.route-risk button { display:inline; margin:0; padding:2px 4px; border:0; border-radius:4px; background:transparent; color:var(--accent); font:inherit; text-decoration:underline; cursor:pointer; }
+.route-risk button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media(pointer:coarse) { .route-details > summary, .route-risk button { min-height:44px; } .route-risk button { display:inline-flex; align-items:center; } }

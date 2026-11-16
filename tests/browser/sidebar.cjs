@@ -70,11 +70,17 @@ async function main() {
           document.querySelector('.new-chat svg').getBoundingClientRect().left,
           document.querySelector('.sidebar-search-icon').getBoundingClientRect().left,
           document.querySelector('.new-chat span').getBoundingClientRect().left,
-          box.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
+          box.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth),
+          document.querySelector('.archive-navigation svg').getBoundingClientRect().left,
+          document.querySelector('.archive-navigation span').getBoundingClientRect().left,
+          document.querySelector('.new-chat').getBoundingClientRect().height,
+          document.querySelector('.archive-navigation').getBoundingClientRect().height
         ];
       });
       assert.ok(Math.abs(geometry[0]-geometry[1])<=1&&Math.abs(geometry[2]-geometry[3])<=1,
         'New Chat and search are not aligned: '+geometry);
+      assert.ok(Math.abs(geometry[0]-geometry[4])<=1&&Math.abs(geometry[2]-geometry[5])<=1&&Math.abs(geometry[6]-geometry[7])<=1,
+        'New Chat and Archived rows are not aligned: '+geometry);
     }
     async function desktopActions(page,link) {
       const row=link.locator('..'),actions=row.locator('.conversation-actions');

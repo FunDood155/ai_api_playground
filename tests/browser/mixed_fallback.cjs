@@ -16,6 +16,18 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty&&!customReviewRequired());
     assert((await page.locator('#fallback-order-preview').textContent()).includes(' → '));
   }
+  await scenario('recipient disclosure matches the selected chain, keeps policy warning and exposes ordered key sources',async page=>{
+    await open(page);await configure(page,[G,Q,O]);
+    assert.equal((await page.locator('#route-summary').innerText()).trim(),'3 model recipients');
+    assert.equal(await page.locator('#route-details').getAttribute('open'),null);
+    await page.locator('#route-risk').waitFor();assert.match(await page.locator('#route-risk').innerText(),/Cross-provider context sharing.*OpenRouter data policies/s);
+    await page.locator('#route-risk-details').click();assert.equal(await page.locator('#route-details').getAttribute('open'),'');
+    const full=await page.locator('#provider-note').innerText();assert.match(full,/Recipients:.*TARVX Key.*→.*quota/s);
+    assert.match(full,/OpenRouter upstream data policies apply, including NVIDIA logging/);
+    await page.locator('#fallback-mode').selectOption('off');assert.equal((await page.locator('#route-summary').innerText()).trim(),'1 model recipient');assert.equal(await page.locator('#route-risk').isVisible(),false);
+    await page.locator('#fallback-mode').selectOption('auto');const count=await page.evaluate(()=>effectiveOrder().length);
+    assert.equal((await page.locator('#route-summary').innerText()).trim(),count+' model recipients');
+  });
   const models=[G,'gemini-3.8-flash','gemini-3.5-flash-lite',Q,'groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b',O,'openrouter:nvidia/nemotron-3.5-lightning:free','openrouter:particle-ai/particle-1:free'];
   for(let i=0;i<models.length;i++)await scenario('Custom dropdown accepts all providers and excludes primary/duplicates '+models[i],async page=>{
     await open(page);const order=[models[i],models[(i+3)%9],models[(i+6)%9]];await configure(page,order);
@@ -70,6 +82,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1366])await scenario(theme+' mixed Custom fits '+width,async page=>{
     await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await configure(page,[O,Q,G]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const input=await page.locator('#prompt-input').boundingBox();assert(input.width>120);assert.equal(await page.locator('#fallback-mode').isEnabled(),true);
+    const order=await page.locator('.composer-control-row').evaluate(n=>[...n.children].map(c=>c.className));assert.deepEqual(order,['model-picker','prompt-assistance','composer-actions']);
+    for(const id of ['model-selector','fallback-settings-toggle','improve-prompt','prompt-suggestions-toggle','send-button']){const b=await page.locator('#'+id).boundingBox();assert(b&&b.x>=0&&b.x+b.width<=width+1);}
+    const row=await page.locator('.composer-control-row').boundingBox(),send=await page.locator('#send-button').boundingBox();assert(Math.abs(row.x+row.width-send.x-send.width)<=2);
     if(process.env.MIX_SCREENSHOT_DIR&&theme==='light')await page.screenshot({path:process.env.MIX_SCREENSHOT_DIR+'/light-'+width+'.png',fullPage:true});
   },{viewport:{width,height:844}});
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

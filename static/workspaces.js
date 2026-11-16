@@ -18,7 +18,7 @@ function btn(text,run){const b=document.createElement('button');b.type='button';
 function option(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 function item(title,body){const box=document.createElement('div');box.className='workspace-item';const strong=document.createElement('strong');strong.textContent=title;box.append(strong);if(body){const p=document.createElement('p');p.textContent=body;box.append(p);}return box;}
 function empty(target,text){const p=document.createElement('p');p.className='workspace-empty';p.textContent=text;target.append(p);}
-async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;$('workspace-consent-save').disabled=true;}say(e.message);if($('workspace-consent-dialog').open)$('workspace-consent-status').textContent=e.message;if(propagate)throw e;}finally{busy=false;}}
+async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;$('workspace-consent-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if($('workspace-consent-dialog').open)$('workspace-consent-status').textContent=e.message;if(propagate)throw e;}finally{busy=false;}}
 function pid(){return selectedProject;}
 function hideEditors(){closeFileMenu(false);memoryPlan=null;uploadPlan=undefined;['workspace-memory-editor','workspace-upload-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
 function chatInert(value){[...document.querySelector('.chat-main').children].filter(n=>!n.matches('.chat-toolbar, dialog')).forEach(n=>n.inert=value);}
@@ -62,8 +62,8 @@ async function loadOverview(){
  if(context!==cid()){overviewPending=null;return loadOverview();}
  overview=result;
  $('workspace-effective').textContent='AI memory: '+(cid()?'this chat + '+(overview.projects.find(p=>p.id===overview.project_id)?.name||'no project'):'no saved conversation selected')+'. Files are never automatic.';
- window.tarvxSidebarProjects?.update(overview);window.tarvxProjectOrganization?.update(overview);
- }catch(error){window.tarvxSidebarProjects?.notice('Projects could not be refreshed. Existing chats remain available.');throw error;}
+ window.tarvxSidebarProjects?.update(overview);window.tarvxProjectOrganization?.update(overview);if(!uncertain)window.tarvxProjectOrganization?.recovered();
+ }catch(error){window.tarvxSidebarProjects?.notice('Projects could not be refreshed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Projects could not be refreshed. Existing chats remain available.');throw error;}
  })();
  try{return await overviewPending;}finally{clearTimeout(deadline);overviewPending=null;}
 }
@@ -151,7 +151,13 @@ async function organize(data){
  return perform(async()=>{if(!available)throw Object.assign(Error('Workspace is inactive or unavailable.'),{status:503});
  const result=await action(data);if(data.action==='move')revoke();hideEditors();await loadOverview();if(!dialog.hidden)await render();return result;},false,true);
 }
-async function refreshProjects(recovery=false){return perform(async()=>{if(!available)throw Object.assign(Error('Workspace is inactive or unavailable.'),{status:503});await loadOverview();uncertain=false;document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;if(!dialog.hidden)await render();},recovery,true);}
+async function refreshProjects(recovery=false){return perform(async()=>{
+ if(!available&&recovery){const result=await api('/workspace/status');available=result.available===true;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);}
+ if(!available)throw Object.assign(Error('Workspace is inactive or unavailable. Verify its approved activation.'),{status:503});
+ await loadOverview();if(!dialog.hidden)await render();uncertain=false;responseButtons();
+ document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;
+ window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain operation.');
+},recovery,true);}
 async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
 window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,takeGrant(source){const value=grant;grant=null;$('workspace-attachment').textContent='';if(value&&source!=='manual'){action({action:'grant_revoke',id:value}).catch(()=>{});return null;}return value;}};
 launch.onclick=()=>{
@@ -159,7 +165,7 @@ launch.onclick=()=>{
  perform(()=>open('memory'));
 };
 const indicator=document.createElement('span');indicator.id='workspace-attachment';$('prompt-assistance-controls')?.append(indicator);if(!indicator.isConnected)$('prompt-form').append(indicator);
-$('workspace-reload').onclick=()=>perform(async()=>{document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;await loadOverview();await render();uncertain=false;say('Refreshed. Inspect listed items before repeating an uncertain save.');},true);
+$('workspace-reload').onclick=()=>perform(async()=>{document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;await loadOverview();await render();uncertain=false;window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain save.');},true);
 $('workspace-close').onclick=()=>closePanel();$('workspace-backdrop').onclick=()=>closePanel();
 $('workspace-tools').onclick=()=>window.tarvxTools.open();
 $('workspace-response-close').onclick=()=>$('workspace-response-dialog').close();$('workspace-consent-close').onclick=()=>$('workspace-consent-dialog').close();
@@ -190,5 +196,5 @@ for(const destination of ['project_dropbox','common_dropbox']){
 }
 new MutationObserver(()=>{document.querySelectorAll('.workspace-export').forEach(b=>{b.disabled=$('export-preview-download').disabled||b.dataset.wsPreview===String(previewVersion);});}).observe($('export-preview-status'),{childList:true,subtree:true});
 const statusController=new AbortController(),statusDeadline=setTimeout(()=>statusController.abort(),10000);
-api('/workspace/status',undefined,false,statusController.signal).finally(()=>clearTimeout(statusDeadline)).then(async r=>{available=r.available;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';if(!available)window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');say(r.notice);document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);if(available){await loadOverview();responseButtons();}}).catch(()=>{say('Workspace availability could not be confirmed. Ordinary chat remains available.');window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');});
+api('/workspace/status',undefined,false,statusController.signal).finally(()=>clearTimeout(statusDeadline)).then(async r=>{available=r.available;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';if(!available){window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace inactive. Refresh after verifying its approved activation.');}say(r.notice);document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);if(available){await loadOverview();responseButtons();}}).catch(()=>{say('Workspace availability could not be confirmed. Ordinary chat remains available.');window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');});
 })();

@@ -69,10 +69,10 @@
             <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
                 {% if sidebar_view %}
                     <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
-                    Back to conversations
+                    <span>Back to conversations</span>
                 {% else %}
                     <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v5H4zM6 9v11h12V9M10 13h4"/></svg>
-                    Archived conversations
+                    <span>Archived conversations</span>
                 {% endif %}
             </a>
 
@@ -111,6 +111,10 @@
 
             <div class="conversation-list">
                 <p id="project-org-feedback" role="status" hidden></p>
+                <div id="sidebar-project-recovery" hidden>
+                    <p id="sidebar-project-recovery-status" role="status"></p>
+                    <button type="button" id="sidebar-project-refresh">Refresh Projects</button>
+                </div>
                 {% if sidebar_view == "archived" %}
                     <section data-conversation-group aria-labelledby="archive-heading">
                         <h4 id="archive-heading">Archived</h4>
@@ -126,7 +130,7 @@
                         <h4 id="{{ group }}-heading"><button type="button" class="sidebar-group-toggle" data-sidebar-toggle="{{ group }}" aria-expanded="true" aria-controls="sidebar-{{ group }}-content"><span class="sidebar-section-label">{{ label }}</span><span class="sidebar-section-divider" aria-hidden="true"></span><span class="sidebar-chevron" aria-hidden="true">⌄</span></button></h4>
                         <div id="sidebar-{{ group }}-content">
                             {% if group == 'projects' %}
-                                <div class="sidebar-project-tools"><button type="button" id="sidebar-project-new" disabled>+ New Project</button><button type="button" id="sidebar-project-refresh" aria-label="Refresh projects" disabled>↻</button></div>
+                                <div class="sidebar-project-tools"><button type="button" id="sidebar-project-new" disabled>+ New Project</button></div>
                                 <p id="sidebar-project-status" class="conversation-list-note" role="status">Loading projects…</p>
                                 <div id="sidebar-project-folders"></div>
                             {% else %}
@@ -676,19 +680,6 @@
 
             <div class="prompt-composer">
 
-                <div class="prompt-assistance" aria-label="Prompt assistance">
-                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
-                        <span aria-hidden="true">✧</span> Make Good Prompt
-                    </button>
-                    <div class="prompt-suggestions">
-                        <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
-                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
-                        <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
-                    </div>
-                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
-                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
-                </div>
-
                 <section class="voice-input" aria-label="Voice input">
                     <div class="voice-input-launch">
                         <button type="button" id="voice-start" aria-label="Start voice input" title="Record up to 60 seconds; Stop transcribes without sending the prompt">
@@ -717,35 +708,12 @@
                     </div>
                 </section>
 
-                <div class="model-picker">
-                    <label for="model-selector">AI model</label>
-                    <div class="model-selector-group">
-                        <select id="model-selector" name="model_id"
-                                aria-label="Select AI model">
-                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
-                            {% for model_id, model_name in selectable_model_labels.items() %}
-                            <option value="{{ model_id }}"
-                                    {% if model_id == selected_model %}selected{% endif %}>
-                                {{ model_name }}
-                            </option>
-                            {% endfor %}
-                        </select>
-                        <button type="button" id="model-info-toggle" class="model-info-toggle"
-                                aria-label="About the selected model" title="Model details"
-                                aria-controls="model-description" aria-expanded="false">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span class="model-info-label">Model details</span>
-                        </button>
-                    </div>
-                    <button type="button" id="fallback-settings-toggle"
-                            aria-controls="fallback-settings"
-                            aria-expanded="false">
-                        <span class="fallback-label-full">Fallback settings</span>
-                        <span class="fallback-label-compact"><svg class="fallback-settings-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.5 2.4 1.4.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.4.8L14 21h-4l-.5-2.4-1.4-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.8 10l2-3.4 2.3.8 1.4-.8L10 3Z"/><circle cx="12" cy="12" r="3"/></svg> Fallback</span>
-                    </button>
-                </div>
-
                 <p id="model-description" class="model-description"></p>
-                <p id="provider-note" class="model-feedback" role="status" hidden></p>
+                <details id="route-details" class="route-details">
+                    <summary><span id="route-summary">Model recipients</span><span class="route-details-label">Details <span aria-hidden="true">⌄</span></span></summary>
+                    <p id="provider-note" class="model-feedback" role="status" hidden></p>
+                </details>
+                <p id="route-risk" class="route-risk" role="status" hidden><span id="route-risk-text"></span> <button type="button" id="route-risk-details" aria-controls="route-details">Details</button></p>
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
 
@@ -809,6 +777,45 @@
                     required
                 ></textarea>
 
+                <div class="composer-control-row">
+                <div class="model-picker">
+                    <label for="model-selector">AI model</label>
+                    <div class="model-selector-group">
+                        <select id="model-selector" name="model_id"
+                                aria-label="Select AI model">
+                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
+                            {% for model_id, model_name in selectable_model_labels.items() %}
+                            <option value="{{ model_id }}"
+                                    {% if model_id == selected_model %}selected{% endif %}>
+                                {{ model_name }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <button type="button" id="model-info-toggle" class="model-info-toggle"
+                                aria-label="About the selected model" title="Model details"
+                                aria-controls="model-description" aria-expanded="false">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span class="model-info-label">Model details</span>
+                        </button>
+                    </div>
+                    <button type="button" id="fallback-settings-toggle"
+                            aria-controls="fallback-settings"
+                            aria-expanded="false">
+                        <span class="fallback-label-full">Fallback settings</span>
+                        <span class="fallback-label-compact"><svg class="fallback-settings-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.5 2.4 1.4.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.4.8L14 21h-4l-.5-2.4-1.4-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.8 10l2-3.4 2.3.8 1.4-.8L10 3Z"/><circle cx="12" cy="12" r="3"/></svg> Fallback</span>
+                    </button>
+                </div>
+                <div class="prompt-assistance" aria-label="Prompt assistance">
+                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
+                        <span aria-hidden="true">✧</span> Make Good Prompt
+                    </button>
+                    <div class="prompt-suggestions">
+                        <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
+                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
+                        <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
+                    </div>
+                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
+                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
+                </div>
                 <div class="composer-actions">
 
                     <span class="composer-hint">
@@ -819,6 +826,7 @@
                         ↑ Send
                     </button>
 
+                </div>
                 </div>
 
             </div>
