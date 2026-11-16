@@ -19,7 +19,8 @@ indexing, embeddings, OCR, model tools or background jobs. Workspace data is
 user-controlled reference context, not privileged system instructions. Models
 cannot authorize database/file operations by responding with instructions.
 
-The sidebar opens a responsive right-side workspace panel with three destinations:
+Account menu → **Memory & Projects** opens the responsive right-side workspace panel
+with three destinations:
 **Projects**, **Chat Memory** and **Common Dropbox**. Within Projects, select a
 project and manage its chats, Project Memory and Project Dropbox together. Selecting
 a project never moves the active chat; use the explicit Move/Unassign actions.
@@ -45,7 +46,7 @@ instead of invalid export links. Export previews/selections retain native dialog
 
 Tools and Workspace are mutually exclusive. Desktop drawers are nonmodal and
 reserve only their own width; narrow overlays contain focus, close on Escape or
-exposed backdrop, and restore focus to a visible launcher. Use the main sidebar
+exposed backdrop, and restore focus to a visible launcher. Use the account menu
 Memory & Projects entry to open Workspace; on narrow screens close Tools first.
 The workspace header retains its Tools switch. The redundant Tools-header
 Workspace shortcut and composer Dropbox launcher have been removed. File
@@ -55,6 +56,49 @@ armed/running Auto Repeat; status and Stop remain accessible in Tools or the
 workspace header. Genuine consent/save/export dialogs retain the existing safety
 guards. All seven themes use the existing tokens; reduced-motion settings are
 respected.
+
+## Sidebar navigation
+
+The standalone workspace launcher and flat project buttons have been removed. The
+left list has independent **Pinned**, **Projects** and **Recent** disclosures. All
+three start expanded; individual folders start collapsed except the active chat's
+project. An explicit saved choice takes precedence, including for the active project.
+Disclosure preferences contain only booleans, use an account-specific browser-storage
+key and degrade safely when storage is unavailable. The Archived list remains separate.
+
+Projects list only associated non-archived conversations already rendered by the
+owner-checked chat page. The existing owner-scoped workspace overview supplies the
+mapping; the UI does not create conversation rows from privileged overview metadata.
+Pinned project chats intentionally appear in both Pinned and their actual folder;
+the project entry is a link-only shortcut, with its existing actions/forms retained
+once in Pinned. Other project chats retain the same action forms inside their folder.
+Recent contains unpinned, unassigned chats. This changes no saved pin, archive or
+membership data. Adjacent-conversation shortcuts skip duplicate visible destinations.
+
+The folder title/chevron toggles its children. **Open / Manage project** opens the
+existing right panel on that owned project; it does not move a chat or add another
+editor. Account-menu launching opens the general Projects destination, dismisses the
+popup and restores focus to a visible account/sidebar control when the drawer closes.
+Project CRUD and move/unassign refresh the tree through the shared overview. Existing
+rows, drafts, search previews, selected styles and action forms remain intact; no
+HTML IDs or forms are duplicated. Project/conversation names remain escaped text.
+
+Conversation search still includes collapsed sections and folders, All/You/AI filters,
+title highlighting, message excerpts and jumps. Matching parents temporarily expand;
+clear search to restore saved disclosure choices. Disclosure buttons indicate their
+temporary search state and do not overwrite preferences while search is active.
+
+There are no queries on disclosure clicks. Concurrent overview reads share one request;
+late results for a changed active chat are discarded and refreshed for the new context.
+Status/overview reads have a ten-second abort timeout (mutating operations retain their
+existing uncertain-outcome handling). Loading/failure/inactive notices are distinct
+from **No projects**; a failed refresh retains the last confirmed tree. Before a valid
+mapping is available, ordinary owned chats remain discoverable in Pinned/Recent. No
+new backend endpoint, migration, permission or live database change is required.
+
+The existing one-shot sidebar scroll bridge now accounts for asynchronous grouping
+and still yields immediately to user input. Seven themes reuse existing tokens;
+buttons expose expanded/controls state, visible focus and coarse-pointer touch targets.
 
 Project membership uses a new linkage table: existing conversations remain
 unassigned, with their IDs, model settings and messages untouched. Create/rename
@@ -293,3 +337,25 @@ Official references reviewed for implementation:
    Chrome windows. Confirm composer, models/fallback, audio and conversation sidebar
    behavior still match your normal workflow. Mocked browser checks do not establish
    real Supabase/provider acceptance.
+
+7. Open account menu → Memory & Projects and close the panel. Toggle Pinned, Projects
+   and Recent independently, plus two folders. Open a nested chat, pin/unpin it,
+   move/unassign it and check its placement. Search while its folder is collapsed,
+   open a message match, then clear search and confirm saved collapse choices return.
+   Repeat on mobile and another account. The sidebar checks use synthetic services;
+   live Supabase permissions and user local acceptance remain separate.
+
+Focused sidebar coverage is in `tests/test_sidebar.py`, `tests/browser/sidebar.cjs`
+and `tests/browser/sidebar_projects.cjs`; workspace, keyboard, New Chat, API-key and
+walkthrough suites provide related regressions. The new tree suite includes seven
+themes at 1440/390/320px, independent persisted disclosures, unavailable storage,
+two accounts, shared slow reads, failed refreshes, project CRUD/membership, archive
+isolation, nested role-filtered message jumps, pinned shortcuts and unique form IDs.
+
+The broader `tests/browser/new_chat.cjs` suite has 13 inherited composer-centering
+assertion failures (12 mobile theme/width combinations and one desktop). They were
+reproduced against the exact starting application snapshot at
+`d7cd79fd7e99c53c8684e6f1463df818961533bd`, with identical measured geometry before
+and after this sidebar change. They remain outside this navigation scope. Its old
+shortcuts-dialog assertion now checks the already-existing Tools/Keyboard Shortcuts
+section. No composer layout or shortcuts implementation was redesigned.

@@ -330,6 +330,17 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('mode')=='reset':
                 db.records=deepcopy(initial);fixture.projects.clear();fixture.members.clear();fixture.memories.clear();fixture.files.clear();fixture.grants.clear();fixture.objects.clear();fixture.private=True;fixture.schema=True;fixture.role='service_role';module.workspace_service.enabled=True
                 module.client.chats.create.reset_mock()
+            if data.get('mode')=='sidebar_seed':
+                db.records['users'][1]['password_hash']=generate_password_hash('offline-browser-only')
+                from uuid import UUID
+                ids=[str(UUID(int=i)) for i in (1,2,3)]
+                fixture.projects.update({ids[0]:dict(id=ids[0],user_id=1,name='Alpha <img src=x onerror=alert(1)>',version=1),ids[1]:dict(id=ids[1],user_id=1,name='Beta',version=1),ids[2]:dict(id=ids[2],user_id=2,name='FOREIGN PROJECT',version=1)})
+                row=deepcopy(db.records['conversations'][0]);row.update(id=3,title='Nested topic',is_pinned=False);db.records['conversations'].append(row)
+                row=deepcopy(row);row.update(id=4,title='Pinned project topic',is_pinned=True);db.records['conversations'].append(row)
+                row=deepcopy(row);row.update(id=5,title='Archived project topic',is_archived=True,is_pinned=False);db.records['conversations'].append(row)
+                row=deepcopy(row);row.update(id=6,user_id=2,title='FOREIGN CHAT',is_archived=False);db.records['conversations'].append(row)
+                fixture.members.update({3:ids[0],4:ids[0],5:ids[0],6:ids[2]})
+                db.records['messages'].append(dict(id=30,conversation_id=3,role='ai',content='Nested needle response',status=None,created_at='2026-10-23T10:00:01Z'))
             if data.get('mode')=='off':module.workspace_service.enabled=False
             if data.get('mode')=='public':fixture.private=False
             if data.get('mode')=='missing':fixture.schema=False

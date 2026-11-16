@@ -27,6 +27,7 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER))return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
       try {
@@ -85,7 +86,7 @@ async function main() {
         return {expected:(bar.getBoundingClientRect().bottom+parseFloat(getComputedStyle(bar).marginBottom)+innerHeight-parseFloat(getComputedStyle(main).paddingBottom))/2,
           actual:(box.top+box.bottom)/2,greetingBottom:greeting.bottom,boxTop:box.top};
       });
-      assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area');
+      assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area '+JSON.stringify(alignment));
       assert.ok(alignment.greetingBottom<=alignment.boxTop+1,'welcome text overlaps composer');
     }
     for(const theme of ['dark','light','espresso','aqua','forest','plum']) {
@@ -691,8 +692,9 @@ async function main() {
           await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
           if(width<700)await page.locator('#sidebar-close').click();
           await page.keyboard.press('Alt+/');
-          await page.getByRole('dialog',{name:'Keyboard shortcuts'}).waitFor();
-          assert.equal(await page.locator('dialog[open]').count(),1);
+          await page.locator('#tools-sidebar').waitFor();
+          assert.equal(await page.locator('#keyboard-shortcuts-guide').evaluate(e=>e.open),true);
+          assert.equal(await page.locator('dialog[open]').count(),0);
           await page.keyboard.press('Escape');
         }
       });

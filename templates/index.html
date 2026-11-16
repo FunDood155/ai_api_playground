@@ -110,21 +110,24 @@
                         {% endfor %}
                     </section>
                 {% else %}
-                    {% set pinned = conversations | selectattr("is_pinned") | list %}
-                    {% if pinned %}
-                        <section data-conversation-group aria-labelledby="pinned-heading">
-                            <h4 id="pinned-heading">Pinned</h4>
-                            {% for conversation in pinned %}
-                                {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
-                            {% endfor %}
-                        </section>
-                    {% endif %}
-                    <section id="recent-conversations" data-conversation-group aria-labelledby="recent-heading">
-                        <h4 id="recent-heading">Recent</h4>
-                        {% for conversation in conversations | rejectattr("is_pinned") %}
-                            {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
-                        {% endfor %}
+                    {% for group, label in [('pinned', 'Pinned'), ('projects', 'Projects'), ('recent', 'Recent')] %}
+                    <section id="{{ 'recent-conversations' if group == 'recent' else group + '-conversations' }}" data-conversation-group data-sidebar-group="{{ group }}" aria-labelledby="{{ group }}-heading">
+                        <h4 id="{{ group }}-heading"><button type="button" class="sidebar-group-toggle" data-sidebar-toggle="{{ group }}" aria-expanded="true" aria-controls="sidebar-{{ group }}-content">{{ label }}<span class="sidebar-chevron" aria-hidden="true">⌄</span></button></h4>
+                        <div id="sidebar-{{ group }}-content">
+                            {% if group == 'projects' %}
+                                <p id="sidebar-project-status" class="conversation-list-note" role="status">Loading projects…</p>
+                                <div id="sidebar-project-folders"></div>
+                            {% else %}
+                                {% for conversation in conversations %}
+                                    {% if (group == 'pinned' and conversation.is_pinned) or (group == 'recent' and not conversation.is_pinned) %}
+                                        {{ conversation_row(conversation, conversation_id, sidebar_view, csrf_token) }}
+                                    {% endif %}
+                                {% endfor %}
+                                <p class="conversation-list-note" data-sidebar-empty="{{ group }}" hidden>{{ 'No pinned chats.' if group == 'pinned' else 'No recent chats.' }}</p>
+                            {% endif %}
+                        </div>
                     </section>
+                    {% endfor %}
                 {% endif %}
                 <p id="search-empty" hidden>No matching conversations.</p>
             </div>
@@ -151,9 +154,9 @@
                 Dashboard
             </a>
 
-            <button type="button" class="account-menu-item">
-                <span>🧠</span>
-                Memory
+            <button type="button" id="workspace-launch" class="account-menu-item workspace-launch" aria-controls="workspace-dialog" aria-expanded="false">
+                <span aria-hidden="true">🧠</span>
+                <span data-workspace-launch-label>Memory &amp; Projects</span>
             </button>
 
             <button type="button" class="account-menu-item">
@@ -913,6 +916,7 @@
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='welcome_messages.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
+<script src="{{ url_for('static', filename='sidebar_projects.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>

@@ -2676,3 +2676,21 @@ html[data-theme] .chat > .user-message > .user-message-actions {
     #user-prompt-position { font-size:9px; }
 }
 @media (prefers-reduced-motion:reduce) { .prompt-navigation-target { transition:none; } }
+
+/* Compact account-scoped sidebar disclosures; all seven themes use existing tokens. */
+.sidebar-group-toggle,.sidebar-project-toggle,.sidebar-project-manage { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
+.sidebar-group-toggle { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:32px; padding:3px 0; text-align:left; font-size:11px; letter-spacing:.09em; text-transform:uppercase; }
+.sidebar-chevron { flex:none; margin-left:5px; transform:rotate(0); }
+[aria-expanded="false"]>.sidebar-chevron { transform:rotate(-90deg); }
+.sidebar-project-header { display:flex; align-items:center; min-width:0; gap:2px; }
+.sidebar-project-toggle { display:flex; align-items:center; gap:6px; text-align:left; min-width:0; flex:1; min-height:36px; padding:5px 8px; font-size:13px; }
+.sidebar-project-name { min-width:0; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sidebar-project-manage { flex:none; min-width:32px; min-height:36px; padding:4px; color:var(--muted); border-radius:6px; }
+.sidebar-project-toggle:hover,.sidebar-project-manage:hover,.sidebar-group-toggle:hover { color:var(--text); background:var(--accent-soft); border-radius:6px; }
+.sidebar-group-toggle:focus-visible,.sidebar-project-toggle:focus-visible,.sidebar-project-manage:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:6px; }
+[data-project-chats] { margin-left:12px; border-left:1px solid var(--border); padding-left:3px; }
+[data-project-chats] .conversation-row>a { min-width:0; }
+.sidebar-folder-icon { flex:none; width:16px; height:16px; color:var(--muted); }
+@media(pointer:coarse) { .sidebar-group-toggle,.sidebar-project-toggle,.sidebar-project-manage { min-height:44px; } }
+
+.sidebar-project-manage svg { width:14px; height:14px; vertical-align:middle; }

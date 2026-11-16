@@ -32,9 +32,6 @@
 .workspace-empty{padding:12px 0;}
 #workspace-dialog .workspace-subtle{font-size:11px;background:transparent;margin-bottom:8px;}
 #workspace-file-preview,#workspace-recipient-order{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;}
-#workspace-sidebar{font-size:12px;margin:8px 0;}
-#workspace-sidebar-list{max-height:140px;overflow:auto;}
-#workspace-sidebar-list button{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px;display:block;width:100%;text-align:left;margin:4px 0;overflow-wrap:anywhere;}
 .workspace-save-response{opacity:0;}
 .ai-message:hover .workspace-save-response,.ai-message:focus-within .workspace-save-response{opacity:1;}
 #workspace-attachment{font-size:11px;overflow-wrap:anywhere;}
@@ -44,9 +41,7 @@
 @media(hover:none),(pointer:coarse),(any-pointer:coarse){.workspace-save-response{opacity:1;}}
 @keyframes workspace-reveal{from{transform:translateX(18px);opacity:.5;}to{transform:translateX(0);opacity:1;}}
 @media(prefers-reduced-motion:reduce){#workspace-dialog{animation:none;}}
-body:has(#walkthrough-dialog[open]) #workspace-sidebar{display:none;}
 
-#workspace-sidebar-list button[aria-pressed=true]{border-color:var(--accent);}
 
 /* Consistent drawer alignment without changing its structure or destinations. */
 #workspace-dialog button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;line-height:1.25;max-width:100%;vertical-align:middle;}

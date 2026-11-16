@@ -27,6 +27,7 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER))return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
       try {
@@ -42,7 +43,7 @@ async function main() {
         });
         const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
         await run(page,context);assert.deepEqual(errors,[]);passed++;console.log('PASS '+name);
-      } catch(e) {failed++;console.error('FAIL '+name+': '+e.message);}
+      } catch(e) {failed++;console.error('FAIL '+name+': '+e.stack);}
       finally {await context.close();}
     }
     let cookies;
@@ -258,7 +259,7 @@ async function main() {
       await act('Pin');
       assert.equal(await row.evaluate(e=>e.closest('section').getAttribute('aria-labelledby')),'pinned-heading');
       await page.reload();assert.equal(await prompt.inputValue(),'Draft survives archive');
-      await act('Unpin');assert.equal(await page.locator('#pinned-heading').count(),0);
+      await act('Unpin');assert.equal(await page.locator('#pinned-heading').count(),1);assert.equal(await page.locator('#sidebar-pinned-content .conversation-item').count(),0);
       await act('Pin');await act('Archive');
       assert.equal(page.url(),base+'/');
       assert.equal(await row.count(),0);
@@ -367,7 +368,8 @@ async function main() {
         await popup(page).getByRole('button',{name,exact:true}).click();
         await nav;
         const expected=await list.evaluate((e,p)=>p.restore?Math.min(p.before,e.scrollHeight-e.clientHeight):0,{before,restore});
-        await page.waitForFunction(expected=>Math.abs(document.querySelector('.conversation-list').scrollTop-expected)<=2,expected,{timeout:3000});
+        try {await page.waitForFunction(expected=>Math.abs(document.querySelector('.conversation-list').scrollTop-expected)<=2,expected,{timeout:3000});}
+        catch(error){throw Error(name+' expected '+expected+' actual '+await list.evaluate(e=>e.scrollTop)+' URL '+page.url());}
         return before;
       }
       await page.goto(base+'/?conversation_id=500');

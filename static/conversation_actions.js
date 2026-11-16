@@ -33,22 +33,25 @@
             list.scrollTop = Math.min(saved.top, Math.max(0, list.scrollHeight - list.clientHeight));
         };
 
-        // Cached search results may already provide enough height. Otherwise
-        // let the first fresh result render, but yield immediately to user input.
-        if (document.getElementById("conversation-search").value.trim().length < 2 ||
-            list.scrollHeight - list.clientHeight >= saved.top) {
-            apply();
-            return;
-        }
+        // Project grouping arrives asynchronously. Preserve the one-shot offset
+        // through that layout change too, but yield immediately to user input.
+        let projectsPending = Boolean(window.tarvxSidebarProjects && !window.tarvxSidebarProjects.ready());
+        let searchPending = document.getElementById("conversation-search").value.trim().length >= 2 &&
+            list.scrollHeight - list.clientHeight < saved.top;
+        if (!searchPending) apply();
+        if (!projectsPending && !searchPending) return;
         const listeners = new AbortController();
         const options = { signal: listeners.signal, capture: true };
-        const finish = () => {
-            clearTimeout(deadline);
-            listeners.abort();
+        const finish = () => { clearTimeout(deadline); listeners.abort(); };
+        const settle = event => {
+            if (event.type === "sidebar-search-settled") searchPending = false;
+            if (event.type === "sidebar-projects-settled") projectsPending = false;
+            if (!searchPending) apply();
+            if (!projectsPending && !searchPending) finish();
         };
-        const restore = () => { finish(); apply(); };
-        const deadline = setTimeout(restore, 1500);
-        document.addEventListener("sidebar-search-settled", restore, options);
+        const deadline = setTimeout(() => { finish(); apply(); }, projectsPending ? 11000 : 1500);
+        document.addEventListener("sidebar-search-settled", settle, options);
+        document.addEventListener("sidebar-projects-settled", settle, options);
         for (const type of ["pointerdown", "wheel", "keydown", "touchstart"]) {
             window.addEventListener(type, finish, { ...options, passive: true });
         }

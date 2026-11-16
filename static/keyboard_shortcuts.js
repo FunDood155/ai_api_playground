@@ -33,7 +33,11 @@
 
     function adjacentConversation(step) {
         // Real conversation links are direct children of the row; search previews are not.
-        const links = Array.from(sidebar.querySelectorAll(".conversation-row > a")).filter(available);
+        const seen = new Set();
+        const links = Array.from(sidebar.querySelectorAll(".conversation-row > a")).filter(link => {
+            if (!available(link) || seen.has(link.href)) return false;
+            seen.add(link.href); return true;
+        });
         const active = links.findIndex(link => link.matches('[aria-current="page"]'));
         const neighbor = active === -1 ? null : links[active + step];
         return !!neighbor && navigate(() => click(neighbor));

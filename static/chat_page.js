@@ -1151,6 +1151,7 @@ if (
             group.hidden = Boolean(query && !group.querySelector(".conversation-item:not([hidden])"));
         });
 
+        window.tarvxSidebarProjects?.search(query);
         if (!query || matchCount > 0) {
             searchEmpty.hidden = true;
             return;
@@ -1169,6 +1170,8 @@ if (
         }
     }
 
+
+    document.addEventListener("sidebar-projects-updated", () => updateConversationSearch());
 
     // Called whenever the search input changes
     function updateConversationSearch(immediate = false) {
@@ -2922,7 +2925,7 @@ if (
                     renameForm.id = "rename-form-" + conversationId;
                     renameForm.action = "/rename-conversation/" + conversationId;
                     renameForm.elements.title.defaultValue = conversationTitle;
-                    recent.querySelector("h4").after(item);
+                    (document.getElementById("sidebar-recent-content") || recent).prepend(item);
                     document.querySelectorAll(".conversation-item [name=return_conversation_id]").forEach(input => {
                         input.value = conversationId;
                     });

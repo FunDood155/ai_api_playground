@@ -89,6 +89,17 @@ class SidebarTests(unittest.TestCase):
         self.assertNotIn(b'id="pinned-heading"', response.data)
         self.assertIn(b'Back to conversations', response.data)
 
+    def test_group_controls_and_unique_account_launcher_without_standalone_workspace(self):
+        _, response = self.parse('/')
+        html=response.get_data(as_text=True)
+        for name in ('pinned','projects','recent'):
+            self.assertIn(f'data-sidebar-toggle="{name}" aria-expanded="true" aria-controls="sidebar-{name}-content"',html)
+        self.assertEqual(html.count('id="workspace-launch"'),1)
+        self.assertNotIn('id="workspace-sidebar"',html)
+        self.assertIn('data-workspace-launch-label>Memory &amp; Projects',html)
+        _, response=self.parse('/?view=archived')
+        self.assertNotIn('data-sidebar-toggle=',response.get_data(as_text=True))
+
     def test_delete_requires_confirmation_script(self):
         _, response = self.parse('/?conversation_id=1')
         html = response.get_data(as_text=True)
