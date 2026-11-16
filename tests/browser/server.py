@@ -337,7 +337,10 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             return jsonify(files=list(fixture.files.values()),memories=list(fixture.memories.values()),projects=list(fixture.projects.values()),history=history,grants=list(fixture.grants.values()))
     if api_keys:
         import base64
-        from key_fixture import KeyDatabase
+        from key_fixture import KeyDatabase, authorization_client
+        from personal_key_authorization import PROMPT, AuthorizationLimiter
+        from groq_provider import GroqHTTPError
+        from user_api_keys import encrypt_key
         keys=KeyDatabase()
         module.key_service.database=lambda:keys
         module.key_service.environment={'TARVX_API_KEY_MASTER_KEY':base64.urlsafe_b64encode(b'test'*8).decode(),'TARVX_API_KEYS_ACTIVATED':'1'}
@@ -345,17 +348,46 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         for name in ('groq_client','openrouter_client'):
             adapter=getattr(module,name)
             adapter.generate=lambda history,prompt,instruction=None,model_id=None,max_tokens=None,timeout=None,adapter=adapter:adapter.chat(history,instruction,model_id).send_message(prompt)
-        module.key_service.personal_client=lambda provider,key:module.key_service.app_clients()[provider]
+        verification={'mode':'success','calls':0}
+        def personal_factory(provider,key):
+            client=authorization_client(provider,key)
+            delegate=module.key_service.app_clients()[provider]
+            original=client.generate.side_effect
+            original_gemini=client.models.generate_content.side_effect
+            def check():
+                verification['calls']+=1
+                if verification['mode']=='slow':
+                    import time
+                    time.sleep(0.6)
+                if key!='synthetic-browser-personal-key-only' or verification['mode']=='invalid':raise GroqHTTPError(401)
+                if verification['mode']=='quota':raise GroqHTTPError(429)
+            def generate(*a,**kw):
+                if len(a)>1 and a[1]==PROMPT:check();return original(*a,**kw)
+                return delegate.generate(*a,**kw)
+            def gemini(**kw):
+                if kw.get('contents')==PROMPT:check();return original_gemini(**kw)
+                return delegate.models.generate_content(**kw)
+            client.generate.side_effect=generate;client.models.generate_content.side_effect=gemini
+            if hasattr(delegate,'chat'):client.chat=delegate.chat
+            if hasattr(delegate,'chats'):client.chats=delegate.chats
+            return client
+        module.key_service.personal_client=personal_factory
+        module.key_service.verification_client=personal_factory
         @module.app.post('/__test__/keys')
         def key_control():
             from flask import request,jsonify,session
             data=request.get_json(silent=True) or {}
-            if data.get('reset'):keys.rows.clear();keys.installed=True;keys.failure=False;module.key_service.app_available=lambda p:True
+            if data.get('reset'):
+                keys.rows.clear();keys.installed=True;keys.failure=False;module.key_service.app_available=lambda p:True
+                module.key_service.authorization_limiter=AuthorizationLimiter();verification.update(mode='success',calls=0)
+            if 'verification' in data:verification['mode']=data['verification']
+            if data.get('legacy'):
+                provider=data['legacy'];keys.rows[1,provider]=dict(user_id=1,provider=provider,mode='personal',version=1,ciphertext=encrypt_key(module.key_service.cipher(),1,provider,'synthetic-browser-personal-key-only'))
             if 'missing_apps' in data:
                 missing=set(data['missing_apps']);module.key_service.app_available=lambda p:p not in missing
             if data.get('missing'):keys.installed=False
             if data.get('failure'):keys.failure=True
-            return jsonify(ok=True)
+            return jsonify(ok=True,calls=verification['calls'])
     return module.app
 
 

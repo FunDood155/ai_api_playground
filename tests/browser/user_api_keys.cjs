@@ -8,16 +8,16 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
  async function open(page){await login(page);await reset(page);await page.goto(base+'/?conversation_id=1');await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();}
  const card=(page,name)=>page.locator('.api-key-card').filter({has:page.getByRole('heading',{name,exact:true})});
  async function mode(page,name,label){await card(page,name).getByRole('button',{name:label,exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));}
- async function save(page,name){const c=card(page,name);await c.getByRole('button',{name:/Add personal key/}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Save key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));}
- await scenario('write-only save keeps TARVX mode, personal selection and remove confirmation',async page=>{
+ async function save(page,name){const c=card(page,name);await c.getByRole('button',{name:/Add personal key/}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Authorized using'));}
+ await scenario('authorized save selects My Key, write-only settings and remove confirmation',async page=>{
   await open(page);const c=card(page,'GroqCloud');assert(await c.getByRole('button',{name:'My Key',exact:true}).isDisabled());
-  await save(page,'GroqCloud');assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.equal(await c.locator('input').inputValue(),'');
+  await save(page,'GroqCloud');assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert.equal(await c.locator('input').inputValue(),'');
   const publicState=await page.evaluate(async()=>{const r=await fetch('/account/api-keys');return {body:await r.text(),cache:r.headers.get('cache-control')};});assert(!publicState.body.includes(secret));assert(!publicState.body.includes('ciphertext'));assert.match(publicState.cache,/no-store/);
-  await mode(page,'GroqCloud','My Key');await c.getByRole('button',{name:'Remove',exact:true}).click();await page.getByRole('button',{name:'Remove key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.match(await c.innerText(),/No personal key/);
+  await c.getByRole('button',{name:'Remove',exact:true}).click();await page.getByRole('button',{name:'Remove key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.match(await c.innerText(),/No personal key/);
  });
- await scenario('explicit Save and use bootstraps a personal key without app keys and protects last usable provider',async page=>{
+ await scenario('Authorize and Save bootstraps a personal key without app keys and protects last usable provider',async page=>{
   await open(page);await page.evaluate(async()=>fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({missing_apps:['gemini','groq','openrouter']})}));await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();
-  const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Save & use My Key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert(await c.getByRole('button',{name:'Disable',exact:true}).isDisabled());
+  const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Authorized using'));assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert(await c.getByRole('button',{name:'Disable',exact:true}).isDisabled());
  });
  await scenario('Disable filters composer and backups, preserves draft, blocks third disabled',async page=>{
   await open(page);await page.evaluate(()=>document.getElementById('prompt-input').value='Preserve my draft');await mode(page,'GroqCloud','Disable');await mode(page,'OpenRouter','Disable');
@@ -42,8 +42,39 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   await open(page);await page.locator('#api-keys-close').click();await page.evaluate(async()=>{const state=await(await fetch('/account/api-keys')).json();await fetch('/account/api-keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({provider:'groq',action:'mode',mode:'disabled',revision:state.revision})});});
   await page.locator('#prompt-input').fill('Stale draft');await page.locator('#send-button').click();await page.waitForFunction(()=>document.getElementById('fallback-status').textContent.includes('settings changed'));assert.equal(await page.locator('#prompt-input').inputValue(),'Stale draft');
  });
- for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1440])await scenario('key manager '+theme+' '+width+' geometry, keyboard and theme colors',async page=>{
+
+ async function control(page,data){return page.evaluate(async data=>(await fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).json(),data);}
+ async function reopen(page){await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();}
+ await scenario('Cancel clears input; editor has exactly Cancel and Authorize & Save',async page=>{
+  await open(page);const c=card(page,'Google Gemini');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);
+  assert.deepEqual(await c.locator('form button').allTextContents(),['Cancel','Authorize & Save']);await c.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await c.locator('input').inputValue(),'');assert.equal((await control(page,{})).calls,0);
+ });
+ await scenario('invalid plausible key cannot save, replace or unlock My Key',async page=>{
+  await open(page);await save(page,'Google Gemini');await mode(page,'GroqCloud','Disable');await mode(page,'OpenRouter','Disable');
+  const before=await page.evaluate(async()=>(await fetch('/account/api-keys')).json());const c=card(page,'Google Gemini');await c.getByRole('button',{name:'Replace key',exact:true}).click();await c.locator('input').fill('plausible-but-invalid-key');await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('Key rejected'));
+  assert.equal(await c.locator('input').inputValue(),'');assert.equal((await page.evaluate(async()=>(await fetch('/account/api-keys')).json())).revision,before.revision);assert.equal((await control(page,{})).calls,2);
+ });
+ await scenario('legacy selected key stays stored but unusable until explicit Reauthorize',async page=>{
+  await open(page);await control(page,{legacy:'groq'});await reopen(page);const c=card(page,'GroqCloud');assert.match(await c.innerText(),/Verification needed/);assert(await c.getByRole('button',{name:'My Key',exact:true}).isDisabled());await c.getByRole('button',{name:'Reauthorize',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Authorized using'));assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');
+ });
+ await scenario('quota is inconclusive, no save or automatic retry',async page=>{
+  await open(page);await control(page,{verification:'quota'});const c=card(page,'OpenRouter');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('quota'));assert.match(await c.innerText(),/No personal key/);assert.equal((await control(page,{})).calls,1);
+ });
+ await scenario('one in-flight authorization survives close without duplicate submit',async page=>{
+  await open(page);await control(page,{verification:'slow'});const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();assert(await c.getByRole('button',{name:'Authorize & Save',exact:true}).isDisabled());await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Authorized using'));assert.equal((await control(page,{})).calls,1);
+ });
+ await scenario('lost save acknowledgement reports unknown and reads state without resubmitting',async page=>{
+  await open(page);let posts=0;
+  await page.route('**/account/api-keys',async route=>{
+   if(route.request().method()!=='POST')return route.continue();posts++;
+   await route.fetch();await route.abort('failed');
+  });
+  const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('outcome could not be confirmed'));
+  assert.equal(posts,1);assert.match(await c.innerText(),/Authorized using/);assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert.equal((await control(page,{})).calls,1);
+ });
+ for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,390,1440])await scenario('key manager '+theme+' '+width+' geometry, keyboard and theme colors',async page=>{
   await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const d=page.locator('#api-keys-dialog');const box=await d.boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);assert(await d.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  const c=card(page,'Google Gemini');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);assert.equal(await c.locator('input').getAttribute('type'),'password');assert(await c.locator('form').evaluate(n=>n.scrollWidth<=n.clientWidth+1));await c.getByRole('button',{name:'Cancel',exact:true}).focus();await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Authorize & Save');
   const colors=await d.evaluate(n=>{const c=getComputedStyle(n);return[c.color,c.backgroundColor];});assert.notEqual(colors[0],colors[1]);if(process.env.KEYS_SCREENSHOT_DIR&&theme==='tarvx')await page.screenshot({path:process.env.KEYS_SCREENSHOT_DIR+'/keys-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await d.isVisible(),false);
  },{viewport:{width,height:900}});
 }}).then(code=>{process.exitCode=code;}).catch(e=>{console.error(e);process.exitCode=1;});

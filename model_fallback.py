@@ -1,3 +1,4 @@
+from provider_error_policy import authentication_rejected
 """Model catalog and bounded fallback policy for AI API Playground.
 
 No network or database dependencies: functions can be unit-tested locally.
@@ -206,6 +207,8 @@ def run_model_fallback(model_ids, invoke):
                 "status_code": code,
                 "elapsed_ms": round((perf_counter() - start) * 1000),
             })
+            if authentication_rejected(exc):
+                attempts[-1]["credential_rejected"] = True
             if isinstance(exc, ModelUnavailable):
                 attempts[-1]["result"] = "unavailable"
                 raise ModelAttemptsFailed(code, attempts, "provider_unavailable") from None
@@ -296,9 +299,12 @@ def _last_model_error(error):
     return "The AI service is temporarily unavailable across the attempted models.", 503
 
 
-def friendly_model_error(error):
+def friendly_model_error(error, personal_providers=()):
     last = error.attempts[-1].get("model_id") if error.attempts else None
     label = MODEL_CATALOG.get(last, {}).get("label", "Selected model")
+    if error.attempts and error.attempts[-1].get("credential_rejected") and model_provider(last) in personal_providers:
+        provider = {"gemini":"Gemini", "groq":"GroqCloud", "openrouter":"OpenRouter"}[model_provider(last)]
+        return "Your personal " + provider + " API key was rejected. Review My API Keys.", 403
     if error.reason == "provider_unavailable":
         message, status = label + " is not configured on this server. No request was sent to this model. Configure it privately or change Custom backups.", 503
     else:

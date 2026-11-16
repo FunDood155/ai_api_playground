@@ -1,4 +1,5 @@
 """One fixed OpenRouter text-chat endpoint. No SDK, redirects, retries or raw payload logs."""
+from provider_error_policy import http_error_flags
 import json
 import re
 from types import SimpleNamespace
@@ -13,8 +14,9 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class OpenRouterHTTPError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, model_rejected=False):
         self.code = code
+        self.model_rejected = model_rejected
         super().__init__('OpenRouter rejected the request.')
 
 
@@ -102,12 +104,13 @@ class OpenRouterProvider:
             for source,target in [('prompt_tokens','prompt_token_count'),('completion_tokens','candidates_token_count'),('total_tokens','total_token_count')]:
                 value=usage.get(source)
                 if type(value) is int and value>=0:normalized[target]=value
-            return SimpleNamespace(text=text, model_version=data['model'], usage_metadata=SimpleNamespace(**normalized))
+            return SimpleNamespace(text=text, model_version=data['model'], finish_reason=choice['finish_reason'], authorization_final=not any(message.get(k) for k in ('refusal','tool_calls','function_call')), usage_metadata=SimpleNamespace(**normalized))
         except HTTPError as error:
             code=error.code
+            rejected=http_error_flags(error,"openrouter")
             error.close()
             if code in {400,401,402,403,404,422,429} or 500 <= code <= 599:
-                raise OpenRouterHTTPError(code) from None
+                raise OpenRouterHTTPError(code, model_rejected=rejected) from None
             raise OpenRouterUnknownOutcome('OpenRouter completion could not be confirmed.') from None
         except OpenRouterHTTPError:
             raise

@@ -1,6 +1,6 @@
 """Owner-scoped, write-only credentials and immutable per-request routing snapshots.
 
-No provider calls when saving. Only version counters (never keys/ciphertexts) leave
+Provider authorization is required before any new or replacement key is saved. Only version counters (never keys/ciphertexts) leave
 this module. Only a fresh unactivated missing table permits legacy app sources;
 activated/schema read failures close routing rather than accidentally overriding a previously selected personal source.
 """
@@ -12,7 +12,7 @@ import secrets
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from flask import g, jsonify, request, session
+from flask import g, jsonify, request, session, has_request_context
 from google import genai
 from google.genai import types
 from model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts
@@ -21,6 +21,7 @@ from openrouter_provider import OpenRouterProvider
 from groq_speech import GroqSpeech
 from groq_transcription import GroqTranscription
 from security_controls import valid_csrf
+from personal_key_authorization import authorize, AuthorizationError, AuthorizationLimiter, gemini_authorization_client
 
 PROVIDERS = ('gemini', 'groq', 'openrouter')
 MODES = ('app', 'personal', 'disabled')
@@ -66,14 +67,44 @@ def encrypt_key(cipher, uid, provider, value):
     return 'v1.' + base64.urlsafe_b64encode(nonce + payload).decode()
 
 
-def decrypt_key(cipher, uid, provider, value):
+AUTHORIZED_MAGIC = b'\x00TARVX-authorized-2\x00'
+
+
+def encrypt_authorized_key(cipher, uid, provider, key, model):
+    raw = validate_key(key).encode('ascii')
+    if model_provider(model) != provider:
+        raise KeySettingsError('Invalid authorization model.')
+    # Binary payload avoids JSON escaping expansion for the existing 6000-char
+    # SQL limit. A different AAD domain prevents old chosen plaintext being proof.
+    body = AUTHORIZED_MAGIC + len(raw).to_bytes(2, 'big') + raw + model.encode('ascii')
+    nonce = secrets.token_bytes(12)
+    encrypted = cipher.encrypt(nonce, body, aad(uid, provider) + b'/authorized/v2')
+    return 'v1.' + base64.urlsafe_b64encode(nonce + encrypted).decode()
+
+
+def credential_envelope(cipher, uid, provider, value):
     try:
-        if not isinstance(value, str) or not value.startswith('v1.') or len(value) > 6000:
+        if not isinstance(value,str) or not value.startswith('v1.') or len(value)>6000:
             raise ValueError
-        raw = base64.b64decode(value[3:], altchars=b'-_', validate=True)
-        return validate_key(cipher.decrypt(raw[:12], raw[12:], aad(uid, provider)).decode())
+        raw=base64.b64decode(value[3:],altchars=b'-_',validate=True)
+        try:
+            body=cipher.decrypt(raw[:12],raw[12:],aad(uid,provider)+b'/authorized/v2')
+        except Exception:
+            legacy=cipher.decrypt(raw[:12],raw[12:],aad(uid,provider)).decode()
+            return validate_key(legacy), None
+        if not body.startswith(AUTHORIZED_MAGIC):raise ValueError
+        rest=body[len(AUTHORIZED_MAGIC):]
+        length=int.from_bytes(rest[:2],'big')
+        key=validate_key(rest[2:2+length].decode('ascii'))
+        model=rest[2+length:].decode('ascii')
+        if model_provider(model)!=provider:raise ValueError
+        return key,model
     except Exception:
         raise KeySettingsError('Personal key could not be unlocked. No TARVX key substitution was made.') from None
+
+
+def decrypt_key(cipher, uid, provider, value):
+    return credential_envelope(cipher,uid,provider,value)[0]
 
 
 def consent_prompt(prompt, revision):
@@ -98,11 +129,21 @@ class KeySnapshot:
                 raise KeySettingsError('Provider settings could not be verified.')
             self.rows[p] = row
         self.versions = {p: self.rows[p]['version'] for p in PROVIDERS}
-        self.revision = sha256(json.dumps([uid, self.versions], sort_keys=True).encode()).hexdigest()
+        self.revision = sha256(json.dumps(['authorized-2', uid, self.versions], sort_keys=True).encode()).hexdigest()
         self._clients = {}
 
+    def credential(self, provider):
+        return credential_envelope(self.service.cipher(),self.uid,provider,self.rows[provider]['ciphertext'])
+
+    def authorization_model(self, provider):
+        try:return self.credential(provider)[1]
+        except KeySettingsError:return None
+
     def personal_key(self, provider):
-        return decrypt_key(self.service.cipher(), self.uid, provider, self.rows[provider]['ciphertext'])
+        key,model=self.credential(provider)
+        if not model:
+            raise KeySettingsError('Verification needed. Reauthorize or replace this personal key in My API Keys.')
+        return key
 
     def usable(self, provider):
         row = self.rows[provider]
@@ -140,6 +181,9 @@ class KeySnapshot:
             encryption_ready = False
         return dict(revision=self.revision, management_ready=self.installed and encryption_ready and self.service.activated,
                     providers={p: dict(mode=r['mode'], saved=bool(r['ciphertext']), usable=self.usable(p),
+                        authorized=bool(self.authorization_model(p)), authorized_model=self.authorization_model(p),
+                        authorized_model_label=MODEL_CATALOG.get(self.authorization_model(p),{}).get('label'),
+                        verification_needed=bool(r['ciphertext']) and not bool(self.authorization_model(p)),
                         app_available=self.service.app_available(p)) for p, r in self.rows.items()},
                     eligible=self.eligible)
 
@@ -149,6 +193,7 @@ class UserKeyService:
         self.database, self.app_clients, self.app_available = database, app_clients, app_available
         self.environment = os.environ if environment is None else environment
         self._schema_seen = False
+        self.authorization_limiter = AuthorizationLimiter()
 
     @property
     def activated(self):
@@ -190,30 +235,39 @@ class UserKeyService:
         return genai.Client(api_key=key, http_options=types.HttpOptions(
             timeout=90000, retry_options=types.HttpRetryOptions(attempts=1)))
 
+    def verification_client(self, provider, key):
+        return gemini_authorization_client(key) if provider == 'gemini' else self.personal_client(provider,key)
+
     def change(self, uid, data):
         state = self.read(uid)
         if not self.activated:
             raise KeySettingsError("Personal key management is not activated by the operator.")
         if not state.installed:
             raise KeySettingsError('API key management needs the reviewed migration before activation.')
-        if not isinstance(data, dict) or set(data) - {'provider', 'action', 'mode', 'key', 'revision', 'confirm_app', 'select_personal'}:
+        if not isinstance(data, dict) or set(data) - {'provider', 'action', 'mode', 'key', 'revision', 'confirm_app'}:
             raise KeySettingsError('Invalid key settings request.')
         p, action = data.get('provider'), data.get('action')
-        if p not in PROVIDERS or action not in ('save', 'mode', 'remove') or data.get('revision') != state.revision:
+        if p not in PROVIDERS or action not in ('authorize', 'reauthorize', 'mode', 'remove') or data.get('revision') != state.revision:
             raise KeySettingsError('Settings changed or are invalid. Reload My API Keys and review again.')
-        expected_fields = {'provider', 'action', 'revision'} | ({'key'} if action == 'save' else
-            {'mode'} if action == 'mode' else {'confirm_app'})
-        if action == 'save' and 'select_personal' in data:
-            if type(data['select_personal']) is not bool:
-                raise KeySettingsError('Invalid personal source selection.')
-            expected_fields.add('select_personal')
+        expected_fields = {'provider', 'action', 'revision'} | ({'key'} if action == 'authorize' else
+            {'mode'} if action == 'mode' else {'confirm_app'} if action == 'remove' else set())
         if set(data) != expected_fields:
             raise KeySettingsError('Invalid key settings request fields.')
         row = dict(state.rows[p])
-        if action == 'save':
-            row['ciphertext'] = encrypt_key(self.cipher(), uid, p, data.get('key'))
-            if data.get('select_personal') is True:
+        if action in ('authorize', 'reauthorize'):
+            cipher = self.cipher()  # Must be ready before using anyone's quota.
+            key = validate_key(data.get('key')) if action == 'authorize' else state.credential(p)[0]
+            with self.authorization_limiter.claim(uid):
+                model = authorize(p,key,self.verification_client)
+                # The original entire-account revision must survive upstream work.
+                if has_request_context() and session.get('user_id') != uid:
+                    raise KeySettingsError('Account changed during authorization. Nothing was saved.')
+                latest = self.read(uid)
+                if latest.revision != state.revision:
+                    raise KeySettingsError('Settings changed during authorization. Nothing was saved. Reload and review again.')
+                row['ciphertext'] = encrypt_authorized_key(cipher,uid,p,key,model)
                 row['mode'] = 'personal'
+                return self._commit(uid,p,row,state)
         elif action == 'mode':
             if data.get('mode') not in MODES:
                 raise KeySettingsError('Choose TARVX Key, My Key or Disable.')
@@ -224,12 +278,15 @@ class UserKeyService:
                     raise KeySettingsError('Select another safe mode first, or explicitly confirm TARVX Key before removing this selected key.')
                 row['mode'] = 'app'
             row['ciphertext'] = None
+        return self._commit(uid,p,row,state)
+
+    def _commit(self,uid,p,row,state):
         prospective = KeySnapshot(self, uid, [], True)
         prospective.rows = {q: (row if q == p else dict(r)) for q, r in state.rows.items()}
         if row['mode'] == 'personal' and not prospective.usable(p):
-            raise KeySettingsError('Save an unlockable personal key before selecting My Key.')
+            raise KeySettingsError('Verification needed. Reauthorize or replace this personal key before selecting My Key.')
         if sum(r['mode'] == 'disabled' for r in prospective.rows.values()) > 2 or not prospective.eligible:
-            raise KeySettingsError('Keep at least one provider with a usable selected credential active. To add the first usable key, choose Save & use My Key.')
+            raise KeySettingsError('Keep at least one provider with a usable selected credential active. To add the first usable key, choose Authorize & Save.')
         try:
             # All-account versions + per-owner transaction lock prevent concurrent
             # final-provider disables and stale saves/removes, including other workers.
@@ -240,8 +297,11 @@ class UserKeyService:
             if result is not True:
                 raise ValueError
         except Exception:
-            raise KeySettingsError('Settings changed or could not be saved. Reload and review again.') from None
-        return self.read(uid).public()
+            raise KeySettingsError('Save outcome could not be confirmed. Reopen My API Keys and review current state before trying again.') from None
+        try:
+            return self.read(uid).public()
+        except Exception:
+            raise KeySettingsError('Save outcome could not be confirmed. Reopen My API Keys and review current state before trying again.') from None
 
     def auxiliary(self, prompt, instruction=None, max_tokens=8192, timeout=15000):
         state = self.current()
@@ -313,6 +373,8 @@ def install_user_keys(app, service):
             if request.method == 'GET':
                 return jsonify(service.read(session['user_id']).public())
             return jsonify(service.change(session['user_id'], request.get_json(silent=True)))
+        except AuthorizationError as error:
+            return jsonify(error=str(error), save_outcome='not_saved'), error.status
         except KeySettingsError as error:
             return jsonify(error=str(error)), 409
         except Exception:

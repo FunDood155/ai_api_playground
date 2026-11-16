@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from key_fixture import KeyDatabase
+from key_fixture import KeyDatabase, authorization_client
 from model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, model_provider, resolve_model_attempts
 from user_api_keys import (UserKeyService, KeySettingsError, master_cipher, encrypt_key,
     decrypt_key, consent_prompt)
@@ -24,8 +24,11 @@ KEY='synthetic-personal-provider-key-only'
 def service(db=None, available=None):
     db=db or KeyDatabase()
     clients={p:Mock(configured=True) for p in ('gemini','groq','openrouter')}
-    return UserKeyService(lambda:db,lambda:clients,lambda p:p in (available if available is not None else clients),
-        {'TARVX_API_KEY_MASTER_KEY':MASTER,'TARVX_API_KEYS_ACTIVATED':'1'}), db, clients
+    s=UserKeyService(lambda:db,lambda:clients,lambda p:p in (available if available is not None else clients),
+        {'TARVX_API_KEY_MASTER_KEY':MASTER,'TARVX_API_KEYS_ACTIVATED':'1'})
+    s.personal_client=authorization_client
+    s.verification_client=lambda p,k:s.personal_client(p,k)
+    return s,db,clients
 
 
 def mutate(s,provider,action,**kwargs):
@@ -66,7 +69,7 @@ class SettingsTests(TestCase):
         with self.assertRaises(KeySettingsError):self.s.read(1)
 
     def test_activated_or_previously_seen_schema_loss_never_substitutes_app_sources(self):
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='personal')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         self.db.installed=False
         with self.assertRaises(KeySettingsError):self.s.read(1)
         restarted,_,_=service(self.db)
@@ -75,18 +78,18 @@ class SettingsTests(TestCase):
         with self.assertRaises(KeySettingsError):self.s.read(1)
         fresh,db,_=service();fresh.environment.pop('TARVX_API_KEYS_ACTIVATED')
         self.assertFalse(fresh.read(1).public()['management_ready'])
-        with self.assertRaises(KeySettingsError):mutate(fresh,'groq','save',key=KEY)
+        with self.assertRaises(KeySettingsError):mutate(fresh,'groq','authorize',key=KEY)
 
-    def test_save_does_not_select_and_get_never_returns_secret_or_ciphertext(self):
-        view=mutate(self.s,'groq','save',key=KEY)
-        self.assertEqual(view['providers']['groq']['mode'],'app');self.assertTrue(view['providers']['groq']['saved'])
+    def test_authorize_selects_personal_and_get_never_returns_secret_or_ciphertext(self):
+        view=mutate(self.s,'groq','authorize',key=KEY)
+        self.assertEqual(view['providers']['groq']['mode'],'personal');self.assertTrue(view['providers']['groq']['saved'])
         ciphertext=self.db.rows[1,'groq']['ciphertext']
         self.assertNotIn(KEY,json.dumps(view));self.assertNotIn(ciphertext,json.dumps(view))
         self.assertNotIn('ciphertext',json.dumps(view));self.assertNotIn('version',json.dumps(view))
         self.assertFalse(self.s.read(2).public()['providers']['groq']['saved'])
 
     def test_personal_never_uses_app_client_and_wrong_master_does_not_substitute(self):
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='personal')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         personal=Mock()
         with patch.object(self.s,'personal_client',return_value=personal) as factory:
             self.assertIs(self.s.read(1).client('groq'),personal);factory.assert_called_once_with('groq',KEY)
@@ -97,9 +100,9 @@ class SettingsTests(TestCase):
         self.assertEqual(state.rows['groq']['mode'],'personal')
 
     def test_save_replace_remove_versions_sources_and_old_snapshot(self):
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='personal')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         before=self.s.read(1);revision=before.revision
-        mutate(self.s,'groq','save',key=KEY+'-replacement')
+        mutate(self.s,'groq','authorize',key=KEY+'-replacement')
         after=self.s.read(1);self.assertNotEqual(revision,after.revision)
         self.assertEqual(before.personal_key('groq'),KEY);self.assertEqual(after.personal_key('groq'),KEY+'-replacement')
         with self.assertRaises(KeySettingsError):mutate(self.s,'groq','remove',confirm_app=False)
@@ -108,20 +111,18 @@ class SettingsTests(TestCase):
         self.assertNotEqual(consent_prompt('Draft',revision),consent_prompt('Draft',after.revision))
 
     def test_disable_retains_key_and_missing_app_source_cannot_become_last(self):
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='disabled')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='disabled')
         self.assertEqual(self.s.read(1).personal_key('groq'),KEY)
         mutate(self.s,'openrouter','mode',mode='disabled')
         with self.assertRaises(KeySettingsError):mutate(self.s,'gemini','mode',mode='disabled')
-        limited,_,_=service(available=['groq']);mutate(limited,'groq','save',key=KEY)
+        limited,_,_=service(available=['groq']);mutate(limited,'groq','authorize',key=KEY)
         with self.assertRaises(KeySettingsError):mutate(limited,'groq','mode',mode='disabled')
-        no_app,_,_=service(available=['gemini']);mutate(no_app,'groq','save',key=KEY);mutate(no_app,'groq','mode',mode='personal')
+        no_app,_,_=service(available=['gemini']);mutate(no_app,'groq','authorize',key=KEY);mutate(no_app,'groq','mode',mode='personal')
         with self.assertRaises(KeySettingsError):mutate(no_app,'groq','remove',confirm_app=True)
 
     def test_explicit_atomic_save_and_select_bootstraps_without_any_app_key(self):
         s,db,_=service(available=[])
-        with self.assertRaises(KeySettingsError):mutate(s,'groq','save',key=KEY)
-        self.assertEqual(db.rows,{})
-        mutate(s,'groq','save',key=KEY,select_personal=True)
+        mutate(s,'groq','authorize',key=KEY)
         self.assertEqual(s.read(1).rows['groq']['mode'],'personal')
         self.assertEqual(len(s.read(1).eligible),3)
         with self.assertRaises(KeySettingsError):mutate(s,'groq','remove',confirm_app=True)
@@ -129,7 +130,7 @@ class SettingsTests(TestCase):
     def test_personal_mode_requires_saved_and_mutations_reject_spoofed_fields(self):
         with self.assertRaises(KeySettingsError):mutate(self.s,'groq','mode',mode='personal')
         for change in [dict(provider='paid',action='mode',mode='app'),dict(provider='groq',action='mode',mode='bad'),
-                       dict(provider='groq',action='save',key=KEY,user_id=2),dict(provider='groq',action='mode',mode='app',key=KEY)]:
+                       dict(provider='groq',action='authorize',key=KEY,user_id=2),dict(provider='groq',action='mode',mode='app',key=KEY)]:
             with self.assertRaises(KeySettingsError):self.s.change(1,dict(change,revision=self.s.read(1).revision))
         for uid in [True,0,'1',None,-1]:
             with self.assertRaises(KeySettingsError):self.s.read(uid)
@@ -143,7 +144,7 @@ class SettingsTests(TestCase):
         with ThreadPoolExecutor(2) as pool:results=list(pool.map(disable,['groq','gemini']))
         self.assertEqual(sorted(results),[False,True]);self.assertTrue(self.s.read(1).eligible)
         self.db.before_write=None
-        old=self.s.read(1).revision;mutate(self.s,'groq','save',key=KEY)
+        old=self.s.read(1).revision;mutate(self.s,'groq','authorize',key=KEY)
         with self.assertRaises(KeySettingsError):self.s.change(1,dict(provider='groq',action='remove',confirm_app=False,revision=old))
         self.assertEqual(self.s.read(1).personal_key('groq'),KEY)
 
@@ -165,7 +166,7 @@ class SettingsTests(TestCase):
 
     def test_auxiliary_uses_one_highest_eligible_owner_source_without_history(self):
         mutate(self.s,'gemini','mode',mode='disabled')
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='personal')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         personal=Mock();personal.generate.return_value=SimpleNamespace(text='Improved draft')
         from flask import Flask,session
         app=Flask(__name__);app.secret_key='synthetic'
@@ -206,7 +207,7 @@ class AudioExceptionTests(TestCase):
             primary=Mock(configured=True);primary.generate.side_effect=failure;app=Mock(configured=True)
             with self.assertRaises(type(failure)):AudioAction(primary,app,True,'r').generate('Hello')
             app.generate.assert_not_called()
-        s,db,clients=service();mutate(s,'groq','save',key=KEY);mutate(s,'groq','mode',mode='disabled')
+        s,db,clients=service();mutate(s,'groq','authorize',key=KEY);mutate(s,'groq','mode',mode='disabled')
         from flask import Flask,session
         app=Flask(__name__);app.secret_key='synthetic'
         with app.test_request_context('/'):
@@ -225,6 +226,8 @@ class KeyRouteTests(TestCase):
         self.module.key_service.database=self.s.database
         self.module.key_service.environment=self.s.environment
         self.module.key_service.app_available=self.s.app_available
+        self.module.key_service.personal_client=authorization_client
+        self.module.key_service.verification_client=lambda p,k:self.module.key_service.personal_client(p,k)
         self.user=self.module.app.test_client()
         with self.user.session_transaction() as session:session.update(user_id=1,dashboard_csrf='synthetic-token')
     def post(self,**data):return self.user.post('/account/api-keys',json=data,headers={'X-CSRF-Token':'synthetic-token'})
@@ -233,7 +236,7 @@ class KeyRouteTests(TestCase):
         self.assertEqual(self.user.post('/account/api-keys',json={}).status_code,403)
         view=self.user.get('/account/api-keys?user_id=2');self.assertEqual(view.status_code,200)
         self.assertIn('no-store',view.headers['Cache-Control'])
-        r=self.post(provider='groq',action='save',key=KEY,revision=view.json['revision'])
+        r=self.post(provider='groq',action='authorize',key=KEY,revision=view.json['revision'])
         self.assertEqual(r.status_code,200,r.json)
         for response in [r,self.user.get('/account/api-keys')]:
             self.assertNotIn(KEY,response.get_data(as_text=True));self.assertNotIn('ciphertext',response.get_data(as_text=True))
@@ -241,9 +244,9 @@ class KeyRouteTests(TestCase):
         self.assertFalse(self.user.get('/account/api-keys').json['providers']['groq']['saved'])
     def test_stale_revision_spoofing_tls_and_oversize_reject_without_writes(self):
         self.assertEqual(self.post(provider='groq',action='mode',mode='disabled',revision='bad').status_code,409)
-        self.assertEqual(self.post(user_id=2,provider='groq',action='save',key=KEY,revision=self.s.read(1).revision).status_code,409)
+        self.assertEqual(self.post(user_id=2,provider='groq',action='authorize',key=KEY,revision=self.s.read(1).revision).status_code,409)
         old=self.module.app.config['APP_ENV'];self.module.app.config['APP_ENV']='production'
-        try:self.assertEqual(self.post(provider='groq',action='save',key=KEY,revision=self.s.read(1).revision).status_code,403)
+        try:self.assertEqual(self.post(provider='groq',action='authorize',key=KEY,revision=self.s.read(1).revision).status_code,403)
         finally:self.module.app.config['APP_ENV']=old
         self.assertEqual(self.user.post('/account/api-keys',data='X'*12289,headers={'X-CSRF-Token':'synthetic-token'},content_type='application/json').status_code,413)
         self.assertEqual(self.db.rows,{})
@@ -255,7 +258,7 @@ class AudioAcknowledgementRoutes(TestCase):
         from exchange_fixture import ExchangeDatabase
         from read_aloud import digest
         self.s,self.keys,_=service()
-        mutate(self.s,'groq','save',key=KEY);mutate(self.s,'groq','mode',mode='personal')
+        mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         self.module.key_service.database=self.s.database;self.module.key_service.environment=self.s.environment
         self.db=self.module.supabase=ExchangeDatabase()
         self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[]) for i in [1,2]]
@@ -290,7 +293,7 @@ class AudioAcknowledgementRoutes(TestCase):
         with patch('user_api_keys.GroqSpeech',return_value=self.personal):
             plan=self.speech(self.base);chunk=dict(self.base,playback_id=plan.json['playback_id'],chunk_index=0)
             self.assertEqual(self.speech(chunk).status_code,403)
-            mutate(self.s,'groq','save',key=KEY+'-changed')
+            mutate(self.s,'groq','authorize',key=KEY+'-changed')
             self.assertEqual(self.speech(dict(chunk,app_fallback=True)).status_code,409)
         self.app_speech.generate.assert_not_called()
     def test_stt_fallback_token_binds_upload_revision_owner_and_consumes_once(self):
@@ -304,7 +307,7 @@ class AudioAcknowledgementRoutes(TestCase):
         from test_voice_input import audio_wav
         with patch('user_api_keys.GroqTranscription',return_value=self.personal):
             denied=self.voice();self.assertEqual(self.voice(denied.json['audio_fallback'],audio_wav(200)).status_code,409)
-            denied=self.voice();mutate(self.s,'groq','save',key=KEY+'-changed')
+            denied=self.voice();mutate(self.s,'groq','authorize',key=KEY+'-changed')
             self.assertEqual(self.voice(denied.json['audio_fallback']).status_code,409)
         self.app_voice.transcribe.assert_not_called()
 
@@ -320,15 +323,17 @@ class OwnerRoutingIntegration(TestCase):
         self.db.records['messages']=[]
         self.created=[]
         def factory(provider,key):
-            self.created.append((provider,key));client=Mock(configured=True)
+            self.created.append((provider,key));client=authorization_client(provider,key)
             client.chat.return_value.send_message.return_value=SimpleNamespace(text='Safe response')
             client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Safe response')
             return client
         self.module.key_service.personal_client=factory
+        self.module.key_service.verification_client=factory
         for uid in [1,2]:
             for p in ['gemini','groq','openrouter']:
-                self.module.key_service.change(uid,dict(provider=p,action='save',key=KEY+str(uid),revision=self.module.key_service.read(uid).revision))
+                self.module.key_service.change(uid,dict(provider=p,action='authorize',key=KEY+str(uid),revision=self.module.key_service.read(uid).revision))
                 self.module.key_service.change(uid,dict(provider=p,action='mode',mode='personal',revision=self.module.key_service.read(uid).revision))
+        self.created.clear()
     def test_all_nine_model_dispatches_use_only_current_owners_personal_credentials(self):
         from flask import session
         for uid in [1,2]:
@@ -367,7 +372,7 @@ class OwnerRoutingIntegration(TestCase):
         headers={'X-CSRF-Token':'test-token'}
         granted=user.post('/workspace/grant',json=body,headers=headers)
         self.assertEqual(granted.status_code,200,granted.json)
-        service.change(1,dict(provider='groq',action='save',key=KEY+'-replacement',revision=old))
+        service.change(1,dict(provider='groq',action='authorize',key=KEY+'-replacement',revision=old))
         self.assertEqual(user.post('/workspace/grant',json=body,headers=headers).status_code,409)
         with patch.object(self.module,'create_conversation_chat') as outbound:
             result=user.post('/',data=dict(conversation_id='1',model_id='gemini-3.6-flash',prompt='Question',

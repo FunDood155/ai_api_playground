@@ -611,7 +611,7 @@ def home():
             if not failed:
                 return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
-            error_message, http_status = friendly_model_error(e)
+            error_message, http_status = friendly_model_error(e, personal_providers={p for p,row in key_service.current().rows.items() if row["mode"] == "personal"})
             return jsonify({
                 "conversation_id": conversation_id,
                 "conversation_title": conversation_title,

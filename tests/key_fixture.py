@@ -49,3 +49,19 @@ class KeyDatabase:
                         ciphertext=params['p_ciphertext'],version=versions[p]+1)
                     return SimpleNamespace(data=True)
         return RPC()
+
+
+def authorization_client(provider, key):
+    """Synthetic complete confirmation; never reads real credentials or network."""
+    from unittest.mock import Mock
+    from model_fallback import GROQ_API_MODELS, OPENROUTER_API_MODELS
+    from personal_key_authorization import CONFIRMATION
+    client=Mock(configured=True)
+    def response(model):
+        return SimpleNamespace(text=CONFIRMATION, model_version=GROQ_API_MODELS.get(model,OPENROUTER_API_MODELS.get(model,model)),
+            finish_reason='stop',authorization_final=True,
+            candidates=[SimpleNamespace(finish_reason='STOP',safety_ratings=[],
+                content=SimpleNamespace(role='model',parts=[SimpleNamespace(text=CONFIRMATION)]))])
+    client.generate.side_effect=lambda *a,**kw:response(kw['model_id'])
+    client.models.generate_content.side_effect=lambda **kw:response(kw['model'])
+    return client

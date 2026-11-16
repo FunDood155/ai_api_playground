@@ -3,7 +3,7 @@
     <p>Choose the credential for each provider's three chat models. Saved keys are write-only and encrypted.</p>
     <div id="api-keys-providers"></div>
     <p id="api-keys-status" role="status" aria-live="polite"></p>
-    <p class="api-keys-notice">Keep at least one usable chat provider active. Disable affects chat text only; Groq Voice Input and Read Aloud remain available. My Key is used first for speech; only a definitive audio-model permission denial permits one TARVX-key fallback while the action is still active. My Key can also use your quota for optional titles and Make Good Prompt. Saved does not mean the key, model access or quota has been live-tested.</p>
+    <p class="api-keys-notice">Keep at least one usable chat provider active. Disable affects chat text only; Groq Voice Input and Read Aloud remain available. My Key is used first for speech; only a definitive audio-model permission denial permits one TARVX-key fallback while the action is still active. My Key can also use your quota for optional titles and Make Good Prompt. Authorization checks one model at that instant; access and quota can later change. Verification can use your quota and incur provider charges. Closing does not cancel a submitted authorization.</p>
 </dialog>
 <link rel="stylesheet" href="{{ url_for('static', filename='user_api_keys.css') }}">
 <script src="{{ url_for('static', filename='user_api_keys.js') }}" defer></script>

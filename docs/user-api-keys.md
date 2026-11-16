@@ -2,9 +2,13 @@
 
 Account menu → **My API Keys**, or Dashboard → Profile → **My API Keys**, manages
 one write-only personal credential per provider. No key is prefilled or retrievable.
-Saving does not test the key upstream. **Save key** retains the source; the explicit
-**Save & use My Key** action atomically selects personal mode, including when no app
-credential is configured. The last usable provider is never dropped.
+The Add / Replace editor offers **Cancel** and **Authorize & Save**. The server
+verifies the submitted personal key before encrypting it, then atomically selects
+**My Key**. Failed or inconclusive checks preserve the existing key, mode and version.
+Cancel clears the input without submitting. Closing after submission cannot cancel
+an upstream request. Authorizing consumes quota and may incur provider charges.
+A success names the model tested at that instant; it does not verify all three models,
+future access or quota. Reauthorization is also an explicit quota-consuming action.
 
 | Mode | Chat text | Retained personal key | Groq speech |
 | --- | --- | --- | --- |
@@ -13,12 +17,65 @@ credential is configured. The last usable provider is never dropped.
 | Disable | Three chat models excluded from selectors/routing | Retained | TARVX Groq key |
 
 At most two providers can be disabled. At least one provider must have a usable
-selected configuration (configured app key or decryptable personal key). This is
+selected configuration (configured app key or authorized, decryptable personal key). This is
 not proof of live API validity, permissions or quota. The server checks prospective
 state and the migration serializes all transitions per owner, comparing all three
 versions to reject concurrent/stale saves, removals and toggles. Removing a selected
 personal key requires explicit confirmation of TARVX mode and an available app key;
-otherwise select another safe mode first. Replacement retains the existing mode.
+otherwise select another safe mode first. Successful replacement selects My Key; failure preserves the existing mode.
+
+## Authorization and older saved keys
+
+`personal_key_authorization.py` chooses only the selected provider's three models,
+in their relative `AUTO_BACKUP_ORDER`. Each request uses an empty history and a fixed
+harmless confirmation prompt, at most 512 output tokens and an 8-second timeout.
+Gemini authorization uses a dedicated SDK HTTP transport: fixed Google endpoint,
+redirects rejected, automatic retries disabled, 64 KiB streamed response limit and
+no compressed responses. Existing Groq/OpenRouter adapters retain their bounded reads,
+fixed endpoints, no-redirect policy and TARVX User-Agent. The transport uses the existing
+SDK dependency `httpx`; no new application dependency is added.
+There are no app-key substitutions, auxiliary title
+requests, conversation writes, memory/Dropbox reads or cross-provider attempts.
+The response must contain the exact requested confirmation, correct model attribution
+(and existing approved OpenRouter free alias), final stop reason and no refusal/tool
+result. Gemini additionally checks one complete unblocked model candidate and final
+non-thought text. Empty, malformed, incomplete or uncertain responses never authorize.
+The exact-word requirement is conservative: a model that answers differently can be
+inconclusive even with a working key. Timeout bounds apply per request; provider/network
+latency and up to three definitive-denial attempts can extend the whole action.
+
+A second/third model is allowed only for these structured, unprocessed rejections:
+
+| Provider | May advance | All other outcomes |
+| --- | --- | --- |
+| Groq | HTTP 403 + exact `model_permission_blocked_org` / `model_permission_blocked_project` | Stop |
+| Gemini | HTTP 404 + structured `NOT_FOUND` at the fixed text-only model endpoint | Stop |
+| OpenRouter | None: documented generic errors do not prove a model-specific unprocessed rejection | Stop |
+
+401 and Gemini's structured `google.rpc.ErrorInfo` / `API_KEY_INVALID` reject the
+key; generic permission errors, 429, quota, 5xx, malformed responses, disconnects and
+unknown outcomes stop as inconclusive. No error-body text is shown or logged. Confirmed
+personal-key authentication failures during normal chat direct users to My API Keys
+instead of suggesting prompt edits. Existing chat fallback/recovery policy is unchanged.
+
+Successful proofs use AES-GCM with a separate `/authorized/v2` AAD domain and a bounded
+binary envelope containing the exact key and authorized catalog model, bound to owner
+and provider. The outer `v1.` encoding remains compatible with the installed 6000-character
+SQL constraint; **no new migration is required**. Old v1 plaintext envelopes remain
+recoverable but are unverified. Chosen legacy plaintext cannot forge new-AAD proof.
+Legacy ciphertext is preserved and shows **Verification needed**; it cannot be used as
+My Key for chat, auxiliary or personal audio until explicit **Reauthorize** or successful
+replacement. Existing personal mode is not silently changed to TARVX Key. Disable and
+explicit safe mode changes/removal retain their established semantics.
+
+Authorization permits five actions/account/five minutes, one in-flight action/account
+and four globally per Flask process, with a bounded 512-account limiter. Across workers
+or restarts this in-memory quota/lock is not global; the database's existing owner lock
+and all-provider revision CAS still prevent stale concurrent saves. The original revision
+is rechecked after verification and by the atomic save RPC. A client cannot submit proof,
+models, endpoints, owner IDs, or the old unverified save action. If an acknowledgement is
+lost after a possible save, the UI says the outcome is unknown and reads current state;
+it never automatically retries the POST or claims nothing was saved.
 
 ## Routing and privacy
 
@@ -93,8 +150,8 @@ quota from a request already sent. The exception cannot apply to any text operat
 
 ## Review-only activation and recovery
 
-**Nothing in Flask applies SQL or provisions secrets. This task does not authorize
-activation.** The new file is `migrations/20261116083949_user_api_keys.sql`.
+**Nothing in Flask applies SQL or provisions secrets. Authorization adds no SQL changes.**
+The existing migration file is `migrations/20261116083949_user_api_keys.sql`.
 
 After separate approval, an operator should:
 
@@ -142,11 +199,14 @@ checks callers; it is **not** proof of SQL execution, live RLS or provider permi
 
 `tests/browser/user_api_keys.cjs` checks the actual Flask/Jinja UI with synthetic services:
 write-only operations, safe removal, disabled choices, historical state, Automatic
-recipient disclosure, stale revisions and all seven themes at 320px/1440px. Existing
+recipient disclosure, stale revisions and all seven themes at 320px/390px/1440px. Existing
 workspace, audio, fallback, draft and interaction suites remain relevant regressions.
 Browser-only dependencies are test tools, not new application dependencies.
 
-Before merge/activation acceptance, privately verify the migration/grants and stable
+Before merge acceptance, test a known fake key, then privately authorize a real key
+for each provider, refresh the status, send using its tested model, attempt a bad
+replacement, reauthorize a legacy key, and verify a sole enabled Gemini provider.
+Also privately verify the migration/grants and stable
 master across workers, two actual user accounts, each provider's TARVX/personal modes,
 source/key replacement/removal, old conversations, custom stale chains, all Automatic
 primaries, one-time Dropbox consent across tabs, titles, prompt improvement/Undo,
