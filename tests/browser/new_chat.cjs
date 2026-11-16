@@ -217,7 +217,7 @@ async function main() {
           return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify(body)});
         });
         try {
-          if(mode==='network')await page.getByRole('button',{name:/^Explain a concept/}).click();
+          if(mode==='network')await page.getByRole('button',{name:/^Explain a topic/}).click();
           else await page.locator('#prompt-input').fill(prompt);
           await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});await started;
           assert.equal(calls,1);assert.equal(await page.locator('#send-button').isDisabled(),true);
@@ -545,16 +545,19 @@ async function main() {
       const cards=page.locator('.starter-prompts button'), input=page.locator('#prompt-input');
       const send=page.locator('#send-button');
       const expected=[
-        ['Explain a concept','Explain how APIs work in simple terms, using an everyday example.'],
-        ['Help with code','Help me debug a Python error. First ask me for the error message and relevant code.'],
-        ['Compare ideas',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
-        ['Plan my learning','Help me create a four-week learning plan. First ask which topic I want to study.']
+        ['Explain a topic','Explain how APIs work in simple terms, using an everyday example.'],
+        ['Help me code','Help me debug a Python error. First ask me for the error message and relevant code.'],
+        ['Compare options',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
+        ['Create a plan','Help me create a four-week learning plan. First ask which topic I want to study.']
       ];
       let posts=0;const native=[];
       page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
       const confirmation=page.getByRole('dialog',{name:'Replace draft?'});
       page.on('request',r=>{if(r.method()==='POST')posts++;});
       assert.equal(await cards.count(),4);
+      assert.deepEqual(await cards.locator('strong').allTextContents(),expected.map(([label])=>label));
+      assert.deepEqual(await cards.locator('.starter-card-copy > span').allTextContents(),['Understand anything, step by step','Write, explain or debug code','Explore differences and trade-offs','Build a practical learning roadmap']);
+      assert.equal(await cards.locator('svg[aria-hidden="true"]').count(),4);
       const model=await page.locator('#model-selector').inputValue();
       const fallback=await page.locator('#fallback-mode').inputValue();
       for (const [i,[label,prompt]] of expected.entries()) {
@@ -631,6 +634,9 @@ async function main() {
           assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
           const cards=page.locator('.starter-prompts button');
           assert.equal(await cards.count(),4);
+          const positions=await cards.evaluateAll(ns=>ns.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+          if(width>480){assert(Math.abs(positions[0].y-positions[1].y)<=1);assert(positions[2].y>positions[0].y);}
+          else{assert(positions.every(p=>Math.abs(p.x-positions[0].x)<=1));assert(positions[1].y>positions[0].y);}
           const cardBounds=await cards.evaluateAll(es=>es.map(e=>[e.getBoundingClientRect().left,e.getBoundingClientRect().right,e.scrollWidth,e.clientWidth]));
           const composer=await page.locator('#prompt-form').boundingBox();
           for(const [left,right,scrollWidth,clientWidth] of cardBounds) {

@@ -1931,10 +1931,6 @@ if (
     const routeSummary = document.getElementById("route-summary");
     const routeRisk = document.getElementById("route-risk");
     const routeRiskText = document.getElementById("route-risk-text");
-    document.getElementById("route-risk-details").addEventListener("click", function () {
-        routeDetails.open = true;
-        routeDetails.querySelector("summary").focus({preventScroll:true});
-    });
     routeDetails.addEventListener("toggle", function () { scheduleComposerAlignment(); });
     const modelInfoToggle = document.getElementById("model-info-toggle");
     modelInfoToggle.addEventListener("click", function () {

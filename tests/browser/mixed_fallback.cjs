@@ -21,12 +21,16 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal((await page.locator('#route-summary').innerText()).trim(),'3 model recipients');
     assert.equal(await page.locator('#route-details').getAttribute('open'),null);
     await page.locator('#route-risk').waitFor();assert.match(await page.locator('#route-risk').innerText(),/Cross-provider context sharing.*OpenRouter data policies/s);
-    await page.locator('#route-risk-details').click();assert.equal(await page.locator('#route-details').getAttribute('open'),'');
+    assert.equal(await page.locator('#route-risk button, #route-risk a, #route-risk-details').count(),0);
+    assert.equal(await page.locator('#route-details > summary').count(),1);
+    await page.locator('#route-details > summary').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#route-details').getAttribute('open'),'');
     const full=await page.locator('#provider-note').innerText();assert.match(full,/Recipients:.*TARVX Key.*→.*quota/s);
     assert.match(full,/OpenRouter upstream data policies apply, including NVIDIA logging/);
     await page.locator('#fallback-mode').selectOption('off');assert.equal((await page.locator('#route-summary').innerText()).trim(),'1 model recipient');assert.equal(await page.locator('#route-risk').isVisible(),false);
     await page.locator('#fallback-mode').selectOption('auto');const count=await page.evaluate(()=>effectiveOrder().length);
     assert.equal((await page.locator('#route-summary').innerText()).trim(),count+' model recipients');
+    assert.equal(await page.locator('#route-risk button, #route-risk a').count(),0);
+    assert.equal(await page.locator('#route-details > summary').count(),1);
   });
   const models=[G,'gemini-3.8-flash','gemini-3.5-flash-lite',Q,'groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b',O,'openrouter:nvidia/nemotron-3.5-lightning:free','openrouter:particle-ai/particle-1:free'];
   for(let i=0;i<models.length;i++)await scenario('Custom dropdown accepts all providers and excludes primary/duplicates '+models[i],async page=>{

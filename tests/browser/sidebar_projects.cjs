@@ -9,6 +9,27 @@ async function control(page,mode){return page.evaluate(async mode=>(await fetch(
 async function open(page,cid=1){await login(page);await control(page,'reset');await control(page,'sidebar_seed');await page.goto(base+'/?conversation_id='+cid);await folder(page).waitFor();}
 async function menu(page){if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();await page.locator('#account-trigger').click();await page.locator('#workspace-launch').click();await page.locator('#workspace-dialog').waitFor();}
 async function expand(page,id=A){const b=folder(page,id).locator('[data-project-toggle]');if(await b.getAttribute('aria-expanded')!=='true')await b.click();}
+await scenario('first sidebar reveal waits for final grouping and preserves selected project chat',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');let release;const hold=new Promise(resolve=>release=resolve);
+ await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action==='overview')await hold;return route.continue();});
+ const request=page.waitForRequest(r=>r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='overview');
+ await page.goto(base+'/?conversation_id=3',{waitUntil:'domcontentloaded'});await request;
+ assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),true);
+ assert.equal(await page.locator('#conversation-search').isVisible(),true);assert.equal(await page.locator('.new-chat').isVisible(),true);
+ release();await page.waitForFunction(()=>!document.documentElement.classList.contains('sidebar-layout-pending'));
+ await folder(page).locator('[data-conversation-id="3"] [aria-current="page"]').waitFor();
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="3"]').count(),0);
+});
+await scenario('slow overview cannot indefinitely hide ordinary conversations and failures expose recovery',async page=>{
+ await login(page);await control(page,'reset');let release;const hold=new Promise(resolve=>release=resolve);
+ await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action!=='overview')return route.continue();await hold;return route.fulfill({status:503,json:{error:'Unavailable'}});});
+ await page.goto(base+'/?conversation_id=1',{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>!document.documentElement.classList.contains('sidebar-layout-pending'));
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').isVisible(),true);
+ release();await page.locator('#sidebar-project-recovery').waitFor();
+ await page.getByRole('link',{name:'Archived conversations',exact:true}).click();await page.waitForURL(/view=archived/);
+ assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),false);
+});
 await scenario('one account-menu launcher closes popup, opens general workspace and returns focus',async page=>{
  await open(page);assert.equal(await page.locator('#workspace-sidebar,#workspace-sidebar-list').count(),0);assert.equal(await page.locator('.workspace-launch').count(),1);assert.equal(await page.locator('#account-menu #workspace-launch').count(),1);assert.equal(await page.locator('[data-workspace-launch-label]').innerText(),'Memory');assert.equal(await page.locator('#account-menu [data-api-keys-open] span[aria-hidden=true]').textContent(),'🔑');await menu(page);assert(await page.locator('#account-menu').isHidden());assert.equal(await page.locator('#account-trigger').getAttribute('aria-expanded'),'false');assert.equal(await page.locator('[data-workspace-view="memory"]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-workspace-view]').count(),2);await page.locator('#workspace-close').click();assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
 });
