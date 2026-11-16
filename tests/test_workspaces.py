@@ -43,6 +43,22 @@ class WorkspaceTests(TestCase):
     def send(self,prompt='Question',**more):return self.user.post('/',data=dict(conversation_id='1',model_id=G,prompt=prompt,**more),headers={'X-CSRF-Token':'token'})
     def grant(self,fid,**more):return self.post('/workspace/grant',{'cid':1,'file_id':fid,'expected_project_id':self.ws.members.get(1),'prompt':'Question','order':[G],'consent':True,**more})
 
+    def test_sidebar_organization_reuses_owner_scoped_project_and_move_routes(self):
+        owned=self.project();foreign=self.project(uid=2)
+        before=deepcopy(self.ws.projects)
+        for action,data in [('project_rename',dict(id=foreign,name='No access',version=1)),
+                            ('project_delete',dict(id=foreign)),
+                            ('move',dict(cid=1,project_id=foreign)),
+                            ('move',dict(cid=2,project_id=owned))]:
+            response=self.action(action,**data)
+            self.assertEqual(response.status_code,404)
+        self.assertEqual(self.ws.projects,before);self.assertEqual(self.ws.members,{})
+        self.assertEqual(self.action('move',cid=1,project_id=owned).status_code,200)
+        self.assertEqual(self.action('project_delete',id=owned).status_code,409)
+        self.assertEqual(self.action('move',cid=1,project_id=None).status_code,200)
+        self.assertEqual(self.action('project_delete',id=owned).status_code,200)
+        self.assertEqual([c['id'] for c in self.db.records['conversations']],[1,2])
+
     def test_off_missing_key_schema_role_or_public_bucket_leave_routes_inactive_and_chat_works(self):
         factory=Mock()
         for env in ({},{'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'never-use'},{'TARVX_WORKSPACES_ENABLED':'1','SUPABASE_KEY':'sb_publishable_fake'}):

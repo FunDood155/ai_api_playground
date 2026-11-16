@@ -78,3 +78,6 @@
 #workspace-file-list .common-file-actions :is(button,a):hover{background:var(--hover);}
 #workspace-file-list .common-file-actions button:disabled{opacity:.5;cursor:default;}
 @media(hover:none),(pointer:coarse),(any-pointer:coarse){#workspace-file-list .common-file-trigger,#workspace-file-list .common-file-actions :is(button,a){min-height:44px;}#workspace-file-list .common-file-trigger{min-width:44px;}}
+#workspace-dialog #workspace-general-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#workspace-dialog #workspace-general-nav[hidden] { display:none; }
+#workspace-title { overflow-wrap:anywhere; }

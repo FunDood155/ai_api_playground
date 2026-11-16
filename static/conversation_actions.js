@@ -117,6 +117,11 @@
             const item = trigger.closest(".conversation-item");
             pin.hidden = archived;
             pin.textContent = item.dataset.pinned === "true" ? "Unpin" : "Pin";
+            const org = window.tarvxProjectOrganization;
+            const member = org?.membership(item.dataset.conversationId);
+            popup.querySelector('[data-row-action=project]').hidden = !org?.ready();
+            popup.querySelector('[data-row-action=project]').textContent = member ? 'Move to Project' : 'Add to Project';
+            popup.querySelector('[data-row-action=unassign]').hidden = !org?.ready() || !member;
             archive.textContent = archived ? "Unarchive" : "Archive";
             popup.hidden = false;
             trigger.setAttribute("aria-expanded", "true");
@@ -130,9 +135,22 @@
     popup.addEventListener("click", event => {
         const action = event.target.closest("[data-row-action]")?.dataset.rowAction;
         if (!trigger || !action) return;
-        const item = trigger.closest(".conversation-item");
+        const invoked = trigger;
+        const clicked = trigger.closest(".conversation-item");
+        const item = list.querySelector('.conversation-item:not([data-sidebar-shortcut])[data-conversation-id="'+CSS.escape(clicked.dataset.conversationId)+'"]') || clicked;
         close(true);
+        if (action === "project" || action === "unassign") {
+            if (!isRequestInProgress && !window.tarvxAutomationActive) window.tarvxProjectOrganization?.assign(item.dataset.conversationId, action === "unassign", invoked);
+            return;
+        }
         if (action === "rename") {
+            const form = document.getElementById("rename-form-" + item.dataset.conversationId);
+            if (form && form.parentElement !== clicked) {
+                form.style.display = "none";
+                clicked.append(form);
+                if (clicked !== item) form.dataset.renameHome = item.dataset.conversationId;
+                else delete form.dataset.renameHome;
+            }
             showRenameForm(item.dataset.conversationId);
             return;
         }

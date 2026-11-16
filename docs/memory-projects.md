@@ -19,13 +19,13 @@ indexing, embeddings, OCR, model tools or background jobs. Workspace data is
 user-controlled reference context, not privileged system instructions. Models
 cannot authorize database/file operations by responding with instructions.
 
-Account menu → **Memory & Projects** opens the responsive right-side workspace panel
-with three destinations:
-**Projects**, **Chat Memory** and **Common Dropbox**. Within Projects, select a
-project and manage its chats, Project Memory and Project Dropbox together. Selecting
-a project never moves the active chat; use the explicit Move/Unassign actions.
+Account menu → **Memory** opens a general right-side panel with only **Chat Memory**
+and **Common Dropbox**. Project organization belongs to the left sidebar. A project's
+details arrow opens a separate right-panel mode headed by that project's name, with
+only **Project Memory** and **Project Dropbox**. There is no project selector, project
+settings form, Project Chats manager or assignment control in the right panel.
 Inline memory/upload editors keep forms compact and show their fixed save scope.
-Chat Memory applies only to the current saved conversation; without one, Projects
+Chat Memory applies only to the current saved conversation; without one, sidebar Projects
 and Common Dropbox remain usable. Common files use compact filename-led rows
 with friendly sizes, explicit state and a per-file Actions disclosure. Preview,
 Download, Rename, Use once with AI and Delete retain their existing owner-checked
@@ -47,7 +47,7 @@ instead of invalid export links. Export previews/selections retain native dialog
 Tools and Workspace are mutually exclusive. Desktop drawers are nonmodal and
 reserve only their own width; narrow overlays contain focus, close on Escape or
 exposed backdrop, and restore focus to a visible launcher. Use the account menu
-Memory & Projects entry to open Workspace; on narrow screens close Tools first.
+Memory entry to open the general panel; on narrow screens close Tools first.
 The workspace header retains its Tools switch. The redundant Tools-header
 Workspace shortcut and composer Dropbox launcher have been removed. File
 selection stays in Project/Common Dropbox, while a granted file still shows its
@@ -70,18 +70,40 @@ Projects list only associated non-archived conversations already rendered by the
 owner-checked chat page. The existing owner-scoped workspace overview supplies the
 mapping; the UI does not create conversation rows from privileged overview metadata.
 Pinned project chats intentionally appear in both Pinned and their actual folder;
-the project entry is a link-only shortcut, with its existing actions/forms retained
-once in Pinned. Other project chats retain the same action forms inside their folder.
-Recent contains unpinned, unassigned chats. This changes no saved pin, archive or
-membership data. Adjacent-conversation shortcuts skip duplicate visible destinations.
+both entries expose the conversation menu and reuse one canonical set of action
+forms. Rename temporarily places its single existing form beside the invoked shortcut;
+tree refresh returns it safely before replacing shortcut rows. Other project chats
+retain their existing action forms inside their folder.
+Recent contains unpinned, unassigned chats. Rendering changes no saved records;
+only explicit organization actions change project membership. Adjacent-conversation shortcuts skip duplicate visible destinations.
 
-The folder title/chevron toggles its children. **Open / Manage project** opens the
-existing right panel on that owned project; it does not move a chat or add another
-editor. Account-menu launching opens the general Projects destination, dismisses the
-popup and restores focus to a visible account/sidebar control when the drawer closes.
-Project CRUD and move/unassign refresh the tree through the shared overview. Existing
-rows, drafts, search previews, selected styles and action forms remain intact; no
-HTML IDs or forms are duplicated. Project/conversation names remain escaped text.
+The folder title/chevron toggles its children. The arrow labelled **Project details**
+opens that owned project's memory/file panel without changing membership. The row's
+three-dot menu provides **New conversation**, **Rename project** and **Delete empty
+project**. **+ New Project** opens a compact sidebar-owned editor. Deletion requires
+confirmation and the existing server refuses nonempty projects; no implicit cascading
+or cleanup is introduced.
+
+Conversation three-dot menus offer **Add to Project** for unassigned chats, or **Move
+to Project** and **Remove from Project** for assigned chats, including pinned shortcuts
+and archived conversations. The destination chooser contains only the owned projects
+from the existing authenticated overview. Moving does not unarchive or change pin
+state. The same checked move RPC preserves chat memory and revokes one-time file
+consent. Assignment/removal is blocked during active/unknown sends or Auto Repeat;
+new project conversations retain the existing account defaults and draft safeguards.
+
+Names and assignment dialogs use native keyboard/focus behavior, escaped text and
+existing theme tokens. Renaming retains version checks; assignments refresh membership
+before submitting and reject a stale chooser. Unknown mutation outcomes never trigger
+automatic retries: close the editor, explicitly **Refresh projects** and inspect existing
+state before another deliberate action. A chooser's read does not clear that recovery
+guard. Project CRUD and membership refresh the sidebar through the shared overview;
+there are no new endpoints, database changes or relaxed ownership checks.
+
+Account-menu launching opens Chat Memory, dismisses the popup and restores focus to a
+visible account/sidebar control on close. General Memory and project details preserve
+Tools mutual exclusion and Auto Repeat's status/Stop slot. Project memory and files
+remain scoped to the explicitly selected project, not whichever chat is active.
 
 Conversation search still includes collapsed sections and folders, All/You/AI filters,
 title highlighting, message excerpts and jumps. Matching parents temporarily expand;
@@ -320,7 +342,8 @@ Official references reviewed for implementation:
 
 1. On this feature branch, verify ordinary chat with Workspace inactive first.
    Use real workspace operations only after the separate activation checks above.
-2. Open Projects; create/select a project, explicitly move/start a chat, add/edit
+2. In the sidebar, create a project, use conversation menus to add/move/remove chats,
+   and use its row menu to rename/delete-empty/start a chat. Open its details arrow; add/edit
    Project Memory and upload/preview/rename/download/delete a project file. Confirm
    that selecting another project alone does not move the chat. Unassign a chat
    and verify its own Chat Memory remains separate.
@@ -345,7 +368,7 @@ Official references reviewed for implementation:
    Repeat on mobile and another account. The sidebar checks use synthetic services;
    live Supabase permissions and user local acceptance remain separate.
 
-Focused sidebar coverage is in `tests/test_sidebar.py`, `tests/browser/sidebar.cjs`
+Focused sidebar coverage is in `tests/test_sidebar.py`, `tests/browser/project_organization.cjs`, `tests/browser/sidebar.cjs`
 and `tests/browser/sidebar_projects.cjs`; workspace, keyboard, New Chat, API-key and
 walkthrough suites provide related regressions. The new tree suite includes seven
 themes at 1440/390/320px, independent persisted disclosures, unavailable storage,

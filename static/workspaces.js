@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id), cid=()=>String($('conversation-id')?.value||'').trim()||null;
 const dialog=$('workspace-dialog'),active=$('workspace-active'),status=$('workspace-status'),narrow=matchMedia('(max-width:1199px)');
-let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='projects',memoryPlan=null,uploadPlan=undefined,responsePlan=null,filePlan=null,grant=null,returnFocus=null,responseReturn=null;
+let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,memoryPlan=null,uploadPlan=undefined,responsePlan=null,filePlan=null,grant=null,returnFocus=null,responseReturn=null;
 let boundCid=cid(),overviewPending=null;
 const launch=$('workspace-launch');
 const nonce=()=>crypto.randomUUID();
@@ -18,8 +18,8 @@ function btn(text,run){const b=document.createElement('button');b.type='button';
 function option(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 function item(title,body){const box=document.createElement('div');box.className='workspace-item';const strong=document.createElement('strong');strong.textContent=title;box.append(strong);if(body){const p=document.createElement('p');p.textContent=body;box.append(p);}return box;}
 function empty(target,text){const p=document.createElement('p');p.className='workspace-empty';p.textContent=text;target.append(p);}
-async function perform(run,recovery=false){if(busy)return;if(uncertain&&!recovery){say('Refresh workspace state and inspect existing items before repeating an uncertain operation.');return;}busy=true;try{await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;$('workspace-consent-save').disabled=true;}say(e.message);if($('workspace-consent-dialog').open)$('workspace-consent-status').textContent=e.message;}finally{busy=false;}}
-function pid(){return $('workspace-project').value||null;}
+async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;$('workspace-consent-save').disabled=true;}say(e.message);if($('workspace-consent-dialog').open)$('workspace-consent-status').textContent=e.message;if(propagate)throw e;}finally{busy=false;}}
+function pid(){return selectedProject;}
 function hideEditors(){closeFileMenu(false);memoryPlan=null;uploadPlan=undefined;['workspace-memory-editor','workspace-upload-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
 function chatInert(value){[...document.querySelector('.chat-main').children].filter(n=>!n.matches('.chat-toolbar, dialog')).forEach(n=>n.inert=value);}
 function layout(){
@@ -36,13 +36,13 @@ function closePanel(focus=true){
  if(focus){const target=[returnFocus,$('account-trigger'),$('sidebar-toggle'),$('tools-toggle')].find(n=>n?.isConnected&&!n.closest('[inert],[hidden]')&&n.getClientRects().length);target?.focus({preventScroll:true});}
  window.dispatchEvent(new Event('resize'));
 }
-async function open(v='projects',project=null){
+async function open(v='memory',project=null){
  if(window.tarvxTourActive||document.querySelector('dialog[open]'))return;
  returnFocus=document.activeElement;window.tarvxTools?.close(false);
  if(document.body.classList.contains('sidebar-open'))$('sidebar-close')?.click();
- view=v;hideEditors();dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
+ view=project?'projects':(v==='files'?'files':'memory');selectedProject=project;hideEditors();['projects','memory','files'].forEach(id=>$('workspace-'+id).hidden=true);$('workspace-title').textContent=project?'Project details':'Memory';dialog.dataset.projectId=project||'';dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
  $('workspace-run-slot').append($('tools-run-indicator'));layout();$('workspace-close').focus({preventScroll:true});
- if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Your memory is scoped. Dropbox files stay private unless granted once.');await loadOverview();if(project){if(!overview.projects.some(p=>p.id===project))throw Object.assign(Error('Project unavailable. Refresh and choose an owned project.'),{status:404});$('workspace-project').value=project;}await render();
+ if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Your memory is scoped. Dropbox files stay private unless granted once.');await loadOverview();if(project){if(!overview.projects.some(p=>p.id===project))throw Object.assign(Error('Project unavailable. Refresh and choose an owned project.'),{status:404});selectedProject=project;}await render();
 }
 window.addEventListener('resize',layout);
 new MutationObserver(()=>{if(!dialog.hidden&&(window.tarvxTourActive||document.querySelector('dialog[open]')))closePanel(false);}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
@@ -61,11 +61,8 @@ async function loadOverview(){
  const result=await api('/workspace/action',{action:'overview',...(context?{cid:context}:{})},false,controller.signal);
  if(context!==cid()){overviewPending=null;return loadOverview();}
  overview=result;
- const selected=pid()||overview.project_id||overview.projects[0]?.id||'';
- $('workspace-project').replaceChildren(option('','Choose a project'),...overview.projects.map(p=>option(p.id,p.name)));$('workspace-project').value=selected;
  $('workspace-effective').textContent='AI memory: '+(cid()?'this chat + '+(overview.projects.find(p=>p.id===overview.project_id)?.name||'no project'):'no saved conversation selected')+'. Files are never automatic.';
- $('workspace-chat').replaceChildren(option('','Choose an owned conversation'),...overview.chats.map(c=>option(String(c.id),c.title)));if(cid())$('workspace-chat').value=cid();
- window.tarvxSidebarProjects?.update(overview);
+ window.tarvxSidebarProjects?.update(overview);window.tarvxProjectOrganization?.update(overview);
  }catch(error){window.tarvxSidebarProjects?.notice('Projects could not be refreshed. Existing chats remain available.');throw error;}
  })();
  try{return await overviewPending;}finally{clearTimeout(deadline);overviewPending=null;}
@@ -132,13 +129,17 @@ async function files(target,project){
 }
 async function render(){
  closeFileMenu(false);
- ['projects','memory','files'].forEach(v=>{$('workspace-'+v).hidden=view!==v;const tab=document.querySelector('[data-workspace-view="'+v+'"]');tab.setAttribute('aria-pressed',String(view===v));});
- $('workspace-project-rename').disabled=!pid();$('workspace-project-delete').disabled=!pid();$('workspace-chat-memory-add').disabled=!cid();
+ ['projects','memory','files'].forEach(v=>$('workspace-'+v).hidden=view!==v);
+ $('workspace-general-nav').hidden=view==='projects';
+ document.querySelectorAll('[data-workspace-view]').forEach(tab=>tab.setAttribute('aria-pressed',String(view===tab.dataset.workspaceView)));
+ $('workspace-chat-memory-add').disabled=!cid();
+ const project=overview.projects.find(p=>p.id===pid());
+ $('workspace-title').textContent=view==='projects'?(project?.name||'Project unavailable'):'Memory';
+ dialog.querySelector('.workspace-eyebrow').textContent=view==='projects'?'PROJECT DETAILS':'YOUR MEMORY';
+ $('workspace-effective').hidden=view==='projects';
  if(view==='projects'){
- const project=overview.projects.find(p=>p.id===pid());$('workspace-project-empty').hidden=!!project;$('workspace-project-content').hidden=!project;
+ $('workspace-project-empty').hidden=!!project;$('workspace-project-content').hidden=!project;
  if(!project)return;
- const list=$('workspace-chat-list');list.replaceChildren();const chats=overview.chats.filter(c=>c.project_id===pid());if(!chats.length)empty(list,'No conversations yet. Start a chat here or explicitly move one into this project.');
- chats.forEach(c=>{const a=document.createElement('a');a.textContent=c.title;a.href='/?conversation_id='+encodeURIComponent(c.id);const row=item('');row.replaceChildren(a,btn('Unassign',async()=>{await action({action:'move',cid:String(c.id),project_id:null});revoke();await loadOverview();await render();say('Chat unassigned; its own memory is preserved.');}));list.append(row);});
  await memories($('workspace-project-memory-list'),{project_id:project.id});await files($('workspace-project-file-list'),project.id);
  }else if(view==='memory')await memories($('workspace-memory-list'),{cid:cid()});
  else await files($('workspace-file-list'),null);
@@ -146,10 +147,16 @@ async function render(){
 function recipientOrder(){const config=currentFallbackConfig();const primary=$('model-selector').value;return[primary,...(config.mode==='custom'?config.backups:config.mode==='auto'?chatPageConfig.automaticBackupOrder.filter(id=>id!==primary).slice(0,2):[])];}
 document.addEventListener("tarvx-key-settings-changed",()=>{revoke();if($("workspace-consent-dialog").open)$("workspace-consent-dialog").close();});
 function revoke(){if(!grant)return;const old=grant;grant=null;$('workspace-attachment').textContent='';action({action:'grant_revoke',id:old}).catch(()=>{});}
-window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,takeGrant(source){const value=grant;grant=null;$('workspace-attachment').textContent='';if(value&&source!=='manual'){action({action:'grant_revoke',id:value}).catch(()=>{});return null;}return value;}};
+async function organize(data){
+ return perform(async()=>{if(!available)throw Object.assign(Error('Workspace is inactive or unavailable.'),{status:503});
+ const result=await action(data);if(data.action==='move')revoke();hideEditors();await loadOverview();if(!dialog.hidden)await render();return result;},false,true);
+}
+async function refreshProjects(recovery=false){return perform(async()=>{if(!available)throw Object.assign(Error('Workspace is inactive or unavailable.'),{status:503});await loadOverview();uncertain=false;document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;if(!dialog.hidden)await render();},recovery,true);}
+async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
+window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,takeGrant(source){const value=grant;grant=null;$('workspace-attachment').textContent='';if(value&&source!=='manual'){action({action:'grant_revoke',id:value}).catch(()=>{});return null;}return value;}};
 launch.onclick=()=>{
  $('account-menu').hidden=true;$('account-trigger').setAttribute('aria-expanded','false');
- perform(()=>open('projects'));
+ perform(()=>open('memory'));
 };
 const indicator=document.createElement('span');indicator.id='workspace-attachment';$('prompt-assistance-controls')?.append(indicator);if(!indicator.isConnected)$('prompt-form').append(indicator);
 $('workspace-reload').onclick=()=>perform(async()=>{document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);$('workspace-consent-save').disabled=false;await loadOverview();await render();uncertain=false;say('Refreshed. Inspect listed items before repeating an uncertain save.');},true);
@@ -157,13 +164,6 @@ $('workspace-close').onclick=()=>closePanel();$('workspace-backdrop').onclick=()
 $('workspace-tools').onclick=()=>window.tarvxTools.open();
 $('workspace-response-close').onclick=()=>$('workspace-response-dialog').close();$('workspace-consent-close').onclick=()=>$('workspace-consent-dialog').close();
 document.querySelectorAll('[data-workspace-view]').forEach(b=>b.onclick=()=>perform(async()=>{view=b.dataset.workspaceView;hideEditors();await render();}));
-$('workspace-project').onchange=()=>perform(async()=>{hideEditors();await render();});
-$('workspace-project-new').onclick=()=>{$('workspace-project-form').open=true;$('workspace-project-name').value='';$('workspace-project-name').focus();};
-$('workspace-project-create').onclick=()=>perform(async()=>{const r=await action({action:'project_create',name:$('workspace-project-name').value,nonce:nonce()});await loadOverview();$('workspace-project').value=r.id;await render();say('Project created.');});
-$('workspace-project-rename').onclick=()=>perform(async()=>{const p=overview.projects.find(p=>p.id===pid());await action({action:'project_rename',id:p.id,name:$('workspace-project-name').value,version:p.version});await loadOverview();await render();say('Project renamed.');});
-$('workspace-project-delete').onclick=()=>perform(async()=>{if(!confirm('Delete this empty project? Nonempty projects are protected.'))return;await action({action:'project_delete',id:pid()});$('workspace-project').value='';await loadOverview();await render();say('Empty project deleted.');});
-$('workspace-start').onclick=()=>perform(async()=>{const r=await api('/workspace/start-chat',{project_id:pid()});location.href='/?conversation_id='+r.conversation_id;});
-$('workspace-move').onclick=()=>perform(async()=>{if(!$('workspace-chat').value)throw Error('Choose an owned conversation first.');await action({action:'move',cid:$('workspace-chat').value,project_id:pid()});revoke();await loadOverview();await render();say('Conversation moved to the selected project.');});
 $('workspace-project-memory-add').onclick=()=>editMemory({project_id:pid()});
 $('workspace-chat-memory-add').onclick=()=>editMemory({cid:cid()});
 $('workspace-memory-cancel').onclick=()=>{$('workspace-memory-editor').hidden=true;memoryPlan=null;};

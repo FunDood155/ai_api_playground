@@ -100,6 +100,7 @@
                 </div>
 
             <div class="conversation-list">
+                <p id="project-org-feedback" role="status" hidden></p>
                 {% if sidebar_view == "archived" %}
                     <section data-conversation-group aria-labelledby="archive-heading">
                         <h4 id="archive-heading">Archived</h4>
@@ -115,6 +116,7 @@
                         <h4 id="{{ group }}-heading"><button type="button" class="sidebar-group-toggle" data-sidebar-toggle="{{ group }}" aria-expanded="true" aria-controls="sidebar-{{ group }}-content">{{ label }}<span class="sidebar-chevron" aria-hidden="true">⌄</span></button></h4>
                         <div id="sidebar-{{ group }}-content">
                             {% if group == 'projects' %}
+                                <div class="sidebar-project-tools"><button type="button" id="sidebar-project-new" disabled>+ New Project</button><button type="button" id="sidebar-project-refresh" aria-label="Refresh projects" disabled>↻</button></div>
                                 <p id="sidebar-project-status" class="conversation-list-note" role="status">Loading projects…</p>
                                 <div id="sidebar-project-folders"></div>
                             {% else %}
@@ -885,8 +887,25 @@
     <button type="button" data-row-action="pin">Pin</button>
     <button type="button" data-row-action="archive">Archive</button>
     <button type="button" data-row-action="rename">Rename</button>
+    <button type="button" data-row-action="project" hidden>Add to Project</button>
+    <button type="button" data-row-action="unassign" hidden>Remove from Project</button>
     <button type="button" data-row-action="delete">Delete</button>
 </div>
+<div id="sidebar-project-menu" role="group" aria-label="Project actions" hidden>
+    <button type="button" data-project-action="start">New conversation</button>
+    <button type="button" data-project-action="rename">Rename project</button>
+    <button type="button" data-project-action="delete">Delete empty project</button>
+</div>
+<dialog id="project-org-dialog" aria-labelledby="project-org-title" aria-describedby="project-org-notice">
+    <form id="project-org-form">
+        <h2 id="project-org-title">Project</h2>
+        <p id="project-org-notice">Organize only your own projects and conversations. Closing cannot cancel a submitted operation.</p>
+        <label id="project-org-name-label" for="project-org-name">Project name</label><input id="project-org-name" maxlength="80" autocomplete="off">
+        <label id="project-org-target-label" for="project-org-target">Project</label><select id="project-org-target"></select>
+        <p id="project-org-status" role="status" aria-live="polite"></p>
+        <div class="project-org-actions"><button id="project-org-cancel" type="button">Cancel</button><button id="project-org-submit" type="submit">Save</button></div>
+    </form>
+</dialog>
 <template id="new-conversation-row">
     {{ conversation_row({"id": 0, "title": "", "is_pinned": false}, 0, none, csrf_token) }}
 </template>
@@ -918,6 +937,7 @@
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar_projects.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
+<script src="{{ url_for('static', filename='project_organization.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
 <script src="{{ url_for('static', filename='response_regeneration.js') }}"></script>

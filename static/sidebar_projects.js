@@ -38,6 +38,7 @@ function update(data){
  const rows=[...list.querySelectorAll('.conversation-item:not([data-sidebar-shortcut])')];
  for(const row of rows)if(!row.dataset.sidebarOrder)row.dataset.sidebarOrder=String(--nextOrder);
  rows.sort((a,b)=>Number(a.dataset.sidebarOrder)-Number(b.dataset.sidebarOrder));
+ for(const form of list.querySelectorAll('[data-rename-home]')){const home=rows.find(row=>row.dataset.conversationId===form.dataset.renameHome);if(home)home.append(form);delete form.dataset.renameHome;}
  folders.querySelectorAll('[data-sidebar-shortcut]').forEach(n=>n.remove());
  const projects=new Map(),members=new Map(data.chats.map(c=>[String(c.id),c.project_id]));
  for(const row of rows)$(row.dataset.pinned==='true'?'sidebar-pinned-content':'sidebar-recent-content').append(row);
@@ -51,14 +52,15 @@ function update(data){
   const title=document.createElement('span');title.className='sidebar-project-name';title.textContent=project.name;
   const arrow=document.createElement('span');arrow.className='sidebar-chevron';arrow.textContent='⌄';arrow.setAttribute('aria-hidden','true');button.append(icon,title,arrow);
   const body=document.createElement('div');body.dataset.projectChats='';body.id='sidebar-project-'+project.id;button.setAttribute('aria-controls',body.id);
-  const manage=document.createElement('button');manage.type='button';manage.className='sidebar-project-manage';const openIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');openIcon.setAttribute('viewBox','0 0 24 24');openIcon.setAttribute('fill','none');openIcon.setAttribute('stroke','currentColor');openIcon.setAttribute('stroke-width','1.7');openIcon.setAttribute('aria-hidden','true');const openPath=document.createElementNS(openIcon.namespaceURI,'path');openPath.setAttribute('d','m7 17 10-10M7 7h10v10');openIcon.append(openPath);manage.append(openIcon);manage.setAttribute('aria-label','Open / Manage project '+project.name);manage.onclick=()=>window.tarvxWorkspace?.open('projects',project.id);
-  header.append(button,manage);folder.append(header,body);folders.append(folder);projects.set(project.id,body);
+  const manage=document.createElement('button');manage.type='button';manage.className='sidebar-project-manage';const openIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');openIcon.setAttribute('viewBox','0 0 24 24');openIcon.setAttribute('fill','none');openIcon.setAttribute('stroke','currentColor');openIcon.setAttribute('stroke-width','1.7');openIcon.setAttribute('aria-hidden','true');const openPath=document.createElementNS(openIcon.namespaceURI,'path');openPath.setAttribute('d','m7 17 10-10M7 7h10v10');openIcon.append(openPath);manage.append(openIcon);manage.setAttribute('aria-label','Project details for '+project.name);manage.onclick=()=>window.tarvxWorkspace?.open('projects',project.id);
+  const actions=document.createElement('button');actions.type='button';actions.className='sidebar-project-more';actions.textContent='⋯';actions.setAttribute('aria-label','Actions for project '+project.name);actions.setAttribute('aria-expanded','false');actions.setAttribute('aria-controls','sidebar-project-menu');actions.onclick=()=>window.tarvxProjectOrganization?.menu(project.id,actions);
+  header.append(button,actions,manage);folder.append(header,body);folders.append(folder);projects.set(project.id,body);
  }
  for(const row of rows){
   const body=projects.get(members.get(row.dataset.conversationId));if(!body)continue;
   if(row.dataset.pinned==='true'){
-   const shortcut=document.createElement('div');shortcut.className='conversation-item';shortcut.dataset.conversationId=row.dataset.conversationId;shortcut.dataset.sidebarShortcut='true';shortcut.hidden=row.hidden;
-   const line=document.createElement('div');line.className='conversation-row';line.append(row.querySelector('.conversation-row > a').cloneNode(true));shortcut.append(line);body.append(shortcut);
+   const shortcut=document.createElement('div');shortcut.className='conversation-item';shortcut.dataset.conversationId=row.dataset.conversationId;shortcut.dataset.sidebarShortcut='true';shortcut.dataset.pinned=row.dataset.pinned;shortcut.hidden=row.hidden;
+   const line=document.createElement('div');line.className='conversation-row';line.append(row.querySelector('.conversation-row > a').cloneNode(true),row.querySelector('.conversation-actions').cloneNode(true));shortcut.append(line);body.append(shortcut);
   }else body.append(row);
  }
  for(const body of projects.values())if(!body.children.length){const note=document.createElement('p');note.className='conversation-list-note';note.textContent='No conversations yet.';body.append(note);}
