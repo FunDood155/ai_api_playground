@@ -1,3 +1,4 @@
+from groq_audio_access import AudioAccessDenied, permission_denied
 """Bounded Whisper transcription only; no retries, translation or storage."""
 import io
 import json
@@ -113,7 +114,10 @@ class GroqTranscription:
                 raise TranscriptionError('No speech was transcribed. Record another short phrase.', 422)
             return {'text':text, 'model_used':MODELS[mode]}
         except HTTPError as error:
-            code = error.code; error.close()
+            code = error.code
+            denied = permission_denied(error)
+            error.close()
+            if denied: raise AudioAccessDenied() from None
             if code in (401,403,404):
                 raise TranscriptionError('Whisper access was denied or the model is unavailable. Check both allowed-model lists; you may manually select the other mode and record again.', 403 if code!=404 else 503) from None
             if code == 413: raise TranscriptionError('Groq rejected the recording size. Record a shorter phrase.',413) from None

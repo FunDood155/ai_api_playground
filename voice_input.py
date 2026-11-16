@@ -1,3 +1,6 @@
+from hashlib import sha256
+import secrets
+from groq_audio_access import AudioAccessDenied, AudioFallbackAvailable
 """Authenticated, memory-only audio upload route. No conversation/database access."""
 from collections import OrderedDict
 import io
@@ -60,16 +63,18 @@ def install_voice_input(app, provider):
         if not valid_csrf(session.get('dashboard_csrf'), request.headers.get('X-CSRF-Token')):
             return jsonify(error='Invalid security token.',outcome='rejected'),403
         request.max_content_length = MAX_REQUEST
-        request.max_form_parts = 2
+        request.max_form_parts = 3
         claimed = False
+        selected_provider = None
         try:
-            if not provider().configured:
+            selected_provider = provider()
+            if not selected_provider.configured:
                 raise TranscriptionError('Voice input is not configured. Set GROQ_API_KEY privately and restart.',503)
             if request.content_length is None or request.content_length>MAX_REQUEST:
                 raise TranscriptionError('Record at most 8 MiB of audio.',413)
             if request.mimetype != 'multipart/form-data':raise TranscriptionError('A browser audio recording is required.',415)
             uid = session['user_id']; guard.claim(uid); claimed = True
-            if set(request.form) != {'mode'} or len(request.form.getlist('mode'))!=1 or set(request.files)!={'file'} or len(request.files.getlist('file'))!=1:
+            if set(request.form) not in ({'mode'}, {'mode','fallback_token'}) or len(request.form.getlist('mode'))!=1 or len(request.form.getlist('fallback_token'))>1 or set(request.files)!={'file'} or len(request.files.getlist('file'))!=1:
                 raise TranscriptionError('Send exactly one recording and one mode.')
             mode = request.form['mode']
             if mode not in MODELS:raise TranscriptionError('Choose Auto, Fast or Accuracy.')
@@ -79,7 +84,29 @@ def install_voice_input(app, provider):
             if len(data)>MAX_AUDIO:raise TranscriptionError('Record at most 8 MiB of audio.',413)
             mime = upload.mimetype
             audio_format(data,mime)
-            return jsonify(provider().transcribe(data,mime,mode))
+            fingerprint = sha256(data + ('/' + mime + '/' + mode).encode()).hexdigest()
+            fallback_token = request.form.get('fallback_token')
+            if fallback_token is not None:
+                with guard.lock:
+                    entry=guard.entries.get(uid, {})
+                    pending=entry.pop('fallback', None)
+                    if not pending or pending['token'] != fallback_token or pending['fingerprint'] != fingerprint or pending['revision'] != getattr(selected_provider,'revision',None):
+                        raise TranscriptionError('Audio fallback expired or changed. Record again deliberately.',409)
+                    selected_provider=pending['provider']
+                    selected_provider.acknowledge_fallback()
+            else:
+                with guard.lock:
+                    guard.entries[uid].pop('fallback', None)
+            return jsonify(selected_provider.transcribe(data,mime,mode))
+        except AudioFallbackAvailable:
+            token=secrets.token_urlsafe(24)
+            with guard.lock:
+                guard.entries[uid]['fallback'] = dict(token=token,fingerprint=fingerprint,
+                    revision=getattr(selected_provider,'revision',None),provider=selected_provider)
+            return jsonify(error='Personal key lacks audio model permission. One TARVX-key fallback is available for this active recording.',
+                           outcome='rejected',audio_fallback=token),403
+        except AudioAccessDenied:
+            return jsonify(error='Audio model permission was definitively denied. No further fallback is available.',outcome='rejected'),403
         except (RequestEntityTooLarge,):
             return jsonify(error='The recording or multipart request exceeds the voice upload limit.',outcome='rejected'),413
         except BadRequest:

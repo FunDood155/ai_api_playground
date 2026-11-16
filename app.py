@@ -43,7 +43,7 @@ from io import BytesIO
 from pdf_export import create_conversation_pdf
 from model_fallback import (
     DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES, model_provider,
-    normalize_backup_models, resolve_model_attempts,
+    normalize_backup_models, resolve_model_attempts as catalog_model_attempts,
     run_model_fallback, ModelAttemptsFailed,
     safe_usage_metadata, friendly_model_error, ModelUnavailable,
 )
@@ -63,7 +63,7 @@ client = genai.Client(
         timeout=90000,
         retry_options=types.HttpRetryOptions(attempts=1)
     )
-)
+) if api_key and api_key.strip() else None
 
 # Optional provider: never prevents Gemini startup and never sends on construction.
 groq_client = GroqProvider(os.getenv("GROQ_API_KEY"))
@@ -156,10 +156,45 @@ def unknown_chat_outcome(conversation_id, title, is_new):
     }), 503
 
 
+from user_api_keys import UserKeyService, KeySettingsError, install_user_keys, consent_prompt
+
+key_service = UserKeyService(lambda: supabase,
+    lambda: {'gemini': client, 'groq': groq_client, 'openrouter': openrouter_client},
+    lambda p: bool(api_key and api_key.strip()) if p == 'gemini' else
+        groq_client.configured if p == 'groq' else openrouter_client.configured)
+install_user_keys(app, key_service)
+app.extensions['user_keys'] = key_service
+
+
+def resolve_model_attempts(primary, mode='auto', backups=None):
+    return key_service.current().order(primary, mode, backups)
+
+
 def model_configured(model_id):
-    provider = model_provider(model_id)
-    return (groq_client.configured if provider == "groq" else
-            openrouter_client.configured if provider == "openrouter" else provider == "gemini")
+    return model_id in key_service.current().eligible
+
+
+@app.before_request
+def key_routing_snapshot():
+    if type(session.get('user_id')) is int and request.endpoint in {
+        'home', 'dashboard', 'generate_conversation_title', 'improve_prompt',
+        'set_conversation_model', 'set_conversation_fallback', 'model_availability',
+        'dashboard_profile_update', 'read_aloud', 'transcribe_audio', 'workspace_grant',
+        'regenerate_response', 'edit_prompt'}:
+        try:
+            key_service.current()
+        except KeySettingsError as error:
+            return jsonify(error=str(error), outcome='rejected', retry_allowed=False), 503
+
+
+@app.context_processor
+def selectable_models():
+    if type(session.get('user_id')) is int and 'api_key_snapshot' in g:
+        state = key_service.current()
+        return dict(selectable_model_labels={m: MODEL_LABELS[m] for m in state.eligible},
+                    key_settings_revision=state.revision, key_settings_installed=state.installed,
+                    key_settings_sources={p: row['mode'] for p,row in state.rows.items()})
+    return dict(selectable_model_labels=MODEL_LABELS)
 
 
 def require_configured_models(model_ids):
@@ -169,13 +204,17 @@ def require_configured_models(model_ids):
 
 
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
+    require_owned_conversation(conversation_id, user_id)
+    state = key_service.current() if has_request_context() else key_service.read(user_id)
+    if key_service.read(user_id).revision != state.revision:
+        raise KeySettingsError('Key settings changed during this send. No further model attempt was made.')
     context = g.get("workspace_context") if has_request_context() else None
     if before_id is not None and has_request_context() and "workspace_context" not in g:
         context = workspace_service.context(user_id, conversation_id, None, [model_id], "", "auxiliary")
         g.workspace_context = context
     if context:
         workspace_service.verify_context(user_id, context)
-    if not model_configured(model_id):
+    if model_id not in state.eligible:
         raise ModelUnavailable()
     if model_provider(model_id) in {"groq", "openrouter"}:
         if before_id is not None:
@@ -183,13 +222,13 @@ def create_conversation_chat(conversation_id, user_id, model_id, before_id=None)
         history = load_groq_history(supabase, conversation_id, user_id)
         if context: history = history + [{"role":"user", "content":context["text"]}]
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
-        provider_client = openrouter_client if model_provider(model_id) == "openrouter" else groq_client
+        provider_client = state.client(model_provider(model_id))
         return provider_client.chat(history, instruction, model_id=model_id)
     history = load_provider_history(supabase, conversation_id, user_id, types, before_id)
     if context: history = history + [types.Content(role="user", parts=[types.Part.from_text(text=context["text"])])]
     instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
     config = {"config": types.GenerateContentConfig(system_instruction=instruction)} if instruction else {}
-    return client.chats.create(model=model_id, history=history, **config)
+    return state.client("gemini").chats.create(model=model_id, history=history, **config)
 
 
 def capture_response_tone():
@@ -199,13 +238,16 @@ def capture_response_tone():
 
 install_regeneration_routes(app, lambda: supabase,
                             lambda *args, **kwargs: create_conversation_chat(*args, **kwargs),
-                            capture_response_tone)
+                            capture_response_tone,
+                            attempt_resolver=lambda primary, mode='auto', backups=None: catalog_model_attempts(
+                                primary, mode, backups, [m for m in key_service.current().eligible
+                                if model_provider(m) == 'gemini']))
 install_walkthrough_routes(app, lambda: supabase)
-install_prompt_assistance_routes(app, lambda: supabase, lambda: client)
+install_prompt_assistance_routes(app, lambda: supabase, lambda: client, auxiliary=key_service.auxiliary, routing=lambda: key_service.current())
 install_prompt_automation_routes(app, lambda: supabase)
 install_support_routes(app, lambda: supabase)
-install_read_aloud(app, lambda: supabase, lambda: speech_client)
-install_voice_input(app, lambda: transcription_client)
+install_read_aloud(app, lambda: supabase, lambda: key_service.audio("speech", speech_client))
+install_voice_input(app, lambda: key_service.audio("transcription", transcription_client))
 
 
 def sidebar_view(source):
@@ -309,6 +351,9 @@ def home():
     error = None
 
     if request.method == "POST":
+        revision = request.form.get('credential_revision')
+        if (key_service.current().installed or revision is not None) and revision != key_service.current().revision:
+            return jsonify(error='Key settings changed. Review model recipients before sending.', outcome='rejected', retry_allowed=False), 409
         consumed_grant = None
         grant_id = request.form.get("workspace_grant")
         if grant_id:
@@ -361,7 +406,7 @@ def home():
             try:
                 new_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
                 require_configured_models(new_order)
-                if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in new_order):
+                if len({model_provider(mid) for mid in new_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in new_order)):
                     if request.form.getlist("confirmed_models") != new_order:
                         raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
             except ValueError as error:
@@ -388,7 +433,7 @@ def home():
                     return jsonify(error="The selected primary removes the only backup. Save Off or choose a different Custom backup first."), 400
             try:
                 changed_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
-                if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in changed_order):
+                if len({model_provider(mid) for mid in changed_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in changed_order)):
                     if request.form.getlist("confirmed_models") != changed_order:
                         raise ValueError("Review and save the changed Custom order before sending.")
             except ValueError as error:
@@ -406,7 +451,7 @@ def home():
 
         try:
             model_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
-            if fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in model_order):
+            if len({model_provider(mid) for mid in model_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in model_order)):
                 if request.form.getlist("confirmed_models") != model_order:
                     raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
         except ValueError as error:
@@ -420,7 +465,7 @@ def home():
 
         try:
             g.workspace_context = workspace_service.context(session["user_id"], conversation_id,
-                consumed_grant, model_order, prompt, request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
+                consumed_grant, model_order, consent_prompt(prompt, key_service.current().revision), request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
         except WorkspaceError as error:
             return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
 
@@ -604,10 +649,10 @@ def home():
         conversation_id=conversation_id,
         selected_model=conversation_model,
         model_labels=MODEL_LABELS,
-        groq_ready=groq_client.configured,
-        openrouter_ready=openrouter_client.configured,
+        groq_ready=key_service.current().usable("groq"),
+        openrouter_ready=key_service.current().usable("openrouter"),
         model_catalog=MODEL_CATALOG,
-        auto_backup_order=AUTO_BACKUP_ORDER,
+        auto_backup_order=key_service.current().eligible,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
         tour=tour_preferences(user_account),
@@ -667,7 +712,7 @@ def generate_conversation_title(conversation_id):
             TITLE_LOG.warning("[AI Title] Skipped: duplicate or cancelled attempt")
             return unchanged(conversation)
 
-        title = generate_title(client, prompt)
+        title = generate_title(key_service.title_client(), prompt)
         if title is None:
             return unchanged(owned_conversation() or conversation)
 
@@ -1408,10 +1453,8 @@ def set_conversation_model(conversation_id):
     if model_id not in MODEL_LABELS:
         return jsonify({"error": "Unsupported AI model."}), 400
 
-    if model_provider(model_id) == "groq" and not groq_client.configured:
-        return jsonify(error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart."), 503
-    if model_provider(model_id) == "openrouter" and not openrouter_client.configured:
-        return jsonify(error="OpenRouter is not configured on this server. Set OPENROUTER_API_KEY privately and restart."), 503
+    if not model_configured(model_id):
+        return jsonify(error="This model is disabled or unavailable. Review My API Keys."), 400
     existing = (
         supabase.table("conversations")
         .select("id, fallback_mode, fallback_models")
@@ -1438,6 +1481,10 @@ def set_conversation_model(conversation_id):
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
+    try:
+        resolve_model_attempts(model_id, mode, backups)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     result = (
         supabase.table("conversations")
         .update({
@@ -1529,48 +1576,25 @@ def model_availability():
     if "user_id" not in session:
         return jsonify({"error": "Please log in again."}), 401
 
-    # Read-only metadata checks. A listed model is NOT proof of free quota
-    # or permission to complete generation for this particular API key.
+    state = key_service.current()
     statuses = []
-    for model_id, info in MODEL_CATALOG.items():
-        if model_provider(model_id) == "openrouter":
-            statuses.append({"model_id":model_id, "label":info["label"],
-                "status":"not_checked" if openrouter_client.configured else "not_configured"})
-            continue
-        if model_provider(model_id) == "groq":
-            statuses.append({"model_id":model_id, "label":info["label"],
-                "status":"not_checked" if groq_client.configured else "not_configured"})
-            continue
-        status = "unknown"
-        try:
-            client.models.get(
-                model=model_id,
-                config=types.GetModelConfig(
-                    http_options=types.HttpOptions(
-                        timeout=8000,
-                        retry_options=types.HttpRetryOptions(attempts=1)
-                    )
-                )
-            )
-            status = "listed"
-        except errors.APIError as exc:
-            if exc.code in (403, 404):
-                status = "unavailable"
-        except Exception:
-            app.logger.warning("Unable to check model metadata")
-
-        statuses.append({
-            "model_id": model_id,
-            "label": info["label"],
-            "status": status,
-        })
-
-    response = jsonify({
-        "models": statuses,
-        "notice": "Model found means Gemini recognizes the model. Groq and OpenRouter checks report server configuration only, not key validity or model access. "
-                  "We have not checked your remaining quota or whether "
-                  "a new prompt will succeed."
-    })
+    for model in state.eligible:
+        status = 'not_checked'
+        if model_provider(model) == 'gemini':
+            status = 'unknown'
+            try:
+                state.client('gemini').models.get(model=model, config=types.GetModelConfig(
+                    http_options=types.HttpOptions(timeout=8000,
+                        retry_options=types.HttpRetryOptions(attempts=1))))
+                status = 'listed'
+            except errors.APIError as error:
+                if error.code in (403, 404):
+                    status = 'unavailable'
+            except Exception:
+                pass
+        statuses.append(dict(model_id=model, label=MODEL_LABELS[model], status=status))
+    response = jsonify(models=statuses, revision=state.revision,
+        notice='Gemini metadata uses your selected source. Groq/OpenRouter report configuration only. Key validity, permissions and quota are not guaranteed.')
     response.headers["Cache-Control"] = "no-store"
     return response
 

@@ -12,7 +12,8 @@ main(async({scenario,open})=>{
     await page.waitForFunction(()=>!modelSaving);
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='true');
     assert.equal(await edit.isDisabled(),true);
-    assert.match(await page.locator('#provider-note').innerText(),/Gemini-only/);
+    assert.match(await page.locator('#provider-note').innerText(),/Recipients:/);
+    await page.locator('#prompt-input').fill('Editable draft');assert.equal(await page.locator('#improve-prompt').isEnabled(),true);
     let requests=0;page.on('request',r=>{if(r.method()==='POST'&&/regeneration$/.test(r.url()))requests++;});
     await regenerate.evaluate(n=>n.click());await edit.evaluate(n=>n.click());
     assert.equal(requests,0);assert.equal(await page.locator('.exchange-editor').count(),0);

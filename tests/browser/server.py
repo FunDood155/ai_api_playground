@@ -36,7 +36,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False):
     module = load_test_app()
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
@@ -335,6 +335,27 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('mode')=='missing':fixture.schema=False
             history=str(module.client.chats.create.call_args.kwargs.get('history',[])) if module.client.chats.create.call_args else ''
             return jsonify(files=list(fixture.files.values()),memories=list(fixture.memories.values()),projects=list(fixture.projects.values()),history=history,grants=list(fixture.grants.values()))
+    if api_keys:
+        import base64
+        from key_fixture import KeyDatabase
+        keys=KeyDatabase()
+        module.key_service.database=lambda:keys
+        module.key_service.environment={'TARVX_API_KEY_MASTER_KEY':base64.urlsafe_b64encode(b'test'*8).decode(),'TARVX_API_KEYS_ACTIVATED':'1'}
+        module.key_service.app_available=lambda provider:True
+        for name in ('groq_client','openrouter_client'):
+            adapter=getattr(module,name)
+            adapter.generate=lambda history,prompt,instruction=None,model_id=None,max_tokens=None,timeout=None,adapter=adapter:adapter.chat(history,instruction,model_id).send_message(prompt)
+        module.key_service.personal_client=lambda provider,key:module.key_service.app_clients()[provider]
+        @module.app.post('/__test__/keys')
+        def key_control():
+            from flask import request,jsonify,session
+            data=request.get_json(silent=True) or {}
+            if data.get('reset'):keys.rows.clear();keys.installed=True;keys.failure=False;module.key_service.app_available=lambda p:True
+            if 'missing_apps' in data:
+                missing=set(data['missing_apps']);module.key_service.app_available=lambda p:p not in missing
+            if data.get('missing'):keys.installed=False
+            if data.get('failure'):keys.failure=True
+            return jsonify(ok=True)
     return module.app
 
 
@@ -354,10 +375,11 @@ if __name__ == '__main__':
     parser.add_argument('--workspaces', action='store_true')
     parser.add_argument('--speech', action='store_true')
     parser.add_argument('--voice', action='store_true')
+    parser.add_argument('--api-keys', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -1,0 +1,9 @@
+<dialog id="api-keys-dialog" aria-labelledby="api-keys-title" data-csrf="{{ csrf_token }}" data-revision="{{ key_settings_revision|default('') }}">
+    <header><div><p>Account settings</p><h2 id="api-keys-title">My API Keys</h2></div><button type="button" id="api-keys-close" aria-label="Close My API Keys">×</button></header>
+    <p>Choose the credential for each provider's three chat models. Saved keys are write-only and encrypted.</p>
+    <div id="api-keys-providers"></div>
+    <p id="api-keys-status" role="status" aria-live="polite"></p>
+    <p class="api-keys-notice">Keep at least one usable chat provider active. Disable affects chat text only; Groq Voice Input and Read Aloud remain available. My Key is used first for speech; only a definitive audio-model permission denial permits one TARVX-key fallback while the action is still active. My Key can also use your quota for optional titles and Make Good Prompt. Saved does not mean the key, model access or quota has been live-tested.</p>
+</dialog>
+<link rel="stylesheet" href="{{ url_for('static', filename='user_api_keys.css') }}">
+<script src="{{ url_for('static', filename='user_api_keys.js') }}" defer></script>

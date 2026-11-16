@@ -29,6 +29,22 @@ main(async({scenario,open})=>{
     await button.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>[...document.querySelectorAll('.read-aloud-status')].some(n=>n.textContent.startsWith('Playing')));
   }
+  await scenario('definitive speech rejection needs one active browser acknowledgement before app audio',async(page,context)=>{
+    await setup(page,context);let requests=0;
+    await page.route('**/read-aloud',async route=>{
+      const data=route.request().postDataJSON();if(!data.playback_id)return route.continue();
+      requests++;if(requests===1)return route.fulfill({status:403,json:{audio_fallback:true}});
+      assert.equal(data.app_fallback,true);delete data.app_fallback;
+      // Browser handshake mock only; server entitlement/source binding has unit coverage.
+      return route.continue({postData:JSON.stringify(data)});
+    });
+    await play(page);assert.equal(requests,2);assert.equal((await control(page,'inspect')).calls,1);
+  });
+  await scenario('Stop before definitive speech rejection never acknowledges app fallback',async(page,context)=>{
+    await setup(page,context);let requests=0,release,arrive;const arrived=new Promise(r=>arrive=r),gate=new Promise(r=>release=r);
+    await page.route('**/read-aloud',async route=>{if(!route.request().postDataJSON().playback_id)return route.continue();requests++;arrive();await gate;await route.fulfill({status:403,json:{audio_fallback:true}}).catch(()=>{});});
+    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');await arrived;await page.getByRole('button',{name:'Stop',exact:true}).click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal((await control(page,'inspect')).calls,0);
+  });
   await scenario('Gemini Read aloud is user-triggered, deduplicated, keyboard accessible, pausable and memory-only',async(page,context)=>{
     await setup(page,context);await page.locator('#prompt-input').fill('Keep my unsent draft');
     assert.equal((await control(page,'inspect')).calls,0);

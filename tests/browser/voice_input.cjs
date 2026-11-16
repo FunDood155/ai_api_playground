@@ -37,6 +37,20 @@ main(async({scenario,open,base})=>{
   const status=page=>page.locator('#voice-status');
   async function start(page){await page.locator('#voice-start').focus();await page.keyboard.press('Enter');await page.locator('#voice-stop').waitFor();}
   async function finish(page){await page.locator('#voice-stop').click();await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);}
+  await scenario('definitive personal audio rejection permits one active browser acknowledgement only',async(page,context)=>{
+    await setup(page,context);let requests=0;
+    await page.route('**/audio/transcribe',async route=>{
+      requests++;if(requests===1)return route.fulfill({status:403,json:{error:'Definitive permission denial',audio_fallback:'synthetic-action-token'}});
+      assert.match(route.request().postData(),/synthetic-action-token/);
+      return route.fulfill({json:{text:'Fallback transcript',model_used:'whisper-large-v3-turbo'}});
+    });
+    await start(page);await finish(page);assert.equal(requests,2);assert.equal(await page.locator('#prompt-input').inputValue(),'Fallback transcript');
+  });
+  await scenario('Cancel before definitive audio rejection cannot acknowledge fallback',async(page,context)=>{
+    await setup(page,context);let requests=0,release,arrive;const arrived=new Promise(r=>arrive=r),gate=new Promise(r=>release=r);
+    await page.route('**/audio/transcribe',async route=>{requests++;arrive();await gate;await route.fulfill({status:403,json:{audio_fallback:'synthetic-action-token'}}).catch(()=>{});});
+    await start(page);await page.locator('#voice-stop').click();await arrived;await page.locator('#voice-cancel').click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal(await page.locator('#prompt-input').inputValue(),'');
+  });
   for(const [mode,model] of [['auto','whisper-large-v3-turbo'],['fast','whisper-large-v3-turbo'],['accuracy','whisper-large-v3']])await scenario(mode+' recording appends editable text, saves draft and never sends chat automatically',async(page,context)=>{
     await setup(page,context);await page.locator('#voice-settings-toggle').click();await page.locator('#voice-mode').selectOption(mode);await page.locator('#prompt-input').fill('Typed first');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);const before=await page.locator('.message').count();let sends=0;

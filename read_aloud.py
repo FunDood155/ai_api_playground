@@ -1,3 +1,4 @@
+from groq_audio_access import AudioAccessDenied, AudioFallbackAvailable
 """Read-only owned-response speech plans. Temporary metadata only; no audio cache."""
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -122,7 +123,7 @@ class PlaybackPlans:
         self.entries = {}
         self.slots = BoundedSemaphore(8)
 
-    def prepare(self, uid, cid, mid, fingerprint, count):
+    def prepare(self, uid, cid, mid, fingerprint, count, provider=None):
         with self.lock:
             now = monotonic()
             self.entries = {u: e for u, e in self.entries.items() if e['busy'] or e['expires'] > now}
@@ -132,20 +133,26 @@ class PlaybackPlans:
                 raise SpeechError('Speech is busy. Please try later.')
             token = secrets.token_urlsafe(24)
             self.entries[uid] = dict(token=token, cid=cid, mid=mid, fingerprint=fingerprint,
-                                     count=count, next=0, busy=False, expires=now+600)
+                                     count=count, next=0, busy=False, expires=now+600, provider=provider)
             return token
 
-    def claim(self, uid, cid, mid, fingerprint, token, index):
+    def claim(self, uid, cid, mid, fingerprint, token, index, fallback=False):
         with self.lock:
             e = self.entries.get(uid)
             if not e or any(e[k] != v for k, v in [('cid', cid), ('mid', mid), ('fingerprint', fingerprint), ('token', token)]) or e['expires'] < monotonic():
                 raise SpeechError('Playback expired or changed. Start Read aloud again deliberately.', 409)
-            if e['busy'] or index != e['next'] or index >= e['count']:
+            pending = bool(getattr(e.get('provider'), 'fallback_ready', False))
+            expected = e['next'] - 1 if fallback else e['next']
+            if e['busy'] or index != expected or index >= e['count'] or (fallback != pending):
                 raise SpeechError('This speech chunk was already requested or is out of order. It will not be retried.', 409)
             if not self.slots.acquire(blocking=False):
                 raise SpeechError('Speech is busy. Please try later.')
-            e['next'] += 1
+            if fallback:
+                e['provider'].acknowledge_fallback()
+            else:
+                e['next'] += 1
             e['busy'] = True
+            return e.get("provider")
 
     def finish(self, uid, failed):
         with self.lock:
@@ -177,7 +184,7 @@ def install_read_aloud(app, database, provider):
         data = request.get_json(silent=True)
         id_key = 'prompt_id' if isinstance(data, dict) and 'prompt_id' in data else 'message_id'
         base = {id_key, 'content_digest'}
-        if not isinstance(data, dict) or set(data) not in (base, base | {'playback_id', 'chunk_index'}):
+        if not isinstance(data, dict) or set(data) not in (base, base | {'playback_id', 'chunk_index'}, base | {'playback_id', 'chunk_index', 'app_fallback'}):
             return jsonify(error='Invalid speech request.', outcome='rejected'), 400
         mid, fingerprint = data[id_key], data['content_digest']
         if not isinstance(mid, str) or not re.fullmatch(r'[1-9][0-9]{0,18}', mid) or int(mid) > 9223372036854775807 or not isinstance(fingerprint, str) or not re.fullmatch(r'[a-f0-9]{64}', fingerprint):
@@ -194,22 +201,31 @@ def install_read_aloud(app, database, provider):
             if digest(source) != fingerprint:
                 raise SpeechError('The displayed response is no longer selected. Refresh or select the current saved response.', 409)
             text, chunks = speech_chunks(source)
-            if not provider().configured:
+            selected_provider = provider()
+            if not selected_provider.configured:
                 raise SpeechError('Read aloud is not configured. Set GROQ_API_KEY privately and restart.')
             if 'playback_id' not in data:
-                token = plans.prepare(uid, conversation_id, mid, fingerprint, len(chunks))
+                token = plans.prepare(uid, conversation_id, mid, fingerprint, len(chunks), selected_provider)
                 return jsonify(playback_id=token, message_id=mid, chunks=len(chunks), characters=len(text))
             index, token = data['chunk_index'], data['playback_id']
             if type(index) is not int or not 0 <= index < len(chunks) or not isinstance(token, str) or len(token) > 64:
                 raise SpeechError('Invalid speech chunk.', 400)
-            plans.claim(uid, conversation_id, mid, fingerprint, token, index); claimed = True
-            audio = provider().generate(chunks[index])
+            playback_provider = plans.claim(uid, conversation_id, mid, fingerprint, token, index, data.get("app_fallback") is True); claimed = True
+            if getattr(playback_provider, 'revision', None) != getattr(selected_provider, 'revision', None):
+                raise SpeechError('Key settings changed. Start Read aloud again deliberately.', 409)
+            audio = playback_provider.generate(chunks[index])
             # Recheck a selection/deletion that changed while upstream was in flight.
             current = owned_response(database(), uid, conversation_id, int(mid))
             if current is None or digest(current) != fingerprint:
                 raise SpeechError('Response selection changed during speech generation. Playback canceled.', 409)
             failed = False
             return Response(audio, mimetype='audio/wav')
+        except AudioFallbackAvailable:
+            failed = False
+            return jsonify(error='Personal key lacks audio model permission. TARVX audio fallback is available for this active playback only.',
+                           outcome='rejected', audio_fallback=True), 403
+        except AudioAccessDenied:
+            return jsonify(error='Audio model permission was definitively denied. No further fallback is available.', outcome='rejected'), 403
         except SpeechTextError as error:
             return jsonify(error=str(error), outcome='rejected'), 400
         except SpeechError as error:

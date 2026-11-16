@@ -123,18 +123,18 @@ if (modeSelect) {
         const nonGemini = /^(groq|openrouter):/.test(model);
         const custom = modeSelect.value === "custom";
         const note = document.getElementById("default-provider-note");
-        if (note) { note.hidden=false; note.textContent = nonGemini && !custom ? "Effective fallback is Off. Choose Custom to enable ordered backups; existing stored Automatic settings do not route across providers." : "Custom can send owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared account quota. Failed attempts may consume quota."; }
+        if (note) { note.hidden=false; note.textContent='Automatic uses the provisional priority, filtering unavailable sources. A cross-provider send shares owned chat context with the displayed recipients. Custom retains your explicit order; all modes use at most three attempts.'; }
         const automatic = modeSelect.querySelector('[value="auto"]');
-        automatic.disabled=false;automatic.textContent=nonGemini ? "Automatic — effective Off; choose Custom" : "Automatic";
+        automatic.disabled=false;automatic.textContent="Automatic";
         modeSelect.disabled=false;
         if (backups) backups.hidden=!custom;
         const plan=document.getElementById("default-fallback-order");
-        const chosen=[model,...(custom?[...selects].map(select=>select.value).filter(Boolean):!nonGemini&&modeSelect.value==="auto"?['gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.8-flash'].filter(id=>id!==model):[])];
+        const chosen=[model,...(custom?[...selects].map(select=>select.value).filter(Boolean):modeSelect.value==="auto"?JSON.parse(document.getElementById("api-keys-priority").textContent).filter(id=>id!==model).slice(0,2):[])];
         if(plan)plan.textContent="Attempt order: " + chosen.map(id=>document.querySelector('#default-model option[value="'+CSS.escape(id)+'"]')?.textContent || id).join(" → ") + " (maximum 3)";
         selects.forEach(function (select) {
             select.disabled=!custom;
             const other=[...selects].find(s=>s!==select)?.value;
-            [...select.options].forEach(option=>{option.disabled=Boolean(option.value && (option.value===model || option.value===other));});
+            [...select.options].forEach(option=>{option.disabled=Boolean(option.value && (!JSON.parse(document.getElementById("api-keys-priority").textContent).includes(option.value) || option.value===model || option.value===other));});
         });
     }
     selects.forEach(select=>select.addEventListener("change",syncBackups));
@@ -560,3 +560,5 @@ document.querySelectorAll('.dashboard button[data-loading-label]').forEach(funct
         else form.setAttribute("aria-busy", originalBusy);
     });
 });
+
+document.addEventListener('tarvx-key-settings-changed',()=>{const form=document.querySelector('#profile-preferences form');if(!form)return;form.inert=true;const n=document.createElement('p');n.textContent='Key settings changed. Reload Profile to review current model preferences; existing records are unchanged.';document.getElementById('profile-preferences').append(n);});

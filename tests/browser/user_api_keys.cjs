@@ -1,0 +1,49 @@
+/* Actual Flask/Jinja UI with synthetic keys and offline provider/database fixtures. */
+'use strict';
+const assert=require('node:assert/strict');
+require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario,login,base})=>{
+ const Q='groq:openai/gpt-oss-20b',G='gemini-3.6-flash';
+ const secret='synthetic-browser-personal-key-only';
+ async function reset(page){await page.evaluate(async()=>fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({reset:true})}));}
+ async function open(page){await login(page);await reset(page);await page.goto(base+'/?conversation_id=1');await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();}
+ const card=(page,name)=>page.locator('.api-key-card').filter({has:page.getByRole('heading',{name,exact:true})});
+ async function mode(page,name,label){await card(page,name).getByRole('button',{name:label,exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));}
+ async function save(page,name){const c=card(page,name);await c.getByRole('button',{name:/Add personal key/}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Save key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));}
+ await scenario('write-only save keeps TARVX mode, personal selection and remove confirmation',async page=>{
+  await open(page);const c=card(page,'GroqCloud');assert(await c.getByRole('button',{name:'My Key',exact:true}).isDisabled());
+  await save(page,'GroqCloud');assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.equal(await c.locator('input').inputValue(),'');
+  const publicState=await page.evaluate(async()=>{const r=await fetch('/account/api-keys');return {body:await r.text(),cache:r.headers.get('cache-control')};});assert(!publicState.body.includes(secret));assert(!publicState.body.includes('ciphertext'));assert.match(publicState.cache,/no-store/);
+  await mode(page,'GroqCloud','My Key');await c.getByRole('button',{name:'Remove',exact:true}).click();await page.getByRole('button',{name:'Remove key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.match(await c.innerText(),/No personal key/);
+ });
+ await scenario('explicit Save and use bootstraps a personal key without app keys and protects last usable provider',async page=>{
+  await open(page);await page.evaluate(async()=>fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({missing_apps:['gemini','groq','openrouter']})}));await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();
+  const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Save & use My Key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.startsWith('Saved.'));assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert(await c.getByRole('button',{name:'Disable',exact:true}).isDisabled());
+ });
+ await scenario('Disable filters composer and backups, preserves draft, blocks third disabled',async page=>{
+  await open(page);await page.evaluate(()=>document.getElementById('prompt-input').value='Preserve my draft');await mode(page,'GroqCloud','Disable');await mode(page,'OpenRouter','Disable');
+  assert(await card(page,'Google Gemini').getByRole('button',{name:'Disable',exact:true}).isDisabled());await page.locator('#api-keys-close').click();
+  for(const id of ['model-selector','fallback-first','fallback-second'])assert.equal(await page.locator('#'+id+' option').evaluateAll(nodes=>nodes.filter(n=>/^(groq|openrouter):/.test(n.value)).length),0);
+  assert.equal(await page.locator('#prompt-input').inputValue(),'Preserve my draft');
+ });
+ await scenario('historical disabled primary remains visible as unavailable and cannot send',async page=>{
+  await open(page);await page.locator('#api-keys-close').click();await page.locator('#model-selector').selectOption(Q);await page.waitForFunction(()=>!modelSaving);
+  await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();await mode(page,'GroqCloud','Disable');await page.locator('#api-keys-close').click();await page.reload();
+  assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.match(await page.locator('#model-selector option:checked').innerText(),/Unavailable/);await page.locator('#prompt-input').fill('Blocked draft');assert(await page.locator('#send-button').isDisabled());
+ });
+ await scenario('Automatic recipients and sources stay visible before sending without closing workspace',async page=>{
+  await open(page);await page.locator('#api-keys-close').click();await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
+  await page.locator('#fallback-settings-toggle').click();const summary=page.locator('#provider-note');assert(await summary.isVisible());const preview=await summary.innerText();assert(preview.indexOf('GPT-OSS 20B')<preview.indexOf('Nemotron'));assert.match(preview,/TARVX Key.*Cross-provider/s);await page.locator('#prompt-input').fill('Private draft');assert.equal(await page.locator('#prompt-input').inputValue(),'Private draft');
+ });
+ await scenario('confirmed Automatic send persists exactly one user prompt and reply',async page=>{
+  await open(page);await page.locator('#api-keys-close').click();await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
+  await page.locator('#prompt-input').fill('Approved automatic send');await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert.equal(await page.locator('.ai-message').count(),2);
+ });
+ await scenario('other-tab key revision blocks stale send before provider call',async page=>{
+  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(async()=>{const state=await(await fetch('/account/api-keys')).json();await fetch('/account/api-keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({provider:'groq',action:'mode',mode:'disabled',revision:state.revision})});});
+  await page.locator('#prompt-input').fill('Stale draft');await page.locator('#send-button').click();await page.waitForFunction(()=>document.getElementById('fallback-status').textContent.includes('settings changed'));assert.equal(await page.locator('#prompt-input').inputValue(),'Stale draft');
+ });
+ for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1440])await scenario('key manager '+theme+' '+width+' geometry, keyboard and theme colors',async page=>{
+  await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const d=page.locator('#api-keys-dialog');const box=await d.boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);assert(await d.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  const colors=await d.evaluate(n=>{const c=getComputedStyle(n);return[c.color,c.backgroundColor];});assert.notEqual(colors[0],colors[1]);if(process.env.KEYS_SCREENSHOT_DIR&&theme==='tarvx')await page.screenshot({path:process.env.KEYS_SCREENSHOT_DIR+'/keys-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await d.isVisible(),false);
+ },{viewport:{width,height:900}});
+}}).then(code=>{process.exitCode=code;}).catch(e=>{console.error(e);process.exitCode=1;});

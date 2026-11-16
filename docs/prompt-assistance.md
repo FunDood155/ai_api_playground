@@ -3,7 +3,7 @@
 These composition tools work in New Chat and owned saved conversations. They do
 not send a message, change history, or replace the existing New Chat starter cards.
 
-**Make Good Prompt** uses Gemini quota. It replaces an unchanged draft immediately
+**Make Good Prompt** uses one highest-priority eligible text model and its selected TARVX/personal credential, consuming that source’s quota. It does not use the chat fallback chain. See [key routing](user-api-keys.md). It replaces an unchanged draft immediately
 when a successful rewrite arrives. A compact **Undo (N)** control restores the
 previous exact draft, including whitespace, and can be pressed repeatedly through
 successive suggestion additions and successful rewrites back to the starting draft.
@@ -68,7 +68,7 @@ rewrite is pending and sends the user's current text through its normal path.
 Duplicate clicks during a pending rewrite do not create another request.
 
 The client times out after 50 seconds. Aborting or losing a response **cannot
-promise that Gemini stopped or that quota was refunded**. The latest draft stays
+promise that the provider stopped or that quota was refunded**. The latest draft stays
 intact, feedback explains uncertainty, and no request is automatically replayed.
 Only an explicit later Make Good Prompt action starts another request. Invalid,
 empty, oversized, unexpected HTML/JSON or quota/error responses do not replace
@@ -96,18 +96,16 @@ it forbids invented details and answering the task. Live model compliance with
 those instructions still requires human review. The normal chat's personalization
 tone and history logic are unchanged.
 
-The existing Gemini client, model allowlist and bounded fallback helper are
-reused. Validated primary/custom/automatic/off options are honored for rewriting
-without saving them. At most three distinct model attempts are allowed, with one
-SDK attempt and a 15-second HTTP timeout per model, plus an 8,192-token output cap.
-Only the existing eligible API errors trigger fallback; unknown transport errors,
-safety/no-text or invalid candidate output do not trigger automatic replay.
+The selected chat configuration is validated without saving it. Rewriting uses
+one highest-priority eligible model with its selected credential, one request,
+a 15-second timeout and an 8,192-token output cap. It does not traverse the chat
+fallback chain or replace a failed personal key with TARVX's key. Network, quota,
+invalid candidate and uncertain outcomes leave the exact draft/Undo state intact.
 
-There are **no database writes, migration, title generation or conversation/version
-records** for this endpoint. It does not enter dashboard exchange/token/cost
-statistics; real provider quota may still be consumed, including by fallback
-attempts. No new token or cost estimates are invented. Drafts and provider errors
-are not logged by the feature.
+There are no conversation/message/version writes, title generation or invented
+usage/cost statistics for this endpoint. Settings reads select only this owner’s
+credential source. The key-management migration is separate from rewriting. No
+history, memory or Dropbox text is sent and no provider bodies or keys are logged.
 
 ## Verification and local acceptance
 

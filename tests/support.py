@@ -26,4 +26,14 @@ def load_test_app(environment=None):
     module.app.template_folder = str(path.parent / 'templates')
     module.app.static_folder = str(path.parent / 'static')
     module.app.config.update(TESTING=True)
+    module.key_service.database = lambda: LegacyKeyDatabase()
+    module.key_service.environment = dict(values)  # Never consult restored host secrets in offline tests.
     return module
+
+class LegacyKeyDatabase:
+    """Old fixture schemas intentionally do not contain the new optional table."""
+    def table(self, name):
+        if name != 'tarvx_provider_keys':
+            raise AssertionError('Unexpected key-service table')
+        from postgrest.exceptions import APIError
+        raise APIError({'code':'PGRST205','message':'Synthetic optional table absent'})

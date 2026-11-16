@@ -1,3 +1,4 @@
+from groq_audio_access import AudioAccessDenied, permission_denied
 """Fixed, bounded Orpheus WAV transport. No chat calls, retries or audio storage."""
 import io
 import json
@@ -140,7 +141,9 @@ class GroqSpeech:
             return normalize_wav(data)
         except HTTPError as error:
             code = error.code
+            denied = permission_denied(error)
             error.close()
+            if denied: raise AudioAccessDenied() from None
             if code in (401, 403):
                 raise SpeechError('Groq speech permission denied. Check the server key and both model allowlists.', 403) from None
             if code == 404:

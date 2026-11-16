@@ -49,7 +49,7 @@ class OpenRouterProvider:
             raise ValueError('Unsupported OpenRouter model.')
         return OPENROUTER_API_MODELS[model_id]
 
-    def generate(self, history, prompt, instruction=None, model_id=DEFAULT_MODEL):
+    def generate(self, history, prompt, instruction=None, model_id=DEFAULT_MODEL, *, max_tokens=None, timeout=TIMEOUT):
         api_model = self.api_model(model_id)
         if not self.configured:
             raise ValueError('OpenRouter is not configured on this server.')
@@ -58,13 +58,15 @@ class OpenRouterProvider:
         body['provider'] = {'allow_fallbacks': False}
         # OpenRouter's documented Chat Completions parameter; not Groq parameters.
         body['reasoning'] = {'exclude': True}
+        if max_tokens is not None:
+            body['max_tokens'] = max_tokens
         request = Request(ENDPOINT, data=json.dumps(body).encode('utf-8'), method='POST',
                           headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json',
                                    'User-Agent':'TARVX/1.0'})
         try:
             # A new opener has no retry middleware, cookies or authentication handler.
             # Redirects are rejected, so the authorization header cannot follow them.
-            with build_opener(NoRedirects()).open(request, timeout=TIMEOUT) as response:
+            with build_opener(NoRedirects()).open(request, timeout=timeout) as response:
                 if response.status != 200:
                     raise OpenRouterUnknownOutcome('OpenRouter completion could not be confirmed.')
                 raw = response.read(MAX_RESPONSE_BYTES+1)

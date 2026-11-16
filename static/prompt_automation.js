@@ -204,17 +204,19 @@
         if (!busy().busy) {
             modelSelector.disabled = modelSaving || fallbackSaving || fallbackDirty;
             [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=false; });
-            sendButton.disabled=providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
+            sendButton.disabled=customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         }
         changed();schedule();
     }
     function stopRun(reason='Stopped') {
         const job=run;if (!job) return;job.stop=true;job.reason=reason;
+        window.tarvxAutomationRevision=(window.tarvxAutomationRevision||0)+1;
         if (job.wake) job.wake();
         if (job.inFlight) setStatus('Stopping — dispatched request may finish and be saved');
         else if (!job.driving) finish(job,reason);
         schedule();
     }
+    document.addEventListener('tarvx-key-settings-changed',()=>stopRun('Stopped — key settings changed; review recipients before starting again.'));
     stop.addEventListener('click', () => stopRun());outsideStop.addEventListener('click', () => stopRun());headerStop.addEventListener('click', () => stopRun());
     async function awaitSendGate(job) {
         const deadline=Date.now()+10000;

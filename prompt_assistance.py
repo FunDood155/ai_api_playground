@@ -46,7 +46,7 @@ def candidate_text(response):
     return value
 
 
-def install_prompt_assistance_routes(app, database, provider):
+def install_prompt_assistance_routes(app, database, provider, auxiliary=None, routing=None):
     @app.post('/prompt-assistance/rewrite')
     def improve_prompt():
         if 'user_id' not in session:
@@ -67,11 +67,7 @@ def install_prompt_assistance_routes(app, database, provider):
                 raise ValueError('Unsupported fallback mode.')
             if not isinstance(backups, list) or any(not isinstance(model, str) for model in backups):
                 raise ValueError('Invalid backup models.')
-            if model_provider(primary) != 'gemini':
-                raise ValueError('Make Good Prompt is Gemini-only. Choose a Gemini model to improve a draft.')
             backups = normalize_backup_models(primary, backups)
-            if mode == 'custom' and any(model_provider(mid) != 'gemini' for mid in backups):
-                raise ValueError('Make Good Prompt requires Gemini-only primary and backups. Change fallback settings first.')
             if (mode == 'custom' and not backups) or (mode != 'custom' and backups):
                 raise ValueError('Choose a valid compatible fallback order.')
             raw = data['conversation_id']
@@ -91,18 +87,23 @@ def install_prompt_assistance_routes(app, database, provider):
                     'user_id', session['user_id']).limit(1).execute().data
                 if not owned:
                     return jsonify(error='Conversation not found.'), 404
-            response, _, _ = run_model_fallback(resolve_model_attempts(primary, mode, backups),
-                lambda model: provider().models.generate_content(
-                    model=model, contents=data['prompt'],
-                    config=types.GenerateContentConfig(
-                        system_instruction=REWRITE_INSTRUCTION, max_output_tokens=8192,
-                        http_options=types.HttpOptions(timeout=15000,
-                            retry_options=types.HttpRetryOptions(attempts=1)))))
-            candidate = candidate_text(response)
+            if routing:
+                routing().order(primary, mode, backups)
+            if auxiliary:
+                response = auxiliary(data['prompt'], REWRITE_INSTRUCTION)
+            else:
+                response = provider().models.generate_content(model=primary, contents=data['prompt'],
+                    config=types.GenerateContentConfig(system_instruction=REWRITE_INSTRUCTION,
+                        max_output_tokens=8192, http_options=types.HttpOptions(timeout=15000,
+                        retry_options=types.HttpRetryOptions(attempts=1))))
+            try:
+                candidate = candidate_text(response)
+            except ValueError:
+                return jsonify(error='Prompt improvement returned an unusable response. Your draft is unchanged.'), 502
         except ModelAttemptsFailed as error:
             message, code = friendly_model_error(error)
             return jsonify(error=message + ' Your draft is unchanged.'), code
-        except Exception:
+        except Exception as error:
             # No raw provider/DB error, draft, response text or usage is logged.
-            return jsonify(error='Prompt improvement could not be confirmed. Your draft is unchanged; Gemini quota may have been used. Retry only when you choose.'), 503
+            return jsonify(error='Prompt improvement could not be confirmed. Your draft is unchanged; The selected provider quota may have been used. Retry only when you choose.'), (getattr(error, 'code', None) if type(getattr(error, 'code', None)) is int and getattr(error, 'code') in (400,401,403,404,429,500,502,503,504) else 503)
         return jsonify(prompt=candidate)

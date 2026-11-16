@@ -1,5 +1,10 @@
 # Groq provider (Feature 12B)
 
+Current routing/source policy is defined in [User-managed keys](user-api-keys.md).
+The original provider rollout notes below describe historical constraints where
+explicitly noted; Automatic now uses eligible cross-provider priority, and titles/
+Make Good Prompt each use one highest-priority eligible source.
+
 TARVX offers three Groq models alongside the three existing Gemini models.
 The default remains `gemini-3.6-flash`; skipped Feature 12A is not included.
 
@@ -65,17 +70,14 @@ GPT-OSS keeps `include_reasoning: false`; Qwen uses the documented
 Only final assistant content is returned; separate reasoning/tool fields are
 ignored. Unexpected inline `<think>` tags cause an unknown result without saving
 or automatic retry, rather than guessing which portion is safe final text.
-Groq supports explicitly configured **Custom** ordered backups across the nine
-supported text models. Off and non-Gemini Automatic remain one attempt; Automatic
-does not cross providers. Valid stored Custom lists are preserved on model changes,
-and previously suspended plans require review before activation. Gemini's Automatic
-order and the three-attempt cap remain unchanged. See [Custom fallback](model-fallback.md).
+Groq supports Custom backups across the nine supported text models. Off uses one
+attempt; Automatic uses the centralized eligible cross-provider priority, with a
+maximum of three attempts. Valid stored Custom lists survive model changes and
+invalid/suspended plans require review. See [model fallback](model-fallback.md).
 
-Make Good Prompt, regeneration and edit-and-resend require **Gemini-only primary
-and backups**. Groq or mixed Custom selection disables these controls, and server
-guards reject bypasses before provider calls or regeneration claims. Static
-suggestions, Undo, viewing versions and deleting exchanges remain available.
-Optional automatic chat titles remain an independent **Gemini** operation.
+Make Good Prompt and optional titles each use one highest-priority eligible text
+model and its selected key. Regeneration and edit-and-resend retain Gemini-only
+primary/backups. Static suggestions, Undo, versions and deletion remain available.
 
 Groq authentication/access errors, unavailable model, quota rejection, confirmed
 server rejection and no usable text produce safe failure notices. Timeouts,
@@ -162,5 +164,4 @@ of either new model or final feature acceptance.
 The separate [OpenRouter free models](openrouter-models.md) integration uses its
 own optional key and adapter. Groq retains its three models, request headers,
 reasoning controls and one transport request per model attempt. Custom can now
-explicitly include either provider or Gemini. Off and non-Gemini Automatic remain
-one attempt; there is no implicit provider switching. See [Custom fallback](model-fallback.md).
+explicitly include either provider or Gemini. Off remains one attempt; Automatic follows the displayed eligible priority. See [Custom fallback](model-fallback.md).

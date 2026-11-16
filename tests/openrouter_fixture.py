@@ -14,6 +14,11 @@ class FakeOpenRouter:
         self.release=Event();self.release.set()
         self.started=Event()
 
+    def generate(self, history, prompt, instruction=None, model_id=DEFAULT_MODEL, max_tokens=None, timeout=None):
+        # Auxiliary requests are separate from the chat transport counters.
+        return SimpleNamespace(text='Synthetic clearer prompt' if instruction else 'Synthetic Browser Chat Title',
+            model_version=model_id,usage_metadata=None)
+
     def chat(self, history, instruction=None, model_id=DEFAULT_MODEL):
         api_model=OpenRouterProvider.api_model(model_id)
         def send(prompt):

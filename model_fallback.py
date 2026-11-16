@@ -50,21 +50,21 @@ MODEL_CATALOG = {
     },
     GROQ_MODEL: {
         "label": "Groq · GPT-OSS 20B",
-        "description": "GroqCloud hosted text chat; Custom supports ordered backups; Automatic is effective Off.",
+        "description": "GroqCloud hosted text chat; Automatic uses the eligible static priority order; Custom preserves explicit backups.",
         "speed": "Fast", "strength": "General text chat",
         "cost": "Free-plan option; subject to Groq project limits",
         "free_tier": True, "provider": "groq",
     },
     "groq:openai/gpt-oss-120b": {
         "label": "Groq · GPT-OSS 120B",
-        "description": "Production GroqCloud text chat; Custom supports ordered backups; Automatic is effective Off.",
+        "description": "Production GroqCloud text chat; Automatic uses the eligible static priority order; Custom preserves explicit backups.",
         "speed": "Fast", "strength": "General text chat and reasoning",
         "cost": "Subject to Groq project access and quota",
         "free_tier": True, "provider": "groq",
     },
     "groq:qwen/qwen3.8-27b": {
         "label": "Groq · Qwen 3.8 27B",
-        "description": "Preview GroqCloud model, text-only in TARVX; may be discontinued at short notice. Custom supports ordered backups; Automatic is effective Off.",
+        "description": "Preview GroqCloud model, text-only in TARVX; may be discontinued at short notice. Automatic uses the eligible static priority order; Custom preserves explicit backups.",
         "speed": "Fast", "strength": "Text chat and coding",
         "cost": "Subject to Groq project access and quota",
         "free_tier": True, "provider": "groq",
@@ -101,8 +101,14 @@ def model_provider(model_id):
 # Reviewed, stable preference list: compatible free-tier text models only.
 # Excluding the primary automatically gives a deterministic backup sequence.
 AUTO_BACKUP_ORDER = (
-    "gemini-3.6-flash",
+    "groq:openai/gpt-oss-20b",
+    "openrouter:nvidia/nemotron-3.5-lightning:free",
+    "groq:openai/gpt-oss-120b",
+    "groq:qwen/qwen3.8-27b",
+    "openrouter:baidu/ernie-5.5-flash-preview:free",
+    "openrouter:particle-ai/particle-1:free",
     "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
     "gemini-3.8-flash",
 )
 
@@ -125,25 +131,28 @@ def normalize_backup_models(primary, raw_models):
     return list(raw_models)
 
 
-def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None):
+def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None):
     """Return primary + at most 2 backups; explicit custom order overrides auto."""
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
         raise ValueError("Unsupported AI model.")
     if fallback_mode not in FALLBACK_MODES:
         raise ValueError("Unsupported fallback mode.")
 
+    allowed = set(MODEL_CATALOG if eligible is None else eligible)
+    if primary not in allowed:
+        raise ValueError("This model is disabled or unavailable. Choose a valid model; saved history is unchanged.")
     if fallback_mode == "off":
-        return [primary]
-    if fallback_mode == "auto" and model_provider(primary) != "gemini":
         return [primary]
     if fallback_mode == "custom":
         backups = normalize_backup_models(primary, custom_models)
+        if any(model not in allowed for model in backups):
+            raise ValueError("Review fallback: a saved backup is disabled or unavailable.")
         if not backups:
             raise ValueError("Custom fallback requires one or two backups. Review fallback settings.")
     else:
         backups = [
             model for model in AUTO_BACKUP_ORDER
-            if model in MODEL_CATALOG
+            if model in allowed
             and MODEL_CATALOG[model]["free_tier"]
             and model != primary
         ]

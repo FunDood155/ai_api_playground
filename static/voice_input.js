@@ -67,9 +67,15 @@
             if(!extension || !blob.size || blob.size>LIMIT)throw Error('Recording is empty, unsupported or larger than 8 MiB. Record again.');
             const body=new FormData();body.append('file',blob,'recording.'+extension);body.append('mode',run.mode);
             run.controller=new AbortController();
-            const response=await fetch('/audio/transcribe',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body,signal:run.controller.signal,cache:'no-store'});
+            let response=await fetch('/audio/transcribe',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body,signal:run.controller.signal,cache:'no-store'});
             if(!current(run))return;
             let data;try{data=await response.json();}catch(_){throw Error('Transcription could not be confirmed. No automatic retry; quota may have been used.');}
+            if(response.status===403 && typeof data?.audio_fallback==='string' && current(run) && !run.canceled){
+                body.append('fallback_token',data.audio_fallback);
+                response=await fetch('/audio/transcribe',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body,signal:run.controller.signal,cache:'no-store'});
+                if(!current(run))return;
+                try{data=await response.json();}catch(_){throw Error('Audio fallback outcome is unknown. No retry.');}
+            }
             if(!response.ok)throw Error(data?.error || 'Transcription failed. No automatic retry.');
             if(typeof data?.text!=='string' || !data.text.trim() || data.text.length>32000 ||
                 data.model_used!==(run.mode==='accuracy'?'whisper-large-v3':'whisper-large-v3-turbo'))

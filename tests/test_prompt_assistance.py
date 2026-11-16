@@ -109,20 +109,19 @@ class PromptAssistanceTests(TestCase):
             self.assertEqual(self.post(body).status_code,400)
         self.provider.models.generate_content.assert_not_called();self.unchanged()
 
-    def test_custom_and_automatic_fallback_preserve_order_and_cap(self):
+    def test_auxiliary_has_one_attempt_independent_of_chat_fallback(self):
         class ApiError(Exception):
             code=429
         body=self.body();body.update(fallback_mode='custom',backup_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
-        self.provider.models.generate_content.side_effect=[ApiError(),ApiError(),SimpleNamespace(text='Rewrite')]
-        self.assertEqual(self.post(body).status_code,200)
-        self.assertEqual([c.kwargs['model'] for c in self.provider.models.generate_content.call_args_list],
-                         ['gemini-3.6-flash','gemini-3.8-flash','gemini-3.5-flash-lite'])
-        self.provider.models.generate_content.reset_mock()
         self.provider.models.generate_content.side_effect=ApiError('SECRET provider error')
-        body.update(fallback_mode='auto',backup_models=[])
-        response=self.post(body)
-        self.assertEqual(response.status_code,429);self.assertNotIn('SECRET',response.get_data(as_text=True))
-        self.assertEqual(self.provider.models.generate_content.call_count,3);self.unchanged()
+        for mode, backups in [('custom',body['backup_models']),('auto',[])]:
+            self.provider.models.generate_content.reset_mock()
+            body.update(fallback_mode=mode,backup_models=backups)
+            response=self.post(body)
+            self.assertEqual(response.status_code,429);self.assertNotIn('SECRET',response.get_data(as_text=True))
+            self.assertEqual(self.provider.models.generate_content.call_count,1)
+            self.assertEqual(self.provider.models.generate_content.call_args.kwargs['model'],'gemini-3.5-flash-lite')
+        self.unchanged()
 
     def test_transport_and_empty_output_do_not_repeat_or_leak(self):
         for failure,code in [(TimeoutError('SECRET DRAFT'),503),(SimpleNamespace(text=''),502)]:
@@ -140,7 +139,7 @@ class PromptAssistanceTests(TestCase):
             self.provider.models.generate_content.reset_mock()
             self.provider.models.generate_content.return_value=SimpleNamespace(text=text)
             body=self.body();body['fallback_mode']='auto'
-            self.assertEqual(self.post(body).status_code,503)
+            self.assertEqual(self.post(body).status_code,502)
             self.assertEqual(self.provider.models.generate_content.call_count,1)
         self.unchanged()
 

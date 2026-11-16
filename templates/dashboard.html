@@ -509,6 +509,7 @@
 
     <section class="panel" id="profile-preferences">
         <h3>Playground preferences</h3>
+        <button class="button" type="button" data-api-keys-open>My API Keys</button>
         <p class="panel-intro">Changes apply to new chats only.</p>
         <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -516,7 +517,8 @@
             <div class="form-grid">
                 <div class="form-field"><label for="default-model">Default AI model</label>
                     <select id="default-model" name="default_model_id">
-                        {% for model_id, label in model_labels.items() %}
+                        {% if preferences.model not in selectable_model_labels %}<option value="{{ preferences.model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
+                        {% for model_id, label in selectable_model_labels.items() %}
                         <option value="{{ model_id }}" {% if preferences.model == model_id %}selected{% endif %}>{{ label }}</option>
                         {% endfor %}
                     </select>
@@ -537,7 +539,8 @@
                 <div class="form-field"><label for="backup-{{ i + 1 }}">Backup {{ i + 1 }}{% if i == 1 %} (optional){% endif %}</label>
                     <select id="backup-{{ i + 1 }}" name="backup_models">
                         <option value="">No backup selected</option>
-                        {% for model_id, label in model_labels.items() %}
+                        {% if preferences.backups|length > i and preferences.backups[i] not in selectable_model_labels %}<option value="{{ preferences.backups[i] }}" selected disabled>Review unavailable saved backup</option>{% endif %}
+                        {% for model_id, label in selectable_model_labels.items() %}
                         <option value="{{ model_id }}" {% if preferences.backups|length > i and preferences.backups[i] == model_id %}selected{% endif %}>{{ label }}</option>
                         {% endfor %}
                     </select>
@@ -584,5 +587,7 @@
     {% endif %}
 </main>
 {% include "_tarvx_confirm.html" %}
+{% include "_api_keys.html" %}
+<script type="application/json" id="api-keys-priority">{{ selectable_model_labels.keys()|list|tojson }}</script>
 </body>
 </html>

@@ -6,7 +6,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   async function control(page,data={}) {
     return page.evaluate(async data=>(await fetch('/__test__/mixed',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).json(),data);
   }
-  async function open(page) {await login(page);await control(page,{reset:true});await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>!window.tarvxChat.state().blocked);}
+  async function open(page) {await login(page);await page.evaluate(()=>fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'reset'})}));await control(page,{reset:true});await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>!window.tarvxChat.state().blocked);}
   async function configure(page,order) {
     await choose(page,order[0]);
     if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();
@@ -44,9 +44,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!customReviewRequired());
     await page.reload();assert.equal(await page.evaluate(()=>customReviewRequired()),false);assert.equal(await page.locator('#prompt-input').inputValue(),'Preserve draft');
   });
-  for(const primary of [Q,O])await scenario('Automatic is effective Off for non-Gemini '+primary,async page=>{
+  for(const primary of [Q,O])await scenario('Automatic uses eligible static priority for non-Gemini '+primary,async page=>{
     await open(page);await choose(page,primary);await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
-    assert.match(await page.locator('#fallback-order-preview').innerText(),/Effective Off; choose Custom/);await send(page,'Automatic remains one');assert.deepEqual((await control(page)).calls.map(c=>c.model),[primary]);
+    const order=primary===Q?[Q,'openrouter:nvidia/nemotron-3.5-lightning:free','groq:openai/gpt-oss-120b']:[O,Q,'openrouter:nvidia/nemotron-3.5-lightning:free'];assert.match(await page.locator('#fallback-order-preview').innerText(),/maximum 3/);await control(page,{failures:{[order[0]]:429,[order[1]]:503}});await send(page,'Automatic priority');assert.deepEqual((await control(page)).calls.map(c=>c.model),order);
   });
   for(const code of [400,401,402,403,422,'empty','unknown'])await scenario('unsafe or uncertain outcome never advances '+code,async page=>{
     await open(page);await configure(page,[O,Q,G]);await control(page,{failures:{[O]:code}});await send(page,'Safe stop');assert.deepEqual((await control(page)).calls.map(c=>c.model),[O]);assert.equal(await page.locator('#prompt-input').inputValue(),'Safe stop');
@@ -54,11 +54,12 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   await scenario('missing backup config blocks save and later unavailable attempt stops before transport',async page=>{
     await open(page);await configure(page,[G,Q,O]);
     await page.evaluate(()=>fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'missing'})}));
-    await page.reload();if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-save').click();assert.match(await page.locator('#fallback-status').innerText(),/not configured/);await control(page,{failures:{[G]:429}});await send(page,'Missing backup');assert.deepEqual((await control(page)).calls.map(c=>c.model),[G]);assert.match(await page.locator('.error-message').innerText(),/not configured/);
+    await page.reload();if(!await page.locator('#fallback-settings').isVisible())await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-save').click();await page.waitForFunction(()=>/Review fallback|not configured|unavailable/.test(document.querySelector('#fallback-status').textContent));
+    await page.locator('#prompt-input').fill('Missing backup');assert(await page.locator('#send-button').isDisabled());assert.deepEqual((await control(page)).calls,[]);assert.equal(await page.locator('#prompt-input').inputValue(),'Missing backup');
     await page.evaluate(()=>fetch('/__test__/groq',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'reset'})}));
   });
-  await scenario('Gemini primary with mixed backups disables Gemini-only auxiliary actions and automatic retry',async page=>{
-    await open(page);await configure(page,[G,Q,O]);await page.locator('#prompt-input').fill('Draft');assert.equal(await page.locator('#improve-prompt').isDisabled(),true);
+  await scenario('mixed plan permits prompt improvement while preserving Gemini-only revisions and retry restrictions',async page=>{
+    await open(page);await configure(page,[G,Q,O]);await page.locator('#prompt-input').fill('Draft');assert.equal(await page.locator('#improve-prompt').isDisabled(),false);
     await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='true');assert.equal(await page.getByRole('button',{name:'Edit sent prompt'}).isDisabled(),true);
     await page.locator('#tools-toggle').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);
   });

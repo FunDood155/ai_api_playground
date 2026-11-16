@@ -129,6 +129,7 @@ class SecurityRouteTests(unittest.TestCase):
 
     def test_all_post_endpoints_in_audit(self):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
+            'user_key_settings',
             'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update', 'walkthrough_status', 'save_personalization', 'improve_prompt', 'conversation_tools', 'support_context', 'submit_support', 'read_aloud', 'transcribe_audio',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
             'workspace_action', 'workspace_start_chat', 'workspace_upload', 'workspace_delete_file', 'workspace_response', 'workspace_grant', 'workspace_export',

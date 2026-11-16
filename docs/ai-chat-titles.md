@@ -2,17 +2,14 @@
 
 New conversations save a capitalized fallback of up to seven original words / 60 characters. The complete prompt still follows the existing chat path, including its existing outer-whitespace trimming. Only successful persistence of the first response issues a signed, session-bound ten-minute title ticket. The browser sends a separate asynchronous POST and updates only that conversation's sidebar text, search cache and untouched rename input.
 
-## Bounds and failure behavior
+## Current provider policy
 
-- Model: `gemini-3.5-flash-lite`, independent of chat preferences and fallback.
-- Input: the proven short inline title instruction plus up to the first 400 characters of the original prompt. No separate system instruction is set.
-- Output: the current title request uses `max_output_tokens=128`. It caps the combined visible output and thinking allowance; title text still must pass 3–7 words and 80 characters with existing validation. This combination has **not yet passed a live Gemini test**. If the model returns no visible title or rejects the request, the existing fallback stays in place.
-- Timeout: titles reuse the existing Gemini client configured with a 90,000-millisecond HTTP timeout and one SDK attempt. There is no separate 8-second title timeout; the optional title request is not awaited by the chat UI. No tools are supplied. Flash-Lite defaults to `MINIMAL` thinking; this does not mean thinking is disabled.
-- No retries, alternate models, messages, usage records or background workers. Unavailable models, provider errors and invalid output quietly retain the fallback.
-
-## Historical Gemini experiments
-
-The original multi-setting SDK request caused HTTP 400. The simple inline-instruction request without generation config successfully generated and saved a title during local live testing on October 25, 2026. The 128-token cap with a separate 8-second title client returned HTTP 400; subsequent testing with the dedicated client but no token cap also failed to generate a title. The exact simple request with no extra settings worked again after both were removed. The current shared-client request uses the 128-token cap without the dedicated client. A live naming check of that exact configuration remains unverified.
+Titles use a single highest-priority eligible text model and the authenticated
+owner’s selected credential source. See [key routing](user-api-keys.md).
+The input remains the short inline instruction plus 400 prompt characters; output
+is capped at 128 tokens with a 12-second, one-attempt request. No history, memory
+or Dropbox content is sent. Failure preserves the local fallback title. Real
+provider compatibility with these exact bounds still requires local testing.
 
 ## Ownership, manual titles and replay limits
 
@@ -34,4 +31,4 @@ Earlier development reported 64 passing offline tests. Local user verification a
 
 Chromium 153 browser verification passed 33 checks with real Flask routes and mocked Gemini/Supabase. Checks covered delayed naming without blocking the composer, search/highlighting, rename drafts, another-tab manual rename, navigation, refresh, follow-ups, unsafe output, desktop/mobile layout and zero JavaScript errors. These checks do not establish live service compatibility.
 
-In VS Code, start the app using the project's usual environment and existing configuration. Create a new chat with a detailed prompt: verify the short fallback appears, then a relevant title arrives after the reply. Refresh and check the dashboard title. Rename a new chat while naming is pending, then refresh to confirm the manual choice remains. Check another open tab, search, composer focus and follow-up messages. If Flash-Lite is unavailable for the account, the fallback should remain and the chat should still work.
+In VS Code, start the app using the project's usual environment and existing configuration. Create a new chat with a detailed prompt: verify the short fallback appears, then a relevant title arrives after the reply. Refresh and check the dashboard title. Rename a new chat while naming is pending, then refresh to confirm the manual choice remains. Check another open tab, search, composer focus and follow-up messages. If the selected auxiliary model is unavailable for the account, the fallback should remain and the chat should still work.

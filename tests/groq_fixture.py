@@ -14,6 +14,11 @@ class FakeGroq:
         self.release=Event();self.release.set()
         self.started=Event()
 
+    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL, max_tokens=None, timeout=None):
+        # Auxiliary requests are separate from the chat transport counters.
+        return SimpleNamespace(text='Synthetic clearer prompt' if instruction else 'Synthetic Browser Chat Title',
+            model_version=model_id,usage_metadata=None)
+
     def chat(self, history, instruction=None, model_id=GROQ_MODEL):
         api_model=GroqProvider.api_model(model_id)
         def send(prompt):

@@ -21,15 +21,18 @@
         setStatus(run.view, text);
     }
     function current(run) { return active === run && run.id === sequence; }
-    async function post(run, data) {
+    async function post(run, data, fallback = false) {
         run.controller = new AbortController();
         const response = await fetch('/conversation/'+run.cid+'/read-aloud', {
             method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},
             body:JSON.stringify(data), signal:run.controller.signal, cache:'no-store'
         });
         if (!response.ok) {
-            let data; try { data = await response.json(); } catch (_) { /* safe generic message */ }
-            throw Error(data?.error || 'Speech request could not be confirmed. No automatic retry; quota may have been used.');
+            let rejection; try { rejection = await response.json(); } catch (_) { /* safe generic message */ }
+            if (response.status === 403 && rejection?.audio_fallback === true && !fallback && current(run) && data.playback_id) {
+                return post(run, {...data, app_fallback:true}, true);
+            }
+            throw Error(rejection?.error || 'Speech request could not be confirmed. No automatic retry; quota may have been used.');
         }
         return response;
     }

@@ -33,8 +33,7 @@ class MixedPolicyTests(TestCase):
         for primary in MODEL_CATALOG:
             self.assertEqual(resolve_model_attempts(primary,'off'),[primary])
             auto=resolve_model_attempts(primary)
-            if model_provider(primary)=='gemini':self.assertEqual(len(auto),3);self.assertTrue(all(model_provider(mid)=='gemini' for mid in auto))
-            else:self.assertEqual(auto,[primary])
+            self.assertEqual(len(auto),3);self.assertEqual(auto[0],primary);self.assertEqual(len(set(auto)),3)
 
     def test_invalid_plans_fail_closed_before_invoking(self):
         for raw in (None,{},'bad',[],[G],[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):
@@ -138,16 +137,15 @@ class MixedRoutes(TestCase):
         self.assertEqual(result.status_code,400);self.assertEqual(self.db.records,before);self.assertEqual(self.calls,[])
         self.assertEqual(self.send(order).status_code,200)
 
-    def test_missing_backup_on_save_or_later_attempt_never_opens_provider(self):
+    def test_unavailable_custom_backup_blocks_saves_and_sends_before_provider(self):
         order=[G,Q,O];self.configure(order);self.module.groq_client=GroqProvider(None)
         before=deepcopy(self.db.records)
         saved=self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':[Q,O]})
-        self.assertEqual(saved.status_code,400);self.assertIn('not configured',saved.json['error']);self.assertEqual(self.db.records,before)
+        self.assertEqual(saved.status_code,400);self.assertIn('Review fallback',saved.json['error']);self.assertEqual(self.db.records,before)
         self.failures[G]=APIError(429)
         result=self.send(order)
-        self.assertEqual(result.json['outcome'],'failed',result.json);self.assertFalse(result.json['auto_retry_safe'])
-        self.assertEqual(self.calls,[G]);self.assertIn('not configured',result.json['error'])
-        self.assertEqual(self.db.records['messages'][0]['ai_model_attempts'][-1]['result'],'unavailable')
+        self.assertEqual(result.json['outcome'],'rejected',result.json);self.assertFalse(result.json['retry_allowed'])
+        self.assertEqual(self.calls,[]);self.assertEqual(self.db.records['messages'],[])
 
     def test_no_fallback_after_unknown_or_uncertain_persistence(self):
         for first in (G,Q,O):
@@ -184,14 +182,14 @@ class MixedRoutes(TestCase):
         result=self.post('/conversation/1/model',{'model_id':O});self.assertEqual(result.status_code,400)
         self.assertEqual(self.db.records['conversations'],before)
 
-    def test_gemini_only_auxiliary_operations_reject_mixed_custom_before_claim(self):
+    def test_mixed_rewrite_supported_but_revision_claims_remain_blocked(self):
         self.configure([G,Q,O])
         rewrite=self.user.post('/prompt-assistance/rewrite',json=dict(prompt='Draft',conversation_id='1',model_id=G,fallback_mode='custom',backup_models=[Q,O]),headers={'X-CSRF-Token':'test-token'})
-        self.assertEqual(rewrite.status_code,400)
+        self.assertEqual(rewrite.status_code,200);self.assertEqual(self.calls,[Q])
         for suffix,payload in [('',{'answer_id':2}),('/edit',{'prompt_id':1,'prompt':'Edited'})]:
             response=self.user.post('/conversation/1/regeneration'+suffix,json={**payload,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
             self.assertEqual(response.status_code,409)
-        self.assertEqual(self.calls,[]);self.assertEqual(self.db.rpc_calls,[])
+        self.assertEqual(self.calls,[Q]);self.assertEqual(self.db.rpc_calls,[])
 
     def test_each_attempt_rebuilds_same_owned_completed_context_and_tone(self):
         order=[G,Q,O];self.configure(order);self.failures={G:APIError(429),Q:APIError(503)}

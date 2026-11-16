@@ -49,7 +49,7 @@ class GroqProvider:
             raise ValueError('Unsupported Groq model.')
         return GROQ_API_MODELS[model_id]
 
-    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL):
+    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL, *, max_tokens=None, timeout=TIMEOUT):
         api_model = self.api_model(model_id)
         if not self.configured:
             raise ValueError('Groq is not configured on this server.')
@@ -61,13 +61,15 @@ class GroqProvider:
             body['reasoning_format'] = 'hidden'
         else:
             body['include_reasoning'] = False
+        if max_tokens is not None:
+            body['max_completion_tokens' if api_model.startswith('openai/gpt-oss') else 'max_tokens'] = max_tokens
         request = Request(ENDPOINT, data=json.dumps(body).encode('utf-8'), method='POST',
                           headers={'Authorization':'Bearer '+self._key, 'Content-Type':'application/json',
                                    'User-Agent':'TARVX/1.0'})
         try:
             # A new opener has no retry middleware, cookies or authentication handler.
             # Redirects are rejected, so the authorization header cannot follow them.
-            with build_opener(NoRedirects()).open(request, timeout=TIMEOUT) as response:
+            with build_opener(NoRedirects()).open(request, timeout=timeout) as response:
                 if response.status != 200:
                     raise GroqUnknownOutcome('Groq completion could not be confirmed.')
                 raw = response.read(MAX_RESPONSE_BYTES+1)

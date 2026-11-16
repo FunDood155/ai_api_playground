@@ -1956,8 +1956,34 @@ if (
     function isNonGeminiModel(id = modelSelector.value) { return ["groq", "openrouter"].includes(modelCatalog[id]?.provider); }
     function providerName(id = modelSelector.value) { return modelCatalog[id]?.provider === "openrouter" ? "OpenRouter" : modelCatalog[id]?.provider === "groq" ? "Groq" : "Gemini"; }
     function providerUnavailable() {
-        return modelCatalog[modelSelector.value]?.provider === "openrouter" ? !chatPageConfig.openrouterReady : isNonGeminiModel() && !chatPageConfig.groqReady;
+        return !automaticBackupOrder.includes(modelSelector.value);
     }
+    function effectiveOrder() {
+        return [modelSelector.value, ...(fallbackModeSelect.value === 'auto'
+            ? automaticBackupOrder.filter(id => id !== modelSelector.value).slice(0,2)
+            : fallbackModeSelect.value === 'custom' ? displayedBackups() : [])];
+    }
+    let keySettingsRevision = chatPageConfig.keySettingsRevision;
+    document.addEventListener('tarvx-key-settings-changed', event => {
+        const state = event.detail;
+        keySettingsRevision = state.revision;
+        chatPageConfig.keySettingsRevision = state.revision;
+        chatPageConfig.providerSources = Object.fromEntries(Object.entries(state.providers).map(([p,r])=>[p,r.mode]));
+        automaticBackupOrder.splice(0, automaticBackupOrder.length, ...state.eligible);
+        [modelSelector, fallbackFirst, fallbackSecond].forEach(select => {
+            const current = select.value;
+            [...select.options].forEach(o => { if (o.value) o.remove(); });
+            if(current && !state.eligible.includes(current)) {
+                const o=new Option('Review unavailable saved model', current, true, true);o.disabled=true;select.add(o);
+            }
+            state.eligible.forEach(id => select.add(new Option(modelName(id),id,false,id===current)));
+            select.value = current;
+        });
+        reviewedOrders=[];
+        updateFallbackDirty();
+        setFallbackPanelOpen(true);
+        fallbackStatus.textContent='Key settings changed. Review the displayed model recipients before sending.';
+    });
     function geminiOnlyPlanBlocked() {
         return isNonGeminiModel() || (fallbackModeSelect.value === "custom" && displayedBackups().some(id => isNonGeminiModel(id)));
     }
@@ -1966,9 +1992,9 @@ if (
     const reviewStorageKey = "tarvx-custom-fallback:" + chatPageConfig.userId;
     let reviewedOrders = [];
     try { const saved = JSON.parse(sessionStorage.getItem(reviewStorageKey) || "[]"); if (Array.isArray(saved)) reviewedOrders = saved.filter(v => typeof v === "string").slice(-30); } catch (_) {}
-    function planSignature() { return JSON.stringify([modelSelector.value, ...displayedBackups()]); }
+    function planSignature() { return JSON.stringify([keySettingsRevision, modelSelector.value, ...displayedBackups()]); }
     function customReviewRequired() {
-        return fallbackModeSelect.value === "custom" && [modelSelector.value,...displayedBackups()].some(id => isNonGeminiModel(id)) && !reviewedOrders.includes(planSignature());
+        return fallbackModeSelect.value === "custom" && (displayedBackups().some(id => !automaticBackupOrder.includes(id)) || ([modelSelector.value,...displayedBackups()].some(id => isNonGeminiModel(id)) && !reviewedOrders.includes(planSignature())));
     }
     function rememberReviewedOrder() {
         reviewedOrders = [...reviewedOrders.filter(v => v !== planSignature()),planSignature()].slice(-30);
@@ -1977,18 +2003,19 @@ if (
     function providerControls() {
         const nonGemini = isNonGeminiModel(), name = providerName(), note = document.getElementById("provider-note");
         if (note) {
-            note.hidden = !nonGemini && !geminiOnlyPlanBlocked();
-            note.textContent = (providerUnavailable() ? name + " is not configured on this server. Configure its key privately and restart. " : "") +
-                (fallbackModeSelect.value === "custom" ? "Custom uses the displayed ordered models, up to three attempts. " : name + ": one attempt; choose Custom to enable fallback. ") +
-                "Make Good Prompt and regenerate/edit-and-resend require Gemini-only primary and backups. Optional automatic titles still use Gemini." +
-                (customReviewRequired() ? " Review the order and Save fallback settings before sending. Previously suspended settings are not activated automatically." : "") +
-                (modelCatalog[modelSelector.value]?.provider === "openrouter" || displayedBackups().some(id => modelCatalog[id]?.provider === "openrouter") ? " Free endpoints: avoid confidential or personal data; provider data-use policies apply, including NVIDIA logging. Access and quota are unverified." : "");
+            const order=effectiveOrder();
+            const source=id=>!automaticBackupOrder.includes(id)?'unavailable — review fallback':chatPageConfig.providerSources?.[modelCatalog[id]?.provider || 'gemini']==='personal'?'My Key':'TARVX Key';
+            note.hidden=false;
+            note.textContent = providerUnavailable() ? 'Saved primary is disabled or unavailable. Choose an eligible model; history is unchanged.' :
+                'Recipients: '+order.map(id=>modelName(id)+' ('+source(id)+')').join(' → ')+'. '+
+                (new Set(order.map(id=>modelCatalog[id]?.provider || 'gemini')).size>1 ? 'Cross-provider sends share owned chat context; provider policies and selected key quotas apply.' : 'Selected key quota applies.') +
+                (order.some(id=>modelCatalog[id]?.provider==='openrouter') ? ' OpenRouter upstream data policies apply, including NVIDIA logging.' : '');
         }
         [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton].forEach(control => {
             control.disabled = isRequestInProgress || modelSaving || fallbackSaving;
         });
         const autoOption = fallbackModeSelect.querySelector('[value="auto"]');
-        if (autoOption) { autoOption.disabled=false; autoOption.textContent=nonGemini ? "Automatic — effective Off; choose Custom" : "Automatic"; }
+        if (autoOption) { autoOption.disabled=false; autoOption.textContent="Automatic"; }
         document.dispatchEvent(new Event("tarvx-provider-changed"));
     }
 
@@ -2025,14 +2052,14 @@ if (
         [fallbackFirst, fallbackSecond].forEach(function (select) {
             Array.from(select.options).forEach(function (option) {
                 option.disabled = Boolean(
-                    option.value && (option.value === modelSelector.value || option.value === (select === fallbackFirst ? fallbackSecond.value : fallbackFirst.value))
+                    option.value && (!automaticBackupOrder.includes(option.value) || option.value === modelSelector.value || option.value === (select === fallbackFirst ? fallbackSecond.value : fallbackFirst.value))
                 );
             });
         });
 
         providerControls();
         let models = [modelSelector.value];
-        if (fallbackModeSelect.value === "auto" && !isNonGeminiModel()) {
+        if (fallbackModeSelect.value === "auto") {
             models.push(...automaticBackupOrder.filter(
                 id => id !== modelSelector.value
             ).slice(0, 2));
@@ -2044,7 +2071,7 @@ if (
 
         fallbackOrderPreview.textContent =
             "Attempt order: " + models.map(modelName).join(" → ") +
-            " (maximum 3)" + (isNonGeminiModel() && fallbackModeSelect.value === "auto" ? ". Effective Off; choose Custom to enable fallback. Saved backups are preserved." : "");
+            " (maximum 3; recipients use your selected credential sources)";
     }
 
     function updateFallbackDirty() {
@@ -2211,7 +2238,7 @@ if (
             modelSelector.disabled =
                 isRequestInProgress || modelSaving || fallbackDirty;
             sendButton.disabled =
-                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
+                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     }
@@ -2334,7 +2361,7 @@ if (
             providerControls();
             modelSelector.disabled = fallbackSaving || isRequestInProgress;
             sendButton.disabled =
-                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
+                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
         }
     });
@@ -2368,7 +2395,7 @@ if (
         if (draft && draft !== originalPrompt) {
             if (!await confirmRetryReplacement(retryButton)) return;
             if (!retryButton.isConnected || retryButton.disabled || !canRetry() ||
-                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
+                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || promptInput.value !== draft) return;
         }
 
         // Reuse the existing form submission and backend protections.
@@ -2689,10 +2716,28 @@ if (
     // status reconciliation. Manual edits/submission retire that context.
     promptInput.addEventListener("input", () => { preserveExternalDraft = false; });
     let activeChatRequest = null;
+    let routingReviewPending = false;
+    async function reviewRouting(source) {
+        routingReviewPending = true;
+        try {
+        try { if(chatPageConfig.keySettingsInstalled)await window.tarvxKeySettings?.verify(keySettingsRevision); }
+        catch(error) { fallbackStatus.textContent=error.message;setFallbackPanelOpen(true);return false; }
+        const recipients = effectiveOrder();
+        const consentRevision = keySettingsRevision;
+        if(consentRevision!==keySettingsRevision || JSON.stringify(recipients)!==JSON.stringify(effectiveOrder())) {
+            fallbackStatus.textContent='Recipient settings changed. Review again before sending.';return false;
+        }
+        return true;
+        } finally { routingReviewPending = false; }
+    }
     async function submitChat(override = null, source = "manual") {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
         if (providerUnavailable() || outcomeUnknown || conversationSendBlocked()) return;
+        if (routingReviewPending || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) return {outcome:'blocked'};
+        const automationRevision=window.tarvxAutomationRevision||0;
+        if (!await reviewRouting(source)) return {outcome:'blocked'};
+        if(source==='auto' && automationRevision!==(window.tarvxAutomationRevision||0))return {outcome:'blocked'};
         if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
             if (fallbackDirty) {
                 fallbackStatus.textContent =
@@ -2745,7 +2790,7 @@ if (
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
         loadingModelStatus.textContent =
-            " Preferred model first; " + (fallbackModeSelect.value === "custom" ? "selected Custom backups only." : isNonGeminiModel() ? "one attempt." : "compatible Gemini backups if needed.");
+            " Preferred model first; " + (fallbackModeSelect.value === "custom" ? "selected Custom backups only." : fallbackModeSelect.value === "off" ? "one attempt." : "displayed eligible backups if needed.");
 
         // Remove the empty-state message, if present
         const emptyState = chat.querySelector(".empty-state");
@@ -2792,12 +2837,11 @@ if (
             requestBody.set("model_id", modelSelector.value);
             requestBody.set("prompt", prompt);
             requestBody.set("send_source", source);
+            requestBody.set("credential_revision", keySettingsRevision);
             if (window.tarvxWorkspace?.available()) requestBody.set("workspace_expected", "1");
             const workspaceGrant = window.tarvxWorkspace?.takeGrant(source);
             if (workspaceGrant) requestBody.set("workspace_grant", workspaceGrant);
-            if (fallbackModeSelect.value === "custom" && !customReviewRequired()) {
-                [modelSelector.value,...displayedBackups()].forEach(id => requestBody.append("confirmed_models",id));
-            }
+            effectiveOrder().forEach(id => requestBody.append("confirmed_models",id));
             if (newChatFallback) {
                 requestBody.set("fallback_mode", newChatFallback.mode);
                 newChatFallback.backups.forEach(function (id) {
@@ -3036,7 +3080,7 @@ if (
             modelSelector.disabled =
                 modelSaving || fallbackSaving || fallbackDirty;
             sendButton.disabled =
-                providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
+                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
@@ -3057,7 +3101,7 @@ if (
     }
     form.addEventListener("submit", event => { event.preventDefault();void submitChat(); });
     window.tarvxChat = Object.freeze({
-        state: () => ({busy:isRequestInProgress, unknown:outcomeUnknown, request:activeChatRequest,
+        state: () => ({busy:isRequestInProgress || routingReviewPending, unknown:outcomeUnknown, request:activeChatRequest,
             preserveDraftUndo:preserveExternalDraft,
             conversationId:conversationIdInput.value,
             modelBlocked:customReviewRequired() || providerUnavailable() || modelSaving || fallbackSaving || fallbackDirty,
@@ -3409,7 +3453,7 @@ document.addEventListener("keydown", function (event) {
         // Enable Send only when text exists
         // and no request is already processing
         sendButton.disabled =
-            providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
             fallbackDirty || !promptInput.value.trim();
 
     }

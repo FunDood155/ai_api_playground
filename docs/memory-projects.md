@@ -2,7 +2,7 @@
 
 This child feature is based on `feature/openrouter_models` commit
 `12e94f06533445ae0201f26b66e39b23b0275046`. It retains the nine text models,
-explicit mixed-provider Custom fallback, Gemini-only Automatic routing and
+explicit mixed-provider Custom fallback, eligible mixed-provider Automatic routing and
 existing audio, history, exports, drafts, authentication and ownership checks.
 
 ## Four separate resources

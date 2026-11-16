@@ -176,7 +176,7 @@ def request_uuid(value):
     return str(UUID(value))
 
 
-def install_regeneration_routes(app, database, provider_chat, capture_preferences=None):
+def install_regeneration_routes(app, database, provider_chat, capture_preferences=None, attempt_resolver=resolve_model_attempts):
     def rpc(name, **params):
         data = database().rpc("tarvx_regen_" + name, params).execute().data
         if not isinstance(data, dict):
@@ -302,6 +302,8 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 model_provider(mid) != "gemini" for mid in (owned[0].get("fallback_models") or []))
             if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"} or mixed_backups:
                 return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose Gemini primary and backups first."), 409
+            attempt_resolver(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
+                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
         except Exception:
             return unavailable()
         try:
@@ -353,7 +355,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                     "id", result["prompt_id"]).eq("conversation_id", conversation_id).execute().data[0]["content"]
             preferred = config.get("model_id")
             mode = config.get("fallback_mode")
-            order = resolve_model_attempts(
+            order = attempt_resolver(
                 preferred if preferred in MODEL_CATALOG else DEFAULT_GEMINI_MODEL,
                 mode if mode in FALLBACK_MODES else "auto", config.get("fallback_models"),
             )

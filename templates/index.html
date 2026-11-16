@@ -144,6 +144,7 @@
 
         <!-- Account popup -->
         <div class="account-menu" id="account-menu" hidden>
+            <button type="button" class="account-menu-item" data-api-keys-open>My API Keys</button>
 
             <a href="{{ url_for('dashboard') }}" class="account-menu-item">
                 <span>📊</span>
@@ -715,7 +716,8 @@
                     <div class="model-selector-group">
                         <select id="model-selector" name="model_id"
                                 aria-label="Select AI model">
-                            {% for model_id, model_name in model_labels.items() %}
+                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
+                            {% for model_id, model_name in selectable_model_labels.items() %}
                             <option value="{{ model_id }}"
                                     {% if model_id == selected_model %}selected{% endif %}>
                                 {{ model_name }}
@@ -754,16 +756,18 @@
                     <div id="custom-fallback-list" hidden>
                         <label for="fallback-first">First backup</label>
                         <select id="fallback-first">
+                            {% if fallback_models|length > 0 and fallback_models[0] not in selectable_model_labels %}<option value="{{ fallback_models[0] }}" disabled>Review unavailable saved backup</option>{% endif %}
                             <option value="">Choose a model</option>
-                            {% for model_id, info in model_catalog.items() %}
+                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
                             <option value="{{ model_id }}">{{ info.label }}</option>
                             {% endfor %}
                         </select>
 
                         <label for="fallback-second">Second backup (optional)</label>
                         <select id="fallback-second">
+                            {% if fallback_models|length > 1 and fallback_models[1] not in selectable_model_labels %}<option value="{{ fallback_models[1] }}" disabled>Review unavailable saved backup</option>{% endif %}
                             <option value="">No second backup</option>
-                            {% for model_id, info in model_catalog.items() %}
+                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
                             <option value="{{ model_id }}">{{ info.label }}</option>
                             {% endfor %}
                         </select>
@@ -773,7 +777,7 @@
 
                     <p class="fallback-explanation">
                         The primary is tried first. Custom uses only your ordered backups
-                        for eligible failures. Automatic backups are Gemini-only. The preferred
+                        for eligible failures. Automatic uses the eligible static priority across providers. The preferred
                         selection never changes; replies show the model that answered.
                     </p>
 
@@ -842,7 +846,7 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports one or two ordered backups across the nine text models. Automatic backups remain Gemini-only.</li>
+                <li>Select a model. Custom supports one or two ordered backups across the nine text models. Automatic uses the eligible static priority across providers.</li>
                 <li>Optionally configure fallback choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
@@ -887,6 +891,9 @@
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
+        "keySettingsRevision": key_settings_revision,
+        "keySettingsInstalled": key_settings_installed,
+        "providerSources": key_settings_sources,
         "sidebarView": sidebar_view,
         "csrfToken": csrf_token,
         "modelCatalog": model_catalog,
@@ -923,6 +930,7 @@
 <script src="{{ url_for('static', filename='voice_input.js') }}"></script>
 {% include "_workspaces.html" %}
 <script src="{{ url_for('static', filename='workspaces.js') }}" defer></script>
+{% include "_api_keys.html" %}
 </body>
 
 </html>

@@ -1,5 +1,10 @@
 # OpenRouter free text models
 
+Current routing/source policy is defined in [User-managed keys](user-api-keys.md).
+The original provider rollout notes below describe historical constraints where
+explicitly noted; Automatic now uses eligible cross-provider priority, and titles/
+Make Good Prompt each use one highest-priority eligible source.
+
 TARVX adds exactly these optional chat choices after the existing three Gemini
 and three Groq models. Gemini 3.6 Flash remains the default.
 
@@ -63,15 +68,14 @@ model attribution use existing owner-checked routes/RPCs and string metadata.
 New/saved chat selection, dashboard defaults, exports, analytics, Quick Prompts,
 static suggestions/Undo, draft preservation and manual recovery remain available.
 OpenRouter supports explicitly configured Custom backups across all nine models,
-including other OpenRouter models. Off and non-Gemini Automatic remain one attempt.
+including other OpenRouter models. Off remains one attempt; Automatic now uses the eligible priority list.
 Previously suspended Custom plans require review before activation; valid stored
 choices survive model changes. See [Custom fallback](model-fallback.md) for review,
 privacy and safe stopping rules. OpenRouter's own provider fallback stays disabled.
 
-Make Good Prompt, regeneration and edit-and-resend require Gemini-only primary
-and backups, guarded
-in both UI and server. Optional automatic titles remain an independent Gemini
-operation. All existing Gemini and Groq models, Groq Read Aloud and Whisper
+Make Good Prompt and optional titles each use one highest-priority eligible text
+model and its selected source. Regeneration and edit-and-resend retain Gemini-only
+primary/backups; mixed plans remain blocked for those operations.
 Voice Input keep their existing behavior and configuration.
 
 ## Free access and privacy

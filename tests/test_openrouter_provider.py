@@ -91,7 +91,7 @@ class OpenRouterAdapterTests(TestCase):
         self.assertEqual(run_model_fallback(list(OPENROUTER_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(OPENROUTER_API_MODELS)))
         for internal in OPENROUTER_API_MODELS:
             for mode in ['auto','off']:
-                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),[internal])
+                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),[internal]+([m for m in AUTO_BACKUP_ORDER if m!=internal][:2] if mode=="auto" else []))
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in OPENROUTER_API_MODELS if mid!=internal]),[internal]+[mid for mid in OPENROUTER_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
@@ -132,8 +132,8 @@ class OpenRouterAdapterTests(TestCase):
     def test_openrouter_catalog_and_explicit_custom_policy(self):
         self.assertEqual([m for m in MODEL_CATALOG if m.startswith('openrouter:')],list(OPENROUTER_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
-        self.assertEqual(AUTO_BACKUP_ORDER,('gemini-3.6-flash','gemini-3.5-flash-lite','gemini-3.8-flash'))
-        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),[DEFAULT_MODEL])
+        self.assertEqual(len(AUTO_BACKUP_ORDER),9);self.assertEqual(set(AUTO_BACKUP_ORDER),set(MODEL_CATALOG))
+        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),[DEFAULT_MODEL]+([m for m in AUTO_BACKUP_ORDER if m!=DEFAULT_MODEL][:2] if mode=="auto" else []))
         self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,'custom',['gemini-3.8-flash']),[DEFAULT_MODEL,'gemini-3.8-flash'])
         for primary,backups in [(DEFAULT_GEMINI_MODEL,[DEFAULT_MODEL]),(DEFAULT_MODEL,[DEFAULT_GEMINI_MODEL])]:
             self.assertEqual(normalize_backup_models(primary,backups),backups)
@@ -163,7 +163,7 @@ class OpenRouterRoutes(TestCase):
         for cid in ('1',''):
             response=self.send(cid);self.assertEqual(response.status_code,503);self.assertEqual(response.json['outcome'],'rejected')
         self.assertEqual(self.db.records,before)
-        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_MODEL}).status_code,503)
+        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_MODEL}).status_code,400)
         self.assertEqual(self.post(data=dict(conversation_id='1',prompt='Gemini works',model_id=DEFAULT_GEMINI_MODEL)).status_code,200)
 
     def test_openrouter_new_and_owned_send_single_attempt_attribution_usage_and_no_gemini(self):
@@ -211,10 +211,12 @@ class OpenRouterRoutes(TestCase):
         with patch.object(self.module.openrouter_client,'generate',return_value=self.generated):self.assertEqual(self.send().json['outcome'],'unknown')
         self.module.client.chats.create.assert_not_called()
 
-    def test_auxiliary_operations_are_server_blocked_before_claim_or_provider_call(self):
+    def test_rewrite_uses_eligible_provider_while_regeneration_stays_gemini_only(self):
         self.db.records['conversations'][0]['model_id']=DEFAULT_MODEL
-        response=self.user.post('/prompt-assistance/rewrite',json=dict(prompt='Rewrite',conversation_id='1',model_id=DEFAULT_MODEL,fallback_mode='off',backup_models=[]),headers={'X-CSRF-Token':'test-token'})
-        self.assertEqual(response.status_code,400);self.module.client.models.generate_content.assert_not_called()
+        with patch.object(self.module.openrouter_client,'generate',return_value=SimpleNamespace(text='Improved draft')) as auxiliary:
+            response=self.user.post('/prompt-assistance/rewrite',json=dict(prompt='Rewrite',conversation_id='1',model_id=DEFAULT_MODEL,fallback_mode='off',backup_models=[]),headers={'X-CSRF-Token':'test-token'})
+            self.assertEqual(response.status_code,200);auxiliary.assert_called_once()
+        self.module.client.models.generate_content.assert_not_called()
         for suffix,payload in [('',{'answer_id':2}),('/edit',{'prompt_id':1,'prompt':'Changed'})]:
             response=self.user.post('/conversation/1/regeneration'+suffix,json={**payload,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
             self.assertEqual(response.status_code,409);self.assertIn('Gemini-only',response.json['error'])

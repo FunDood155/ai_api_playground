@@ -3,7 +3,7 @@ from functools import wraps
 from io import BytesIO
 import json
 from uuid import uuid4
-from flask import g,request,session,jsonify,send_file
+from flask import current_app, g,request,session,jsonify,send_file
 from model_fallback import MODEL_CATALOG, resolve_model_attempts
 from response_regeneration import effective_query
 from read_aloud import owned_response
@@ -102,6 +102,9 @@ def install_workspaces(app,service,database,exporter):
             if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
         # Existing conversations remain independent; this explicitly creates an empty chat.
         preferences=safe_preferences(get_account(database(),session['user_id']))
+        keys=current_app.extensions.get('user_keys')
+        if keys:
+            keys.current().order(preferences['model'],preferences['mode'],preferences['backups'])
         result=database().table('conversations').insert(dict(user_id=session['user_id'],title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])).execute()
         cid=result.data[0]['id']
         try:
@@ -168,7 +171,15 @@ def install_workspaces(app,service,database,exporter):
         data=request.get_json(silent=True) or {};cid=positive_id(data.get('cid'));conversation=owner(cid)
         if data.get('consent') is not True:raise WorkspaceError('Explicit one-send consent is required.',400)
         prompt=text_field(data.get('prompt'),32000,'Prompt').strip()
-        order=resolve_model_attempts(conversation.get('model_id'),conversation.get('fallback_mode') or 'auto',conversation.get('fallback_models'))
+        keys=current_app.extensions.get('user_keys')
+        snapshot=keys.current() if keys else None
+        if snapshot and (snapshot.installed or 'credential_revision' in data) and data.get('credential_revision')!=snapshot.revision:
+            raise WorkspaceError('Key settings changed. Review one-time recipients again.',409)
+        resolver=snapshot.order if snapshot else resolve_model_attempts
+        order=resolver(conversation.get('model_id'),conversation.get('fallback_mode') or 'auto',conversation.get('fallback_models'))
+        if snapshot:
+            from user_api_keys import consent_prompt
+            prompt=consent_prompt(prompt,snapshot.revision)
         if data.get('order')!=order:raise WorkspaceError('The recipient chain changed. Review the exact model order again.',409)
         project=service().rpc(session['user_id'],'overview',cid=cid).get('project_id')
         if data.get('expected_project_id')!=project:raise WorkspaceError('Conversation project changed. Review file consent again.',409)
@@ -177,7 +188,7 @@ def install_workspaces(app,service,database,exporter):
         if not parsed['extractable']:raise WorkspaceError(parsed['reason'],400)
         token=str(uuid4())
         service().rpc(session['user_id'],'grant_create',id=token,cid=cid,file_id=row['id'],file_version=row['version'],file_sha=row['sha256'],expected_project_id=project,order=order,prompt_sha=digest(prompt))
-        return jsonify(grant=token,name=row['name'],expires_in=300,order=order)
+        return jsonify(grant=token,name=row['name'],expires_in=300,order=order,revision=snapshot.revision if snapshot else None)
 
     @app.post('/workspace/export/<int:conversation_id>')
     @protected

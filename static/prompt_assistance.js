@@ -19,7 +19,7 @@
     let pending = null, history = [], historyRevision = null, applying = false, departed = false, queued = false;
     function clearHistory() { history = [];historyRevision = null; }
     const cid = () => conversationIdInput.value;
-    const configKey = () => JSON.stringify([modelSelector.value, currentFallbackConfig()]);
+    const configKey = () => JSON.stringify([modelSelector.value, currentFallbackConfig(), chatPageConfig.keySettingsRevision]);
     function reason() {
         if (departed || loggingOut || !input.isConnected) return 'This composer is no longer active.';
         if (window.tarvxTourActive || document.querySelector('dialog[open]')) return 'Finish the open guide or dialog first.';
@@ -61,10 +61,10 @@
             document.querySelector('.exchange-editor, .recovery-notice'))) clearHistory();
         const full = history.length >= MAX_UNDO_STEPS;
         const disabled = Boolean(blocked || pending || full);
-        const rewriteBlocked = disabled || geminiOnlyPlanBlocked();
+        const rewriteBlocked = disabled;
         if (improve.disabled !== rewriteBlocked) improve.disabled = rewriteBlocked;
         if (toggle.disabled !== disabled) toggle.disabled = disabled;
-        improve.title = geminiOnlyPlanBlocked() ? 'Make Good Prompt is Gemini-only. Choose Gemini primary and backups first.' : 'Uses Gemini quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
+        improve.title = 'Uses the highest-priority eligible provider and its selected key quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
         toggle.title = full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Add a fixed instruction without using Gemini.';
         if (disabled) closeMenu();
         undoButton.hidden = history.length === 0;
@@ -174,7 +174,7 @@
         closeMenu();input.focus({preventScroll:true});sync();
     });
     improve.addEventListener('click', async () => {
-        if (geminiOnlyPlanBlocked()) { say('Make Good Prompt is Gemini-only. Choose Gemini primary and backups first.');return; }
+
         if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
         closeMenu();
         const settings = currentFallbackConfig();
