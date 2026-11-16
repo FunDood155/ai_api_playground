@@ -7,17 +7,10 @@
     const preview=document.getElementById('voice-preview'), transcript=document.getElementById('voice-transcript');
     const insert=document.getElementById('voice-insert'), discard=document.getElementById('voice-discard');
     const input=document.getElementById('prompt-input');
-    const panel=document.getElementById('voice-panel'),settings=document.getElementById('voice-settings-toggle');
+    const panel=document.getElementById('voice-panel'),dismiss=document.getElementById('voice-dismiss');
+    const settings=document.getElementById('settings-dialog'),settingsOpen=document.getElementById('settings-launcher');
+    const settingsClose=document.getElementById('settings-close');
     const root=document.querySelector('.voice-input');
-    function positionPanel(){
-        if(panel.hidden)return;
-        const bounds=root.getBoundingClientRect(),above=bounds.top-8,below=innerHeight-bounds.bottom-8;
-        const useAbove=above>=180 || above>=below;
-        panel.classList.toggle('voice-above',useAbove);
-        const height=Math.max(80,Math.min(380,useAbove?above:below))+'px';
-        if(panel.style.maxHeight!==height)panel.style.maxHeight=height;
-    }
-    function showPanel(open=true){panel.hidden=!open;settings.setAttribute('aria-expanded',String(open));positionPanel();}
     if (!start || !input) return;
     const LIMIT=8*1024*1024;
     let active=null, serial=0, edits=0, departed=false, queued=false;
@@ -30,7 +23,14 @@
             return 'Finish or resolve the current chat before using voice input.';
         return '';
     }
-    function say(text) { if(status.textContent!==text)status.textContent=text; }
+    function renderPanel() {
+        const visible=Boolean(active || !preview.hidden || status.textContent);
+        property(panel,'hidden',!visible);
+        root.classList.toggle('is-idle',!visible);
+        root.dataset.phase=active?.phase || (!preview.hidden?'preview':'idle');
+        property(dismiss,'hidden',Boolean(active || !preview.hidden));
+    }
+    function say(text) { if(status.textContent!==text)status.textContent=text;renderPanel(); }
     function supported() { return globalThis.isSecureContext && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder!=='undefined'; }
     function format() {
         const choices=[['audio/webm;codecs=opus','webm'],['audio/ogg;codecs=opus','ogg'],['audio/mp4','mp4'],['audio/webm','webm'],['audio/ogg','ogg'],['audio/wav','wav']];
@@ -85,7 +85,7 @@
             active=null;
             if(unchanged && append(data.text))say('Transcript added to your editable prompt. Review it, then send manually.');
             else {
-                transcript.value=data.text;preview.hidden=false;showPanel();
+                transcript.value=data.text;preview.hidden=false;renderPanel();
                 say('Transcript ready in preview. Your current draft was kept; insert only when ready.');
             }
             sync();
@@ -99,8 +99,8 @@
         try{run.recorder.stop();release(run);}catch(_){discardCapture('Recording could not be stopped safely; nothing was uploaded.');}
     }
     async function begin() {
-        if(active || reason())return;
-        showPanel();
+        if(active || !preview.hidden || reason())return;
+        renderPanel();
         if(!supported()) {say('Microphone recording requires a supported browser on HTTPS or localhost.');return;}
         const choice=format();if(!choice){say('This browser cannot record a supported audio format. Try Chrome or another supported browser.');return;}
         preview.hidden=true;transcript.value='';
@@ -135,11 +135,12 @@
     }
     function property(node,key,value){if(node[key]!==value)node[key]=value;}
     function sync() {
-        queued=false;positionPanel();
+        queued=false;
         const blocked=reason();
         if(active && (active.cid!==conversationIdInput.value || active.edits!==edits || active.before!==input.value || blocked))active.changed=true;
         if(active && blocked && ['permission','recording'].includes(active.phase)) {discardCapture('Recording canceled because the composer entered a conflicting state.');return;}
-        property(start,'disabled',Boolean(active||blocked));property(mode,'disabled',Boolean(active));
+        property(start,'disabled',Boolean(active||blocked||!preview.hidden));property(mode,'disabled',Boolean(active));
+        property(start,'hidden',Boolean(active));property(settingsOpen,'disabled',Boolean(active));
         property(stop,'hidden',active?.phase!=='recording');property(stop,'disabled',active?.phase!=='recording');
         property(cancel,'hidden',!active);property(duration,'hidden',active?.phase!=='recording');
         const addition=(input.value&&!/\s$/.test(input.value)?'\n':'')+transcript.value;
@@ -150,12 +151,28 @@
             else if(insert.disabled)say('Transcript kept in preview: it will not fit the 32,000-character prompt limit. Shorten the draft before inserting.');
             else say('Transcript ready in preview. Your current draft was kept; insert only when ready.');
         }
+        renderPanel();
     }
     function schedule(){if(!queued){queued=true;queueMicrotask(sync);}}
-    settings.addEventListener('click',()=>{if(!active||active.phase==='transcribing')showPanel(panel.hidden);});
-    root.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();if(active)discardCapture();else{showPanel(false);settings.focus();}}});
+    settingsOpen.addEventListener('click',()=>{
+        if(active || document.querySelector('dialog[open]'))return;
+        if(typeof settings.showModal!=='function'){say('Settings requires a browser with dialog support.');return;}
+        document.getElementById('account-menu').hidden=true;
+        document.getElementById('account-trigger').setAttribute('aria-expanded','false');
+        settings.showModal();mode.focus({preventScroll:true});schedule();
+    });
+    settingsClose.addEventListener('click',()=>settings.close());
+    settings.addEventListener('close',()=>{document.getElementById('account-trigger').focus({preventScroll:true});schedule();});
+    dismiss.addEventListener('click',()=>{if(!active && preview.hidden){say('');(start.disabled?input:start).focus({preventScroll:true});}});
+    root.addEventListener('keydown',event=>{
+        if(event.key!=='Escape')return;
+        event.preventDefault();
+        if(active){discardCapture();(start.disabled?input:start).focus({preventScroll:true});}
+        else if(preview.hidden){say('');(start.disabled?input:start).focus({preventScroll:true});}
+        else input.focus({preventScroll:true}); // Keep the transcript until Insert or Discard.
+    });
     start.addEventListener('click',()=>void begin());stop.addEventListener('click',finish);
-    cancel.addEventListener('click',()=>discardCapture('Voice input canceled. A transcription already submitted may still consume quota. No retry was made.'));
+    cancel.addEventListener('click',()=>{discardCapture('Voice input canceled. A transcription already submitted may still consume quota. No retry was made.');(start.disabled?input:start).focus({preventScroll:true});});
     insert.addEventListener('click',()=>{if(!insert.disabled&&!reason()&&append(transcript.value)){preview.hidden=true;transcript.value='';say('Transcript inserted. Review the prompt and send manually.');sync();}});
     discard.addEventListener('click',()=>{preview.hidden=true;transcript.value='';say('Transcript discarded.');sync();});
     input.addEventListener('input',()=>{edits++;if(active)active.changed=true;schedule();});
@@ -169,13 +186,9 @@
             if(['permission','recording'].includes(active.phase))discardCapture('Recording canceled for the manual chat send. Nothing was uploaded.');
         } else discardCapture('Voice input canceled on navigation. An upstream upload may still consume quota.');
     },true);
-    window.addEventListener('resize',positionPanel);
-    window.addEventListener('scroll',positionPanel,{passive:true});
-    document.addEventListener('focusin',event=>{if(active?.phase==='transcribing'&&!root.contains(event.target))showPanel(false);});
     window.addEventListener('pagehide',leave);
     document.addEventListener('visibilitychange',()=>{if(document.hidden)discardCapture('Voice input canceled when leaving this page.');});
     document.addEventListener('click',event=>{
-        if((!active||active.phase==='transcribing') && event.target instanceof Node && !root.contains(event.target))showPanel(false);
         const anchor=event.target instanceof Element?event.target.closest('a[href]'):null;
         if(anchor&&anchor.origin===location.origin&&anchor.href!==location.href)discardCapture('Voice input canceled on navigation. An upstream upload may still consume quota.');
     },true);

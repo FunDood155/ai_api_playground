@@ -36,7 +36,44 @@ main(async({scenario,open,base})=>{
   }
   const status=page=>page.locator('#voice-status');
   async function start(page){await page.locator('#voice-start').focus();await page.keyboard.press('Enter');await page.locator('#voice-stop').waitFor();}
-  async function finish(page){await page.locator('#voice-stop').click();await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);}
+  async function finish(page){await page.locator('#voice-stop').click();await page.waitForFunction(()=>document.querySelector('#voice-cancel').hidden);}
+  await scenario('idle microphone only; Settings owns mode selection without microphone permission',async(page,context)=>{
+    await setup(page,context);
+    assert.equal(await page.locator('#voice-start').isVisible(),true);
+    assert.equal(await page.locator('#voice-panel').isVisible(),false);
+    assert.equal(await page.locator('.voice-input button:visible').count(),1);
+    assert.equal(await page.locator('#voice-settings-toggle').count(),0);
+    assert.equal(await page.locator('#prompt-form #voice-mode').count(),0);
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    assert.equal(await page.locator('#account-menu').isVisible(),false);
+    assert.equal(await page.locator('#settings-dialog').evaluate(n=>n.matches(':modal')),true);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
+    await page.locator('#voice-mode').selectOption('accuracy');
+    await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-close');
+    await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
+    await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
+    assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    assert.equal(await page.locator('#voice-mode').inputValue(),'accuracy');
+    await page.locator('#settings-close').click();
+    await start(page);await finish(page);assert.equal((await control(page,'inspect')).requests[0].mode,'accuracy');
+    await page.locator('#voice-dismiss').click();assert.equal(await page.locator('#voice-panel').isVisible(),false);
+  });
+  await scenario('inline transcription keeps Cancel accessible when typing outside voice controls',async(page,context)=>{
+    await setup(page,context);await control(page,'delay');await start(page);
+    assert.equal(await page.locator('#voice-mode').isDisabled(),true);
+    assert.equal(await page.locator('#settings-launcher').isDisabled(),true);
+    assert.equal(await page.locator('#voice-panel').evaluate(n=>getComputedStyle(n).position),'static');
+    await page.locator('#voice-stop').click();
+    await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.startsWith('Transcribing'));
+    await page.locator('#prompt-input').fill('Keep typed draft');
+    assert.equal(await page.locator('#voice-cancel').isVisible(),true);
+    await page.locator('#voice-cancel').focus();await page.keyboard.press('Escape');await control(page,'release');
+    await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep typed draft');
+    assert.equal(await page.locator('#voice-preview').isVisible(),false);
+  });
   await scenario('definitive personal audio rejection permits one active browser acknowledgement only',async(page,context)=>{
     await setup(page,context);let requests=0;
     await page.route('**/audio/transcribe',async route=>{
@@ -52,7 +89,8 @@ main(async({scenario,open,base})=>{
     await start(page);await page.locator('#voice-stop').click();await arrived;await page.locator('#voice-cancel').click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal(await page.locator('#prompt-input').inputValue(),'');
   });
   for(const [mode,model] of [['auto','whisper-large-v3-turbo'],['fast','whisper-large-v3-turbo'],['accuracy','whisper-large-v3']])await scenario(mode+' recording appends editable text, saves draft and never sends chat automatically',async(page,context)=>{
-    await setup(page,context);await page.locator('#voice-settings-toggle').click();await page.locator('#voice-mode').selectOption(mode);await page.locator('#prompt-input').fill('Typed first');
+    await setup(page,context);await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    await page.locator('#voice-mode').selectOption(mode);await page.locator('#settings-close').click();await page.locator('#prompt-input').fill('Typed first');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);const before=await page.locator('.message').count();let sends=0;
     page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')sends++;});
     await start(page);await page.locator('#voice-start').evaluate(n=>{n.click();n.click();});assert.equal(await page.evaluate(()=>window.mockMic.calls),1);
@@ -86,6 +124,9 @@ main(async({scenario,open,base})=>{
     await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.startsWith('Transcribing'));
     await page.locator('#prompt-input').fill('New draft');await page.locator('#prompt-input').fill('Original');await control(page,'release');
     await page.locator('#voice-preview').waitFor();assert.equal(await page.locator('#prompt-input').inputValue(),'Original');
+    assert.equal(await page.locator('#voice-start').isDisabled(),true);
+    await page.locator('#voice-discard').focus();await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#voice-preview').isVisible(),true);
     await page.locator('#voice-insert').click();assert.equal(await page.locator('#prompt-input').inputValue(),'Original\nA synthetic transcript');assert.equal((await control(page,'inspect')).calls,1);
   });
   await scenario('conflicting editor holds returned transcript in preview until composer is safe',async(page,context)=>{
@@ -157,8 +198,18 @@ main(async({scenario,open,base})=>{
     await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#prompt-input').inputValue(),'Saved draft');
   });
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' compact voice controls fit '+width+'px with keyboard recording',async(page,context)=>{
-    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await start(page);
+    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    if(width<=700)await page.locator('#sidebar-toggle').click();
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    const settingsBox=await page.locator('#settings-dialog').boundingBox();
+    assert(settingsBox.x>=0&&settingsBox.x+settingsBox.width<=width+1);
+    await page.locator('#settings-close').click();
+    if(width<=700)await page.locator('#sidebar-toggle').click();
+    await start(page);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    const bounds=await page.locator('.prompt-composer').boundingBox(),panel=await page.locator('#voice-panel').boundingBox();
+    assert(panel.x>=bounds.x&&panel.x+panel.width<=bounds.x+bounds.width+1);
+    assert(panel.y>=bounds.y&&panel.y+panel.height<=bounds.y+bounds.height+1);
     for(const id of ['voice-stop','voice-cancel']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
     if(process.env.VOICE_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.VOICE_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
     await page.locator('#voice-cancel').click();assert.equal((await control(page,'inspect')).calls,0);

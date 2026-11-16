@@ -9,18 +9,21 @@ async function control(page,mode){return page.evaluate(async mode=>(await fetch(
 async function open(page,cid=1){await login(page);await control(page,'reset');await control(page,'sidebar_seed');await page.goto(base+'/?conversation_id='+cid);await folder(page).waitFor();}
 async function menu(page){if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();await page.locator('#account-trigger').click();await page.locator('#workspace-launch').click();await page.locator('#workspace-dialog').waitFor();}
 async function expand(page,id=A){const b=folder(page,id).locator('[data-project-toggle]');if(await b.getAttribute('aria-expanded')!=='true')await b.click();}
-await scenario('first sidebar reveal waits for final grouping and preserves selected project chat',async page=>{
+await scenario('sidebar stays immediately visible during held overview and preserves final selected project chat',async page=>{
  await login(page);await control(page,'reset');await control(page,'sidebar_seed');let release;const hold=new Promise(resolve=>release=resolve);
  await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action==='overview')await hold;return route.continue();});
  const request=page.waitForRequest(r=>r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='overview');
  await page.goto(base+'/?conversation_id=3',{waitUntil:'domcontentloaded'});await request;
- assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),true);
+ assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),false);
+ assert.equal(await page.locator('#sidebar-layout-status').count(),0);
+ assert.equal(await page.locator('.conversation-list').isVisible(),true);
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="3"]').isVisible(),true);
  assert.equal(await page.locator('#conversation-search').isVisible(),true);assert.equal(await page.locator('.new-chat').isVisible(),true);
- release();await page.waitForFunction(()=>!document.documentElement.classList.contains('sidebar-layout-pending'));
+ release();
  await folder(page).locator('[data-conversation-id="3"] [aria-current="page"]').waitFor();
  assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="3"]').count(),0);
 });
-await scenario('slow overview cannot indefinitely hide ordinary conversations and failures expose recovery',async page=>{
+await scenario('ordinary conversations stay visible before slow overview failure and recovery remains accessible',async page=>{
  await login(page);await control(page,'reset');let release;const hold=new Promise(resolve=>release=resolve);
  await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action!=='overview')return route.continue();await hold;return route.fulfill({status:503,json:{error:'Unavailable'}});});
  await page.goto(base+'/?conversation_id=1',{waitUntil:'domcontentloaded'});

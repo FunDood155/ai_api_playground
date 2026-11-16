@@ -7,8 +7,10 @@ No parent branch synchronization, merge, schema change or dependency is included
 
 ## User flow
 
-The composer has a microphone button and a separate Voice input settings arrow.
-The settings panel offers:
+The idle composer has a single microphone icon, with no settings arrow.
+Open **Account menu → Settings → Voice Input** to choose the transcription model.
+Settings uses a keyboard-accessible modal with Close/Escape and focus return;
+opening Settings never requests microphone permission. The selector offers:
 
 | Mode | Requested Groq API model |
 | --- | --- |
@@ -17,12 +19,22 @@ The settings panel offers:
 | Accuracy — Whisper V3 | `whisper-large-v3` |
 
 Auto is a deterministic Turbo preference, not permission discovery or guaranteed
-availability. There is one upload/provider request per recording action, no
-fallback to another Whisper model, Gemini or any other provider. Settings are
-page-local and do not alter the chat model or account preferences.
+availability. The existing credential flow is unchanged: a definitively rejected
+personal audio capability may offer one server-token-bound TARVX-key attempt;
+uncertain uploads are never replayed. There is no fallback to another Whisper
+model, Gemini or another provider. Settings are page-local and do not alter the
+chat model or account preferences.
 
-Only clicking the microphone requests permission. Recording shows duration,
+Only clicking the microphone requests permission. Permission, recording, Stop,
+Cancel, transcription, errors and the transcript preview appear inline inside
+the composer rather than in a floating popup. The recording row shows duration,
 Stop recording and Cancel. Stop transcribes; Cancel discards without upload.
+Typing outside these controls no longer hides Cancel during transcription.
+Model changes and opening Settings are disabled while a voice action is active.
+A pending preview must be explicitly inserted or discarded before recording
+again. Escape cancels an active voice action; with a preview it returns focus to
+the draft without discarding the transcript. Completed/error notices can be
+dismissed to return to the microphone-only idle presentation.
 Capture automatically stops and transcribes at **60 seconds**, unless canceled
 or in a conflicting state. The maximum recording/upload size is **8 MiB**.
 The microphone is released before upload and on completion, cancellation,
@@ -151,3 +163,21 @@ unchanged New Chat centering checks. The keyboard regression explicitly checks
 the two new controls while retaining the order of existing controls. Other
 optional browser suites were not rerun. No actual microphone, Groq or database
 integration was verified.
+
+## UI fine-tuning #4 verification status
+
+The Settings/inline-controls revision was reviewed as code, with JavaScript
+syntax parsed and focused browser cases updated. **Automated Python and browser
+tests: NOT RUN — runtime unavailable. Visual and microphone checks: PENDING
+LOCAL VERIFICATION.** Historical execution results above apply to the original
+Voice Input implementation, not this UI revision.
+
+Run the existing Python suite and `node tests/browser/voice_input.cjs`, plus
+Read Aloud, New Chat, shortcuts and sidebar regressions before acceptance.
+Check Account → Settings selection/Close/Escape/focus without a permission
+request; Auto/Fast/Accuracy uploads; permission denial/pending cancellation;
+inline Stop/Cancel while typing or awaiting transcription; explicit preview
+insertion/discard and draft preservation; and no automatic chat send or
+uncertain retry. Verify all seven themes, 320/390px and desktop with a real
+microphone locally. No backend, credential, model, dependency or schema changes
+were made for this revision.

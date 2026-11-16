@@ -90,3 +90,16 @@ sidebar-projects, workspace and mixed-fallback browser suites. Locally:
   available and essential risk reminders remain visible on narrow screens.
 - Do not attempt or claim the requested filled-project deletion: it remains
   blocked pending the separately implemented and verified lifecycle.
+
+## Superseded sidebar mitigation — UI fine-tuning #4
+
+The first-paint mask described above is removed by UI fine-tuning #4 because it
+caused an unwanted delay in conversation visibility. Its inline coordinator,
+loading placeholder and hiding CSS have been removed. Server-rendered
+conversations remain visible immediately while the existing asynchronous
+project overview/grouping runs. Grouping, selected rows, disclosure preferences,
+search restoration, scrolling, archived navigation and overview recovery are
+unchanged. Immediate-visibility/held-overview/failure cases replace the mask
+tests; they are **NOT RUN** pending an available runtime. This rollback does not
+establish that all prior grouping flicker is eliminated. Project deletion
+remains unchanged, unfinished and not activated as the requested redesign.

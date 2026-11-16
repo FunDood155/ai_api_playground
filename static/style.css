@@ -2773,13 +2773,3 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 .starter-prompts button:disabled { opacity:.55; cursor:not-allowed; }
 @media(max-width:480px) { .starter-prompts { grid-template-columns:minmax(0,1fr); gap:8px; } .starter-prompts button { min-height:66px; padding:10px 12px; } }
 
-/* First-paint coordination only; header, search and account controls remain live.
-   Visibility reserves the list's layout, and the inline 1200ms deadline reveals
-   ordinary server-rendered chats even if a script or overview read fails. */
-.conversation-list { position:relative; }
-#sidebar-layout-status { display:none; }
-html.sidebar-layout-pending .conversation-list { visibility:hidden; }
-html.sidebar-layout-pending #sidebar-layout-status {
-    display:block; visibility:visible; position:absolute; inset:0 auto auto 8px;
-    margin:8px 0; font-size:12px; color:var(--muted); pointer-events:none;
-}
