@@ -13,8 +13,13 @@ types cannot submit a rating. No Gemini call is made by Support.
 The developer views/manages submissions only in Supabase Dashboard/Table Editor.
 There is no app admin inbox, public review feed, submission history/read endpoint,
 email, attachment, notification or automatic ticket creation. Receipts confirm
-saving, never human review or a promised response. Successful forms remain
-visible but locked; Open a new form starts another deliberate submission.
+saving, never human review or a promised response. A confirmed save opens a centered native dialog with the receipt reference.
+Done, the labelled Close button and Escape all dismiss it and replace the current
+page with an authenticated GET of `/support`. This gets a fresh server-signed
+submission token and a clean, usable form. The old form stays locked until that
+navigation; the old token is never reused for a new submission. The former Open a
+new form link is removed. Back to Chat remains the same navigation link, styled
+as a button.
 
 ## Authorized branch base
 
@@ -103,7 +108,7 @@ path always uses the submitted default. No dashboard management route exists.
 The migration is transactional and intended for one reviewed manual application;
 it deliberately does not silently reuse an unknown pre-existing table/function.
 
-## Optional Details follow-up migration (prepared, not executed)
+## Optional Details follow-up migration
 
 `migrations/20261116204931_support_optional_details.sql` changes **only** the
 `support_submissions_details_check` constraint to accept 0–3,000 characters.
@@ -123,7 +128,13 @@ and exactly the original validated Details CHECK definition. A missing or altere
 schema, an already-applied replacement, or another Details CHECK stops the
 transaction for review. It deliberately does not silently drop an unknown rule.
 
-**Activation is pending separate approval.** Until that migration is applied,
+**Deployment record:** this follow-up was separately approved and successfully
+applied to the intended TARVX project as `20261116205825_support_optional_details`.
+Post-application catalog checks confirmed the validated 0–3,000-character CHECK,
+Details NOT NULL, unchanged other constraints, RLS/policies, permissions and RPC.
+Do not reapply it. End-to-end local Chrome acceptance remains user-verified work.
+
+For environments where this migration has not been applied,
 live empty-Details submissions may return the existing safe unavailable/setup
 error; the entered form and nonce remain intact for a deliberate unchanged retry.
 Flask never applies this SQL automatically. After approval, apply just this
@@ -148,9 +159,48 @@ Changing an already-saved form's content returns 409 rather than creating a new
 item or overwriting the old one. The browser disables controls while pending,
 preserves text after failure, never retries automatically, and retains the same
 form token for a deliberate retry. After a lost response, retry the **unchanged**
-form to recover its receipt. To submit another item, open a new form deliberately.
+form to recover its receipt. After a verified receipt, dismiss the success dialog to get a new form. Failed,
+limited, invalid or uncertain responses neither open the dialog nor clear/refresh
+the form or token. A 409 also keeps the entered text; reload Support deliberately
+only when abandoning a conflicting submission. The success refresh uses GET even
+when the original form came from a contextual POST, so it cannot replay that POST
+or carry conversation consent into the next form. A failed fresh-page load cannot
+unlock the previously submitted token; revisit Support rather than resubmitting it.
 
 ## Verification and remaining acceptance
+
+### Success popup and reusable form follow-up
+
+Implemented on `feature/ui_fine_tuning` from merged `main` commit
+`3d4ecfb46ecaa910fad924ffa7a232643dcd5e07`. No backend API, schema, credentials,
+rate-limit, CSRF, nonce or receipt-validation changes are required. No dependency
+was added. Popup and Back to Chat styles use existing theme tokens.
+
+The browser suite now includes Done/Close/Escape reset and distinct second
+submissions for all four kinds; invalid/denied/rate-limited/uncertain responses
+retaining their original token; contextual POST cleanup; focus, centered geometry
+and bounded layout across all seven themes. Python coverage adds fresh server
+nonces after receipt, no write on refresh GET and no inherited conversation context.
+Existing lost-receipt/duplicate/validation/ownership tests remain.
+
+**Execution status for this follow-up:** Python and browser suites could not be run
+because the coding runtime was unavailable. The earlier passing counts below
+belong to the previous implementation and do not validate these new changes.
+JavaScript syntax parsing passed for the production script and browser suite.
+Seventeen isolated checks executed the actual frontend script with a synthetic
+DOM/fetch: confirmed saves and Done/Close for all four kinds, duplicate pending or
+saved submits, denied/rate-limited/server errors, invalid receipts, network failure
+and unchanged-token retry. These passed; they do not establish native dialog,
+Escape behavior, theme geometry or Flask integration success.
+
+Before acceptance run `python tools/run_tests.py` and the existing
+`tests/browser/feedback_support.cjs` harness. In local Chrome check all four kinds,
+Done/Close/Escape, an enabled empty form after dismissal, a distinct second receipt,
+Back to Chat navigation and preserved unsent chat draft. Check narrow/short screens,
+keyboard focus confinement, all themes, contextual consent reset and failures that
+retain text without showing success. Keep the five-per-hour quota in mind.
+
+### Earlier form simplification (historical results)
 
 The focused form simplification was offline-tested on 2026-11-17: the full Python
 suite passed 478 tests and the Support browser suite passed 44 scenarios. These

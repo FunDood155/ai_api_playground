@@ -83,7 +83,9 @@ async function main() {
       let payload;page.on('request',r=>{if(r.url()===base+'/support/submissions')payload=r.postDataJSON();});
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();
       assert.match(await page.locator('#support-success').textContent(),/Saved. Reference: [0-9a-f-]{36}/);
-      assert.equal(await page.locator('#support-success').evaluate(n=>n===document.activeElement),true);
+      assert.equal(await page.locator('#support-success-done').evaluate(n=>n===document.activeElement),true);
+      assert.equal(await page.locator('#support-success-dialog').evaluate(n=>n.open),true);
+      assert.equal(await page.locator('#support-another').count(),0);
       assert.equal(await page.locator('#support-submit').isDisabled(),true);
       assert.equal(payload.kind,kind);assert.equal(payload.rating,kind==='review'?5:null);assert.equal(payload.feature,kind==='error'?'chat':null);
       assert(!('user_id' in payload));assert(!('status' in payload));assert(!('diagnostics' in payload));
@@ -114,6 +116,10 @@ async function main() {
       await page.locator('#include-conversation').check();assert.equal(submissions,0);
       let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
       await fill(page);await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(submissions,1);assert.equal(sent.include_conversation,true);assert(!JSON.stringify(sent).includes('Private prompt'));assert(!('diagnostics' in sent));
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').click()]);
+      assert.equal(page.url(),base+'/support');assert.equal(submissions,1);
+      assert.equal(await page.locator('#conversation-consent').isVisible(),false);
+      assert.equal(await page.locator('#support-feature').inputValue(),'');
     });
     for(const kind of ['error','feedback','suggestion','review']) await scenario(kind+' accepts blank Details while required fields stay enforced',async page=>{
       await open(page);await fill(page,kind);
@@ -140,6 +146,54 @@ async function main() {
       }
       await page.locator('#report-error').click();assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#support-title-label').textContent(),'What went wrong?');
       assert.equal(await page.locator('#support-preview, .preview, pre').count(),0);
+    });
+    for(const kind of ['error','feedback','suggestion','review']) for(const dismissal of ['done','close','escape']) await scenario(kind+' success '+dismissal+' loads fresh form and permits a distinct submission',async page=>{
+      await open(page);await fill(page,kind);
+      const token=await page.locator('#support-config').evaluate(n=>JSON.parse(n.textContent).token);
+      const submitted=[];page.on('request',r=>{if(r.url()===base+'/support/submissions')submitted.push(r.postDataJSON());});
+      await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
+      const first=await page.locator('#support-success').textContent();
+      assert.equal(await page.locator('#support-success-done').isEnabled(),true);
+      assert.equal(await page.locator('#support-success-close').isEnabled(),true);
+      await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#support-success-dialog')),true);
+      await page.locator('#support-form').evaluate(n=>n.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true})));
+      assert.equal(submitted.length,1);
+      const navigating=page.waitForNavigation({waitUntil:'domcontentloaded'});
+      if(dismissal==='escape')await page.keyboard.press('Escape');
+      else await page.locator('#support-success-'+dismissal).click();
+      await navigating;
+      assert.equal(page.url(),base+'/support');
+      const fresh=await page.locator('#support-config').evaluate(n=>JSON.parse(n.textContent).token);
+      assert.notEqual(fresh,token);assert.equal(submitted.length,1);
+      assert.equal(await page.locator('#support-title').inputValue(),'');assert.equal(await page.locator('#support-details').inputValue(),'');
+      assert.equal(await page.locator('[name=rating]:checked').count(),0);
+      assert.equal(await page.locator('#include-conversation').isChecked(),false);
+      assert.equal(await page.locator('#support-submit').isEnabled(),true);
+      assert.equal(await page.locator('#support-success-dialog').evaluate(n=>n.open),false);
+      await fill(page,kind);await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
+      assert.equal(submitted.length,2);assert.notEqual(submitted[0].submission_token,submitted[1].submission_token);
+      assert.notEqual(await page.locator('#support-success').textContent(),first);
+    });
+    for(const status of [401,403,409,429,503]) await scenario('unconfirmed '+status+' response never opens success or refreshes token',async page=>{
+      await open(page);await fill(page);
+      const original=await page.locator('#support-config').textContent();
+      await page.route(base+'/support/submissions',route=>route.fulfill({status,json:{error:'Submission not confirmed.'}}));
+      let posts=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')posts++;});
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();
+      assert.equal(await page.locator('#support-success-dialog').evaluate(n=>n.open),false);
+      assert.equal(await page.locator('#support-config').textContent(),original);
+      assert.equal(await page.locator('#support-title').inputValue(),'error title');
+      assert.equal(await page.locator('#support-submit').isEnabled(),true);assert.equal(posts,1);
+      assert.equal(await page.locator('#support-another').count(),0);
+    });
+    await scenario('successful HTTP status without a valid receipt keeps the original form for retry',async page=>{
+      await open(page);await fill(page);
+      const original=await page.locator('#support-config').textContent();
+      await page.route(base+'/support/submissions',route=>route.fulfill({json:{reference:'not-a-confirmed-reference'}}));
+      await page.locator('#support-submit').click();await page.locator('#support-error').waitFor();
+      assert.equal(await page.locator('#support-success-dialog').evaluate(n=>n.open),false);
+      assert.equal(await page.locator('#support-config').textContent(),original);
+      assert.equal(await page.locator('#support-title').inputValue(),'error title');
     });
     await scenario('pending duplicate clicks dispatch only one insert request',async page=>{
       await open(page);await fill(page,'feedback');let held,posts=0;
@@ -186,6 +240,10 @@ async function main() {
       await page.locator('[name=rating][value="1"]').focus();await page.keyboard.press('Space');await page.keyboard.press('ArrowRight');
       assert.equal(await page.locator('[name=rating][value="2"]').isChecked(),true);
       await page.locator('#support-details').fill('');await page.locator('#support-submit').tap();await page.locator('#support-success').waitFor();
+      await page.setViewportSize({width:320,height:300});
+      const box=await page.locator('#support-success-dialog').boundingBox();assert(box.x>=0&&box.y>=0&&box.x+box.width<=321&&box.y+box.height<=301);
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').tap()]);
+      assert.equal(await page.locator('#support-title').inputValue(),'');assert.equal(await page.locator('#support-submit').isEnabled(),true);
     },{viewport:{width:320,height:844},hasTouch:true,isMobile:true});
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
       await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
@@ -198,6 +256,16 @@ async function main() {
       const contrast=await page.locator('#support-kind').evaluate(n=>{const s=getComputedStyle(n);return s.color!==s.backgroundColor;});assert.equal(contrast,true);
       for(const id of ['support-title','support-details','support-kind']){const box=await page.locator('#'+id).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);}
       if(process.env.SUPPORT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+      const back=page.locator('.support-back');assert.equal(await back.getAttribute('href'),'/');
+      assert((await back.boundingBox()).height>=44);
+      await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
+      const box=await page.locator('#support-success-dialog').boundingBox();
+      assert(box.x>=0&&box.y>=0&&box.x+box.width<=width+1&&box.y+box.height<=844+1);
+      assert(Math.abs(box.x+box.width/2-width/2)<=2);assert(Math.abs(box.y+box.height/2-844/2)<=2);
+      assert.equal(await page.locator('#support-success-done').evaluate(n=>n===document.activeElement),true);
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'success-'+theme+'-'+width+'.png')});
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.keyboard.press('Escape')]);
+      assert.equal(await page.locator('#support-submit').isEnabled(),true);
     },{viewport:{width,height:844}});
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   }finally{clearTimeout(timer);if(browser)await browser.close();server.kill();}

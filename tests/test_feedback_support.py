@@ -69,6 +69,27 @@ class SupportTests(TestCase):
             self.assertEqual(row['diagnostics'],{'browser':'Chrome 143','os':'Windows','build':'not available','feature':'chat'} if kind=='error' else None)
         self.assertEqual(self.db.records,before);self.module.create_conversation_chat.assert_not_called()
 
+    def test_new_form_after_confirmed_receipt_has_fresh_nonce_and_no_prior_context(self):
+        self.assertEqual(self.context().status_code, 200)
+        contextual = self.context_config
+        first = dict(self.body('error'), submission_token=contextual['token'], include_conversation=True)
+        result = self.post(first)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.post(first).json['reference'], result.json['reference'])
+        fresh = self.config()
+        self.assertNotEqual(fresh['token'], contextual['token'])
+        self.assertNotIn('conversation_id', fresh['context'])
+        self.assertNotIn('error_code', fresh['context'])
+        self.assertNotIn('model_id', fresh['context'])
+        self.assertEqual(len(self.db.support_rows), 1)  # GET does not submit.
+        second = dict(first, submission_token=fresh['token'], include_conversation=False)
+        another = self.post(second)
+        self.assertEqual(another.status_code, 200)
+        self.assertNotEqual(another.json['reference'], result.json['reference'])
+        self.assertEqual(len(self.db.support_rows), 2)
+        self.assertNotIn('conversation_id', self.db.support_rows[-1]['diagnostics'])
+        self.module.create_conversation_chat.assert_not_called()
+
     def test_auth_csrf_and_no_read_history_or_admin_routes(self):
         anonymous=self.module.app.test_client()
         self.assertEqual(anonymous.get('/support').location,'/login')

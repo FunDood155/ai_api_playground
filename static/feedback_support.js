@@ -2,7 +2,17 @@
     'use strict';
     const $=id=>document.getElementById(id), config=JSON.parse($('support-config').textContent);
     const form=$('support-form'), context=config.context, button=$('support-submit');
-    let kind='error', busy=false, saved=false;
+    const success=$('support-success-dialog');
+    let kind='error', busy=false, saved=false, refreshing=false;
+    // A fresh authenticated GET creates a new server-signed nonce. Never reset
+    // locally while retaining the submitted token or replay a context POST.
+    success.addEventListener('close',()=>{
+        if(!saved||refreshing) return;
+        refreshing=true;
+        window.location.replace(form.dataset.freshUrl);
+    });
+    $('support-success-done').addEventListener('click',()=>success.close());
+    $('support-success-close').addEventListener('click',()=>success.close());
     function body() {
         return {kind,title:$('support-title').value.trim(),details:$('support-details').value.trim(),
             feature:kind==='error'?$('support-feature').value:null,
@@ -40,18 +50,17 @@
         const data=body();
         if(!data.title) {$('support-error').textContent='Enter a title.';$('support-error').hidden=false;return;}
         busy=true;$('support-error').hidden=true;
-        const controls=[...document.querySelectorAll('button, input, textarea, select')];
+        const controls=[...form.querySelectorAll('button, input, textarea, select'),$('report-error'),$('share-feedback')];
         const disabled=controls.map(n=>n.disabled);controls.forEach(n=>{n.disabled=true;});button.textContent='Submitting…';
         const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),20000);
         try {
             const response=await fetch('/support/submissions',{method:'POST',redirect:'error',signal:controller.signal,
                 headers:{'Content-Type':'application/json','X-CSRF-Token':$('support-csrf').value},body:JSON.stringify(data)});
             const result=await response.json();
-            if(response.status===409) $('support-another').hidden=false;
             if(!response.ok) throw Object.assign(new Error(),{publicMessage:typeof result.error==='string'&&result.error.length<=512?result.error:'Submission could not be confirmed.'});
             if(typeof result.reference!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.reference)) throw new Error('Submission could not be confirmed.');
             saved=true;$('support-success').textContent='Saved. Reference: '+result.reference+'.';
-            $('support-success').hidden=false;$('support-success').focus();$('support-another').hidden=false;
+            success.showModal();$('support-success-done').focus();
         } catch(error) {
             $('support-error').textContent=error.name==='AbortError'?'Saving could not be confirmed. Your text is kept. Retrying this unchanged form uses the same submission reference if it already saved.':
                 error instanceof TypeError?'Connection interrupted. Saving could not be confirmed. Your text is kept; retrying this unchanged form will not create a duplicate.':error.publicMessage||'Saving could not be confirmed. Your text is kept; retry this unchanged form to verify without duplicating it.';
