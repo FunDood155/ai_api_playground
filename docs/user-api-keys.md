@@ -26,6 +26,23 @@ otherwise select another safe mode first. Successful replacement selects My Key;
 
 ## Authorization and older saved keys
 
+Authorization and reauthorization failures show one dismissible, theme-aware alert
+dialog above My API Keys, independent of its scroll position. Rejection, rate/quota
+limits, inconclusive verification and unknown save outcomes use fixed safe messages;
+provider response/error text and credentials are never inserted into the notice.
+The inline status remains supplementary with its duplicate live announcement disabled.
+Dismiss or Escape closes only the error notice and returns keyboard focus to the
+cleared editor or Reauthorize control. A further Escape can close My API Keys.
+
+The notice appears before the read-only settings refresh finishes. If My API Keys
+was closed while authorization was pending, its failure waits for the next opening
+instead of interrupting another interface. Dismissed errors do not reappear; starting
+a new deliberate action clears the old notice. Success keeps its existing confirmation
+and does not show an error notice. No authorization is automatically retried. The
+existing server `not_saved` marker is required before reporting that this attempt did
+not save a key; missing acknowledgements ask users to review the current settings.
+
+
 `personal_key_authorization.py` chooses only the selected provider's three models,
 in their relative `AUTO_BACKUP_ORDER`. Each request uses an empty history and a fixed
 harmless confirmation prompt, at most 512 output tokens and an 8-second timeout.
