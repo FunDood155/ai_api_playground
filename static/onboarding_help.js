@@ -29,6 +29,15 @@
             input.dispatchEvent(new Event("input", { bubbles: true }));
         }
         input.focus({ preventScroll: true });
+        const first = suggestion.indexOf("[");
+        const last = suggestion.indexOf("]", first);
+        if (first >= 0 && last > first) {
+            try {
+                input.setSelectionRange(first, last + 1);
+            } catch (_) {
+                // Unsupported selection must not prevent ordinary draft editing.
+            }
+        }
     });
 
     const dialog = document.getElementById("help-about-dialog");

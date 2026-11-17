@@ -626,19 +626,19 @@
                     <p>Start a new conversation</p>
                     {% if not conversation_id %}
                         <div class="starter-prompts" role="group" aria-label="Example prompts">
-                            <button type="button" data-starter-prompt="Explain how APIs work in simple terms, using an everyday example.">
+                            <button type="button" data-starter-prompt="Explain [topic] in clear, simple terms, step by step, with an everyday example. The bracketed topic is an editable placeholder, not a real topic. If the topic is missing, ask only which topic I mean; otherwise explain it directly.">
                                 <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1m0-15c3-2 6-2 9-1v15c-3-1-6-1-9 1V5Z"/></svg>
                                 <span class="starter-card-copy"><strong>Explain a topic</strong><span>Understand anything, step by step</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me debug a Python error. First ask me for the error message and relevant code.">
+                            <button type="button" data-starter-prompt="Help me [write/debug/explain] code in [language or framework] for [task, code, or error]. The bracketed parts are editable placeholders, not answers. If essential details are missing, ask only for the missing information, especially the code and error message when debugging. Otherwise help immediately with a useful solution.">
                                 <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/></svg>
                                 <span class="starter-card-copy"><strong>Help me code</strong><span>Write, explain or debug code</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs.">
+                            <button type="button" data-starter-prompt="Compare [option A] and [option B] on their features, strengths, weaknesses, trade-offs and best use cases. Recommend which is better depending on needs. These bracketed options are placeholders, not actual choices. If one or both options are missing, ask only for them; if both are filled, compare them immediately without asking their names again.">
                                 <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
                                 <span class="starter-card-copy"><strong>Compare options</strong><span>Explore differences and trade-offs</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me create a four-week learning plan. First ask which topic I want to study.">
+                            <button type="button" data-starter-prompt="Create a practical [duration] plan to learn or achieve [topic or goal], with milestones, manageable steps and a realistic schedule. The bracketed parts are placeholders. If the duration or goal is missing, ask only for what is missing; otherwise give the plan directly.">
                                 <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 8 9-5 9 5-9 5-9-5Zm4 3v6c3 3 7 3 10 0v-6m4-3v9"/></svg>
                                 <span class="starter-card-copy"><strong>Create a plan</strong><span>Build a practical learning roadmap</span></span>
                             </button>

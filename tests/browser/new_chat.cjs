@@ -7,6 +7,24 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
+const STARTER_SNIPPETS=[
+  [
+    "Explain a topic",
+    "Explain [topic] in clear, simple terms, step by step, with an everyday example. The bracketed topic is an editable placeholder, not a real topic. If the topic is missing, ask only which topic I mean; otherwise explain it directly."
+  ],
+  [
+    "Help me code",
+    "Help me [write/debug/explain] code in [language or framework] for [task, code, or error]. The bracketed parts are editable placeholders, not answers. If essential details are missing, ask only for the missing information, especially the code and error message when debugging. Otherwise help immediately with a useful solution."
+  ],
+  [
+    "Compare options",
+    "Compare [option A] and [option B] on their features, strengths, weaknesses, trade-offs and best use cases. Recommend which is better depending on needs. These bracketed options are placeholders, not actual choices. If one or both options are missing, ask only for them; if both are filled, compare them immediately without asking their names again."
+  ],
+  [
+    "Create a plan",
+    "Create a practical [duration] plan to learn or achieve [topic or goal], with milestones, manageable steps and a realistic schedule. The bracketed parts are placeholders. If the duration or goal is missing, ask only for what is missing; otherwise give the plan directly."
+  ]
+];
 async function main() {
   let chromium;
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
@@ -55,6 +73,10 @@ async function main() {
         await page.locator('.auth-submit').click();await page.waitForURL(base+'/');cookies=await context.cookies();
       }
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
+    }
+    async function firstPlaceholder(input,prompt,slot) {
+      const selection=await input.evaluate(e=>({start:e.selectionStart,end:e.selectionEnd,text:e.value.slice(e.selectionStart,e.selectionEnd)}));
+      assert.deepEqual(selection,{start:prompt.indexOf(slot),end:prompt.indexOf(slot)+slot.length,text:slot});
     }
     async function minimalRecovery(page) {
       const notice=page.locator('.recovery-notice');
@@ -205,7 +227,7 @@ async function main() {
     for(const mode of ['failed','unknown','network','html']) {
       await scenario('first '+mode+' send keeps draft, busy lock and recovery',async(page,context)=>{
         await open(page,context);let calls=0,release,arrived;
-        const prompt=mode==='network'?'Explain how APIs work in simple terms, using an everyday example.':'Synthetic unsaved first prompt';
+        const prompt=mode==='network'?STARTER_SNIPPETS[0][1]:'Synthetic unsaved first prompt';
         const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
         await page.route(base+'/',async route=>{
           if(route.request().method()!=='POST')return route.continue();
@@ -540,16 +562,13 @@ async function main() {
       assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
       assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
     });
-    await scenario('four exact starter prompts fill and preserve drafts without sending',async(page,context)=>{
+    await scenario('four smart starter snippets select placeholders and preserve drafts without sending',async(page,context)=>{
       await open(page,context);
       const cards=page.locator('.starter-prompts button'), input=page.locator('#prompt-input');
       const send=page.locator('#send-button');
-      const expected=[
-        ['Explain a topic','Explain how APIs work in simple terms, using an everyday example.'],
-        ['Help me code','Help me debug a Python error. First ask me for the error message and relevant code.'],
-        ['Compare options',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
-        ['Create a plan','Help me create a four-week learning plan. First ask which topic I want to study.']
-      ];
+      const expected=STARTER_SNIPPETS;
+      const firstSlots=['[topic]','[write/debug/explain]','[option A]','[duration]'];
+      await input.evaluate(e=>{window.starterInputEvents=0;e.addEventListener('input',()=>window.starterInputEvents++);});
       let posts=0;const native=[];
       page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
       const confirmation=page.getByRole('dialog',{name:'Replace draft?'});
@@ -561,19 +580,25 @@ async function main() {
       const model=await page.locator('#model-selector').inputValue();
       const fallback=await page.locator('#fallback-mode').inputValue();
       for (const [i,[label,prompt]] of expected.entries()) {
+        assert.match(prompt,/placeholder/);assert.match(prompt,/If .*missing/);
+        assert.match(prompt,/otherwise|if both are filled/i);
+        assert.equal((prompt.match(/\[[^\]]+\]/g)||[]).length,[1,3,2,2][i]);
         const card=page.getByRole('button',{name:new RegExp('^'+label)});
         assert.equal(await card.getAttribute('type'),'button');
         if(i===0){await card.focus();await page.keyboard.press('Enter');}
         else await card.click();
         assert.equal(await input.inputValue(),prompt);
+        await firstPlaceholder(input,prompt,firstSlots[i]);
         assert.equal(await input.evaluate(e=>e===document.activeElement),true);
         assert.equal(await send.isEnabled(),true);
         assert.equal(await confirmation.isVisible(),false);
       }
+      assert.equal(await page.evaluate(()=>window.starterInputEvents),4);
       await page.reload();assert.equal(await input.inputValue(),expected[3][1]);
       await cards.first().click();assert.equal(await input.inputValue(),expected[0][1]);
-      // Clicking an identical suggestion shouldn't confirm.
-      await cards.first().click();
+      // Clicking an identical suggestion does not duplicate or confirm, and reselects its first slot.
+      await cards.first().click();await firstPlaceholder(input,expected[0][1],firstSlots[0]);
+      assert.equal(await input.inputValue(),expected[0][1]);
       assert.equal(await input.evaluate(e=>e===document.activeElement),true);
       const edited=expected[0][1]+' ';
       await input.fill(edited);
@@ -592,6 +617,7 @@ async function main() {
       await cards.first().click();
       await confirmation.getByRole('button',{name:'Replace'}).click();
       await page.waitForFunction(value=>document.querySelector('#prompt-input').value===value,expected[0][1]);
+      await firstPlaceholder(input,expected[0][1],firstSlots[0]);
       assert.deepEqual(native,[]);
       assert.equal(await page.locator('#model-selector').inputValue(),model);
       assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
@@ -607,6 +633,64 @@ async function main() {
       assert.equal(await input.inputValue(),'');
       assert.equal(await page.locator('.user-message p').textContent(),expected[0][1]);
       await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+    });
+
+    await scenario('typing replaces the selected slot, preserves remaining fields and protects partially edited snippets',async(page,context)=>{
+      await open(page,context);const cards=page.locator('.starter-prompts button'),input=page.locator('#prompt-input');
+      let posts=0;page.on('request',r=>{if(r.method()==='POST')posts++;});
+      const replacements=['photosynthesis','debug','SQLite','six weeks'];
+      const slots=['[topic]','[write/debug/explain]','[option A]','[duration]'];
+      for(let i=0;i<4;i++){
+        await input.fill('');await cards.nth(i).click();await firstPlaceholder(input,STARTER_SNIPPETS[i][1],slots[i]);
+        await page.keyboard.insertText(replacements[i]);
+        const edited=STARTER_SNIPPETS[i][1].replace(slots[i],replacements[i]);
+        assert.equal(await input.inputValue(),edited);
+        const remaining=edited.match(/\[[^\]]+\]/g)||[];assert.equal(remaining.length,[0,2,1,1][i]);
+        await cards.nth((i+1)%4).click();const confirm=page.getByRole('dialog',{name:'Replace draft?'});
+        await confirm.waitFor();await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+        assert.equal(await input.inputValue(),edited);await page.reload();assert.equal(await input.inputValue(),edited);
+      }
+      assert.equal(posts,0);assert.equal(await page.locator('#conversation-id').inputValue(),'');
+    });
+    await scenario('late replacement confirmation never overwrites a newer draft',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      await input.fill('Earlier draft');await page.locator('.starter-prompts button').first().click();
+      const confirm=page.getByRole('dialog',{name:'Replace draft?'});await confirm.waitFor();
+      const newer='  Newer draft\nkeep every byte.  ';
+      await input.evaluate((e,value)=>{e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));},newer);
+      await confirm.getByRole('button',{name:'Replace',exact:true}).click();await confirm.waitFor({state:'hidden'});
+      assert.equal(await input.inputValue(),newer);await page.reload();assert.equal(await input.inputValue(),newer);
+    });
+    await scenario('unsupported native selection keeps the snippet editable and focused',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      await input.evaluate(e=>{e.setSelectionRange=()=>{throw Error('Synthetic selection unsupported');};});
+      await page.locator('.starter-prompts button').first().click();
+      assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+    });
+    for(const complete of [false,true])await scenario((complete?'filled':'partially unfilled')+' comparison keeps normal keyboard editing and manual Send',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      let posts=0;page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.getByRole('button',{name:/^Compare options/}).click();
+      await firstPlaceholder(input,STARTER_SNIPPETS[2][1],'[option A]');await page.keyboard.insertText('SQLite');
+      let expected=STARTER_SNIPPETS[2][1].replace('[option A]','SQLite');
+      assert.equal(await input.inputValue(),expected);assert(expected.includes('[option B]'));
+      assert.match(expected,/If one or both options are missing, ask only for them/);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);assert.equal(posts,0);
+      if(complete){
+        await input.evaluate(e=>{const start=e.value.indexOf('[option B]');e.setSelectionRange(start,start+'[option B]'.length);});
+        await page.keyboard.insertText('PostgreSQL');expected=expected.replace('[option B]','PostgreSQL');
+        assert.equal(await input.inputValue(),expected);assert(!expected.match(/\[[^\]]+\]/));
+        assert.match(expected,/if both are filled, compare them immediately without asking their names again/);
+        await input.press('Tab');assert.notEqual(await page.evaluate(()=>document.activeElement.id),'prompt-input');
+        assert.equal(await input.inputValue(),expected);await input.focus();
+        await input.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));
+        await input.press('Shift+Enter');assert.equal(await input.inputValue(),expected+'\n');
+        assert.equal(posts,0);assert.equal(await page.locator('.message').count(),0);
+      }
+      await input.press('Enter');await page.getByText('browser reply',{exact:true}).waitFor();
+      assert.equal(posts,1);assert.equal(await page.locator('.user-message p').textContent(),expected);
     });
 
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
@@ -628,7 +712,7 @@ async function main() {
           assert.equal(await account.getAttribute('aria-expanded'),'false');
           assert.equal(await dialog.getByRole('button',{name:'Close'}).evaluate(e=>e===document.activeElement),true);
         };
-        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844]]) {
+        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844],[320,844]]) {
           await page.setViewportSize({width,height});
           await page.goto(base+'/new-chat');
           assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
@@ -663,7 +747,9 @@ async function main() {
           await confirm.waitFor({state:'hidden'});
           await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
           assert.equal(await input.inputValue(),'Synthetic theme draft');
-          await input.fill('');
+          await input.fill('');await cards.nth(1).click();
+          assert.equal(await input.inputValue(),STARTER_SNIPPETS[1][1]);await firstPlaceholder(input,STARTER_SNIPPETS[1][1],'[write/debug/explain]');
+          await fits(page);await input.fill('');
           if(width<700)await page.locator('#sidebar-toggle').click();
           await openHelp();
           const box=await dialog.boundingBox();
