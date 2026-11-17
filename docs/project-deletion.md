@@ -1,20 +1,20 @@
-# Project Delete — implementation and BUG_05 recovery
+# Project Delete — workflow and compact dialog
 
 Implementation branch: `feature/ui_fine_tuning`.
 Starting commit: `13d9c2719d0ae46901e0b1822903d22e280146f5`.
 
-**User-confirmed live status, 2026-11-17:** the original Project Delete migration
-was manually installed, and a deletion reached `cleaning`. Finalization is
-blocked by the SQL alias fault documented below. Work has not independently
-inspected the live database, applied the fix or resumed any operation. A GitHub
-patch is not an active Supabase fix. Voice Input, sidebar and popup UI are
-unchanged by BUG_05.
+**Main Chat status reported in the UI_06 handoff (2026-11-17):** the original
+migration and BUG_05 forward patch were manually applied, and the previously
+stuck keep-conversations operation completed with its conversation retained.
+Work did not independently inspect Supabase or perform that recovery. This
+confirms that reported scenario only, not all destructive flows. UI_06 changes
+only frontend presentation; backend, SQL, Storage and activation are unchanged.
 
 ## User-facing behavior
 
 The project menu now says **Delete Project**. Its named native dialog warns that
 Project Memory and Project Dropbox files are permanently removed, while Common
-Dropbox and other projects remain untouched. **Also permanently delete project
+Dropbox and other projects remain untouched. **Also delete project
 conversations** starts unchecked on every opening. Cancel/Escape before starting
 does not delete resources; a bounded, expiring confirmation record may exist.
 
@@ -116,7 +116,8 @@ eight guards and RPCs; installing it alone does not enable deletion.
 
 New forward patch:
 [`20261117080000_fix_project_delete_finalize_alias.sql`](../migrations/20261117080000_fix_project_delete_finalize_alias.sql).
-**Prepared only — NOT EXECUTED by Work.** It replaces only the existing deletion
+**Manually applied by the user, per the UI_06 handoff.** Work did not execute
+it; do not reapply it for this UI refinement. It replaces only the deletion
 function and refreshes only `contract_digest` in the same transaction. Existing
 function identity/grants, security-invoker behavior, eight guards, activation
 settings and operation records are preserved.
@@ -183,13 +184,17 @@ the existing exact source/security fingerprint is essential: replacing function
 source without refreshing the contract would fail readiness. The patch does
 not replace the status function, alter guards, change `enabled`, or run cleanup.
 
-**Operation to preserve (user-reported, not modified or independently queried by
-Work):** `test-delete-proj`, state `cleaning`, `delete_conversations=false`,
+**Historical operation at BUG_05 diagnosis (user-reported, not modified or
+independently queried by Work):** `test-delete-proj`, state `cleaning`, `delete_conversations=false`,
 one member conversation, zero project files. Keep its original UUID, membership,
 ledger, choice and state. Do not reset it, create a replacement operation, run
 Begin again, manually finalize it or delete rows to bypass the fault.
 
-### User-controlled application and recovery — not Work actions
+### Historical BUG_05 application and recovery — not Work actions
+
+The UI_06 handoff reports this recovery already completed. **Do not rerun this
+historical sequence on the completed operation.** The steps below document its
+original controlled recovery, not work requested by UI_06.
 
 1. Review the new SQL patch and read-only checks of the installed function,
    grants, eight guards, fingerprint, activation and original operation.
@@ -225,3 +230,71 @@ update. These checks do **not** execute PL/pgSQL or prove live finalization.
 No SQL or live Supabase/Storage action was executed. No .env/configuration or
 frontend changes were made. The user must apply/verify the patch and complete
 the protected recovery sequence separately before calling the live bug fixed.
+
+## UI_06 — compact Project Delete dialog
+
+The dialog uses a short **Delete project?** heading, a separate literal project
+name, one project-specific warning, an unchecked-by-default **Also delete
+project conversations** checkbox, and one brief irreversible-action note.
+Unchecked keeps conversations/history, Chat Memory and pin/archive settings;
+checked explicitly warns that member conversations, messages and Chat Memory
+are also permanently deleted and changes the button to **Delete project &
+chats**. No extra confirmation step was introduced.
+
+A fresh ready dialog has no filler status paragraph or resource-count stack.
+Loading/deletion/file progress uses brief live status messages. Specific server
+errors remain verbatim safe text. Uncertain outcomes show contextual guidance,
+**Check deletion status** as a read-only action, and a separate deliberate
+**Resume deletion** only after status is checked. Once Begin is confirmed the
+checkbox is hidden and its fixed outcome is shown, including the warning that
+closing cannot cancel deletion. In-flight controls remain disabled and Escape
+is blocked; closing an idle/recovered dialog restores focus to its invoker or
+the existing fallback. Complete still reloads/navigates only on confirmed success.
+
+The content-sized card is scoped entirely to `#project-delete-dialog` in the
+existing stylesheet. It uses established theme/danger tokens, wrapping project
+names, focus-visible outlines, touch-sized controls and vertical scrolling on
+small screens. Its title/description associations include the actual name,
+warning and current consequence; uncertain-recovery guidance is associated only
+when visible. Project names and messages use textContent, not HTML insertion.
+
+### UI_06 verification
+
+- `node --check static/project_deletion.js` and
+  `node --check tests/browser/project_deletion.cjs`: passed.
+- Offline Node VM with mocked DOM/fetch: **14 workflow checks passed**. This
+  exercises the actual frontend script's copy, checkbox reset, both request
+  paths/navigation, inactive/stale errors, unknown Begin/Step/Finish handling,
+  separate status/resume, recovered fixed choices, busy/double-submit/Escape
+  guards and stale preview response. It is not native browser execution.
+- Focused Project Delete Python suite: **10 passed** (eight mocked backend
+  tests and two SQL-source tests). No SQL was executed.
+- `node tests/browser/project_deletion.cjs`: **NOT RUN**. Attempted against
+  the local fake server, but Chromium launch failed because the runtime denies
+  socket creation (`process_singleton_posix.cc: socket() failed: Operation not
+  permitted`). A launch probe with normal container flags confirmed that
+  runtime restriction; no browser scenario ran.
+
+Updated browser coverage includes both checkbox paths, reset on Cancel/Escape,
+inactive/stale/pending errors, unknown Begin/Step/Finish, immutable recovered
+choice, no automatic retry or duplicate Begin, in-flight controls, literal
+quoted/HTML-like/Unicode names, ARIA associations, empty ready status, contrast
+and compact geometry. The matrix covers seven themes at 1440/390/320px, plus a
+320×360 scrolling/long-name case. **These browser assertions are prepared, not
+passed.**
+
+### A–F completion and local acceptance
+
+| Criterion | Implemented / evidence | Remaining local verification |
+| --- | --- | --- |
+| A Compact default | Short title, safe name, one warning, brief consequence/note; empty status collapses. Source and Node workflow checked. | Actual size/spacing/appearance. |
+| B Checkbox | Fresh default off; concise dynamic helper/button; confirmed choice hidden/immutable. Mock requests checked. | Native keyboard/touch behavior. |
+| C Status/errors | Brief progress; inactive disabled; exact server errors and contextual unknown guidance; no premature success. Mock workflows checked. | Live announcements and error readability. |
+| D Recovery | Read-only Check followed by explicit Resume, original UUID/choice, no repeated Begin or automatic retry. Mock sequence checked. | User-local recovery interaction. |
+| E Accessibility/responsive | Native dialog/focus handling retained; descriptions updated; scoped theme tokens/wrapping/touch rules; browser matrix prepared. | All seven themes, contrast, focus trap/return, 1440/390/320px and short viewport. |
+| F Regression | Same API payloads, timeout/CSRF, keep/delete paths and confirmed navigation; backend/SQL and unrelated UI unchanged. | Local regression smoke checks. |
+
+Local browser acceptance is still required; UI_06 is **not fully visually
+verified**. Use mocked/disposable data for destructive acceptance as appropriate;
+this Work cycle did not execute a real deletion, change secrets/settings, apply
+SQL, alter the historical operation, or modify Voice Input/sidebar/composer.

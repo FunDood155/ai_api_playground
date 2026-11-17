@@ -904,14 +904,19 @@
         <div class="project-org-actions"><button id="project-org-cancel" type="button">Cancel</button><button id="project-org-submit" type="submit">Save</button></div>
     </form>
 </dialog>
-<dialog id="project-delete-dialog" aria-labelledby="project-delete-title" aria-describedby="project-delete-warning project-delete-outcome">
+<dialog id="project-delete-dialog" aria-labelledby="project-delete-title" aria-describedby="project-delete-name project-delete-warning project-delete-outcome project-delete-irreversible">
     <form id="project-delete-form">
-        <h2 id="project-delete-title">Delete Project</h2>
-        <p id="project-delete-warning">Project Memory and Project Dropbox files will be permanently deleted. Common Dropbox and other projects will be kept.</p>
-        <label id="project-delete-choice"><input type="checkbox" id="project-delete-chats"> Also permanently delete project conversations</label>
-        <p id="project-delete-outcome">Keep all project conversations, messages, Chat Memory, pinned and archived states. Remove only their project membership.</p>
-        <p id="project-delete-status" role="status" aria-live="polite"></p>
-        <div class="project-org-actions"><button type="button" id="project-delete-cancel">Cancel</button><button type="submit" id="project-delete-submit" disabled>Delete Project</button></div>
+        <header>
+            <h2 id="project-delete-title">Delete project?</h2>
+            <p id="project-delete-name"></p>
+        </header>
+        <p id="project-delete-warning">Project Memory and Project Dropbox files will be permanently deleted. Other projects and Common Dropbox are not affected.</p>
+        <label id="project-delete-choice"><input type="checkbox" id="project-delete-chats"> <span>Also delete project conversations</span></label>
+        <p id="project-delete-outcome" aria-live="polite">Conversations, their history, Chat Memory and pin/archive settings are kept.</p>
+        <p id="project-delete-irreversible">This can’t be undone.</p>
+        <p id="project-delete-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="project-delete-recovery" hidden>Outcome unconfirmed. Check status before resuming; no automatic retry. Closing cannot cancel server work.</p>
+        <div class="project-org-actions"><button type="button" id="project-delete-cancel">Cancel</button><button type="submit" id="project-delete-submit" disabled>Delete project</button></div>
     </form>
 </dialog>
 <template id="new-conversation-row">

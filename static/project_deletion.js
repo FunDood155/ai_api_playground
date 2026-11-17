@@ -24,18 +24,23 @@ function render(){
  choice.disabled=working||unknown||Boolean(started)||!operation;
  confirm.disabled=working||!operation;
  cancel.disabled=working;cancel.textContent=started?'Close':'Cancel';
- confirm.textContent=unknown?'Check deletion status':started?'Resume deletion':choice.checked?'Delete Project & Chats':'Delete Project';
+ confirm.textContent=unknown?'Check deletion status':started?'Resume deletion':choice.checked?'Delete project & chats':'Delete project';
+ confirm.dataset.intent=unknown?'status':started?'resume':'delete';
+ confirm.setAttribute('aria-busy',String(working));
+ $('project-delete-recovery').hidden=!unknown;
+ $('project-delete-recovery').textContent='Outcome unconfirmed. Check status before resuming; no automatic retry.'+(started?'':' Closing cannot cancel server work.');
+ dialog.setAttribute('aria-describedby','project-delete-name project-delete-warning project-delete-outcome project-delete-irreversible'+(unknown?' project-delete-recovery':''));
  $('project-delete-outcome').textContent=started
-  ?'Deletion was already confirmed. Project conversations will be '+(operation.delete_conversations?'permanently deleted.':'kept with their messages, Chat Memory, pinned and archived states.')+' Resources stay unavailable until cleanup completes. Closing does not cancel this operation.'
-  :choice.checked?'Permanently delete only this project’s conversations, their messages and Chat Memory, along with Project Memory and Project Dropbox files. This cannot be undone.'
-  :'Keep all project conversations, messages, Chat Memory, pinned and archived states. Remove only their project membership.';
+  ?(operation.delete_conversations?'Confirmed: conversations, messages and Chat Memory will be permanently deleted.':'Confirmed: conversations, their history and Chat Memory are kept.')+' Closing does not cancel deletion.'
+  :choice.checked?'These project conversations, messages and Chat Memory will also be permanently deleted.'
+  :'Conversations, their history, Chat Memory and pin/archive settings are kept.';
 }
 function complete(result){
  if(result.state!=='complete')throw Error('Deletion has not completed. Resume the same operation.');
  window.tarvxWorkspace?.takeGrant('project-delete');
  const current=$('conversation-id').value;
  const removed=result.delete_conversations&&result.conversation_ids?.includes(current);
- say('Project deletion confirmed. Refreshing conversations…');
+ say('Project deleted. Refreshing conversations…');
  // Existing navigation/draft/pagehide handlers clear ephemeral state. Retained
  // chats reload from server without rewriting their pin/archive/history fields.
  if(removed)location.assign('/');else location.reload();
@@ -43,14 +48,14 @@ function complete(result){
 async function open(project,invoker){
  if(working||document.querySelector('dialog[open]')||window.tarvxTourActive)return;
  generation++;const token=generation;plan={id:project.id,invoker};operation=null;unknown=false;
- choice.checked=false;$('project-delete-title').textContent='Delete Project: '+project.name;
- say('Checking activation and project contents…');render();dialog.showModal();cancel.focus({preventScroll:true});
+ choice.checked=false;$('project-delete-name').textContent=project.name;
+ say('Checking project…');render();dialog.showModal();cancel.focus({preventScroll:true});
  try{
   const result=await api('preview',{project_id:project.id});
   if(token!==generation||!dialog.open)return;
   operation=result;
-  $('project-delete-title').textContent='Delete Project: '+result.project_name;
-  say(result.state==='prepared'?'Review the deletion choice before confirming. '+result.conversation_ids.length+' conversations; '+result.file_count+' project files.':'An unfinished deletion exists. Resume this same operation; its original conversation choice is fixed.');
+  $('project-delete-name').textContent=result.project_name;
+  say('');
   render();
  }catch(error){if(token===generation&&dialog.open){say(error.message);render();}}
 }
@@ -59,32 +64,33 @@ choice.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDe
 form.addEventListener('submit',async event=>{
  event.preventDefault();if(working||!operation)return;
  if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive){
-  say('Finish or stop automation and resolve active or uncertain chat requests first.');return;
+  say('Resolve active or uncertain chat requests and stop Auto Repeat first.');return;
  }
  working=true;render();
  try{
   if(unknown){
    operation=await api('status',{operation_id:operation.operation_id});unknown=false;
    if(operation.state==='complete'){complete(operation);return;}
-   say(operation.state==='prepared'?'No deletion has started. If contents changed or confirmation expired, close and review again.':'Operation recovered. Choose Resume deletion to continue the same tracked cleanup.');
+   say(operation.state==='prepared'?'Not started. Close and review again if the confirmation expired.':'Status checked. Choose Resume deletion to continue.');
    return;
   }
   if(operation.state==='prepared'){
-   say('Starting the confirmed deletion… Closing cannot cancel an operation already submitted.');
+   say('Deleting project…');
    operation=await api('begin',{operation_id:operation.operation_id,delete_conversations:choice.checked});
+   render(); // Show the confirmed, immutable choice while cleanup is in flight.
   }
   while(operation.state==='cleaning'&&operation.files_remaining>0){
-   say('Removing private project files… '+operation.files_remaining+' remaining. An interrupted operation can be resumed.');
+   say('Removing project files… '+operation.files_remaining+' left.');
    operation=await api('step',{operation_id:operation.operation_id});
   }
-  if(operation.state!=='complete')operation=await api('finish',{operation_id:operation.operation_id});
+  if(operation.state!=='complete'){say('Deleting project…');operation=await api('finish',{operation_id:operation.operation_id});}
   complete(operation);
  }catch(error){
-  unknown=true;say(error.message+' Check this operation before continuing. No automatic retry was made. Reopen Delete Project on this folder to recover after navigation.');
+  unknown=true;say(error.message);
  }finally{working=false;render();}
 });
 cancel.addEventListener('click',()=>{if(!working)dialog.close();});
-dialog.addEventListener('cancel',event=>{if(working){event.preventDefault();say('A deletion request is still finishing. Closing cannot cancel server work.');}});
+dialog.addEventListener('cancel',event=>{if(working){event.preventDefault();say('Deletion is still processing. Closing cannot cancel server work.');}});
 dialog.addEventListener('close',()=>{generation++;choice.checked=false;focusBack();plan=null;operation=null;unknown=false;});
 window.tarvxProjectDelete={open};
 })();
