@@ -166,6 +166,11 @@ async function main() {
           assert.ok((await link.boundingBox()).width>0);
         }
         if(width<600)for(const b of await page.locator('.admin-filter .button').all())assert.ok((await b.boundingBox()).height>=44);
+        await page.goto(config.url+'/dashboard?tab=admin&admin_range=all');
+        await page.evaluate(t=>{document.documentElement.dataset.theme=t;},theme);
+        assert.match(await page.locator('#admin-daily-chart').getAttribute('aria-label'),/Monthly/);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+
       },width);
     }
     await scenario('read-only anchors, filters and disclosures work with scripts disabled',async page=>{
@@ -198,6 +203,28 @@ async function main() {
       const regular=await page.request.get(config.url+'/dashboard?tab=profile');
       assert.ok((await regular.text()).includes('aria-label="Dashboard sections"'));
       assert.ok(!(await regular.text()).includes('admin-chart-data'));
+    });
+    await scenario('Lifetime monthly graph and range retention through filtering and pages',async page=>{
+      await page.goto(config.url+'/dashboard?tab=admin');
+      await page.locator('#admin-range').selectOption('all');await page.getByRole('button',{name:'Apply window',exact:true}).click();
+      assert.equal(new URL(page.url()).searchParams.get('admin_range'),'all');
+      assert.equal(await page.locator('#admin-range').inputValue(),'all');
+      assert.equal(await page.locator('#admin-daily-chart-title').innerText(),'Monthly prompts and AI responses');
+      const payload=await page.locator('#admin-chart-data').evaluate(e=>JSON.parse(e.textContent));
+      assert.equal(payload.period,'monthly');assert.equal(payload.weekly.length,8);
+      const expected=payload.daily.slice().sort((a,b)=>a.date.localeCompare(b.date));
+      assert.deepEqual(await page.locator('#admin-daily-chart .admin-chart-hit').evaluateAll(es=>es.map(e=>[e.dataset.date,e.dataset.series,Number(e.dataset.value)])),
+        ['prompts','responses'].flatMap(key=>expected.map(r=>[r.date,key,r[key]])));
+      for(const section of ['users','support','reviews']){
+        await page.goto(config.url+'/dashboard?tab=admin&admin_range=all');
+        await page.getByRole('link',{name:'Next '+section,exact:true}).click();
+        assert.equal(new URL(page.url()).searchParams.get('admin_range'),'all');
+        assert.equal(await page.locator('#admin-range').inputValue(),'all');
+      }
+      await page.locator('#admin-support-kind').selectOption('error');await page.getByRole('button',{name:'Filter support',exact:true}).click();
+      assert.equal(new URL(page.url()).searchParams.get('admin_range'),'all');
+      await page.locator('#admin-activity-details > summary').click();
+      assert.match(await page.locator('#admin-activity-details h4').first().innerText(),/Monthly/);
     });
     await scenario('all-zero, empty and malformed chart fallbacks retain detail access',async page=>{
       await page.goto(config.url+'/dashboard?tab=admin');

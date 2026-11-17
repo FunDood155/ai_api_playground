@@ -234,6 +234,69 @@ class AdminDataTests(unittest.TestCase):
         rows = read_metadata(self.db, 'users', 'id,username')
         self.assertEqual(len(rows), 1001)
         self.assertEqual(len(self.db.queries), 3)
+    def test_lifetime_monthly_utc_totals_distinct_users_and_missing_dates(self):
+        now = datetime(2026, 2, 10, 12, tzinfo=timezone.utc)
+        self.db.records['users'][0]['created_at'] = '2025-12-30T00:00:00Z'
+        rows = [
+            dict(id=1, conversation_id=1, role='user', created_at='2025-12-31T23:59:59Z'),
+            dict(id=2, conversation_id=1, role='user', created_at='2026-01-01T05:29:59+05:30'),
+            dict(id=3, conversation_id=2, role='user', created_at='2026-01-01T00:00:00Z', status='failed'),
+            dict(id=4, conversation_id=2, role='ai', created_at='2026-01-01T00:01:00Z'),
+            dict(id=5, conversation_id=1, role='user', created_at=None, status='pending'),
+            dict(id=6, conversation_id=1, role='ai', created_at=None),
+            dict(id=7, conversation_id=2, role='user', created_at='2026-03-01T00:00:00Z'),
+            dict(id=8, conversation_id=999, role='user', created_at='2025-01-01T00:00:00Z'),
+        ]
+        self.db.records['messages'] = rows
+        data = load_admin(self.db, {'admin_range': 'all'}, now)
+        a = data['activity']
+        self.assertTrue(data['available'])
+        self.assertEqual(a['range_key'], 'all')
+        self.assertTrue(a['lifetime'])
+        self.assertEqual(a['summary'], dict(prompts=5, responses=2, active=2, failed=1, pending=1, new_users=1))
+        self.assertEqual(a['unknown_times'], 2)
+        self.assertEqual(a['future_times'], 1)
+        self.assertEqual(a['daily'], [])
+        monthly = {r['date']: r for r in a['monthly']}
+        self.assertEqual(list(monthly), ['2026-02-01', '2026-01-01', '2025-12-01'])
+        self.assertEqual(monthly['2025-12-01']['prompts'], 2)
+        self.assertEqual(monthly['2025-12-01']['active'], 1)
+        self.assertEqual(monthly['2026-01-01']['responses'], 1)
+        self.assertEqual(monthly['2026-02-01']['prompts'], 0)
+        for days in ('7', '30'):
+            short = load_admin(self.db, {'admin_range': days}, now)['activity']
+            self.assertFalse(short['lifetime'])
+            self.assertEqual(short['weekly'], a['weekly'])
+            self.assertEqual(short['summary']['prompts'], 0)
+
+    def test_lifetime_leap_day_and_monthly_distinct_counts(self):
+        self.db.records['users'][0]['created_at'] = None
+        self.db.records['messages'] = [dict(id=i, conversation_id=cid, role='user', created_at=stamp)
+            for i, cid, stamp in ((1,1,'2024-02-29T23:59:59Z'), (2,1,'2024-03-01T05:29:59+05:30'),
+                                  (3,2,'2024-03-01T00:00:00Z'), (4,1,'2024-03-02T00:00:00Z'))]
+        a = load_admin(self.db, {'admin_range':'all'}, datetime(2024,3,3,tzinfo=timezone.utc))['activity']
+        self.assertEqual([(r['date'],r['prompts'],r['active']) for r in a['monthly']],
+                         [('2024-03-01',2,2),('2024-02-01',2,1)])
+        self.assertEqual(a['summary']['active'], 2)  # Not 1+2 monthly users.
+
+    def test_lifetime_empty_undated_only_and_reporting_bounds(self):
+        self.db.records['messages'].clear()
+        for user in self.db.records['users']: user['created_at'] = None
+        a = self.load({'admin_range':'all'})['activity']
+        self.assertEqual(a['monthly'], [])
+        self.assertEqual(a['summary']['prompts'], 0)
+        self.assertIsNone(a['start'])
+        self.db.records['messages'] = [dict(id=1,conversation_id=1,role='user',created_at=None)]
+        a = self.load({'admin_range':'all'})['activity']
+        self.assertEqual(a['summary']['prompts'], 1)
+        self.assertEqual(a['summary']['active'], 1)
+        self.assertEqual(a['monthly'], [])
+        self.db.records['users'][0]['created_at'] = '1900-01-01T00:00:00Z'
+        self.assertEqual(self.load({'admin_range':'all'}), {'available':False})
+        self.assertTrue(self.load({'admin_range':'30'})['available'])
+        self.db.count_override['messages'] = 20001
+        self.assertEqual(self.load({'admin_range':'all'}), {'available':False})
+
     def test_invalid_pagination_and_diagnostics_allowlist(self):
         for value in ('-1', '0', 'x', '9'*100, None, [], True):
             self.assertEqual(page_number(value, 100), (1, 5))
@@ -268,7 +331,7 @@ class AdminRouteTests(unittest.TestCase):
         self.assertEqual(response.headers['Referrer-Policy'], 'same-origin')
         self.assertIn('Cookie', response.headers['Vary'])
     def test_nonadmin_case_variations_args_username_forgery_403_no_admin_reads(self):
-        for url in ('/dashboard?tab=admin', '/dashboard?tab=ADMIN', '/dashboard?tab=%20Admin%20&user_id=7101&username=dk'):
+        for url in ('/dashboard?tab=admin', '/dashboard?tab=ADMIN', '/dashboard?tab=admin&admin_range=all', '/dashboard?tab=%20Admin%20&user_id=7101&username=dk'):
             for uid in (7202, '7101', True):
                 self.db.queries.clear()
                 response = self.make_client(uid).get(url)
@@ -376,6 +439,26 @@ class AdminRouteTests(unittest.TestCase):
                 self.assertLess(section.index('id="admin-support-more"'), section.index('class="admin-pagination"'))
             if not expected: self.assertIn('No saved submissions for this filter.', section)
             self.assertEqual(section.count('Complete submitted details'), len(expected))
+
+    def test_lifetime_selector_payload_and_paging_keep_range(self):
+        self.db.records['users'] += [dict(id=8000+n,username=str(n)) for n in range(21)]
+        with patch.object(self.module, 'load_admin', side_effect=lambda db,args: load_admin(db,args,NOW)):
+            html = self.client.get('/dashboard?tab=admin&admin_range=all').get_data(as_text=True)
+        self.assertIn('<option value="all" selected>Lifetime</option>', html)
+        self.assertIn('Monthly prompts and AI responses', html)
+        self.assertIn('name="admin_range" value="all"', html)
+        self.assertIn('admin_range=all', html)
+        self.assertNotIn('admin_range=None', html)
+        payload = json.loads(re.search(r'<script id="admin-chart-data" type="application/json">(.*?)</script>', html, re.S)[1])
+        self.assertEqual(payload['period'], 'monthly')
+        expected = load_admin(self.db,{'admin_range':'all'},NOW)['activity']
+        self.assertEqual(payload['daily'], [{k:r[k] for k in ('date','prompts','responses')} for r in expected['monthly']])
+        self.assertEqual(len(payload['weekly']),8)
+        self.assertIn('Lifetime totals include saved prompts', html)
+        self.assertIn('Monthly · lifetime (UTC)', html)
+        self.assertIn('aria-label="Monthly activity table"', html)
+        self.assertIn('Last 8 ISO weeks', html)
+        self.assertEqual(self.make_client(7202).get('/dashboard?tab=admin&admin_range=all').status_code,403)
 
     def test_all_theme_templates_render_without_mutations(self):
         before = deepcopy(self.db.records)

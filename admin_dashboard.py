@@ -183,6 +183,67 @@ def activity_rows(users, conversations, messages, now, days):
                 start=start.isoformat(), end=now.date().isoformat(), days=days)
 
 
+MAX_ACTIVITY_MONTHS = 600  # Bound calendar expansion as well as metadata reads.
+
+
+def lifetime_activity(users, conversations, messages, now):
+    """Exact saved-record totals; UTC monthly buckets only for usable dates.
+
+    Undated/future-dated saved prompts still count in lifetime totals, but never
+    invent a date for them. The independent eight-week report stays unchanged.
+    """
+    activity = activity_rows(users, conversations, messages, now, 30)
+    owners = {c['id']: c['user_id'] for c in conversations if c.get('user_id') in users}
+    summary = dict(prompts=0, responses=0, failed=0, pending=0, new_users=0)
+    active, months, known_dates = set(), {}, []
+    future_times = 0
+    def month_bucket(dt):
+        key = dt.year * 12 + dt.month - 1
+        known_dates.append(dt.date())
+        return months.setdefault(key, dict(prompts=0, responses=0, failed=0, pending=0, new_users=0, active=set()))
+    for row in messages:
+        owner = owners.get(row.get('conversation_id'))
+        if owner is None or row.get('role') not in ('user', 'ai'):
+            continue
+        prompt = row['role'] == 'user'
+        summary['prompts' if prompt else 'responses'] += 1
+        if prompt:
+            active.add(owner)
+            summary['failed'] += row.get('status') == 'failed'
+            summary['pending'] += row.get('status') == 'pending'
+        dt = utc_datetime(row.get('created_at'))
+        if dt is None:
+            continue
+        if dt > now:
+            future_times += 1
+            continue
+        target = month_bucket(dt)
+        target['prompts' if prompt else 'responses'] += 1
+        if prompt:
+            target['active'].add(owner)
+            target['failed'] += row.get('status') == 'failed'
+            target['pending'] += row.get('status') == 'pending'
+    for user in users.values():
+        dt = utc_datetime(user.get('created_at'))
+        if dt is not None and dt <= now:
+            month_bucket(dt)['new_users'] += 1
+            summary['new_users'] += 1
+    summary['active'] = len(active)
+    rows = []
+    start = min(known_dates) if known_dates else None
+    if start is not None:
+        first = start.year * 12 + start.month - 1
+        last = now.year * 12 + now.month - 1
+        if last - first + 1 > MAX_ACTIVITY_MONTHS:
+            raise AdminUnavailable()
+        for key in range(last, first - 1, -1):
+            values = months.get(key, dict(prompts=0, responses=0, failed=0, pending=0, new_users=0, active=set()))
+            rows.append(dict(values, active=len(values['active']), date=f'{key // 12:04d}-{key % 12 + 1:02d}-01', end=None))
+    activity.update(summary=summary, daily=[], monthly=rows, days=None,
+                    start=start.isoformat() if start else None, future_times=future_times)
+    return activity
+
+
 def _submission_page(db, metadata, users, requested_page):
     ordered = sorted(metadata, key=lambda r: (r.get('created_at') or '', r['id']), reverse=True)
     page, pages = page_number(requested_page, len(ordered))
@@ -221,8 +282,10 @@ def load_admin(db, args, now=None):
         conversations = read_metadata(db, 'conversations', 'id,user_id')
         messages = read_metadata(db, 'messages', 'id,conversation_id,role,status,created_at')
         submissions = read_metadata(db, 'support_submissions', SUPPORT_META)
+        lifetime = args.get('admin_range') == 'all'
         days = 7 if args.get('admin_range') == '7' else 30
-        activity = activity_rows(users, conversations, messages, now, days)
+        activity = lifetime_activity(users, conversations, messages, now) if lifetime else activity_rows(users, conversations, messages, now, days)
+        activity.update(lifetime=lifetime, range_key='all' if lifetime else str(days))
         conversation_counts = Counter(c.get('user_id') for c in conversations)
         owners = {c['id']: c.get('user_id') for c in conversations}
         prompt_counts, last_prompt = Counter(), {}

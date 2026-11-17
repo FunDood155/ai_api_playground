@@ -576,7 +576,8 @@ function renderAdminCharts() {
         svg.textContent='';
         svg.setAttribute('hidden','');
         try {
-            if (!Array.isArray(raw) || raw.length > (weekly ? 8 : 30)) throw Error('Unavailable series');
+            const monthly = !weekly && data && data.period === 'monthly';
+            if (!Array.isArray(raw) || raw.length > (weekly ? 8 : monthly ? 600 : 30)) throw Error('Unavailable series');
             const rows = raw.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
             const seen = new Set();
             for (const row of rows) {
@@ -602,7 +603,7 @@ function renderAdminCharts() {
             svg.textContent = '';
             svg.setAttribute('viewBox','0 0 '+width+' 220');
             svg.setAttribute('role','group');
-            svg.setAttribute('aria-label',weekly ? 'Weekly distinct active users, Monday–Sunday UTC' : 'Daily prompts and AI responses, UTC');
+            svg.setAttribute('aria-label',weekly ? 'Weekly distinct active users, Monday–Sunday UTC' : monthly ? 'Monthly prompts and AI responses, UTC' : 'Daily prompts and AI responses, UTC');
             for (let i=0;i<=4;i++) {
                 const yy=y(i*step);
                 svg.appendChild(svgElement('line',{x1:left,x2:right,y1:yy,y2:yy,class:'admin-chart-gridline'}));
@@ -613,9 +614,9 @@ function renderAdminCharts() {
             for(let i=0;i<labelCount;i++) {
                 const index=Math.round(i*(rows.length-1)/Math.max(1,labelCount-1));
                 const label=svgElement('text',{x:x(index),y:208,'text-anchor':i===0?'start':i===labelCount-1?'end':'middle',class:'admin-chart-label'});
-                label.textContent=rows[index].date.slice(5); svg.appendChild(label);
+                label.textContent=monthly ? rows[index].date.slice(0,7) : rows[index].date.slice(5); svg.appendChild(label);
             }
-            const description = (row,s) => (weekly ? row.date+' – '+row.end : row.date)+' UTC: '+row[s.key]+' '+s.label;
+            const description = (row,s) => (weekly ? row.date+' – '+row.end : monthly ? row.date.slice(0,7) : row.date)+' UTC: '+row[s.key]+' '+s.label;
             series.forEach(s => {
                 if (!weekly) {
                     const line=svgElement('path',{d:rows.map((row,i)=>(i?'L':'M')+x(i)+' '+y(row[s.key])).join(' '),class:'admin-chart-line','data-series':s.key});

@@ -187,3 +187,39 @@ keyboard/native table and Support disclosures, 0–4 vs 5+ records, filter/pagin
 reset, contained scrolling and scripts-disabled fallback. Confirm normal-user
 Admin rejection and unchanged ordinary Analytics/Profile/Support. Work has not
 marked the interface user-approved; final visual acceptance remains local.
+
+## Lifetime range
+
+The Admin activity selector now includes **Lifetime** (`admin_range=all`). Its
+summary counts all currently saved, owned prompt/response records, with lifetime
+active users distinct across all saved user prompts (not summed monthly users).
+Missing/future-dated saved messages remain in these totals; dated graphs exclude
+them, with the difference explained in Activity definitions and missing data.
+Registration counts still use known non-future registration dates only. Deleted
+history and orphaned/unowned conversations are excluded as before.
+
+Lifetime uses monthly UTC buckets from the earliest usable message/registration
+date through the current partial month, filling intervening empty months with
+zero recorded activity. Monthly active users are distinct within each month.
+If no usable dates exist, the graph is empty with an explicit fallback, while
+saved-record totals remain available. Full monthly values remain in the native
+View detailed activity table. The independent eight-week active-user chart is
+unchanged. Recent 7/30-day calculations and their daily graphs are unchanged.
+
+The selected range survives Users/Support/Reviews pagination and the Support
+kind filter. No new database queries, schema, permissions, credentials,
+dependencies or activation steps are required. Existing 20,000-row metadata
+budgets remain enforced; monthly calendar expansion is additionally bounded at
+600 months. Exceeding either budget yields the existing unavailable view, never
+silently truncated Lifetime totals or charts.
+
+Verification for this change: Admin 34, personal Dashboard 18, Support 20 and
+authorization 19 Python tests passed (91 total). Fifteen isolated actual-renderer
+checks passed, including monthly data beyond 30 points, exact dates/counts,
+zero/empty/invalid data and daily/weekly regressions. JavaScript syntax checks
+passed. The Admin browser suite was attempted but **NOT RUN** because Chromium
+could not launch. These checks do not prove native browser appearance or live
+Supabase behavior. Locally select Lifetime, compare saved-record totals with
+monthly values and missing-date caveats, follow all pagination/filter controls,
+then switch back to 7/30 days. Check all seven themes and mobile layouts before
+acceptance. No migration or live database operation was performed by Work.
