@@ -725,13 +725,14 @@
                 count.setAttribute("aria-live", "polite");
                 const previous = button("‹", () => switchVersion(id, -1), "Previous response version");
                 const next = button("›", () => switchVersion(id, 1), "Next response version");
-                const regenerate = button("Regenerate", () => start());
+                const regenerate = button("", () => start(), "Regenerate Response");
                 regenerate.className = "regenerate-response-button";
+                regenerate.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3A7 7 0 0 0 17.9 17"/></svg>';
                 bar.append(previous, count, next);
                 const actions = message.querySelector(":scope > .ai-message-actions");
                 const following = actions.querySelector(".workspace-save-response, .read-aloud-button");
                 actions.insertBefore(regenerate, following);
-                actions.insertBefore(bar, following);
+                actions.append(bar);
                 ui = {bar, count, previous, next, regenerate};
                 controls.set(message, ui);
             }
@@ -744,7 +745,14 @@
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible;
-            ui.regenerate.title = geminiOnlyPlanBlocked() ? "Regeneration is Gemini-only; choose Gemini primary and backups." : "Regenerate";
+            const reason = geminiOnlyPlanBlocked() ? "Regeneration is Gemini-only; save a Gemini-only plan in Tools → Models & Fallback."
+                : window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
+                : busy ? "A response operation is in progress."
+                : needsCheck ? "Check saved status before regenerating."
+                : snapshot.active ? "Resolve the current response operation before regenerating." : "";
+            ui.regenerate.title = reason || "Regenerate Response";
+            if (reason) ui.regenerate.setAttribute("aria-description", reason);
+            else ui.regenerate.removeAttribute("aria-description");
             ui.regenerate.setAttribute("aria-disabled", String(geminiOnlyPlanBlocked() || window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
         }
     }

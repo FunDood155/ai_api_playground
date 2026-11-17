@@ -42,3 +42,20 @@ whether the first three scripts have been applied to any specific database.
 | [Welcome and tone preferences](../migrations/20261113174650_welcome_tones.sql) | Additive account preferences. **Not applied by Work.** |
 
 Memory & Projects uses the [workspace migration](../migrations/20261115165135_memory_projects.sql). **Applied under separate user authorization** as `20261115184419_memory_projects`; do not reapply. The UI enhancement changes no SQL or live resources. Private bucket setup and activation remain separately controlled; see its guide.
+
+## UI_08 message presentation
+
+User prompts are borderless, right-aligned groups in all seven themes. Copy/Edit/Delete
+stay beneath the text in normal flow. The AI row uses icon-only Copy, Regenerate
+Response, Save response to… and Read Aloud controls with native tooltips and accessible
+names. Disabled regeneration reasons remain available; response versions stay textual
+beneath the icon row, and speech Pause/Stop/status controls are unchanged. The existing
+sticky toolbar has an opaque theme surface and bounded top-gap coverage.
+
+MODEL_01 routing, consent, persistence, Markdown rendering and backend behavior are
+unchanged. Local verification: run `node tests/browser/message_appearance.cjs` plus
+`regeneration.cjs`, `workspaces.cjs`, `read_aloud.cjs`, `new_chat.cjs` and
+`user_prompt_navigation.cjs` under `tests/browser/`. The focused appearance suite covers
+seven themes at 320/390/1366/1648px, saved/new prompts, icon geometry, labels, Save,
+Copy, version controls, disabled reasons and scrolling. Browser/visual approval is
+pending whenever Chromium cannot launch; source/syntax checks do not establish it.

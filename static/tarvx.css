@@ -106,26 +106,11 @@ html[data-theme="tarvx"] .conversation-row:has(a[aria-current="page"]) {
     box-shadow: inset 2px 0 var(--accent), inset 0 0 0 1px var(--border);
 }
 html[data-theme="tarvx"] .chat-toolbar {
-    background: #0b131bef;
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
 }
 html[data-theme="tarvx"] .export-menu summary { background: var(--tarvx-active); border-radius: 4px; }
 
-html[data-theme="tarvx"] .chat > .user-message {
-    --message-card-border: 0px;
-    background: var(--tarvx-surface);
-    border: 0;
-    border-radius: 0;
-    isolation: isolate;
-}
-html[data-theme="tarvx"] .chat > .user-message::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background: url("tarvx-frame.svg") center / 100% 100% no-repeat;
-}
 html[data-theme="tarvx"] .chat > .ai-message {
     border: 0;
     border-radius: 0;

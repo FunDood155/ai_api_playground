@@ -39,7 +39,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
  });
  await scenario('direct selected response snapshot saves without manual export/reupload',async page=>{
-  await open(page);await page.locator('.workspace-save-response').first().click();await page.locator('#workspace-response-destination').selectOption('common_dropbox');const exact=await page.locator('#workspace-response-content').inputValue();await page.locator('#workspace-response-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-response-status').textContent==='Saved.');const state=await control(page);assert.equal(state.files.length,1);assert.equal(state.memories.length,0);
+  await open(page);const save=page.getByRole('button',{name:'Save response to…',exact:true}).first();assert.equal((await save.innerText()).trim(),'');assert.equal(await save.getAttribute('title'),'Save response to…');await save.focus();await page.keyboard.press('Enter');await page.locator('#workspace-response-destination').selectOption('common_dropbox');const exact=await page.locator('#workspace-response-content').inputValue();await page.locator('#workspace-response-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-response-status').textContent==='Saved.');const state=await control(page);assert.equal(state.files.length,1);assert.equal(state.memories.length,0);
   const file=await page.request.get(base+'/workspace/file/'+state.files[0].id);assert.equal(await file.text(),exact);
  });
  await scenario('existing export preview saves its selected format to Common Dropbox',async page=>{
@@ -125,7 +125,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   const message=page.locator('#message-2');await message.hover();
   const geometry=await message.locator('.ai-message-actions').evaluate(row=>[...row.querySelectorAll(':scope > .copy-message-button,:scope > .regenerate-response-button,:scope > .workspace-save-response,:scope > .read-aloud-button')].map(b=>({type:b.className,x:b.getBoundingClientRect().x,y:b.getBoundingClientRect().y,w:b.getBoundingClientRect().width,h:b.getBoundingClientRect().height})));
   assert.equal(geometry.length,4);assert.match(geometry[0].type,/copy-message/);assert.match(geometry[1].type,/regenerate/);assert.match(geometry[2].type,/workspace-save/);assert.match(geometry[3].type,/read-aloud/);
-  for(const box of geometry){assert.equal(box.h,touch?44:32);assert(box.x>=0&&box.x+box.w<=page.viewportSize().width+1);}
+  for(const box of geometry){assert.equal(box.w,touch?44:32);assert.equal(box.h,touch?44:32);assert(box.x>=0&&box.x+box.w<=page.viewportSize().width+1);}
   if(!touch){assert(geometry.every(b=>Math.abs(b.y-geometry[0].y)<1));for(let i=1;i<geometry.length;i++)assert(Math.abs(geometry[i].x-geometry[i-1].x-geometry[i-1].w-6)<1);}
   else for(let i=1;i<geometry.length;i++)assert(geometry[i].y>=geometry[i-1].y&&!(geometry[i].y===geometry[i-1].y&&geometry[i].x<geometry[i-1].x+geometry[i-1].w));
   // Actual regeneration/version switching is exercised by read_aloud.cjs;

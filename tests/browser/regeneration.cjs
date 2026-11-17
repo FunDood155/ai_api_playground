@@ -57,7 +57,8 @@ async function main(exchangeScenarios, options={}) {
     }
     async function sameActionRow(reply) {
       const copy=await reply.getByRole('button',{name:'Copy AI response'}).boundingBox();
-      const regenerate=await reply.getByRole('button',{name:'Regenerate',exact:true}).boundingBox();
+      const regenerate=await reply.getByRole('button',{name:'Regenerate Response',exact:true}).boundingBox();
+      const button=reply.getByRole('button',{name:'Regenerate Response',exact:true});assert.equal((await button.innerText()).trim(),'');assert.equal(await button.locator('svg[aria-hidden=true]').count(),1);assert.equal(await button.getAttribute('title'),'Regenerate Response');
       assert.ok(Math.abs(copy.y+copy.height/2-regenerate.y-regenerate.height/2)<=1,'actions must share a centerline');
       assert.ok(regenerate.x>=copy.x+copy.width&&regenerate.x-copy.x-copy.width<=10,'Regenerate must sit beside Copy');
     }
@@ -66,7 +67,7 @@ async function main(exchangeScenarios, options={}) {
     } else {
     await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{
       await open(page,context);
-      const reply=page.locator('#message-2'),regenerate=reply.getByRole('button',{name:'Regenerate',exact:true});
+      const reply=page.locator('#message-2'),regenerate=reply.getByRole('button',{name:'Regenerate Response',exact:true});
       await regenerate.waitFor();
       const opacity=()=>regenerate.evaluate(e=>getComputedStyle(e).opacity);
       await page.mouse.move(0,0);
@@ -87,7 +88,7 @@ async function main(exchangeScenarios, options={}) {
       await open(page,context);
       const original=page.locator('#message-2'), input=page.locator('#prompt-input');
       await input.fill('draft survives regeneration');
-      await original.getByRole('button',{name:'Regenerate',exact:true}).tap();
+      await original.getByRole('button',{name:'Regenerate Response',exact:true}).tap();
       await original.getByText('2 / 2',{exact:true}).waitFor();
       await sameActionRow(original);
       assert.equal(await original.locator('.ai-response strong').textContent(),'browser reply');
@@ -104,19 +105,19 @@ async function main(exchangeScenarios, options={}) {
       await original.getByText('1 / 2',{exact:true}).waitFor();
       assert.equal(await original.locator('.ai-response').innerText(),'Synthetic saved reply');
       await page.reload();await original.getByText('1 / 2',{exact:true}).waitFor();
-      await original.getByRole('button',{name:'Regenerate',exact:true}).click();
+      await original.getByRole('button',{name:'Regenerate Response',exact:true}).click();
       await original.getByText('3 / 3',{exact:true}).waitFor();
       await input.press('Enter');
       await page.waitForFunction(()=>document.querySelectorAll('.ai-message').length===2);
-      await original.getByRole('button',{name:'Regenerate',exact:true}).waitFor({state:'hidden'});
+      await original.getByRole('button',{name:'Regenerate Response',exact:true}).waitFor({state:'hidden'});
       const latest=page.locator('.ai-message').last();
-      await latest.getByRole('button',{name:'Regenerate',exact:true}).waitFor();
+      await latest.getByRole('button',{name:'Regenerate Response',exact:true}).waitFor();
       await sameActionRow(latest);
       assert.equal(await original.getByText('3 / 3',{exact:true}).isVisible(),true);
       await original.getByRole('button',{name:'Previous response version'}).click();
       await original.getByText('2 / 3',{exact:true}).waitFor();
       await page.reload();
-      await latest.getByRole('button',{name:'Regenerate',exact:true}).waitFor();
+      await latest.getByRole('button',{name:'Regenerate Response',exact:true}).waitFor();
       await sameActionRow(latest);
       await original.getByText('3 / 3',{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
@@ -132,7 +133,7 @@ async function main(exchangeScenarios, options={}) {
       let starts=0;
       page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration'))starts++;});
       await page.locator('.ai-message').last().hover();
-      await page.getByRole('button',{name:'Regenerate',exact:true}).click();
+      await page.getByRole('button',{name:'Regenerate Response',exact:true}).click();
       await page.getByText(/result is unclear/).waitFor();
       await page.reload();await page.getByText(/result is unclear/).waitFor();
       assert.equal(starts,1);
@@ -159,7 +160,7 @@ async function main(exchangeScenarios, options={}) {
         })).status(),200);
         await page.reload();
         assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
-        const control=page.getByRole('button',{name:'Regenerate',exact:true});
+        const control=page.getByRole('button',{name:'Regenerate Response',exact:true});
         await control.waitFor();
         assert.equal(await control.evaluate(e=>getComputedStyle(e).opacity),'1');
         assert.ok((await control.boundingBox()).height>=44);
@@ -185,7 +186,7 @@ async function main(exchangeScenarios, options={}) {
         const reply=page.locator('.ai-message').last();
         const navigator=reply.locator('.regeneration-controls');
         const copy=reply.getByRole('button',{name:'Copy AI response'});
-        const regenerate=reply.getByRole('button',{name:'Regenerate',exact:true});
+        const regenerate=reply.getByRole('button',{name:'Regenerate Response',exact:true});
         const previous=reply.getByRole('button',{name:'Previous response version'});
         const next=reply.getByRole('button',{name:'Next response version'});
         const opacity=()=>navigator.evaluate(e=>getComputedStyle(e).opacity);

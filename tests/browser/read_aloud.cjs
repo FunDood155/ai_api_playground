@@ -21,11 +21,12 @@ main(async({scenario,open})=>{
       };
     });
     await open(page,context);await control(page);if(mode!=='reset')await control(page,mode);
-    await page.reload();await page.getByRole('button',{name:'Read aloud',exact:true}).first().waitFor();
+    await page.reload();await page.getByRole('button',{name:'Read Aloud',exact:true}).first().waitFor();
   }
   const status=page=>page.locator('.read-aloud-status').last();
   async function play(page,index=0) {
-    const button=page.getByRole('button',{name:'Read aloud',exact:true}).nth(index);
+    const button=page.getByRole('button',{name:'Read Aloud',exact:true}).nth(index);
+    assert.equal((await button.textContent()).trim(),'');assert.equal(await button.getAttribute('title'),'Read Aloud');assert.equal(await button.locator('svg[aria-hidden=true]').count(),1);
     await button.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>[...document.querySelectorAll('.read-aloud-status')].some(n=>n.textContent.startsWith('Playing')));
   }
@@ -43,13 +44,13 @@ main(async({scenario,open})=>{
   await scenario('Stop before definitive speech rejection never acknowledges app fallback',async(page,context)=>{
     await setup(page,context);let requests=0,release,arrive;const arrived=new Promise(r=>arrive=r),gate=new Promise(r=>release=r);
     await page.route('**/read-aloud',async route=>{if(!route.request().postDataJSON().playback_id)return route.continue();requests++;arrive();await gate;await route.fulfill({status:403,json:{audio_fallback:true}}).catch(()=>{});});
-    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');await arrived;await page.getByRole('button',{name:'Stop',exact:true}).click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal((await control(page,'inspect')).calls,0);
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).focus();await page.keyboard.press('Enter');await arrived;await page.getByRole('button',{name:'Stop',exact:true}).click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal((await control(page,'inspect')).calls,0);
   });
   await scenario('Gemini Read aloud is user-triggered, deduplicated, keyboard accessible, pausable and memory-only',async(page,context)=>{
     await setup(page,context);await page.locator('#prompt-input').fill('Keep my unsent draft');
     assert.equal((await control(page,'inspect')).calls,0);
     await play(page);assert.equal((await control(page,'inspect')).calls,1);
-    await page.getByRole('button',{name:'Read aloud',exact:true}).evaluate(n=>{n.click();n.click();});
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).evaluate(n=>{n.click();n.click();});
     assert.equal((await control(page,'inspect')).calls,1);
     await page.getByRole('button',{name:'Pause',exact:true}).click();assert.equal(await status(page).innerText(),'Paused.');
     await page.getByRole('button',{name:'Resume',exact:true}).click();assert.match(await status(page).innerText(),/^Playing/);
@@ -68,7 +69,7 @@ main(async({scenario,open})=>{
   });
   for(const mode of ['missing','quota','unknown','long','mixed'])await scenario(mode+' speech failure is explicit and never retried or sent to chat',async(page,context)=>{
     await setup(page,context,mode);const before=await page.locator('.message').count();
-    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Failed:'));
     const inspect=await control(page,'inspect');assert.equal(inspect.calls,['quota','unknown'].includes(mode)?1:0);
     assert.equal(await page.locator('.message').count(),before);
@@ -77,7 +78,7 @@ main(async({scenario,open})=>{
   });
   await scenario('Stop aborts a held request and stale completion cannot begin audio or another chunk',async(page,context)=>{
     await setup(page,context,'medium');await control(page,'delay');
-    await page.getByRole('button',{name:'Read aloud',exact:true}).focus();await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).focus();await page.keyboard.press('Enter');
     await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return (await r.json()).waiting;});
     await page.locator('#prompt-input').focus();await page.mouse.move(0,0);assert.equal(await page.locator('.read-aloud-button').evaluate(e=>getComputedStyle(e).opacity),'1');await page.getByRole('button',{name:'Stop',exact:true}).click();await control(page,'release');
     await page.waitForFunction(async()=>{const r=await fetch('/__test__/speech',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return !(await r.json()).waiting;});
@@ -86,7 +87,7 @@ main(async({scenario,open})=>{
   });
   await scenario('selecting a regenerated version stops audio and reads only the new effective reply',async(page,context)=>{
     await setup(page,context);await play(page);
-    const reply=page.locator('#message-2');await reply.hover();await reply.getByRole('button',{name:'Regenerate',exact:true}).click();
+    const reply=page.locator('#message-2');await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();
     await reply.getByText('2 / 2',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Stopped: response'));
     await play(page);assert.equal((await control(page,'inspect')).chunks.at(-1),'Synthetic browser reply');
     await reply.getByRole('button',{name:'Previous response version'}).click();
@@ -94,7 +95,7 @@ main(async({scenario,open})=>{
   });
   await scenario('starting a second reply stops the first; deleting the active exchange releases audio',async(page,context)=>{
     await setup(page,context);await page.locator('#prompt-input').fill('Another turn');await page.locator('#send-button').click();
-    await page.getByRole('button',{name:'Read aloud',exact:true}).nth(1).waitFor();
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).nth(1).waitFor();
     await play(page,0);await play(page,1);
     assert.equal(await page.evaluate(()=>window.mockAudio.filter(a=>!a.paused).length),1);
     const last=page.locator('.user-message').last();await last.hover();await last.getByRole('button',{name:'Delete sent prompt'}).click();
@@ -102,12 +103,12 @@ main(async({scenario,open})=>{
     await page.waitForFunction(()=>window.mockAudio.every(a=>a.paused));
   });
   for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'])await scenario(model+' newly generated reply has independent Orpheus Read aloud without changing model or draft',async(page,context)=>{
-    await setup(page,context);await page.locator('#model-selector').selectOption(model);await page.waitForFunction(()=>!modelSaving);
+    await setup(page,context);await page.locator('#model-selector').selectOption(model);await page.locator('#tarvx-confirm[open] [data-confirm-accept]').click();await page.waitForFunction(()=>!modelSaving&&!fallbackSaving);
     await page.locator('#prompt-input').fill('Groq turn');await page.locator('#send-button').click();await page.waitForFunction(()=>!isRequestInProgress);
-    await page.getByRole('button',{name:'Read aloud',exact:true}).nth(1).waitFor();await page.locator('#prompt-input').fill('Untouched draft');
+    await page.getByRole('button',{name:'Read Aloud',exact:true}).nth(1).waitFor();await page.locator('#prompt-input').fill('Untouched draft');
     await play(page,1);assert.equal((await control(page,'inspect')).chunks.at(-1),'Synthetic Groq reply');
     assert.equal(await page.locator('#model-selector').inputValue(),model);assert.equal(await page.locator('#prompt-input').inputValue(),'Untouched draft');
-    await page.reload();assert.equal(await page.getByRole('button',{name:'Read aloud',exact:true}).count(),2);
+    await page.reload();assert.equal(await page.getByRole('button',{name:'Read Aloud',exact:true}).count(),2);
     assert.equal((await control(page,'inspect')).calls,1);
   });
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const touch of [false,true])await scenario(theme+' Read aloud action aligns and supports '+(touch?'touch':'desktop hover and focus'),async(page,context)=>{
@@ -128,7 +129,7 @@ main(async({scenario,open})=>{
     await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await page.locator('#prompt-input').fill('My draft');await play(page);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-    const box=await page.getByRole('button',{name:'Read aloud',exact:true}).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
+    const box=await page.getByRole('button',{name:'Read Aloud',exact:true}).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
     assert.equal(await page.locator('#prompt-input').inputValue(),'My draft');
     if(process.env.SPEECH_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SPEECH_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
   },{viewport:{width,height:844}});
