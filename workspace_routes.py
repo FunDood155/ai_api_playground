@@ -44,6 +44,9 @@ def install_workspaces(app,service,database,exporter):
             except Exception:return jsonify(error='Workspace outcome could not be confirmed. Inspect existing items before trying again.'),503
         return wrapped
 
+    from project_deletion import install_project_deletion
+    install_project_deletion(app, service, protected)
+
     @app.cli.command("workspace-status")
     def workspace_activation_status():
         # User-run only after separate activation approval; never echo a key or error payload.
@@ -74,6 +77,8 @@ def install_workspaces(app,service,database,exporter):
         data=request.get_json(silent=True)
         if not isinstance(data,dict):raise WorkspaceError('Invalid workspace request.',400)
         action=data.get('action');allowed={'overview','project_create','project_rename','project_delete','move','memories','memory_save','memory_delete','files','file_rename','grant_revoke'}
+        if action=='project_delete':
+            raise WorkspaceError('Use the reviewed Project Delete dialog. Destructive deletion requires separate activation.',409)
         if action not in allowed:raise WorkspaceError('Unsupported workspace action.',400)
         # Never forward arbitrary RPC action names or client-controlled ownership.
         fields={key:data[key] for key in ('cid','project_id','id','name','title','content','version','nonce') if key in data}

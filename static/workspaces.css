@@ -81,3 +81,20 @@
 #workspace-dialog #workspace-general-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
 #workspace-dialog #workspace-general-nav[hidden] { display:none; }
 #workspace-title { overflow-wrap:anywhere; }
+
+/* Project Delete confirmation only; all palettes use the established tokens. */
+#project-delete-dialog { width:min(460px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow:auto; padding:20px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); }
+#project-delete-dialog::backdrop { background:#0008; }
+#project-delete-dialog h2 { margin:0 0 12px; font-size:18px; overflow-wrap:anywhere; }
+#project-delete-dialog p { font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+#project-delete-warning { border-left:3px solid var(--danger,#df6b6b); padding-left:10px; }
+#project-delete-choice { display:flex; align-items:flex-start; gap:8px; font-size:13px; line-height:1.5; }
+#project-delete-choice[hidden] { display:none; }
+#project-delete-chats { flex:none; width:16px; height:16px; margin:2px 0 0; padding:0; accent-color:var(--accent); }
+#project-delete-dialog button { font:inherit; border:1px solid var(--border); border-radius:7px; padding:8px 10px; background:var(--panel); color:var(--text); }
+#project-delete-submit { border-color:var(--danger,#df6b6b)!important; color:var(--danger,#df6b6b)!important; }
+#project-delete-dialog :is(button,input):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#project-delete-dialog button:disabled { opacity:.55; cursor:not-allowed; }
+#project-delete-status { color:var(--muted); }
+#project-delete-dialog .project-org-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+@media(max-width:600px) { #project-delete-dialog button { min-height:44px; } }

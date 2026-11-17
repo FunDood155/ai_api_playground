@@ -68,7 +68,7 @@ menu.addEventListener('click',async event=>{
  try{
   if(action==='start'){await window.tarvxWorkspace.startProject(id);return;}
   const p=project(id);if(!p)return;
-  const accepted=await window.tarvxConfirm({title:'Delete empty project?',message:'Only an empty project can be deleted. Conversations, memories and files must be moved or removed explicitly first.',confirmLabel:'Delete empty project',danger:true,invoker:source});if(accepted){await window.tarvxWorkspace.organize({action:'project_delete',id});report('Empty project deleted.');[$('sidebar-project-new'),$('sidebar-toggle')].find(visible)?.focus({preventScroll:true});}
+  if(action==='delete')await window.tarvxProjectDelete.open(p,source);
  }catch(error){report(safeError(error),true);}
 });
 menu.addEventListener('keydown',event=>{

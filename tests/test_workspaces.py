@@ -47,7 +47,6 @@ class WorkspaceTests(TestCase):
         owned=self.project();foreign=self.project(uid=2)
         before=deepcopy(self.ws.projects)
         for action,data in [('project_rename',dict(id=foreign,name='No access',version=1)),
-                            ('project_delete',dict(id=foreign)),
                             ('move',dict(cid=1,project_id=foreign)),
                             ('move',dict(cid=2,project_id=owned))]:
             response=self.action(action,**data)
@@ -56,7 +55,9 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.action('move',cid=1,project_id=owned).status_code,200)
         self.assertEqual(self.action('project_delete',id=owned).status_code,409)
         self.assertEqual(self.action('move',cid=1,project_id=None).status_code,200)
-        self.assertEqual(self.action('project_delete',id=owned).status_code,200)
+        # Legacy empty-only route is deliberately retired even before activation.
+        self.assertEqual(self.action('project_delete',id=owned).status_code,409)
+        self.assertIn(owned,self.ws.projects)
         self.assertEqual([c['id'] for c in self.db.records['conversations']],[1,2])
 
     def test_off_missing_key_schema_role_or_public_bucket_leave_routes_inactive_and_chat_works(self):
@@ -116,7 +117,7 @@ class WorkspaceTests(TestCase):
             self.assertEqual(anonymous.post(path,json={}).status_code,401)
             self.assertEqual(self.user.post(path,json={}).status_code,403)
         before=len(self.ws.storage_calls)
-        for action,data in [('overview',{'cid':2}),('move',{'cid':1,'project_id':pid}),('memories',{'project_id':pid}),('files',{'project_id':pid}),('project_delete',{'id':pid}),('file_rename',{'id':fid,'name':'other.md','version':1})]:
+        for action,data in [('overview',{'cid':2}),('move',{'cid':1,'project_id':pid}),('memories',{'project_id':pid}),('files',{'project_id':pid}),('file_rename',{'id':fid,'name':'other.md','version':1})]:
             self.assertEqual(self.action(action,**data).status_code,404)
         self.assertEqual(self.user.get('/workspace/file/'+fid).status_code,404)
         self.assertEqual(self.post('/workspace/file/'+fid+'/delete',{}).status_code,404)
