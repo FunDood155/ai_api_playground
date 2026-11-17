@@ -159,10 +159,12 @@ class AuthorizationTests(unittest.TestCase):
         self.assertFalse(any(q.name=='messages' for q in self.db.queries))
 
     def test_dashboard_profile_exports_use_session_owner(self):
-        for tab in ['overview','analytics','activity','profile','admin']:
+        for tab in ['overview','analytics','activity','profile']:
             response=self.client.get('/dashboard?range=all&user_id=2&tab='+tab)
             self.assertEqual(response.status_code,200); self.assertNotIn(b'SECRET B',response.data)
             if tab=='profile': self.assertIn(b'Account 1',response.data)
+        # ADMIN_01: no configured admin identity in this ordinary-account fixture.
+        self.assertEqual(self.client.get('/dashboard?tab=admin&user_id=2').status_code,403)
         for fmt in ['csv','json']:
             response=self.client.get('/dashboard/export?range=all&user_id=2&format='+fmt)
             self.assertEqual(response.status_code,200)

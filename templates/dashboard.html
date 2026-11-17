@@ -559,13 +559,8 @@
         <a class="button" href="{{ url_for('home', tour=1) }}">Start guided tour</a>
     </section>
 
-    {% else %}
-    <section class="panel admin-door">
-        <div class="emoji" aria-hidden="true">🚪</div>
-        <h2>Wrong door!</h2>
-        <p class="muted">The Admin Control Panel is coming in a future update.</p>
-        <a class="button" href="{{ url_for('dashboard') }}">← Back to Overview</a>
-    </section>
+    {% elif active_tab == 'Admin' and admin_verified %}
+        {% include "_admin_panel.html" %}
     {% endif %}
 
     {% for usage, heading in [(regeneration_stats, "Response regeneration usage"), (edit_stats, "Edited prompt generation usage")] %}

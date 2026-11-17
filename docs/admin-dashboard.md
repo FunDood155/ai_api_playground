@@ -1,0 +1,119 @@
+# ADMIN_01 — Read-only Admin Control Panel V1
+
+`/dashboard?tab=admin` replaces the placeholder with Overview, Users, Activity,
+Support and Reviews. Existing personal tabs remain user-scoped. No new API,
+management action, support reply/status mutation, export, migration or dependency
+is introduced. Existing backend SELECT permissions are used without changes.
+
+## Private operator activation
+
+After reviewing the implementation, privately configure `TARVX_ADMIN_USER_ID`
+with the stable numeric `users.id` of the existing exact-case username `dk`.
+Do not commit the ID, print credentials, or share `.env`. Work did not retrieve
+that account's ID or inspect credentials. Restart the local Flask process after
+operator configuration. Until configured, the feature fails closed for everyone.
+
+Every Dashboard request independently checks the configured positive numeric ID,
+the authenticated numeric session ID, and a fresh database `users` row with the
+same numeric ID and username exactly `dk`. Session usernames, profile display
+names and URL arguments grant no privileges. Missing/invalid configuration,
+renames, deleted/ambiguous accounts and authorization query failures hide Admin;
+direct Admin requests (including case variants) return 403. Anonymous requests
+retain the login redirect. Admin's account projection never requests a password
+hash. Ordinary profile/authentication behavior is unchanged.
+
+Admin HTML is private/no-store with Pragma no-cache, Expires 0 and Vary Cookie.
+The existing theme script reloads pages restored from back/forward cache to
+revalidate the account. No admin records are put in browser storage or JSON APIs.
+As with any authorized private page, the operator must protect their session and
+screen. Read-only privilege is enforced by the absence of any new write path;
+this feature does not narrow the existing backend credential's database rights.
+
+## Reporting definitions and limits
+
+- Counts describe currently saved records, excluding deleted history. Active
+  users are distinct owners of conversations with persisted user-role prompts.
+  They are not logins, visits, online status or sessions.
+- Daily reports cover recent 7 or 30 UTC calendar days through the read time.
+  Weekly reports cover the last 8 ISO weeks, Monday–Sunday UTC, independently of
+  the daily selector. The current day/week is partial. Future-dated records do
+  not enter dated totals. Offsets are converted to UTC; legacy naive timestamps
+  follow the existing Dashboard convention and are treated as UTC.
+- User-role messages count as prompts; ai-role messages count as saved responses.
+  Failed/pending counts require explicit stored statuses. Model attempts and
+  separately stored regenerated versions are not new prompts. Historical null
+  status is not classified as failure. Missing timestamps and registration dates
+  are disclosed, never guessed from first activity.
+- Directory counts are lifetime saved chats/prompts, not merely the visible page.
+  Users sort by stable ascending ID; support/reviews sort by descending saved
+  timestamp and receipt ID, 20 per page. Invalid page input uses page 1; pages
+  beyond the end clamp to the final page. Review averages include only valid
+  integer 1–5 ratings; empty/invalid ratings are not counted as zero.
+- Reads project only user ID/username/display name/registration date,
+  conversation ID/owner, and message ID/conversation/role/status/timestamp.
+  No message text, conversation titles, emails, avatars, keys, tokens, private
+  files, model payloads or password hashes are queried by admin reporting.
+- Metadata is read in stable ID pages of 500 with exact-count verification and
+  a hard budget of 20,000 rows **per table**. A smaller backend row cap, missing
+  counts, duplicate IDs, detectable count changes or exceeded budget makes the
+  report unavailable. No silently truncated totals are displayed. Only the
+  visible Support/review pages fetch descriptions/diagnostics (at most 40 rows).
+- Independent SELECTs cannot provide an atomic database snapshot; concurrent
+  edits/deletions can change figures between requests. Detectable inconsistencies
+  are rejected. These reports are operational summaries, not an immutable audit
+  trail. Larger installations require separately reviewed server aggregation.
+
+## Support privacy and failures
+
+Support details are user-submitted text, escaped and expandable in the verified
+admin view only. This includes complete submitted descriptions, which may contain
+personal information the author entered despite the existing warning. Status is
+read-only. Diagnostics show only recognized consent-limited fields, labeled
+user-reported/unverified; arbitrary JSON, raw User-Agent, nonce and unknown fields
+are omitted. There is no public history/reviews feed or chat-content lookup.
+
+Missing schema or denied backend SELECT access returns the compact **Admin data
+temporarily unavailable** state with no raw database errors or partial datasets.
+Do not weaken RLS or grant browser access. Work made no live Supabase queries;
+the operator must confirm existing backend SELECT access locally. If access is
+denied, stop activation and review it separately. Ordinary users do not depend
+on these broad reads; admin data failures do not affect their personal pages.
+
+## Verification and local acceptance
+
+Synthetic tests: `python -m unittest discover -s tests -p test_admin_dashboard.py`.
+Regressions: `test_dashboard.py`, `test_feedback_support.py`, `test_authorization.py`
+and `test_security.py` using the same discovery command. Optional browser suite:
+`node tests/browser/admin_dashboard.cjs`; existing personal regression:
+`node tests/browser/dashboard_loading.cjs` with the existing harness prerequisites.
+Mocks do not establish live Supabase permissions or native browser rendering.
+
+After configuration/review, test locally:
+
+1. With configuration absent/invalid, verify no Admin tab and direct Admin 403.
+2. With the correct private ID, log in as `dk`; check Admin, counts, directory
+   pagination, 7/30-day daily windows, ISO weeks and Unknown historical dates.
+3. Check all four saved Support kinds, complete expanded details, statuses,
+   review mean/distribution, filtering and pagination. Do not change records.
+4. Log in as Account 2 (and navigate back after logout). Admin must be hidden;
+   direct mixed-case Admin URLs must return 403 without private rows. Personal
+   Dashboard/exports/profile, login and Support submissions must stay unchanged.
+5. Check keyboard focus, native details, long text, contained table scrolling and
+   page overflow at desktop/320/390px in all seven themes. Confirm unavailable
+   handling using offline mocks, never by altering live permissions or data.
+
+No migration or live database operation is required/authorized by this task.
+
+### Work execution results
+
+Focused admin tests: 27 passed; personal Dashboard: 18 passed; Support: 20
+passed; authorization: 19 passed; activity regressions: 10 passed. Security suite: 38 passed, 1 failed. The
+existing POST-endpoint audit omits `workspace_project_delete`; the identical
+failure was reproduced against the unchanged starting app. ADMIN_01 introduces
+no new POST endpoint and does not modify Project Delete or that audit.
+
+The new admin browser suite and existing Dashboard loading suite were attempted
+but **NOT RUN**: Chromium aborts at startup with `socket() failed: Operation not
+permitted`. Native keyboard behavior, actual layouts/contrast in seven themes,
+and live Supabase SELECT privileges remain pending local verification. Python
+rendering tests cover all seven theme attributes, not visual appearance.

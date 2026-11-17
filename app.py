@@ -19,6 +19,7 @@ from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
+from admin_dashboard import authorized_account, load_admin
 from conversation_export import (
     build_dated_export_groups, build_export_filename, build_export_groups,
     filter_duplicate_failed_messages, filter_successful_messages,
@@ -82,7 +83,7 @@ workspace_service = WorkspaceService.configured(os.environ, create_client)
 
 # Flask configuration
 from flask import (
-    Flask, render_template, request, session, redirect, jsonify, url_for, g, has_request_context,
+    Flask, render_template, request, session, redirect, jsonify, url_for, g, has_request_context, abort,
     send_file, make_response, flash,
 )
 app = Flask(__name__)
@@ -96,6 +97,8 @@ if app.config["AI_COMPLETION_RPC"] not in {
     "complete_ai_prompt_with_model", "complete_ai_prompt_with_model_v2"
 }:
     raise RuntimeError("AI_COMPLETION_RPC must name the legacy or prepared v2 completion RPC.")
+# Private operator configuration; never derive an admin from a username alone.
+app.config["TARVX_ADMIN_USER_ID"] = os.getenv("TARVX_ADMIN_USER_ID")
 login_throttle = LoginThrottle()
 registration_throttle = RegistrationThrottle()
 # Verify a password hash for unknown users too, without real credentials.
@@ -114,6 +117,10 @@ def private_authenticated_pages(response):
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
     }:
         response.headers["Cache-Control"] = "private, no-store"
+        if request.endpoint == "dashboard":
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+            response.vary.add("Cookie")
     return response
 
 
@@ -1069,10 +1076,13 @@ def dashboard():
     if "user_id" not in session:
         return redirect(url_for("login"))
 
-    tabs = ("Overview", "Analytics", "Activity", "Profile", "Admin")
-    requested_tab = request.args.get("tab", "overview").lower()
+    admin_account = authorized_account(supabase, session["user_id"], app.config.get("TARVX_ADMIN_USER_ID"))
+    requested_tab = request.args.get("tab", "overview").strip().lower()
+    if requested_tab == "admin" and admin_account is None:
+        abort(403)
+    tabs = ("Overview", "Analytics", "Activity", "Profile") + (("Admin",) if admin_account else ())
     active_tab = next((tab for tab in tabs if tab.lower() == requested_tab), "Overview")
-    account = get_account(supabase, session["user_id"])
+    account = admin_account if active_tab == "Admin" else get_account(supabase, session["user_id"])
     if account is None:
         session.clear()
         return redirect(url_for("login"))
@@ -1101,6 +1111,8 @@ def dashboard():
     }
     response = make_response(render_template(
         "dashboard.html", tabs=tabs, active_tab=active_tab,
+        admin=load_admin(supabase, request.args) if active_tab == "Admin" else None,
+        admin_verified=admin_account is not None,
         stats=stats, regeneration_stats=regeneration_stats, edit_stats=edit_stats, window=window, account=public_account,
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),

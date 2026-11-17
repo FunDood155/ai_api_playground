@@ -1,0 +1,337 @@
+"""ADMIN_01: synthetic accounts/metadata only; never contact live services."""
+from copy import deepcopy
+from datetime import datetime, timezone
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from admin_dashboard import (authorized_account, load_admin, activity_rows,
+                             read_metadata, safe_diagnostics, page_number)
+from support import load_test_app
+
+NOW = datetime(2026, 11, 17, 12, tzinfo=timezone.utc)
+ADMIN_ID = 7101  # Arbitrary synthetic fixture ID, not an operator/account ID.
+
+
+class AdminQuery:
+    def __init__(self, db, table):
+        self.db, self.table = db, table
+        self.columns, self.counted, self.filters, self.sort = '*', False, [], []
+        self.start, self.stop, self.maximum = 0, None, None
+    def select(self, columns, count=None):
+        self.columns, self.counted = columns, count == 'exact'
+        return self
+    def eq(self, key, value):
+        self.filters.append(lambda r: r.get(key) == value)
+        return self
+    def in_(self, key, values):
+        self.filters.append(lambda r: r.get(key) in values)
+        return self
+    def order(self, key, desc=False):
+        self.sort.append((key, desc))
+        return self
+    def range(self, start, stop):
+        self.start, self.stop = start, stop
+        return self
+    def limit(self, maximum):
+        self.maximum = maximum
+        return self
+    def execute(self):
+        self.db.queries.append(self)
+        if self.table in self.db.fail:
+            raise RuntimeError('secret SQL/token/provider failure')
+        rows = [r for r in self.db.records[self.table] if all(f(r) for f in self.filters)]
+        count = len(rows)
+        for key, desc in reversed(self.sort):
+            rows.sort(key=lambda r: (r.get(key) is not None, r.get(key)), reverse=desc)
+        rows = rows[self.start:self.stop + 1 if self.stop is not None else None]
+        if self.maximum is not None:
+            rows = rows[:self.maximum]
+        if self.table in self.db.truncate:
+            rows = rows[:1]
+        if self.columns != '*':
+            rows = [{k: r.get(k) for k in self.columns.split(',')} for r in rows]
+        count = self.db.count_override.get(self.table, count)
+        return SimpleNamespace(data=deepcopy(rows), count=count if self.counted else None)
+
+
+class AdminDatabase:
+    def __init__(self):
+        self.queries, self.fail, self.truncate, self.count_override = [], set(), set(), {}
+        self.records = dict(
+            users=[dict(id=ADMIN_ID, username='dk', display_name='Synthetic admin',
+                        created_at='2026-11-17T00:00:00Z', appearance='tarvx', password_hash='NEVER_FETCH_HASH'),
+                   dict(id=7202, username='Account 2', display_name='Other account', created_at=None, appearance='light')],
+            conversations=[dict(id=1, user_id=ADMIN_ID, title='PRIVATE_CHAT_TITLE'), dict(id=2, user_id=7202)],
+            messages=[dict(id=1, conversation_id=1, role='user', status='completed', created_at='2026-11-17T00:00:00Z', content='PRIVATE_PROMPT'),
+                      dict(id=2, conversation_id=1, role='ai', created_at='2026-11-17T00:00:01Z', content='PRIVATE_REPLY', ai_model_attempts=[{}, {}, {}]),
+                      dict(id=3, conversation_id=2, role='user', status='failed', created_at='2026-11-16T23:59:59Z')],
+            support_submissions=[])
+        for n, kind in enumerate(('error', 'feedback', 'suggestion', 'review'), 1):
+            self.records['support_submissions'].append(dict(id=f'00000000-0000-0000-0000-{n:012d}',
+                user_id=7202, kind=kind, title=f'Synthetic {kind} <script>unsafe()</script>', details='Complete submitted details\nSecond line',
+                feature='chat' if kind == 'error' else None, rating=4 if kind == 'review' else None,
+                diagnostics={'browser': 'Chrome 143', 'os': 'Windows', 'secret': 'NEVER_SHOW_SECRET', 'user_agent': 'FULL_RAW_UA'} if kind == 'error' else None,
+                status='submitted', created_at='2026-11-17T00:00:00Z', request_nonce='NEVER_FETCH_NONCE'))
+    def table(self, name):
+        return AdminQuery(self, name)
+
+
+class AdminAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.db = AdminDatabase()
+    def test_exact_identity_and_explicit_safe_projection(self):
+        self.assertEqual(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID))['username'], 'dk')
+        self.assertEqual(self.db.queries[0].columns, 'id,username,display_name,created_at,appearance')
+    def test_missing_invalid_mismatched_configuration_never_queries(self):
+        for value in (None, '', '0', '-1', '7101.0', '+7101', ' 7101', '07101', '７１０１', True, [], {}, str(2**63), '7202'):
+            with self.subTest(value=value):
+                self.assertIsNone(authorized_account(self.db, ADMIN_ID, value))
+        self.assertEqual(self.db.queries, [])
+    def test_invalid_session_identity_never_queries(self):
+        for value in (True, str(ADMIN_ID), 0, -1, None, [], ADMIN_ID + 1, float(ADMIN_ID)):
+            self.assertIsNone(authorized_account(self.db, value, str(ADMIN_ID)))
+        self.assertEqual(self.db.queries, [])
+    def test_renamed_deleted_similar_and_duplicate_users_fail_closed(self):
+        for username in ('DK', 'dk2', ' dk', 'dk '):
+            self.db.records['users'][0]['username'] = username
+            self.assertIsNone(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID)))
+        self.db.records['users'] = []
+        self.assertIsNone(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID)))
+        self.db = AdminDatabase()
+        self.db.records['users'].append(deepcopy(self.db.records['users'][0]))
+        self.assertIsNone(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID)))
+    def test_authorization_query_failure_is_closed(self):
+        self.db.fail.add('users')
+        self.assertIsNone(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID)))
+
+
+class AdminDataTests(unittest.TestCase):
+    def setUp(self):
+        self.db = AdminDatabase()
+    def load(self, args=None):
+        return load_admin(self.db, args or {}, NOW)
+    def test_metadata_only_reads_counts_and_owner_resolution(self):
+        data = self.load()
+        self.assertTrue(data['available'])
+        self.assertEqual(data['total_users'], 2)
+        self.assertEqual(data['total_conversations'], 2)
+        self.assertEqual(data['activity']['summary'], dict(prompts=2, responses=1, failed=1, pending=0, new_users=1, active=2))
+        for query in self.db.queries:
+            self.assertNotEqual(query.columns, '*')
+            self.assertNotIn('content', query.columns)
+            self.assertNotIn('password', query.columns)
+            self.assertNotIn('request_nonce', query.columns)
+            if query.table == 'conversations': self.assertEqual(query.columns, 'id,user_id')
+        self.assertNotIn('PRIVATE_', str(data))
+        self.assertNotIn('NEVER_', str(data))
+        self.assertNotIn('FULL_RAW_UA', str(data))
+    def test_directory_lifetime_counts_missing_dates_and_no_prompts(self):
+        self.db.records['users'].append(dict(id=7303, username='Empty'))
+        data = self.load()
+        users = {r['id']: r for r in data['users']['rows']}
+        self.assertEqual(users[ADMIN_ID]['prompts'], 1)
+        self.assertEqual(users[7202]['conversations'], 1)
+        self.assertEqual(users[7202]['created'], 'Unknown / unavailable')
+        self.assertEqual(users[7303]['last_prompt'], 'No recorded prompts')
+        self.db.records['messages'][0]['created_at'] = None
+        self.assertEqual(self.load()['users']['rows'][0]['last_prompt'], 'Timestamp unavailable')
+    def test_users_pagination_total_not_page_length_and_stable_sort(self):
+        self.db.records['users'] += [dict(id=8000 + n, username=f'Synthetic {n}') for n in range(45)]
+        data = self.load({'users_page': '2'})
+        self.assertEqual(data['users']['total'], 47)
+        self.assertEqual(len(data['users']['rows']), 20)
+        self.assertEqual(data['users']['rows'][0]['id'], 8018)
+        self.assertEqual(self.load({'users_page': '999999'})['users']['page'], 3)
+    def test_zero_data_and_zero_reviews_are_honest(self):
+        for rows in self.db.records.values(): rows.clear()
+        data = self.load()
+        self.assertTrue(data['available'])
+        self.assertEqual(data['total_users'], 0)
+        self.assertIsNone(data['average'])
+        self.assertEqual(data['ratings'], {n: 0 for n in range(1, 6)})
+        self.assertEqual(data['activity']['summary']['active'], 0)
+    def test_activity_utc_iso_boundaries_distinct_users_status_and_attempts(self):
+        messages = self.db.records['messages']
+        messages += [dict(id=4, conversation_id=1, role='user', status='pending', created_at='2026-11-16T05:29:59+05:30'),
+                     dict(id=5, conversation_id=1, role='user', created_at='2026-11-16T00:00:00Z', ai_model_attempts=[{}, {}, {}]),
+                     dict(id=6, conversation_id=1, role='ai', created_at=None),
+                     dict(id=7, conversation_id=999, role='user', created_at='2026-11-16T00:00:00Z'),
+                     dict(id=8, conversation_id=1, role='user', created_at='2026-11-18T00:00:00Z')]
+        data = self.load()['activity']
+        weeks = {r['date']: r for r in data['weekly']}
+        self.assertEqual(weeks['2026-11-09']['prompts'], 1)  # Sunday UTC, previous ISO week.
+        self.assertEqual(weeks['2026-11-16']['prompts'], 3)
+        self.assertEqual(weeks['2026-11-16']['active'], 2)
+        self.assertEqual(weeks['2026-11-09']['pending'], 1)
+        self.assertEqual(data['summary']['responses'], 1)
+        self.assertEqual(data['unknown_times'], 1)
+        self.assertEqual(data['unknown_registrations'], 1)
+    def test_seven_day_boundary_and_deleted_history(self):
+        self.db.records['messages'] += [dict(id=4, conversation_id=1, role='user', created_at='2026-11-11T00:00:00Z'),
+                                       dict(id=5, conversation_id=1, role='user', created_at='2026-11-10T23:59:59Z')]
+        data = self.load({'admin_range': '7'})
+        self.assertEqual(data['activity']['summary']['prompts'], 3)
+        self.assertEqual(len(data['activity']['daily']), 7)
+        self.db.records['conversations'].clear()
+        self.assertEqual(self.load()['activity']['summary']['prompts'], 0)
+    def test_support_kind_filter_complete_details_status_and_reviews(self):
+        data = self.load({'support_kind': 'error'})
+        self.assertEqual(data['support']['total'], 1)
+        row = data['support']['rows'][0]
+        self.assertEqual(row['details'], 'Complete submitted details\nSecond line')
+        self.assertEqual(row['feature'], 'Chat')
+        self.assertEqual(row['username'], 'Account 2')
+        self.assertEqual(row['status'], 'submitted')
+        self.assertEqual(data['average'], 4)
+        self.assertEqual(data['ratings'][4], 1)
+        self.assertEqual(data['support_counts'], dict(error=1, feedback=1, suggestion=1, review=1))
+    def test_review_average_excludes_invalid_not_zero(self):
+        base = self.db.records['support_submissions'][-1]
+        for n, rating in enumerate((1, 5, None, True, 6), 10):
+            self.db.records['support_submissions'].append(dict(base, id=str(n), rating=rating))
+        data = self.load()
+        self.assertEqual(data['valid_ratings'], 3)
+        self.assertEqual(data['average'], 3.33)
+        self.assertEqual(data['unrated'], 3)
+    def test_support_pagination_stable_ties_and_bounded_details(self):
+        base = self.db.records['support_submissions'][1]
+        self.db.records['support_submissions'] = [dict(base, id=f'{n:04d}') for n in range(45)]
+        data = self.load({'support_page': '2'})
+        self.assertEqual(data['support']['total'], 45)
+        self.assertEqual([r['id'] for r in data['support']['rows']], [f'{n:04d}' for n in range(24, 4, -1)])
+        detail_queries = [q for q in self.db.queries if 'details' in q.columns]
+        self.assertEqual(len(detail_queries), 1)
+        self.assertLessEqual(len(detail_queries[0].execute().data), 20)
+    def test_database_failure_no_partial_data_or_raw_error(self):
+        for table in self.db.records:
+            self.db.fail = {table}
+            self.assertEqual(self.load(), {'available': False})
+    def test_metadata_pages_detect_row_caps_and_exact_count_absence(self):
+        self.db.records['messages'] *= 2
+        # Duplicate IDs, rather than an invented count, must be rejected.
+        self.assertFalse(self.load()['available'])
+        self.db = AdminDatabase(); self.db.truncate.add('messages')
+        self.assertFalse(self.load()['available'])
+        self.db = AdminDatabase(); self.db.count_override['users'] = None
+        self.assertFalse(self.load()['available'])
+    def test_reporting_budget_and_count_change_fail_without_truncated_totals(self):
+        self.db.count_override['users'] = 20001
+        self.assertEqual(self.load(), {'available': False})
+        self.db = AdminDatabase()
+        self.db.records['users'] = [dict(id=i, username=str(i)) for i in range(4)]
+        original = AdminQuery.execute
+        def changed(query):
+            result = original(query)
+            if query.start: result.count += 1
+            return result
+        with patch('admin_dashboard.FETCH_SIZE', 2), patch.object(AdminQuery, 'execute', changed):
+            self.assertEqual(self.load(), {'available': False})
+    def test_multi_page_metadata_read_no_n_plus_one(self):
+        self.db.records['users'] = [dict(id=i, username=str(i)) for i in range(1001)]
+        rows = read_metadata(self.db, 'users', 'id,username')
+        self.assertEqual(len(rows), 1001)
+        self.assertEqual(len(self.db.queries), 3)
+    def test_invalid_pagination_and_diagnostics_allowlist(self):
+        for value in ('-1', '0', 'x', '9'*100, None, [], True):
+            self.assertEqual(page_number(value, 100), (1, 5))
+        self.assertEqual(safe_diagnostics(dict(browser='raw header secret', os='secret', build='key',
+            conversation_id='-1', feature='unknown', error_code='SQL error', model_id='secret')), {})
+        self.assertEqual(safe_diagnostics(None), {})
+
+
+class AdminRouteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_test_app({'TARVX_ADMIN_USER_ID': str(ADMIN_ID)})
+    def setUp(self):
+        self.db = AdminDatabase(); self.module.supabase = self.db
+        self.module.app.config['TARVX_ADMIN_USER_ID'] = str(ADMIN_ID)
+        self.client = self.make_client(ADMIN_ID, 'forged-not-dk')
+    def make_client(self, uid, username='dk'):
+        client = self.module.app.test_client()
+        with client.session_transaction() as state:
+            state.update(user_id=uid, username=username)
+        return client
+    def test_admin_200_tab_safe_html_and_private_cache(self):
+        response = self.client.get('/dashboard?tab=AdMiN')
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Admin Control Panel', html)
+        self.assertIn('Synthetic admin', html)
+        self.assertIn('&lt;script&gt;unsafe()', html)
+        for secret in ('NEVER_', 'PRIVATE_', 'FULL_RAW_UA', '<script>unsafe()'):
+            self.assertNotIn(secret, html)
+        self.assertIn('private, no-store', response.headers['Cache-Control'])
+        self.assertEqual(response.headers['Referrer-Policy'], 'same-origin')
+        self.assertIn('Cookie', response.headers['Vary'])
+    def test_nonadmin_case_variations_args_username_forgery_403_no_admin_reads(self):
+        for url in ('/dashboard?tab=admin', '/dashboard?tab=ADMIN', '/dashboard?tab=%20Admin%20&user_id=7101&username=dk'):
+            for uid in (7202, '7101', True):
+                self.db.queries.clear()
+                response = self.make_client(uid).get(url)
+                self.assertEqual(response.status_code, 403)
+                self.assertNotIn(b'Admin Control Panel', response.data)
+                self.assertEqual(self.db.queries, [])
+                self.assertIn('no-store', response.headers['Cache-Control'])
+    def test_missing_wrong_config_renamed_deleted_and_auth_failure_403(self):
+        for value in (None, '', 'bad', '7202'):
+            self.module.app.config['TARVX_ADMIN_USER_ID'] = value
+            self.assertEqual(self.client.get('/dashboard?tab=admin').status_code, 403)
+        self.module.app.config['TARVX_ADMIN_USER_ID'] = str(ADMIN_ID)
+        self.db.records['users'][0]['username'] = 'DK'
+        self.assertEqual(self.client.get('/dashboard?tab=admin').status_code, 403)
+        self.db.records['users'].pop(0)
+        self.assertEqual(self.client.get('/dashboard?tab=admin').status_code, 403)
+        self.db.fail.add('users')
+        self.assertEqual(self.client.get('/dashboard?tab=admin').status_code, 403)
+        self.assertFalse(any(q.table != 'users' for q in self.db.queries))
+    def test_anonymous_redirects_without_queries(self):
+        self.assertEqual(self.module.app.test_client().get('/dashboard?tab=admin').location, '/login')
+        self.assertEqual(self.db.queries, [])
+    def test_admin_error_is_isolated_and_read_only(self):
+        before = deepcopy(self.db.records)
+        self.db.fail.add('support_submissions')
+        with self.assertNoLogs(self.module.app.logger, level='WARNING'):
+            response = self.client.get('/dashboard?tab=admin')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Admin data temporarily unavailable', response.data)
+        self.assertNotIn(b'Complete submitted details', response.data)
+        self.assertNotIn(b'secret SQL', response.data)
+        self.assertEqual(self.db.records, before)
+        self.assertNotIn('load_admin', self.module.app.view_functions)
+        self.assertEqual(self.client.post('/dashboard?tab=admin').status_code, 405)
+    def test_other_dashboard_tabs_are_user_scoped_and_hide_admin(self):
+        other = self.make_client(7202)
+        # Use the real user-scoped history loader and real metrics. Separate version
+        # analytics already has independent regression coverage and RPC fixtures.
+        with patch.object(self.module, 'regeneration_usage', return_value=None):
+            for tab in ('overview', 'analytics', 'activity', 'profile'):
+                self.db.queries.clear()
+                response = other.get('/dashboard?tab=' + tab)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(b'>Admin</a>', response.data)
+                self.assertNotIn(b'admin-panel', response.data)
+                self.assertNotIn(b'Synthetic admin', response.data)
+                self.assertFalse(any(q.table == 'support_submissions' for q in self.db.queries))
+                for q in list(self.db.queries):
+                    if q.table == 'messages':
+                        self.assertTrue(all(r['conversation_id'] == 2 for r in q.execute().data))
+    def test_configured_admin_sees_tab_on_profile_but_no_broad_queries(self):
+        response = self.client.get('/dashboard?tab=profile')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'>Admin</a>', response.data)
+        self.assertFalse(any(q.table != 'users' for q in self.db.queries))
+    def test_all_theme_templates_render_without_mutations(self):
+        before = deepcopy(self.db.records)
+        for theme in ('dark', 'light', 'tarvx', 'espresso', 'aqua', 'forest', 'plum'):
+            self.db.records['users'][0]['appearance'] = theme
+            response = self.client.get('/dashboard?tab=admin')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f'data-theme="{theme}"'.encode(), response.data)
+        before['users'][0]['appearance'] = 'plum'
+        self.assertEqual(self.db.records, before)
+
+
+if __name__ == '__main__':
+    unittest.main()

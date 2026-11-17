@@ -10,9 +10,12 @@ rejected before trimming. Native maxlength also bounds UTF-16 input. Error repor
 require an Affected feature; app reviews require an integer 1–5-star rating. Other
 types cannot submit a rating. No Gemini call is made by Support.
 
-The developer views/manages submissions only in Supabase Dashboard/Table Editor.
-There is no app admin inbox, public review feed, submission history/read endpoint,
-email, attachment, notification or automatic ticket creation. Receipts confirm
+The developer can manage submissions in Supabase Dashboard/Table Editor.
+ADMIN_01 adds a protected, read-only Support/Reviews view inside the existing
+Dashboard Admin tab, restricted to the configured stable ID and verified exact
+`dk` account (see `docs/admin-dashboard.md`). It cannot reply or change status.
+There is no public review feed, public submission history/read endpoint, email,
+attachment, notification or automatic ticket creation. Receipts confirm
 saving, never human review or a promised response. A confirmed save opens a centered native dialog with the receipt reference.
 Done, the labelled Close button and Escape all dismiss it and replace the current
 page with an authenticated GET of `/support`. This gets a fresh server-signed
@@ -104,7 +107,8 @@ header, key, screenshot or upload is attached automatically.
 The table stores UUID ID, exact-type user FK, private request nonce, kind,
 title/details, nullable feature/rating/diagnostics, status and database timestamp.
 Reviewers can set submitted/reviewed/closed in Supabase Dashboard; the app insert
-path always uses the submitted default. No dashboard management route exists.
+path always uses the submitted default. No app dashboard management/write route exists; the protected ADMIN_01 view
+is read-only.
 The migration is transactional and intended for one reviewed manual application;
 it deliberately does not silently reuse an unknown pre-existing table/function.
 
