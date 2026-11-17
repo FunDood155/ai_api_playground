@@ -1,3 +1,4 @@
+from support import routing_fields
 """Read Aloud offline privacy, selection, limits and transport regressions."""
 import io
 import json
@@ -290,7 +291,7 @@ class ReadAloudRoutes(TestCase):
     def test_effective_edited_regenerated_and_canceled_history_is_authoritative(self):
         # Use actual edit/version route fixtures to select completed variants.
         self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Edited reply',model_version='synthetic',usage_metadata=None)
-        response=self.user.post('/conversation/1/regeneration/edit',json={'prompt_id':1,'prompt':'Edited question','request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
+        response=self.user.post('/conversation/1/regeneration/edit',json={**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},'prompt_id':1,'prompt':'Edited question','request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(response.status_code,200,response.json)
         self.assertEqual(self.post(self.body()).status_code,409)
         selected=dict(message_id='2',content_digest=digest('Edited reply'))
@@ -301,14 +302,14 @@ class ReadAloudRoutes(TestCase):
     def test_canceled_edit_and_unselected_regeneration_cannot_be_spoken(self):
         self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Edited reply',model_version='synthetic',usage_metadata=None)
         rid=str(uuid4())
-        edit=self.user.post('/conversation/1/regeneration/edit',json={'prompt_id':1,'prompt':'Edited question','request_id':rid},headers={'X-CSRF-Token':'test-token'})
+        edit=self.user.post('/conversation/1/regeneration/edit',json={**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},'prompt_id':1,'prompt':'Edited question','request_id':rid},headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(edit.status_code,200,edit.json)
-        cancel=self.user.post('/conversation/1/regeneration/edit/cancel',json={'answer_id':2,'request_id':rid},headers={'X-CSRF-Token':'test-token'})
+        cancel=self.user.post('/conversation/1/regeneration/edit/cancel',json={**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},'answer_id':2,'request_id':rid},headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(cancel.json['state'],'restored')
         self.assertEqual(self.post(dict(message_id='2',content_digest=digest('Edited reply'))).status_code,409)
         self.assertEqual(self.post(self.body()).status_code,200)
         self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='New selected reply',model_version='synthetic',usage_metadata=None)
-        regen=self.user.post('/conversation/1/regeneration',json={'answer_id':2,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
+        regen=self.user.post('/conversation/1/regeneration',json={**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},'answer_id':2,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(regen.status_code,200,regen.json)
         self.assertEqual(self.post(self.body()).status_code,409)
         self.assertEqual(self.post(dict(message_id='2',content_digest=digest('New selected reply'))).status_code,200)

@@ -10,7 +10,7 @@ window.tarvxTourSteps = [
         text: "Try typing a draft here. Send and Enter are paused for the tour; Shift+Enter adds a line. Your draft is kept."},
     {title: "Choose a model", target: "#model-selector", interaction: "model",
         text: "Open the model list to explore your choices. Tour selections are temporary and return to your original model."},
-    {title: "Fallback settings", target: "#fallback-settings-toggle", interaction: "fallback",
+    {title: "Global Models & Fallback", target: "#tools-toggle", interaction: "tools",
         text: "Open or close the backup panel and inspect its options. Temporary choices are restored after this step."},
     {title: "Your account and help", target: "#account-trigger", sidebar: true, interaction: "account",
         text: "Open this menu to find Dashboard and Help & About. Menu actions are paused for the tour. Exports appear once a chat exists."}

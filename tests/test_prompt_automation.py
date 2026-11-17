@@ -2,6 +2,7 @@
 from copy import deepcopy
 from unittest import TestCase
 from unittest.mock import patch, Mock
+from support import routing_fields
 from types import SimpleNamespace
 from prompt_automation import default_tools, validate_tools, transient_repeat_failure
 from model_fallback import ModelAttemptsFailed
@@ -102,10 +103,10 @@ class ToolsTests(TestCase):
     def test_chat_failure_metadata_requires_confirmed_failure_cleanup(self):
         provider=Mock();provider.send_message.side_effect=SimpleAPIError(503)
         with patch.object(self.module,'create_conversation_chat',return_value=provider):
-            response=self.user.post('/',data=dict(conversation_id='1',prompt='Next',csrf_token='test-token'))
+            response=self.user.post('/',data=dict(**routing_fields(self.module),conversation_id='1',prompt='Next',csrf_token='test-token'))
             self.assertEqual(response.json['outcome'],'failed');self.assertIs(response.json['auto_retry_safe'],True)
         with patch.object(self.module,'create_conversation_chat',return_value=provider),patch.object(self.module,'fail_owned_prompt',return_value=False):
-            response=self.user.post('/',data=dict(conversation_id='1',prompt='Next',csrf_token='test-token'))
+            response=self.user.post('/',data=dict(**routing_fields(self.module),conversation_id='1',prompt='Next',csrf_token='test-token'))
             self.assertEqual(response.json['outcome'],'unknown');self.assertNotIn('auto_retry_safe',response.json)
 
 

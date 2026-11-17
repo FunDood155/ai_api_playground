@@ -37,3 +37,24 @@ class LegacyKeyDatabase:
             raise AssertionError('Unexpected key-service table')
         from postgrest.exceptions import APIError
         raise APIError({'code':'PGRST205','message':'Synthetic optional table absent'})
+
+
+def routing_fields(module, uid=1, client=None):
+    """Explicit current snapshots for intentional sends; negatives still reach the server."""
+    if client is not None:
+        with client.session_transaction() as session:uid=session['user_id']
+    # Fixture preparation is not part of the HTTP request under observation.
+    queries=getattr(module.supabase,'queries',None)
+    count=len(queries) if queries is not None else 0
+    try:
+        keys=module.key_service.read(uid)
+        try:
+            route=module.global_routing.read(uid)
+            try:order=module.global_routing.order(route,keys)
+            except ValueError:order=[]
+            revision=route['revision']
+        except ValueError:
+            revision=1;order=[]
+        return dict(routing_revision=revision,credential_revision=keys.revision,confirmed_models=order)
+    finally:
+        if queries is not None:del queries[count:]

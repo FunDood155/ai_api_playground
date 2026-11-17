@@ -2,7 +2,7 @@
 from time import perf_counter
 from uuid import UUID
 
-from flask import jsonify, request, session
+from flask import current_app, g, jsonify, request, session
 from postgrest.exceptions import APIError
 
 from dashboard_metrics import attempts_for, fetch_pages, in_window, usage_for
@@ -296,14 +296,14 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             owned = database().table("conversations").select("model_id, fallback_mode, fallback_models").eq("id", conversation_id).eq("user_id", uid).execute().data
             if not owned:
                 return jsonify(error="Conversation not found."), 404
-            resolve_model_attempts(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
-                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
-            mixed_backups = owned[0].get("fallback_mode") == "custom" and any(
-                model_provider(mid) != "gemini" for mid in (owned[0].get("fallback_models") or []))
-            if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"} or mixed_backups:
-                return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose Gemini primary and backups first."), 409
-            attempt_resolver(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
-                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
+            from global_routing import RoutingError
+            service=current_app.extensions['global_routing']
+            route, route_keys, global_order=service.current(uid)
+            if any(model_provider(mid)!='gemini' for mid in global_order):
+                return jsonify(error='Regeneration and Save & Resend are Gemini-only. Save a global Off/Custom Gemini-only plan first.'),409
+            if type(data.get('routing_revision')) is not int or data['routing_revision']!=route['revision'] or data.get('credential_revision')!=route_keys.revision:
+                return jsonify(error='Global model or key settings changed. Reload and review before regenerating.'),409
+            g.routing_snapshot,g.routing_key_revision=route,route_keys.revision
         except Exception:
             return unavailable()
         try:
@@ -347,24 +347,18 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         payload = {}
         observed = []
         try:
-            config = database().table("conversations").select("model_id,fallback_mode,fallback_models").eq(
-                "id", conversation_id).eq("user_id", uid).execute().data[0]
             prompt = result.get("prompt")
             if prompt is None:  # Pre-upgrade Feature 6 RPC
                 prompt = database().table("messages").select("content").eq(
                     "id", result["prompt_id"]).eq("conversation_id", conversation_id).execute().data[0]["content"]
-            preferred = config.get("model_id")
-            mode = config.get("fallback_mode")
-            order = attempt_resolver(
-                preferred if preferred in MODEL_CATALOG else DEFAULT_GEMINI_MODEL,
-                mode if mode in FALLBACK_MODES else "auto", config.get("fallback_models"),
-            )
+            order = global_order
             payload["ai_preferred_model_id"] = order[0]
 
             def invoke(model):
                 chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
                 start = perf_counter()
                 try:
+                    service.verify(uid,route,route_keys.revision)
                     response = chat.send_message(prompt)
                 except Exception as error:
                     code = getattr(error, "code", None)
@@ -378,7 +372,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 payload["ai_model_version"] = str(version) if version is not None else None
                 return response
 
-            response, _, attempts = run_model_fallback(order, invoke)
+            response, _, attempts = run_model_fallback(order, invoke, route['max_attempts'])
             payload.update(content=response.text, ai_model_attempts=attempts)
             outcome = "saved"
         except ModelAttemptsFailed as error:

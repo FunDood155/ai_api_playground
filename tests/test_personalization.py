@@ -1,5 +1,6 @@
 """Offline account personalization and actual generation entry-point regressions."""
 import json
+from support import routing_fields
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -221,7 +222,7 @@ class PersonalizationGenerationTests(TestCase):
 
     def test_fallback_keeps_snapshot_and_next_send_uses_new_tone(self):
         conversation = self.db.records["conversations"][0]
-        conversation.update(fallback_mode="custom", fallback_models=["gemini-3.8-flash"])
+        self.db.records["users"][0].update(default_fallback_mode="custom", default_fallback_models=["gemini-3.8-flash"])
         original = self.provider
         def invoke(model, history, config=None):
             chat = original(model, history, config)
@@ -240,8 +241,8 @@ class PersonalizationGenerationTests(TestCase):
         pid, aid = self.send("initial")
         self.options.clear()
         self.db.records["users"][0]["response_tone"] = "friendly"
-        self.db.records["conversations"][0].update(
-            fallback_mode="custom", fallback_models=["gemini-3.8-flash"])
+        self.db.records["users"][0].update(
+            default_fallback_mode="custom", default_fallback_models=["gemini-3.8-flash"])
         original = self.provider
         def invoke(model, history, config=None):
             chat = original(model, history, config)
@@ -258,7 +259,7 @@ class PersonalizationGenerationTests(TestCase):
         self.module.client.chats.create.return_value = Mock()
         self.module.client.chats.create.side_effect = lambda **kwargs: SimpleNamespace(
             send_message=Mock(side_effect=fallback.FakeApiError(503)))
-        response = self.user.post('/', data={"conversation_id": 1, "prompt": "retry me", "csrf_token": "test-token"})
+        response = self.user.post('/', data={**routing_fields(self.module),"conversation_id": 1, "prompt": "retry me", "csrf_token": "test-token"})
         self.assertTrue(response.json["retry_allowed"])
         self.db.records["users"][0]["response_tone"] = "professional"
         self.module.client.chats.create.side_effect = self.provider

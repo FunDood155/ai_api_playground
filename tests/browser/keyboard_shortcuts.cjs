@@ -73,7 +73,7 @@ async function main() {
       await chord(page,'r');assert.equal(await focusId(page),'fallback-mode');
       await page.locator('#fallback-mode').selectOption('auto');
       let saves=0;
-      page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/fallback'))saves++;});
+      page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/models/settings')saves++;});
       await chord(page,'r');
       assert.equal(await focusId(page),'fallback-mode');assert.equal(saves,0);
       assert.equal(await page.locator('#fallback-mode').inputValue(),'auto');

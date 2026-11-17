@@ -586,7 +586,7 @@
         if (payload !== undefined) {
             headers["Content-Type"] = "application/json";
             options.method = "POST";
-            options.body = JSON.stringify(payload);
+            options.body = JSON.stringify({...payload,routing_revision:chatPageConfig.globalRouting?.revision,credential_revision:chatPageConfig.keySettingsRevision});
         }
         const response = await fetch(url, options);
         const data = await response.json();

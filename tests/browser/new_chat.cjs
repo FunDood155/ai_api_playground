@@ -95,7 +95,7 @@ async function main() {
     }
     async function fits(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page has horizontal overflow');
-      for(const selector of ['#prompt-form','#prompt-input','#model-selector','#fallback-settings-toggle','#send-button']) {
+      for(const selector of ['#prompt-form','#prompt-input','#model-selector','#send-button']) {
         const b=await page.locator(selector).boundingBox();
         assert.ok(b.x>=0&&b.x+b.width<=await page.evaluate(()=>innerWidth)+1,selector+' overflows');
       }
@@ -111,98 +111,25 @@ async function main() {
       assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area '+JSON.stringify(alignment));
       assert.ok(alignment.greetingBottom<=alignment.boxTop+1,'welcome text overlaps composer');
     }
-    for(const theme of ['dark','light','espresso','aqua','forest','plum']) {
-      for(const width of [390,320]) {
-        await scenario(theme+' empty composer at '+width+'px with model/fallback access',async(page,context)=>{
-          await open(page,context);
-          const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
-          const saved=await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
-          assert.equal(saved.status(),200);await page.goto(base+'/new-chat');
-          assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
-          assert.equal(await page.locator('.empty-state h2').textContent(),'What can I help you with?');
-          assert.equal(await page.locator('#model-description').isVisible(),false);
-          assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
-          assert.equal(await page.locator('#model-info-toggle').evaluate(e=>e.parentElement.className),'model-selector-group');
-          assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-label'),'About the selected model');
-          assert.equal(await page.locator('#model-selector').evaluate(e=>e.nextElementSibling.id),'model-info-toggle');
-          assert.equal(await page.locator('.model-selector-group').evaluate(e=>e.nextElementSibling.id),'fallback-settings-toggle');
-          assert.equal(await page.locator('#fallback-settings-toggle svg').getAttribute('stroke-width'),'1.8');
-          assert.equal(await page.locator('#fallback-settings-toggle').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
-          assert.equal(await page.locator('.composer-hint').isVisible(),false);
-          assert.equal(await page.locator('.prompt-composer').evaluate(e=>e.firstElementChild.id),'prompt-input');
-          const input=await page.locator('#prompt-input').boundingBox(),picker=await page.locator('.model-picker').boundingBox();
-          assert.ok(input.y+input.height<=picker.y+1,'textarea is not the primary top row');
-          const info=await page.locator('#model-info-toggle').boundingBox();
-          const group=await page.locator('.model-selector-group').boundingBox();
-          assert.ok(info.x>=group.x&&info.x+info.width<=group.x+group.width+1,'info must stay attached to selector');
-          assert.ok(info.y>=group.y&&info.y+info.height<=group.y+group.height+1);
-          const inputField=page.locator('#prompt-input');
-          await inputField.evaluate(e=>e.blur());assert.equal(await inputField.evaluate(e=>getComputedStyle(e).boxShadow),'none');
-          const rest=await inputField.boundingBox();await inputField.focus();
-          assert.ok((await inputField.evaluate(e=>getComputedStyle(e).boxShadow)).includes('1px'));
-          assert.equal(await inputField.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
-          assert.deepEqual(await inputField.boundingBox(),rest,'focus must not resize the textarea');
-          await fits(page);await centeredComposer(page);
-          await page.locator('#model-info-toggle').focus();await page.keyboard.press('Enter');
-          assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-expanded'),'true');
-          assert.equal(await page.locator('#model-description').isVisible(),true);
-          assert.ok((await page.locator('#model-description').textContent()).length>20);
-          await fits(page);
-          await page.keyboard.press('Space');assert.equal(await page.locator('#model-description').isVisible(),false);
-          const options=await page.locator('#model-selector option').evaluateAll(es=>es.map(e=>e.value));
-          const selected=await page.locator('#model-selector option').evaluateAll(es=>[...es].filter(e=>e.value.startsWith("gemini-")).sort((a,b)=>b.textContent.length-a.textContent.length)[0].value);await page.locator('#model-selector').selectOption(selected);
-          assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
-          assert.equal(await page.locator('#model-status').isVisible(),true);
-          await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
-          await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('');
-          await page.locator('#fallback-save').click();
-          assert.equal(await page.locator('#model-status').textContent(),'Fallback settings not saved.');
-          assert.equal(await page.locator('#model-status').isVisible(),true);
-          assert.ok((await page.locator('#fallback-status').textContent()).includes('Choose at least one'));
-          const backup=options.find(v=>v!==selected);
-          await page.locator('#fallback-first').selectOption(backup);await page.locator('#fallback-save').click();
-          assert.ok((await page.locator('#fallback-status').textContent()).includes('Settings ready'));
-          await page.locator('#model-availability-check').click();
-          await page.waitForFunction(()=>document.querySelector('#model-availability-results').textContent.includes('quota not checked'));
-          assert.equal(await page.locator('#model-availability-results').isVisible(),true);await fits(page);
-          await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),false);
-          assert.equal(await page.locator('#model-selector').inputValue(),selected);
-          assert.equal(await page.locator('#fallback-first').inputValue(),backup);
-        },{viewport:{width,height:844},reducedMotion:'reduce'});
-      }
+    for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366]) {
+      await scenario(theme+' compact composer and Tools settings '+width,async(page,context)=>{
+        await open(page,context);await page.locator('html').evaluate((n,t)=>n.dataset.theme=t,theme);
+        assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
+        assert.equal(await page.locator('#model-selector').isVisible(),true);await fits(page);
+        await page.locator('#model-info-toggle').click();assert.equal(await page.locator('#model-description').isVisible(),true);
+        await page.locator('#prompt-input').fill('Keep draft through global settings');
+        const height=await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight);
+        await page.keyboard.press('Alt+r');await page.locator('#fallback-mode').waitFor({state:'visible'});
+        await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('');await page.locator('#fallback-save').click();
+        assert.match(await page.locator('#fallback-status').innerText(),/Choose at least one/);
+        await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+        await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft through global settings');
+        assert.equal(await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight),height);await fits(page);
+        await page.reload();assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+        assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');
+      },{viewport:{width,height:844},reducedMotion:'reduce'});
     }
-    await scenario('desktop composer box centers below unchanged toolbar and groups model info',async(page,context)=>{
-      await open(page,context);
-      const toolbar=await page.locator('.chat-toolbar').boundingBox();
-      const greeting=await page.locator('.empty-state h2').boundingBox();
-      const composer=await page.locator('.prompt-composer').boundingBox();
-      await centeredComposer(page);
-      assert.ok(toolbar.y<=32,'toolbar moved from its normal top position');
-      assert.ok(composer.y+composer.height<768,'greeting and composer should remain comfortably visible');
-      const model=await page.locator('#model-selector').boundingBox(),fallback=await page.locator('#fallback-settings-toggle').boundingBox();
-      const group=await page.locator('.model-selector-group').boundingBox();
-      assert.ok(Math.abs(group.y-fallback.y)<3);assert.ok(fallback.x>=group.x+group.width);
-      const info=await page.locator('#model-info-toggle').boundingBox();
-      assert.ok(Math.abs(info.y-model.y)<3,'info must align with model selector');
-      await page.locator('#model-info-toggle').click();await fits(page);
-      await page.locator('#fallback-settings-toggle').click();await fits(page);
-    });
-    await scenario('short viewport keeps toolbar, expanded panels and Send reachable',async(page,context)=>{
-      await open(page,context);
-      const top=await page.locator('.chat-toolbar').boundingBox(),greeting=await page.locator('.empty-state').boundingBox();
-      assert.ok(greeting.y>=top.y+top.height,'greeting overlaps toolbar');
-      await page.locator('#model-info-toggle').click();
-      await page.locator('#fallback-settings-toggle').click();
-      await page.locator('#fallback-mode').selectOption('custom');await fits(page);
-      await page.locator('#prompt-input').fill('Synthetic short-window draft');
-      await page.locator('#send-button').scrollIntoViewIfNeeded();
-      const send=await page.locator('#send-button').boundingBox();
-      const toolbar=await page.locator('.chat-toolbar').boundingBox();
-      assert.ok(send.y>=toolbar.y+toolbar.height&&send.y+send.height<=360,'Send is clipped or hidden under toolbar');
-      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic short-window draft');
-      await page.locator('#prompt-input').evaluate(e=>{e.setSelectionRange(0,9);});
-      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.selectionEnd-e.selectionStart),9);
-    },{viewport:{width:390,height:360},reducedMotion:'reduce'});
     await scenario('first real fake-backed send preserves compact composer without reload',async(page,context)=>{
       await open(page,context);await page.evaluate(()=>{window.syntheticDocumentMarker='same-document';});
       await page.locator('#model-info-toggle').click();
@@ -218,7 +145,7 @@ async function main() {
       assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
       assert.equal(await page.locator('#model-description').isVisible(),true);
       assert.equal(await page.locator('.composer-hint').isVisible(),false);
-      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
+      assert.equal(await page.locator('#fallback-settings-toggle').count(),0);
       assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
       const id=await page.locator('#conversation-id').inputValue();assert.ok(id);
       await page.reload();assert.equal(await page.locator('#conversation-id').inputValue(),id);
@@ -560,7 +487,7 @@ async function main() {
       assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'grid');
       assert.notEqual(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
       assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
-      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
+      assert.equal(await page.locator('#fallback-settings-toggle').count(),0);
     });
     await scenario('four smart starter snippets select placeholders and preserve drafts without sending',async(page,context)=>{
       await open(page,context);

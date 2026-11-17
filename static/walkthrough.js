@@ -37,7 +37,7 @@
     const composer = document.getElementById("prompt-input");
     const model = document.getElementById("model-selector");
     const fallback = document.getElementById("fallback-settings");
-    const fallbackToggle = document.getElementById("fallback-settings-toggle");
+    const fallbackToggle = document.getElementById("tools-toggle");
     const account = document.getElementById("account-trigger");
     const menu = document.getElementById("account-menu");
     const accessState = new Map();
@@ -50,6 +50,7 @@
         search: () => [search],
         composer: () => [composer, document.getElementById("send-button")],
         model: () => [model],
+        tools: () => [fallbackToggle],
         fallback: () => [fallbackToggle, ...fallback.querySelectorAll("select")],
         account: () => [account]
     };
@@ -57,7 +58,7 @@
     function targets() { return (interactionTargets[interaction()]?.() || []).filter(Boolean); }
     function readRegions() {
         if (interaction() === "scroll" || interaction() === "search") return [scrollList];
-        if (interaction() === "fallback" && !fallback.hidden) return [fallback];
+        if (interaction() === "fallback" && fallback.open) return [fallback];
         if (interaction() === "account" && !menu.hidden) return [menu];
         return [];
     }
@@ -126,6 +127,7 @@
             fallback.querySelectorAll("select").forEach((select, number) => { select.value = stepState.values[number]; });
             setFallbackControls();
             setFallbackPanelOpen(stepState.open);
+            if(!stepState.open)window.tarvxTools?.close(false);
             fallback.classList.remove("tour-inspection-panel");
             scheduleComposerAlignment();
         }
@@ -146,7 +148,7 @@
             }
             if (interaction() === "model") stepState.model = model.value;
             if (interaction() === "fallback") {
-                Object.assign(stepState, {values:Array.from(fallback.querySelectorAll("select"), select => select.value), open:!fallback.hidden});
+                Object.assign(stepState, {values:Array.from(fallback.querySelectorAll("select"), select => select.value), open:fallback.open});
                 fallback.classList.add("tour-inspection-panel");
             }
             if (interaction() === "account") stepState.hidden = menu.hidden;
@@ -164,12 +166,13 @@
         if (!mode || adjustingLayout || card.contains(event.target)) return;
         if (mode !== "step" || working || !onTarget(event.target)) { block(event);return; }
         const kind = interaction();
+        if(kind === "tools"){block(event);errorText.textContent="Models & Fallback is in Tools. Close this preview to review and save global settings.";}
         if (kind === "scroll") { block(event);scrollList.focus({preventScroll:true}); }
         if (kind === "new-chat" || (kind === "composer" && event.target.closest("#send-button"))) {
             block(event);errorText.textContent = warning || "Tour preview only. Your draft is kept and chat actions resume when you leave the tour.";
         }
         if (kind === "fallback" && fallbackToggle.contains(event.target)) {
-            block(event);setFallbackPanelOpen(fallback.hidden);schedulePosition();
+            block(event);setFallbackPanelOpen(!fallback.open);schedulePosition();
         }
         if (kind === "account") schedulePosition();
     }
@@ -364,7 +367,7 @@
             };
         }
         const exposedPanel = interaction() === "account" && !menu.hidden ? menu
-            : interaction() === "fallback" && !fallback.hidden ? fallback : null;
+            : interaction() === "fallback" && fallback.open ? fallback : null;
         if (exposedPanel) {
             const box = exposedPanel.getBoundingClientRect();
             rect = {left:Math.min(rect.left, box.left), right:Math.max(rect.right, box.right),
@@ -380,7 +383,7 @@
             height: Math.max(0, Math.min(height - top - 2, rect.bottom - top + 4)) + "px"});
         let anchor = rect;
         if (interaction() === "composer") anchor = composer.getBoundingClientRect();
-        if (interaction() === "fallback" && !fallback.hidden) {
+        if (interaction() === "fallback" && fallback.open) {
             const field = targets().includes(document.activeElement) && document.activeElement.matches("select")
                 ? document.activeElement : fallback.querySelector("select");
             anchor = field.getBoundingClientRect();

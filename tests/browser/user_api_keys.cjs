@@ -28,17 +28,17 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   assert.equal(await page.locator('#prompt-input').inputValue(),'Preserve my draft');
  });
  await scenario('historical disabled primary remains visible as unavailable and cannot send',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.locator('#model-selector').selectOption(Q);await page.waitForFunction(()=>!modelSaving);
+  await open(page);await page.locator('#api-keys-close').click();await page.locator('#model-selector').selectOption(Q);await page.locator('#tarvx-confirm[open] [data-confirm-accept]').click();await page.waitForFunction(()=>!modelSaving&&!fallbackSaving);
   await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();await mode(page,'GroqCloud','Disable');await page.locator('#api-keys-close').click();await page.reload();
   assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.match(await page.locator('#model-selector option:checked').innerText(),/Unavailable/);await page.locator('#prompt-input').fill('Blocked draft');assert(await page.locator('#send-button').isDisabled());
  });
  await scenario('Automatic recipients and sources stay visible before sending without closing workspace',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
-  await page.locator('#fallback-settings-toggle').click();const summary=page.locator('#provider-note');assert(await summary.isVisible());const preview=await summary.innerText();assert(preview.indexOf('GPT-OSS 20B')<preview.indexOf('Nemotron'));assert.match(preview,/TARVX Key.*Cross-provider/s);await page.locator('#prompt-input').fill('Private draft');assert.equal(await page.locator('#prompt-input').inputValue(),'Private draft');
+  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
+  await page.evaluate(()=>revealOpenFallbackPanel());await page.locator('#tools-close').click();await page.locator('#route-details > summary').click();const summary=page.locator('#provider-note');assert(await summary.isVisible());const preview=await summary.innerText();assert(preview.indexOf('GPT-OSS 20B')<preview.indexOf('Nemotron'));assert.match(preview,/TARVX Key.*Cross-provider/s);await page.locator('#prompt-input').fill('Private draft');assert.equal(await page.locator('#prompt-input').inputValue(),'Private draft');
  });
  await scenario('confirmed Automatic send persists exactly one user prompt and reply',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
-  await page.locator('#prompt-input').fill('Approved automatic send');await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert.equal(await page.locator('.ai-message').count(),2);
+  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.locator('#fallback-mode').selectOption('auto');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackDirty);
+  await page.locator('#tools-close').click();await page.locator('#prompt-input').fill('Approved automatic send');await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert.equal(await page.locator('.ai-message').count(),2);
  });
  await scenario('other-tab key revision blocks stale send before provider call',async page=>{
   await open(page);await page.locator('#api-keys-close').click();await page.evaluate(async()=>{const state=await(await fetch('/account/api-keys')).json();await fetch('/account/api-keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({provider:'groq',action:'mode',mode:'disabled',revision:state.revision})});});

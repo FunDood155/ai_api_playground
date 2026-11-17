@@ -231,3 +231,20 @@ audio permission/Cancel behavior, app-key absence, quotas and unknown outcomes. 
 provider credentials, production SQL permissions and live endpoints are unverified by
 offline mocks. No new providers, paid models, donations, deployments or live resources
 are part of this feature.
+
+## MODEL_01 global chat routing
+
+Future ordinary chat sends now use the account-wide **Tools → Models & Fallback**
+configuration, not conversation defaults. Its selected maximum is 3 (default) or 6
+**total** sequential attempts including the primary; Off remains exactly one.
+The nine-model catalog and static eligible priority are unchanged. Profile links to
+this shared editor instead of offering a second unversioned preferences form.
+
+Global CAS saves and sends bind both the account routing revision and this feature's
+credential revision. Changing credentials invalidates recipient reviews, one-send
+Dropbox grants and Auto Repeat routing; explicitly review/save the resulting plan.
+Unavailable Custom recipients are not silently removed, and a failed My Key text
+request still never substitutes TARVX's key for that provider. Speech retains its
+existing independent credential/capability policy. Read [global fallback](model-fallback.md)
+for the migration, compatibility limits, safe errors and local acceptance checks;
+older three-attempt/new-chat-only descriptions are superseded by MODEL_01.

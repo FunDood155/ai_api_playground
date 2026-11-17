@@ -234,6 +234,46 @@
         <header><h2 id="tools-heading">Tools</h2><button type="button" id="tools-stop-header" hidden>Stop</button><button type="button" id="tools-close" aria-label="Close Tools">×</button></header>
         <p id="tools-settings-status" role="status">Loading settings…</p>
         <button type="button" id="tools-reload" hidden>Reload settings</button>
+                <details id="fallback-settings" class="fallback-settings"><summary>Models &amp; Fallback</summary><p>Global settings for all future conversation sends. Primary: <strong id="global-primary-label"></strong></p>
+                    <p class="fallback-explanation">Custom sends owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared limits. Failed attempts may consume quota. Avoid confidential or personal data.</p>
+                    <label for="fallback-mode">If the preferred model fails</label>
+                    <select id="fallback-mode">
+                        <option value="auto">Automatic backups (default)</option>
+                        <option value="custom">Custom backup order</option>
+                        <option value="off">No fallback</option>
+                    </select>
+
+                    <label for="fallback-max-attempts">Maximum total model attempts (including primary)</label>
+                    <select id="fallback-max-attempts"><option value="3">3 total attempts</option><option value="6">6 total attempts</option></select>
+                    <div id="custom-fallback-list" hidden>
+                    {% for slot in range(5) %}{% set slot_id = ['fallback-first','fallback-second','fallback-third','fallback-fourth','fallback-fifth'][slot] %}
+                        <label for="{{ slot_id }}">Backup {{ slot + 1 }}{{ ' (optional)' if slot else '' }}</label>
+                        <select id="{{ slot_id }}" data-fallback-slot>
+                            <option value="">{{ 'Choose a model' if slot == 0 else 'No backup in this slot' }}</option>
+                            {% if slot < fallback_models|length and fallback_models[slot] not in selectable_model_labels %}<option value="{{ fallback_models[slot] }}" disabled>Unavailable saved backup — review</option>{% endif %}
+                            {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
+                        </select>
+                    {% endfor %}
+                    </div>
+
+                    <p id="fallback-order-preview" class="fallback-order-preview"></p>
+
+                    <p class="fallback-explanation">
+                        The primary is tried first. Custom uses only your ordered backups
+                        for eligible failures. Automatic uses the eligible static priority across providers. The preferred
+                        selection never changes; replies show the model that answered.
+                    </p>
+
+                    <div class="fallback-controls">
+                        <button type="button" id="fallback-save">Save global settings</button>
+                        <button type="button" id="model-availability-check">
+                            Check model availability
+                        </button>
+                    </div>
+
+                    <p>Attempts are sequential; six may take longer and consume more quota. Availability checks do not confirm quota.</p><button type="button" id="global-routing-reload">Reload saved global settings</button><p id="fallback-status" role="status" aria-live="polite"></p>
+                    <div id="model-availability-results" aria-live="polite"></div>
+                </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
             <p class="tools-hint">One click sends once. Your composer draft stays untouched.</p>
             <div id="quick-prompt-list"></div>
@@ -706,54 +746,7 @@
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
 
-                <section id="fallback-settings" class="fallback-settings" hidden
-                         aria-label="Model fallback settings">
-                    <p class="fallback-explanation">Custom sends owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared limits. Failed attempts may consume quota. Avoid confidential or personal data.</p>
-                    <label for="fallback-mode">If the preferred model fails</label>
-                    <select id="fallback-mode">
-                        <option value="auto">Automatic backups (default)</option>
-                        <option value="custom">Custom backup order</option>
-                        <option value="off">No fallback</option>
-                    </select>
 
-                    <div id="custom-fallback-list" hidden>
-                        <label for="fallback-first">First backup</label>
-                        <select id="fallback-first">
-                            {% if fallback_models|length > 0 and fallback_models[0] not in selectable_model_labels %}<option value="{{ fallback_models[0] }}" disabled>Review unavailable saved backup</option>{% endif %}
-                            <option value="">Choose a model</option>
-                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
-                            <option value="{{ model_id }}">{{ info.label }}</option>
-                            {% endfor %}
-                        </select>
-
-                        <label for="fallback-second">Second backup (optional)</label>
-                        <select id="fallback-second">
-                            {% if fallback_models|length > 1 and fallback_models[1] not in selectable_model_labels %}<option value="{{ fallback_models[1] }}" disabled>Review unavailable saved backup</option>{% endif %}
-                            <option value="">No second backup</option>
-                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
-                            <option value="{{ model_id }}">{{ info.label }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-
-                    <p id="fallback-order-preview" class="fallback-order-preview"></p>
-
-                    <p class="fallback-explanation">
-                        The primary is tried first. Custom uses only your ordered backups
-                        for eligible failures. Automatic uses the eligible static priority across providers. The preferred
-                        selection never changes; replies show the model that answered.
-                    </p>
-
-                    <div class="fallback-controls">
-                        <button type="button" id="fallback-save">Save fallback settings</button>
-                        <button type="button" id="model-availability-check">
-                            Check model availability
-                        </button>
-                    </div>
-
-                    <p id="fallback-status" role="status" aria-live="polite"></p>
-                    <div id="model-availability-results" aria-live="polite"></div>
-                </section>
 
                 <textarea
                     id="prompt-input"
@@ -786,12 +779,7 @@
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span class="model-info-label">Model details</span>
                         </button>
                     </div>
-                    <button type="button" id="fallback-settings-toggle"
-                            aria-controls="fallback-settings"
-                            aria-expanded="false">
-                        <span class="fallback-label-full">Fallback settings</span>
-                        <span class="fallback-label-compact"><svg class="fallback-settings-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.5 2.4 1.4.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.4.8L14 21h-4l-.5-2.4-1.4-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.8 10l2-3.4 2.3.8 1.4-.8L10 3Z"/><circle cx="12" cy="12" r="3"/></svg> Fallback</span>
-                    </button>
+
                 </div>
                 <div class="prompt-assistance" aria-label="Prompt assistance">
                     <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
@@ -849,8 +837,8 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports one or two ordered backups across the nine text models. Automatic uses the eligible static priority across providers.</li>
-                <li>Optionally configure fallback choices.</li>
+                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic uses the eligible static priority across providers.</li>
+                <li>Open Tools → Models &amp; Fallback to review and save account-wide choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
             </ol>
@@ -863,7 +851,7 @@
             <h3>Export</h3>
             <p>Once a conversation exists, use Export to choose the available content and format.</p>
             <h3>Dashboard &amp; preferences</h3>
-            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance and new-chat defaults.</p>
+            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance. Account-wide model settings live in Tools → Models &amp; Fallback.</p>
             <h3>Keyboard shortcuts</h3>
             <p>Use Tools → Keyboard Shortcuts or <kbd>Alt</kbd> + <kbd>/</kbd> to open the shortcuts guide. In the composer, <kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line.</p>
             <h3>Use AI output with care</h3>
@@ -965,6 +953,8 @@
         "automaticBackupOrder": auto_backup_order,
         "fallbackMode": fallback_mode,
         "fallbackModels": fallback_models,
+        "globalRouting": global_routing_state,
+        "globalRoutingError": global_routing_error,
         "tour": tour,
         "tourEndpoint": url_for("walkthrough_status"),
         "welcomeMessages": welcome_messages,

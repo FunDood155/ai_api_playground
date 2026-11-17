@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from exchange_fixture import ExchangeDatabase
-from support import load_test_app
+from support import load_test_app, routing_fields
 
 
 class ExchangeEditTests(TestCase):
@@ -43,10 +43,10 @@ class ExchangeEditTests(TestCase):
 
     def post(self, action="", cid=1, client=None, **payload):
         return (client or self.user).post(f"/conversation/{cid}/regeneration{action}",
-                                         json=payload, headers={"X-CSRF-Token": "test-token"})
+                                         json={**routing_fields(self.module,client=client or self.user),**payload}, headers={"X-CSRF-Token": "test-token"})
 
     def send(self, prompt, cid=1, client=None):
-        response = (client or self.user).post("/", data={"conversation_id": cid, "prompt": prompt,
+        response = (client or self.user).post("/", data={**routing_fields(self.module,client=client or self.user),"conversation_id": cid, "prompt": prompt,
             "csrf_token": "test-token", "model_id": "gemini-3.6-flash"})
         self.assertEqual(response.status_code, 200, response.json)
         pid = int(response.json["user_message_id"])
@@ -154,7 +154,7 @@ class ExchangeEditTests(TestCase):
         pid, aid = self.send("keep this pair")
         self.module.client.chats.create.side_effect = None
         self.module.client.chats.create.return_value.send_message.return_value = SimpleNamespace(text="")
-        failure = self.user.post("/", data={"conversation_id": 1, "prompt":"failed standalone",
+        failure = self.user.post("/", data={**routing_fields(self.module),"conversation_id": 1, "prompt":"failed standalone",
             "csrf_token":"test-token", "model_id":"gemini-3.6-flash"}).json
         self.assertEqual(failure["outcome"], "failed")
         failed = failure["user_message_id"]
@@ -208,7 +208,7 @@ class ExchangeEditTests(TestCase):
                 self.assertEqual(self.post("/delete", prompt_id=pid).status_code, 409)
                 self.assertEqual(self.post(answer_id=aid, request_id=str(uuid4())).status_code, 409)
                 self.assertEqual(self.post(cid=2, answer_id=other_ai, request_id=str(uuid4())).status_code, 409)
-                self.assertEqual(self.user.post("/", data={"conversation_id": 1, "prompt":"blocked",
+                self.assertEqual(self.user.post("/", data={**routing_fields(self.module),"conversation_id": 1, "prompt":"blocked",
                     "csrf_token":"test-token"}).json["error_code"], "request_in_progress")
                 self.send("allowed other chat", 2)
             finally:

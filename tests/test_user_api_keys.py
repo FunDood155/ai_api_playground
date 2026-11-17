@@ -368,7 +368,7 @@ class OwnerRoutingIntegration(TestCase):
         user=self.module.app.test_client()
         with user.session_transaction() as session:session.update(user_id=1,dashboard_csrf='test-token')
         service=self.module.key_service;old=service.read(1).revision
-        body=dict(cid=1,file_id=fid,expected_project_id=None,prompt='Question',order=['gemini-3.6-flash'],consent=True,credential_revision=old)
+        body=dict(routing_revision=1,cid=1,file_id=fid,expected_project_id=None,prompt='Question',order=['gemini-3.6-flash'],consent=True,credential_revision=old)
         headers={'X-CSRF-Token':'test-token'}
         granted=user.post('/workspace/grant',json=body,headers=headers)
         self.assertEqual(granted.status_code,200,granted.json)
@@ -376,7 +376,7 @@ class OwnerRoutingIntegration(TestCase):
         self.assertEqual(user.post('/workspace/grant',json=body,headers=headers).status_code,409)
         with patch.object(self.module,'create_conversation_chat') as outbound:
             result=user.post('/',data=dict(conversation_id='1',model_id='gemini-3.6-flash',prompt='Question',
-                workspace_grant=granted.json['grant'],credential_revision=service.read(1).revision),headers=headers)
+                workspace_grant=granted.json['grant'],routing_revision='1',confirmed_models=['gemini-3.6-flash'],credential_revision=service.read(1).revision),headers=headers)
             self.assertEqual(result.status_code,409,result.json);outbound.assert_not_called()
         self.assertTrue(fixture.grants[granted.json['grant']]['used'])
         self.assertEqual(self.db.records['messages'],[])

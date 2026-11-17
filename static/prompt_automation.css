@@ -46,3 +46,12 @@
 #tools-sidebar .export-menu > summary{display:list-item;list-style-type:disclosure-closed;list-style-position:inside;}
 #tools-sidebar .export-menu[open] > summary{list-style-type:disclosure-open;}
 #tools-sidebar .export-menu > summary::-webkit-details-marker{display:inline;}
+
+/* MODEL_01: the existing Tools drawer contains the only fallback editor. */
+#tools-sidebar #fallback-settings { min-width:0; display:block; border:0; border-top:1px solid var(--border); border-radius:0; margin:0; background:transparent; }
+#tools-sidebar #fallback-settings :is(select,button) { max-width:100%; min-width:0; }
+#tools-sidebar #fallback-settings select { display:block; width:100%; margin:5px 0 12px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:9px; }
+#tools-sidebar #fallback-settings [hidden] { display:none; }
+#tools-sidebar #fallback-settings p { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+#tools-sidebar #fallback-settings .fallback-controls { display:flex; gap:8px; flex-wrap:wrap; }
+#tools-sidebar #fallback-settings .fallback-explanation { color:var(--muted); }

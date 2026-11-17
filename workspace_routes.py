@@ -106,10 +106,10 @@ def install_workspaces(app,service,database,exporter):
             projects=service().rpc(session['user_id'],'overview')['projects']
             if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
         # Existing conversations remain independent; this explicitly creates an empty chat.
-        preferences=safe_preferences(get_account(database(),session['user_id']))
-        keys=current_app.extensions.get('user_keys')
-        if keys:
-            keys.current().order(preferences['model'],preferences['mode'],preferences['backups'])
+        from global_routing import RoutingError
+        try:route,keys,order=current_app.extensions['global_routing'].current(session['user_id'])
+        except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
+        preferences=dict(model=route['primary'],mode=route['mode'],backups=route['backups'])
         result=database().table('conversations').insert(dict(user_id=session['user_id'],title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])).execute()
         cid=result.data[0]['id']
         try:
@@ -180,20 +180,27 @@ def install_workspaces(app,service,database,exporter):
         snapshot=keys.current() if keys else None
         if snapshot and (snapshot.installed or 'credential_revision' in data) and data.get('credential_revision')!=snapshot.revision:
             raise WorkspaceError('Key settings changed. Review one-time recipients again.',409)
-        resolver=snapshot.order if snapshot else resolve_model_attempts
-        order=resolver(conversation.get('model_id'),conversation.get('fallback_mode') or 'auto',conversation.get('fallback_models'))
-        if snapshot:
-            from user_api_keys import consent_prompt
-            prompt=consent_prompt(prompt,snapshot.revision)
+        from global_routing import RoutingError
+        global_service=current_app.extensions['global_routing']
+        try:route, route_keys, order=global_service.current(session['user_id'])
+        except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
+        if data.get('credential_revision')!=route_keys.revision:
+            raise WorkspaceError('Key settings changed. Review one-time recipients again.',409)
+        if type(data.get('routing_revision')) is not int or data['routing_revision']!=route['revision']:
+            raise WorkspaceError('Global model settings changed. Review one-time recipients again.',409)
+        from user_api_keys import consent_prompt
+        prompt=consent_prompt(prompt,[route_keys.revision,route['revision']])
         if data.get('order')!=order:raise WorkspaceError('The recipient chain changed. Review the exact model order again.',409)
         project=service().rpc(session['user_id'],'overview',cid=cid).get('project_id')
         if data.get('expected_project_id')!=project:raise WorkspaceError('Conversation project changed. Review file consent again.',409)
         row=service().file(session['user_id'],data.get('file_id'),cid=cid)
         parsed=inspect_file(service().bytes(session['user_id'],row),row['name'],row['mime'])
         if not parsed['extractable']:raise WorkspaceError(parsed['reason'],400)
+        try:global_service.verify(session['user_id'],route,route_keys.revision)
+        except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
         token=str(uuid4())
         service().rpc(session['user_id'],'grant_create',id=token,cid=cid,file_id=row['id'],file_version=row['version'],file_sha=row['sha256'],expected_project_id=project,order=order,prompt_sha=digest(prompt))
-        return jsonify(grant=token,name=row['name'],expires_in=300,order=order,revision=snapshot.revision if snapshot else None)
+        return jsonify(grant=token,name=row['name'],expires_in=300,order=order,revision=route_keys.revision,routing_revision=route['revision'])
 
     @app.post('/workspace/export/<int:conversation_id>')
     @protected

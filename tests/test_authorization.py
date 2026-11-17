@@ -234,16 +234,14 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(self.db.records['messages'][-1]['status'],'pending')
         self.assertEqual(response.json['outcome'],'unknown')
 
-    def test_settings_race_stops_before_prompt_insert(self):
-        def lose_owner(query):
-            if query.name == 'conversations' and query.updates:
-                self.db.records['conversations'][0]['user_id'] = 2
-        self.db.before_execute = lose_owner
+    def test_conversation_override_stops_before_prompt_insert(self):
+        before=deepcopy(self.db.records)
         other_model = next(mid for mid in self.module.MODEL_LABELS if mid != 'gemini-3.6-flash')
         with patch.object(self.module, 'create_conversation_chat') as provider:
             response = self.post('/', dict(conversation_id=1, prompt='stale', model_id=other_model))
-            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.status_code, 409)
             provider.assert_not_called()
+        self.assertEqual(self.db.records,before)
         self.assertFalse(any(q.name == 'messages' for q in self.db.queries))
 
     def test_new_conversation_returned_id_is_rechecked(self):

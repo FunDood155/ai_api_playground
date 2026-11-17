@@ -7,7 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from regeneration_fixture import RegenerationDatabase
-from support import load_test_app
+from support import load_test_app, routing_fields
 from test_authorization import IsolationDatabase
 
 
@@ -50,7 +50,7 @@ class RegenerationTests(TestCase):
 
     def post(self, cid=1, aid=11, rid=None, client=None, **extra):
         return (client or self.user).post(f"/conversation/{cid}/regeneration",
-            json={"answer_id": aid, "request_id": rid or str(uuid4()), **extra},
+            json={"routing_revision":routing_fields(self.module,client=client or self.user)["routing_revision"],"credential_revision":routing_fields(self.module,client=client or self.user)["credential_revision"],"answer_id": aid, "request_id": rid or str(uuid4()), **extra},
             headers={"X-CSRF-Token": "test-token"})
 
     def status(self, cid=1, rid=None):
@@ -62,7 +62,7 @@ class RegenerationTests(TestCase):
                               headers={"X-CSRF-Token": "test-token"})
 
     def send(self, cid, prompt="follow-up", client=None):
-        return (client or self.user).post("/", data={"conversation_id": cid, "prompt": prompt,
+        return (client or self.user).post("/", data={**routing_fields(self.module),"conversation_id": cid, "prompt": prompt,
                                                      "csrf_token": "test-token", "model_id": "gemini-3.6-flash"})
 
     def test_versions_and_frozen_provider_context(self):

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import timedelta
 from html.parser import HTMLParser
+from support import routing_fields
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -125,11 +126,13 @@ class SecurityRouteTests(unittest.TestCase):
             self.token = s['dashboard_csrf']
 
     def post(self, url, data=None, **kwargs):
-        return self.client.post(url, data={'csrf_token': self.token, **(data or {})}, **kwargs)
+        snapshot={}
+        if url=='/':snapshot=routing_fields(self.module)
+        return self.client.post(url, data={'csrf_token': self.token, **snapshot, **(data or {})}, **kwargs)
 
     def test_all_post_endpoints_in_audit(self):
         self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if 'POST' in r.methods}, {
-            'user_key_settings',
+            'user_key_settings', 'global_model_settings', 'workspace_project_delete',
             'home', 'register', 'login', 'logout', 'generate_conversation_title', 'dashboard_profile_update', 'walkthrough_status', 'save_personalization', 'improve_prompt', 'conversation_tools', 'support_context', 'submit_support', 'read_aloud', 'transcribe_audio',
             'set_conversation_model', 'set_conversation_fallback', 'export_conversation', 'rename_conversation', 'delete_conversation',
             'workspace_action', 'workspace_start_chat', 'workspace_upload', 'workspace_delete_file', 'workspace_response', 'workspace_grant', 'workspace_export',
@@ -187,7 +190,7 @@ class SecurityRouteTests(unittest.TestCase):
         chat = Mock()
         chat.send_message.return_value = SimpleNamespace(text='**Safe reply**', model_version='offline', usage_metadata=None)
         with patch.object(self.module, 'create_conversation_chat', return_value=chat):
-            response = self.client.post('/', data={'prompt': 'hello', 'conversation_id': '1', 'model_id': 'gemini-3.6-flash'}, headers={'X-CSRF-Token': self.token})
+            response = self.client.post('/', data={**routing_fields(self.module),'prompt': 'hello', 'conversation_id': '1', 'model_id': 'gemini-3.6-flash'}, headers={'X-CSRF-Token': self.token})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json['ai_message'], '**Safe reply**')
         chat.send_message.assert_called_once()
@@ -202,8 +205,8 @@ class SecurityRouteTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in self.db.records['conversations']], [2])
 
     def test_valid_model_and_fallback_changes_and_ownership(self):
-        self.assertEqual(self.post('/conversation/1/model', {'model_id': 'gemini-3.6-flash'}).status_code, 200)
-        self.assertEqual(self.post('/conversation/1/fallback', {'fallback_mode': 'auto'}).status_code, 200)
+        self.assertEqual(self.post('/conversation/1/model', {'model_id': 'gemini-3.6-flash'}).status_code, 409)
+        self.assertEqual(self.post('/conversation/1/fallback', {'fallback_mode': 'auto'}).status_code, 409)
         self.assertEqual(self.post('/conversation/2/model', {'model_id': 'gemini-3.6-flash'}).status_code, 404)
         self.assertEqual(self.post('/conversation/2/fallback', {'fallback_mode': 'off'}).status_code, 404)
 

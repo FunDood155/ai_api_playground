@@ -104,7 +104,7 @@
         // Leave the draft editable. Its Send path is separately gated as well.
         if (active) {
             disabled($('send-button'),true);
-            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-save')]
+            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts'), $('fallback-save')]
                 .filter(Boolean).forEach(n => { disabled(n,true); });
         }
         if (!navigator.locks && ready) say('Auto Repeat needs browser tab coordination (Web Locks). Quick Prompts remain available.');
@@ -216,6 +216,7 @@
         else if (!job.driving) finish(job,reason);
         schedule();
     }
+    document.addEventListener('tarvx-routing-settings-changed',()=>stopRun('Stopped — global model settings changed; review before restarting.'));
     document.addEventListener('tarvx-key-settings-changed',()=>stopRun('Stopped — key settings changed; review recipients before starting again.'));
     stop.addEventListener('click', () => stopRun());outsideStop.addEventListener('click', () => stopRun());headerStop.addEventListener('click', () => stopRun());
     async function awaitSendGate(job) {
@@ -294,7 +295,7 @@
     });
     // Mutating chat/model controls cannot interleave during the entire sequence,
     // including retry countdowns and Armed. Draft text itself remains editable.
-    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-save, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
+    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-third, #fallback-fourth, #fallback-fifth, #fallback-max-attempts, #fallback-save, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
     for (const name of ['click','change','submit']) document.addEventListener(name,event => {
         if (!run) return;
         if (event.target.closest(mutationControls) || (name==='submit' && event.target.id==='prompt-form')) {

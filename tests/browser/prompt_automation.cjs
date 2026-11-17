@@ -60,7 +60,7 @@ async function main() {
       const response=await page.evaluate(async data=>(await fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).status,
         {quick_prompts:quick,auto_repeat:{prompt,count,retry_once:retry}});
       assert.equal(response,200);await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
-      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
     }
     async function saved(route,extra={}) {
@@ -102,7 +102,7 @@ async function main() {
         const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);
         assert.equal(await page.locator('#user-prompt-navigation').isVisible(),false);
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-open-'+width+'.png')});
-        await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+        await page.locator('#tools-auto-section').locator('summary').click();
         await page.locator('#auto-repeat-start').scrollIntoViewIfNeeded();
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-auto-'+width+'.png')});
@@ -185,7 +185,7 @@ async function main() {
       await page.locator('#auto-repeat-stop').click();await saved(held);await statusIs(page,'Stopped');assert.equal(await page.locator('#prompt-input').inputValue(),'Editable draft');
     });
     await scenario('New Chat stages, binds only to confirmed saved first chat, then Smart Starts',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-count').fill('1');await page.locator('#auto-repeat-save').click();
       await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
@@ -253,7 +253,7 @@ async function main() {
       cookies=null;
     });
     await scenario('New Chat config save failure after original reply prevents automated sends',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-save').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       let held;const posts=await mockPosts(page,async route=>{held=route;});await page.route('**/conversation/987653/tools',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Setup required"}'}));
       await page.locator('#prompt-input').fill('First');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);

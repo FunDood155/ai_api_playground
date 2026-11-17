@@ -414,11 +414,8 @@ async function main() {
       const options=await page.locator('#model-selector option').evaluateAll(nodes=>nodes.map(node=>node.value));
       await page.locator('#model-selector').selectOption(options.find(value=>value!==original));
       await action(page,'Next').click();assert.equal(await page.locator('#model-selector').inputValue(),original);
-      await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
-      await page.locator('#fallback-mode').selectOption('custom');
-      await page.locator('#fallback-save').evaluate(node=>node.click());
-      await page.locator('#model-availability-check').evaluate(node=>node.click());
-      await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),false);
+      await page.locator('#tools-toggle').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+      assert.match(await dialog(page).innerText(),/Close this preview.*global settings/s);
       await action(page,'Next').click();assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
       assert.deepEqual(mutations,[]);
       await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
@@ -452,8 +449,8 @@ async function main() {
         await action(page,'Next').click();await page.locator('#prompt-input').click();
         await page.locator('#prompt-input').fill('Mobile tour draft');await page.keyboard.press('Enter');
         await action(page,'Next').click();await page.locator('#model-selector').focus();await page.keyboard.press('ArrowDown');
-        await action(page,'Next').click();await page.locator('#fallback-settings-toggle').click();
-        await page.locator('#fallback-mode').selectOption('off');
+        await action(page,'Next').click();await page.locator('#tools-toggle').click();
+        assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         await action(page,'Next').click();await page.locator('#account-trigger').click();
         assert.equal(await page.locator('#account-menu').isVisible(),true);
         assert.deepEqual(mutations,[]);await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
@@ -636,7 +633,7 @@ async function main() {
           assert.ok(box.x>=0&&box.x+box.width<=320&&box.y>=0&&box.y+box.height<=300,'card clipped');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
           assert.equal(await page.locator('#walkthrough-spotlight').isVisible(),true);
-          await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-dialog')||document.activeElement.matches('.conversation-list,.new-chat,#conversation-search,#prompt-input,#send-button,#model-selector,#fallback-settings-toggle,#fallback-settings select,#account-trigger')),true);
+          await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-dialog')||document.activeElement.matches('.conversation-list,.new-chat,#conversation-search,#prompt-input,#send-button,#model-selector,#tools-toggle,#fallback-settings select,#account-trigger')),true);
           if(i<6)await action(page,'Next').click();
         }
         await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});

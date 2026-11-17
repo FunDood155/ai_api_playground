@@ -1,4 +1,5 @@
 """Offline title flow: real Flask/SDK configuration, fake provider and database."""
+from support import routing_fields
 from copy import deepcopy
 from types import SimpleNamespace
 import unittest
@@ -268,7 +269,7 @@ class TitleRouteTests(unittest.TestCase):
         self.prompt = 'explain Java inheritance types with examples and detailed code\nKeep this full second line intact.'
 
     def new_chat(self, **data):
-        return self.client.post('/', data={'csrf_token': 'test-csrf', 'prompt': self.prompt, 'fallback_mode': 'off', **data})
+        return self.client.post('/', data={**routing_fields(self.module),'csrf_token': 'test-csrf', 'prompt': self.prompt, **data})
 
     def title_request(self, data, **extra):
         return self.client.post('/conversation/' + str(data['conversation_id']) + '/title',

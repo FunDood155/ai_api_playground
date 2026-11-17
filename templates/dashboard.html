@@ -509,49 +509,10 @@
         </form>
     </section>
 
-    <section class="panel" id="profile-preferences">
-        <h3>Playground preferences</h3>
+    <section class="panel" id="profile-preferences"><h3>Models &amp; Fallback</h3>
         <button class="button" type="button" data-api-keys-open>My API Keys</button>
-        <p class="panel-intro">Changes apply to new chats only.</p>
-        <form method="POST" action="{{ url_for('dashboard_profile_update') }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="action" value="preferences">
-            <div class="form-grid">
-                <div class="form-field"><label for="default-model">Default AI model</label>
-                    <select id="default-model" name="default_model_id">
-                        {% if preferences.model not in selectable_model_labels %}<option value="{{ preferences.model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
-                        {% for model_id, label in selectable_model_labels.items() %}
-                        <option value="{{ model_id }}" {% if preferences.model == model_id %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="form-field"><label for="default-fallback-mode">Default fallback mode</label>
-                    <select id="default-fallback-mode" name="default_fallback_mode">
-                        {% for mode, label in [("auto","Automatic"),("custom","Custom"),("off","Off")] %}
-                        <option value="{{ mode }}" {% if preferences.mode == mode %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-            </div>
-            <p id="default-provider-note" class="footer-note" hidden>Choose Custom to configure ordered backups across supported providers.</p>
-            <p id="default-fallback-order" class="footer-note"></p>
-            <div class="form-grid" id="backup-fields" style="margin-top:15px" {% if preferences.mode != "custom" %}hidden{% endif %}>
-                {% for i in range(2) %}
-                <div class="form-field"><label for="backup-{{ i + 1 }}">Backup {{ i + 1 }}{% if i == 1 %} (optional){% endif %}</label>
-                    <select id="backup-{{ i + 1 }}" name="backup_models">
-                        <option value="">No backup selected</option>
-                        {% if preferences.backups|length > i and preferences.backups[i] not in selectable_model_labels %}<option value="{{ preferences.backups[i] }}" selected disabled>Review unavailable saved backup</option>{% endif %}
-                        {% for model_id, label in selectable_model_labels.items() %}
-                        <option value="{{ model_id }}" {% if preferences.backups|length > i and preferences.backups[i] == model_id %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                {% endfor %}
-                <p class="footer-note profile-backup-note">Choose one or two different backups. Neither can match the primary model.</p>
-            </div>
-            <div class="form-actions"><button data-loading-label="Saving..." class="button primary" type="submit" {% if not profile_ready %}disabled{% endif %}><span class="dashboard-button-idle">Save preferences</span><span class="dashboard-button-loading" aria-hidden="true"><span class="dashboard-button-spinner"></span>Saving...</span></button></div>
-        </form>
+        <p class="panel-intro">Model preferences now apply globally to future sends in all your conversations.</p>
+        <a class="button" href="{{ url_for('home', tools='models') }}">Open global Models &amp; Fallback in chat</a>
     </section>
 
     {% include "_personalization.html" %}
