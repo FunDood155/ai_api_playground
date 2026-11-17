@@ -17,6 +17,7 @@
 </head>
 <body class="tarvx-dashboard-page">
 <main class="dashboard">
+    {% if active_tab != 'Admin' or not admin_verified %}
     <header class="header">
         <div>
             <div class="tarvx-brand tarvx-dashboard-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">Your space</span></div>
@@ -35,6 +36,7 @@
             {% if active_tab == tab %}aria-current="page"{% endif %}>{{ tab }}</a>
         {% endfor %}
     </nav>
+    {% endif %}
 
     {% with notices = get_flashed_messages(with_categories=true) %}
         {% if active_tab == 'Profile' and notices %}

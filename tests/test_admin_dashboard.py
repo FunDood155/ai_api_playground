@@ -1,4 +1,6 @@
 """ADMIN_01: synthetic accounts/metadata only; never contact live services."""
+import json
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -272,6 +274,7 @@ class AdminRouteTests(unittest.TestCase):
                 response = self.make_client(uid).get(url)
                 self.assertEqual(response.status_code, 403)
                 self.assertNotIn(b'Admin Control Panel', response.data)
+                self.assertNotIn(b'admin-chart-data', response.data)
                 self.assertEqual(self.db.queries, [])
                 self.assertIn('no-store', response.headers['Cache-Control'])
     def test_missing_wrong_config_renamed_deleted_and_auth_failure_403(self):
@@ -312,6 +315,9 @@ class AdminRouteTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertNotIn(b'>Admin</a>', response.data)
                 self.assertNotIn(b'admin-panel', response.data)
+                self.assertNotIn(b'admin-chart-data', response.data)
+                self.assertIn(b'<h1>Dashboard</h1>', response.data)
+                self.assertIn(b'aria-label="Dashboard sections"', response.data)
                 self.assertNotIn(b'Synthetic admin', response.data)
                 self.assertFalse(any(q.table == 'support_submissions' for q in self.db.queries))
                 for q in list(self.db.queries):
@@ -322,6 +328,55 @@ class AdminRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'>Admin</a>', response.data)
         self.assertFalse(any(q.table != 'users' for q in self.db.queries))
+    def test_independent_admin_header_and_safe_unavailable_view(self):
+        for failed in (False, True):
+            if failed: self.db.fail.add('support_submissions')
+            html = self.client.get('/dashboard?tab=admin').get_data(as_text=True)
+            self.assertIn('<h1 id="admin-title">Admin Control Panel</h1>', html)
+            self.assertEqual(html.count('← Back to chat'), 1)
+            self.assertNotIn('<h1>Dashboard</h1>', html)
+            self.assertNotIn('Welcome back,', html)
+            self.assertNotIn('aria-label="Dashboard sections"', html)
+            if failed:
+                self.assertIn('Admin data temporarily unavailable', html)
+                self.assertNotIn('admin-chart-data', html)
+
+    def test_chart_payload_is_exact_minimal_projection_and_tables_preserved(self):
+        for days in (7, 30):
+            with patch.object(self.module, 'load_admin', side_effect=lambda db, args: load_admin(db, args, NOW)):
+                html = self.client.get('/dashboard?tab=admin&admin_range=' + str(days)).get_data(as_text=True)
+            payload = json.loads(re.search(r'<script id="admin-chart-data" type="application/json">(.*?)</script>', html, re.S)[1])
+            expected = load_admin(self.db, {'admin_range': str(days)}, NOW)['activity']
+            self.assertEqual(payload['daily'], [{k: row[k] for k in ('date', 'prompts', 'responses')} for row in expected['daily']])
+            self.assertEqual(payload['weekly'], [{k: row[k] for k in ('date', 'end', 'active')} for row in expected['weekly']])
+            self.assertEqual(set(payload), {'daily', 'weekly'})
+            self.assertEqual(len(payload['daily']), days)
+            self.assertEqual(len(payload['weekly']), 8)
+            self.assertIn('<details id="admin-activity-details" class="admin-activity-disclosure"><summary>View detailed activity</summary>', html)
+            tables = re.findall(r'<table class="admin-table admin-activity-table">(.*?)</table>', html, re.S)
+            self.assertEqual(len(tables), 2)
+            self.assertEqual([len(re.findall(r'<th scope="col">', t)) for t in tables], [7, 7])
+            self.assertEqual([len(re.findall(r'<tr><th scope="row">', t)) for t in tables], [days, 8])
+            self.assertIn('unknown registration dates', html)
+            self.assertNotIn('PRIVATE_', json.dumps(payload))
+
+    def test_four_first_support_preserves_every_record_and_later_page(self):
+        sample = self.db.records['support_submissions'][0]
+        for count, page in ((0, 1), (1, 1), (4, 1), (5, 1), (20, 1), (24, 2)):
+            self.db.records['support_submissions'] = [dict(sample, id=f'00000000-0000-0000-0000-{n:012d}') for n in range(count)]
+            html = self.client.get('/dashboard?tab=admin&support_kind=error&support_page=' + str(page)).get_data(as_text=True)
+            section = re.search(r'<section class="panel" id="admin-support".*?</section>', html, re.S)[0]
+            expected = sorted((r['id'] for r in self.db.records['support_submissions']), reverse=True)[(page-1)*20:page*20]
+            self.assertEqual(re.findall(r'<span class="admin-reference">([^<]+)</span>', section), expected)
+            initial = section.split('<details id="admin-support-more"')[0]
+            self.assertEqual(initial.count('<article class="admin-submission">'), min(4, len(expected)))
+            self.assertEqual('id="admin-support-more"' in section, len(expected) > 4)
+            if len(expected) > 4:
+                self.assertIn('<details id="admin-support-more" class="admin-support-more"><summary>View all submissions on this page</summary>', section)
+                self.assertLess(section.index('id="admin-support-more"'), section.index('class="admin-pagination"'))
+            if not expected: self.assertIn('No saved submissions for this filter.', section)
+            self.assertEqual(section.count('Complete submitted details'), len(expected))
+
     def test_all_theme_templates_render_without_mutations(self):
         before = deepcopy(self.db.records)
         for theme in ('dark', 'light', 'tarvx', 'espresso', 'aqua', 'forest', 'plum'):

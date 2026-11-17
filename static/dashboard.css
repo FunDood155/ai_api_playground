@@ -491,3 +491,45 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     .admin-panel .admin-diagnostics { grid-template-columns:minmax(0,1fr); gap:3px; }
     .admin-panel .admin-diagnostics dd { margin-bottom:7px; }
 }
+
+/* ADMIN_03: independent Admin header, graph-first activity and native details. */
+.admin-panel .admin-header { display:flex; align-items:center; justify-content:space-between; gap:18px; margin:0 0 20px; }
+.admin-panel .admin-header > div { min-width:0; }
+.admin-panel .admin-brand { display:flex; align-items:center; gap:7px; margin-bottom:14px; }
+.admin-panel .admin-header h1 { margin:10px 0 8px; font-size:clamp(24px,2.6vw,30px); line-height:1.2; letter-spacing:-.035em; }
+.admin-panel .admin-header p { margin:0; max-width:70ch; color:var(--muted); font-size:13px; line-height:1.6; }
+.admin-panel .admin-header > .button { flex-shrink:0; }
+.admin-panel .admin-chart-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:14px; margin-top:16px; }
+.admin-panel .admin-chart-card { min-width:0; padding:16px; border:1px solid var(--border); border-radius:10px; background:var(--panel-raised); }
+.admin-panel .admin-chart-card h4 { margin:0; font-size:14px; line-height:1.5; font-weight:650; }
+.admin-panel .admin-chart-card > .admin-meta { margin:6px 0 10px; font-size:11px; }
+.admin-panel .admin-chart-legend { display:flex; flex-wrap:wrap; gap:8px 18px; min-height:22px; margin:0 0 8px; padding:0; list-style:none; color:var(--muted); font-size:11px; line-height:1.6; }
+.admin-panel .admin-chart-legend li { display:flex; align-items:center; gap:7px; }
+.admin-panel .admin-chart-legend span { display:inline-block; width:19px; border-top:2px solid var(--accent); }
+.admin-panel .admin-chart-legend .admin-series-responses { border-top:2px dashed var(--text); }
+.admin-panel .admin-chart { display:block; width:100%; height:auto; overflow:visible; }
+.admin-panel .admin-chart[hidden] { display:none; }
+.admin-panel .admin-chart-gridline { stroke:var(--border); stroke-dasharray:3 4; }
+.admin-panel .admin-chart-label { fill:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.admin-panel .admin-chart-line { fill:none; stroke:var(--accent); stroke-width:2; }
+.admin-panel .admin-chart-line[data-series="responses"] { stroke:var(--text); stroke-dasharray:6 4; }
+.admin-panel .admin-chart-dot, .admin-panel .admin-chart-bar { fill:var(--accent); }
+.admin-panel .admin-chart-dot[data-series="responses"] { fill:var(--text); }
+.admin-panel .admin-chart-hit { fill:transparent; cursor:crosshair; }
+.admin-panel .admin-chart-hit:focus-visible { outline:none; stroke:var(--accent); stroke-width:2; }
+.admin-panel .admin-chart-readout { margin:9px 0 0; min-height:3.2em; color:var(--muted); font-size:11px; line-height:1.6; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.admin-panel .admin-info { margin-top:12px; }
+.admin-panel .admin-info > summary { padding:10px 0; color:var(--muted); }
+.admin-panel .admin-detailed-tables { padding:0 12px 12px; }
+.admin-panel .admin-detailed-tables h4 { margin:16px 0 8px; font-size:13px; }
+.admin-panel .admin-detailed-tables .admin-table-scroll { border:1px solid var(--border); border-radius:8px; }
+.admin-panel .admin-support-more { margin:12px 0; }
+.admin-panel .admin-support-more > summary { padding:12px; border:1px solid var(--border); border-radius:8px; color:var(--accent); background:var(--panel-raised); }
+@media (max-width:850px) {
+    .admin-panel .admin-chart-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:700px) {
+    .admin-panel .admin-header { flex-wrap:wrap; align-items:flex-start; }
+    .admin-panel .admin-chart-card { padding:12px; }
+    .admin-panel .admin-chart-label { font-size:16px; }
+}

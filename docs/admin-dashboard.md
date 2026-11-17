@@ -144,3 +144,46 @@ pill anchors, metric grid, table scrolling/focus, Support/review long text,
 filters/pagination, and native disclosures (daily open, weekly closed initially).
 The suite also covers scripts-disabled navigation and form/disclosure behavior.
 Inspect the real locally running application before accepting the visual polish.
+
+## ADMIN_03 — simplified, graph-first Admin presentation
+
+The authorized Admin view now has its own TARVX/Admin header and one Back to
+chat link; the ordinary Dashboard heading, welcome and tab strip render only on
+ordinary tabs. Its five existing section anchors remain. Authorization, private
+headers, backend queries, metrics, filters and pagination are unchanged.
+
+Activity shows daily prompts/AI responses and weekly distinct active users in
+separate SVG charts. Only dates and their existing numeric values are delivered
+in a `tojson` payload inside the verified Admin view. Rendering sorts copies
+chronologically; original table order and weekly distinct-user calculations are
+unchanged. Series use labels plus solid/round and dashed/square styling. Point
+focus/pointer descriptions expose full dates and exact values. Zero, empty and
+invalid-data states do not fabricate values. No chart requests or storage occur.
+Existing regular Analytics renderers are unchanged.
+
+**View detailed activity** is initially closed and contains both complete daily
+and weekly tables. Definitions/missing-data caveats remain available in a native
+info disclosure. On each filtered Support page, the first four records are shown;
+remaining page records are in the initially closed **View all submissions on this
+page** disclosure. Pagination remains visible outside it. Pages with at most four
+records have no extra disclosure. Reviews and full record details are unchanged.
+These defaults supersede the earlier ADMIN_01/02 presentation descriptions.
+
+ADMIN_03 verification: Admin Python 30 passed, Dashboard 18 passed, Support 20
+passed and authorization 19 passed (87 total). Both changed JavaScript files
+passed `node --check`. Thirteen isolated checks executed the actual SVG renderer
+with a synthetic DOM: exact 7/30-day/weekly tuples, chronology, desktop/mobile
+coordinate modes, zero/single/empty/malformed data, independent chart failures,
+accessible descriptions and absence of work on ordinary pages. Eight ordinary
+Dashboard renders matched the baseline (whitespace normalized); pagination,
+submission/table macros and GET forms remained unchanged. These are not native
+browser/visual tests or live Supabase verification.
+
+Both Admin and Dashboard-loading browser suites were attempted but **NOT RUN**:
+Chromium could not launch in Work. Before accepting the UI locally, inspect all
+seven themes at 1648/1366/390/320px. Check the single header/Back link, 7/30-day
+chart values and point descriptions, independent eight-week active-user chart,
+keyboard/native table and Support disclosures, 0–4 vs 5+ records, filter/paging
+reset, contained scrolling and scripts-disabled fallback. Confirm normal-user
+Admin rejection and unchanged ordinary Analytics/Profile/Support. Work has not
+marked the interface user-approved; final visual acceptance remains local.

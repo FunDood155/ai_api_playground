@@ -1,8 +1,13 @@
 <section class="admin-panel" aria-labelledby="admin-title">
-    <div class="tab-heading admin-heading">
-        <div><span class="eyebrow admin-identifier">Administrator · read-only</span><h2 id="admin-title">Admin Control Panel</h2>
-        <p>Stored account activity and private Support submissions. No management actions.</p></div>
-    </div>
+    <header class="admin-heading admin-header">
+        <div>
+            <div class="admin-brand"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="24" height="24"><img src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="92" height="20"></div>
+            <span class="eyebrow admin-identifier">Administrator · read-only</span>
+            <h1 id="admin-title">Admin Control Panel</h1>
+            <p>Stored account activity and private Support submissions. No management actions.</p>
+        </div>
+        <a class="button" href="{{ url_for('home') }}">← Back to chat</a>
+    </header>
     {% if not admin.available %}
     <section class="panel" role="status"><h3>Admin data temporarily unavailable</h3>
         <p>Required reads could not be confirmed. Check backend SELECT access and existing schema, or the reporting limit. No partial totals are shown.</p>
@@ -89,10 +94,36 @@
     </section>
     <section class="panel" id="admin-activity" aria-labelledby="admin-activity-title">
         <h3 id="admin-activity-title">Activity</h3>
-        <p class="admin-meta">Active users are distinct account owners with a persisted user-role prompt in that UTC period. Model attempts and separate regenerated versions are not fresh prompts. Missing status is not a recorded failure.</p>
-        <p class="admin-meta">{{ admin.activity.unknown_times }} saved prompt/response records have no usable timestamp and are excluded from dated totals. {{ admin.activity.unknown_registrations }} accounts have unknown registration dates.</p>
-        <details class="admin-activity-disclosure" open><summary>Daily · recent {{ admin.activity.days }} UTC days</summary>{{ activity_table(admin.activity.daily) }}</details>
-        <details class="admin-activity-disclosure"><summary>Weekly · last 8 ISO weeks (UTC)</summary>{{ activity_table(admin.activity.weekly, true) }}</details>
+        <div class="admin-chart-grid">
+            <section class="admin-chart-card" aria-labelledby="admin-daily-chart-title">
+                <h4 id="admin-daily-chart-title">Daily prompts and AI responses</h4>
+                <p class="admin-meta">Recent {{ admin.activity.days }} UTC days · current day is partial</p>
+                <ul class="admin-chart-legend" aria-label="Daily chart series"><li><span class="admin-series-prompts" aria-hidden="true"></span>Prompts</li><li><span class="admin-series-responses" aria-hidden="true"></span>AI responses</li></ul>
+                <svg id="admin-daily-chart" class="admin-chart" hidden></svg>
+                <p class="admin-chart-readout" id="admin-daily-readout" aria-live="polite">Chart requires JavaScript. Exact values remain in View detailed activity.</p>
+            </section>
+            <section class="admin-chart-card" aria-labelledby="admin-weekly-chart-title">
+                <h4 id="admin-weekly-chart-title">Weekly active users</h4>
+                <p class="admin-meta">Last 8 ISO weeks · Monday–Sunday UTC · current week is partial</p>
+                <p class="admin-chart-legend">Distinct users per week · independent of the daily window</p>
+                <svg id="admin-weekly-chart" class="admin-chart" hidden></svg>
+                <p class="admin-chart-readout" id="admin-weekly-readout" aria-live="polite">Chart requires JavaScript. Exact values remain in View detailed activity.</p>
+            </section>
+        </div>
+        {% set chart = namespace(daily=[], weekly=[]) %}
+        {% for row in admin.activity.daily %}{% set chart.daily = chart.daily + [dict(date=row.date, prompts=row.prompts, responses=row.responses)] %}{% endfor %}
+        {% for row in admin.activity.weekly %}{% set chart.weekly = chart.weekly + [dict(date=row.date, end=row.end, active=row.active)] %}{% endfor %}
+        <script id="admin-chart-data" type="application/json">{{ dict(daily=chart.daily, weekly=chart.weekly)|tojson }}</script>
+        <details class="admin-info"><summary>Activity definitions and missing data</summary>
+            <p class="admin-meta">Active users are distinct account owners with a persisted user-role prompt in that UTC period. Model attempts and separate regenerated versions are not fresh prompts. Missing status is not a recorded failure.</p>
+            <p class="admin-meta">{{ admin.activity.unknown_times }} saved prompt/response records have no usable timestamp and are excluded from dated totals. {{ admin.activity.unknown_registrations }} accounts have unknown registration dates.</p>
+        </details>
+        <details id="admin-activity-details" class="admin-activity-disclosure"><summary>View detailed activity</summary>
+            <div class="admin-detailed-tables">
+                <h4>Daily · recent {{ admin.activity.days }} UTC days</h4>{{ activity_table(admin.activity.daily) }}
+                <h4>Weekly · last 8 ISO weeks (UTC)</h4>{{ activity_table(admin.activity.weekly, true) }}
+            </div>
+        </details>
     </section>
     <section class="panel" id="admin-support" aria-labelledby="admin-support-title">
         <h3 id="admin-support-title">Support</h3><p class="admin-meta">Private saved submissions. Status labels are informational; updates and replies are not available here.</p>
@@ -102,7 +133,12 @@
                 {% for code, label in [('all','All support'),('error','Error reports'),('feedback','General feedback'),('suggestion','Feature suggestions')] %}<option value="{{ code }}" {% if admin.support_kind == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select><button class="button" type="submit">Filter support</button>
         </form>
-        {% for row in admin.support.rows %}{{ submission(row) }}{% else %}<p>No saved submissions for this filter.</p>{% endfor %}
+        {% for row in admin.support.rows[:4] %}{{ submission(row) }}{% else %}<p>No saved submissions for this filter.</p>{% endfor %}
+        {% if admin.support.rows|length > 4 %}
+        <details id="admin-support-more" class="admin-support-more"><summary>View all submissions on this page</summary>
+            {% for row in admin.support.rows[4:] %}{{ submission(row) }}{% endfor %}
+        </details>
+        {% endif %}
         {{ pagination('support', admin.support) }}
     </section>
     <section class="panel" id="admin-reviews" aria-labelledby="admin-reviews-title">
