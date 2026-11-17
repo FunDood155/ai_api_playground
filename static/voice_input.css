@@ -1,28 +1,34 @@
-.chat-main #prompt-form .prompt-composer { position:relative; }
-.chat-main #prompt-form #prompt-input { padding-right:52px; }
-/* Idle capture has no grid row. Active/preview states stay in composer flow. */
-.chat-main #prompt-form .voice-input { position:static; grid-column:1 / -1; order:1; min-width:0; font-size:12px; color:var(--muted); }
-.chat-main #prompt-form .voice-input.is-idle { position:absolute; top:0; right:0; width:0; height:0; }
-.voice-input-launch { position:absolute; top:18px; right:18px; z-index:6; }
-.voice-input-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-#voice-panel { min-width:0; padding-top:8px; border-top:1px solid var(--border); }
-#voice-panel[hidden] { display:none; }
-.voice-input-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
-.chat-main #prompt-form .voice-input button,
-#settings-dialog button, #settings-dialog #voice-mode {
-    font:inherit; color:var(--text); background:var(--panel);
-    border:1px solid var(--border); border-radius:6px; margin:0; padding:6px 8px;
+.chat-main #prompt-form .prompt-composer { position:relative; --voice-control-size:32px; --voice-control-gap:4px; }
+/* Reserve the maximum cluster width in EVERY state; phase changes cannot reflow text. */
+.chat-main #prompt-form #prompt-input { padding-right:calc(2 * var(--voice-control-size) + var(--voice-control-gap) + 8px); }
+.chat-main #prompt-form .voice-input { position:absolute; top:0; right:0; width:0; height:0; z-index:6; font-size:12px; color:var(--muted); }
+.voice-input-launch { position:absolute; top:18px; right:18px; display:flex; align-items:center; gap:var(--voice-control-gap); width:max-content; }
+.chat-main #prompt-form .voice-input-launch button {
+    display:inline-flex; align-items:center; justify-content:center; flex:none;
+    box-sizing:border-box; width:var(--voice-control-size); height:var(--voice-control-size);
+    padding:4px; margin:0; font:inherit; color:var(--text); background:var(--panel);
+    border:1px solid var(--border); border-radius:6px; cursor:pointer;
 }
-.chat-main #prompt-form #voice-start { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:4px; }
-.voice-input button:focus-visible, #settings-dialog :is(button,select):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.voice-input button:disabled, #voice-mode:disabled { opacity:.55; cursor:not-allowed; }
-#voice-duration { color:var(--text); font-variant-numeric:tabular-nums; }
-#voice-status { display:block; margin-top:5px; overflow-wrap:anywhere; line-height:1.4; }
-#voice-status:empty { display:none; }
-#voice-preview { margin-top:8px; }
-#voice-preview label { display:block; margin-bottom:4px; }
-.chat-main #prompt-form #voice-transcript { display:block; width:100%; box-sizing:border-box; min-height:65px; max-height:150px; resize:vertical; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px; margin-bottom:6px; }
-#voice-preview[hidden], #voice-duration[hidden], .voice-input button[hidden] { display:none !important; }
+.voice-input-launch button svg { flex:none; pointer-events:none; }
+.chat-main #prompt-form .voice-input-launch button:hover:not(:disabled) { background:var(--hover,var(--panel)); border-color:var(--accent); }
+#voice-progress { display:inline-flex; align-items:center; justify-content:center; flex:none; box-sizing:border-box; width:var(--voice-control-size); height:var(--voice-control-size); color:var(--accent); }
+#voice-progress svg { animation:voice-progress-spin 1s linear infinite; }
+@keyframes voice-progress-spin { to { transform:rotate(360deg); } }
+.voice-sr-only { position:absolute!important; width:1px!important; height:1px!important; padding:0!important; margin:-1px!important; overflow:hidden!important; clip:rect(0,0,0,0)!important; clip-path:inset(50%)!important; white-space:nowrap!important; border:0!important; }
+.voice-input button:focus-visible, .voice-exception :is(button,textarea):focus-visible,
+#settings-dialog :is(button,select):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.voice-input button:disabled, .voice-exception button:disabled, #voice-mode:disabled { opacity:.55; cursor:not-allowed; }
+.voice-input [hidden], #voice-panel[hidden], #voice-preview[hidden] { display:none!important; }
+/* Only errors and retained transcripts use a nonmodal overlay, outside the form.
+   No toast/region is shown for ordinary capture, completion or cancellation. */
+.voice-exception { position:fixed; right:16px; bottom:16px; z-index:1200; width:min(380px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow:auto; overscroll-behavior:contain; padding:14px; border:1px solid var(--border); border-radius:10px; background:var(--panel); color:var(--text); box-shadow:0 8px 24px #0004; font-size:12px; line-height:1.5; }
+.voice-exception :is(h2,p,label) { overflow-wrap:anywhere; }
+.voice-exception h2 { font-size:16px; margin:0 0 8px; }
+.voice-exception p { margin:0 0 8px; }
+.voice-exception label { display:block; margin-bottom:4px; }
+.voice-exception button, #settings-dialog button, #settings-dialog #voice-mode { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; margin:0; padding:6px 8px; }
+.voice-exception button { display:inline-flex; align-items:center; justify-content:center; margin-top:4px; }
+#voice-transcript { display:block; width:100%; box-sizing:border-box; min-height:65px; max-height:150px; resize:vertical; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px; margin-bottom:6px; }
 #settings-dialog { width:min(420px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain; padding:20px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); font:inherit; }
 #settings-dialog::backdrop { background:#0008; }
 .voice-settings-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; }
@@ -33,9 +39,13 @@
 html[data-theme="light"] #settings-dialog #voice-mode { color-scheme:light; }
 #voice-mode option { background:var(--panel); color:var(--text); }
 #settings-dialog p { color:var(--muted); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+@media (any-pointer:coarse), (max-width:600px) {
+    .chat-main #prompt-form .prompt-composer { --voice-control-size:44px; }
+    .voice-exception button { min-height:44px; }
+}
 @media(max-width:600px) {
-    .chat-main #prompt-form .voice-input button, #settings-dialog :is(button,select) { min-height:44px; }
     .voice-input-launch { top:15px; right:15px; }
-    .chat-main #prompt-form #voice-start { width:36px; }
+    #settings-dialog :is(button,select) { min-height:44px; }
     #settings-dialog { padding:16px; }
 }
+@media(prefers-reduced-motion:reduce) { #voice-progress svg { animation:none; } }

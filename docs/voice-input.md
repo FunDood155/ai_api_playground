@@ -25,16 +25,39 @@ uncertain uploads are never replayed. There is no fallback to another Whisper
 model, Gemini or another provider. Settings are page-local and do not alter the
 chat model or account preferences.
 
-Only clicking the microphone requests permission. Permission, recording, Stop,
-Cancel, transcription, errors and the transcript preview appear inline inside
-the composer rather than in a floating popup. The recording row shows duration,
-Stop recording and Cancel. Stop transcribes; Cancel discards without upload.
-Typing outside these controls no longer hides Cancel during transcription.
-Model changes and opening Settings are disabled while a voice action is active.
+Only clicking the microphone requests permission. The original top-right
+microphone slot stays fixed in every phase:
+
+| Phase | Visible controls |
+| --- | --- |
+| Idle, successful append, manual cancellation | Microphone icon only |
+| Permission pending | Small spinner and Cancel icon |
+| Recording | Stop square and Cancel icon |
+| Stopping / transcription | Small spinner and Cancel icon |
+
+Stop transcribes; Cancel discards capture or aborts local browser work. There is
+no visible routine status, timer, success/cancellation message, recording row or
+recording popup. Screen-reader-only announcements retain state, action and quota
+information. Routine transitions do not enter the composer's grid. Constant
+right padding reserves both icon slots, including 44px touch targets; entering
+a phase never changes text width. Newly inserted long draft text can still grow
+the textarea according to its established behavior.
+
+Errors remain visible in a separate, dismissible nonmodal overlay outside the
+composer form, with an accessible announcement and no composer reflow.
+Unsafe-to-insert transcripts use a separate nonmodal review overlay containing
+the original readonly preview, explanatory status and explicit Insert/Discard.
+It does not steal typing focus or bypass existing dialog/busy guards; the
+transcript stays until an explicit choice or full navigation. Nothing is silently
+discarded on Escape. Errors and review are exceptional, not routine recording UI.
+
+Typing outside the icon cluster does not hide Cancel during transcription.
+Model changes and opening Settings remain disabled while a voice action is active.
 A pending preview must be explicitly inserted or discarded before recording
-again. Escape cancels an active voice action; with a preview it returns focus to
-the draft without discarding the transcript. Completed/error notices can be
-dismissed to return to the microphone-only idle presentation.
+again. Escape from the composer cancels an active voice action; Escape in the
+review returns focus to the draft while retaining the preview. Insert/Discard
+return focus to the draft; dismissing an error returns focus to the microphone
+when usable.
 Capture automatically stops and transcribes at **60 seconds**, unless canceled
 or in a conflicting state. The maximum recording/upload size is **8 MiB**.
 The microphone is released before upload and on completion, cancellation,
@@ -181,3 +204,37 @@ insertion/discard and draft preservation; and no automatic chat send or
 uncertain retry. Verify all seven themes, 320/390px and desktop with a real
 microphone locally. No backend, credential, model, dependency or schema changes
 were made for this revision.
+
+## UI_05 — compact icon controls (code-only delivery)
+
+Handoff: `handoffs/UI_05_Compact_Microphone_Work_Handoff.md`.
+Starting commit: `4d83c1fb1fed1f8b7e5cb83cc377f4e4ca401060`.
+This replaces UI #4's active inline recording row; its Settings view, mode
+semantics and transcription transport remain intact. Project Delete and sidebar
+functionality are outside this change. No server, dependency or schema changes.
+
+| Acceptance | Code implementation / coverage prepared |
+| --- | --- |
+| A Idle | One mic icon, fixed original inset; no settings arrow or visible routine text. |
+| B Recording | Stop/Cancel SVG buttons in adjacent reserved slots; geometry assertions include composer, model/fallback/assistance/Send and scroll positions. |
+| C Cancel | Permission, recording, stopping, transcription and late-callback coverage; silent visible return to mic, stream release/client abort/draft preservation. |
+| D Stop | Spinner/Cancel during recorder shutdown and transcription; unchanged-draft append returns quietly to mic; no automatic Send. |
+| E Safety | Error overlay outside form; retained review outside form; existing ABA/draft limit/conflict/plain-text rules and explicit decisions preserved. |
+| F Regressions | Existing mock transport, fallback acknowledgement, cap/format, Settings, Read Aloud, navigation, repeat-capture tests retained; all seven themes and 320/390/1366px geometry cases extended. |
+
+**Automated Python tests: NOT RUN — PENDING LOCAL VERIFICATION.**
+**Browser tests: NOT RUN — PENDING LOCAL VERIFICATION.**
+Runtime unavailable. JavaScript syntax parsing and source/GitHub diff review
+are the checks performed; neither is a browser, provider or integration test.
+Historical passed counts and visual reviews above apply only to their original
+deliveries, not this revision.
+
+Before acceptance run the existing Python suite, `node tests/browser/voice_input.cjs`
+and relevant Read Aloud, New Chat, keyboard, draft and conversation regressions.
+In local Chrome test actual mic permission/late grant, Stop, each Cancel phase,
+spinner/reduced-motion, live Whisper access, unchanged-draft append without Send,
+edited/long draft review, meaningful errors and keyboard focus. Check unchanged
+composer height/control positions/scroll through normal phases on new and
+existing chats; all seven themes, desktop/mobile and touch hit areas remain
+**PENDING LOCAL VERIFICATION**. Also check error/review overlays remain readable
+and usable alongside existing dialogs without changing their safety guards.

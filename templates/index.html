@@ -683,24 +683,18 @@
                 <section class="voice-input is-idle" aria-label="Voice input">
                     <div class="voice-input-launch">
                         <button type="button" id="voice-start" aria-label="Start voice input" title="Record up to 60 seconds; Stop transcribes without sending the prompt">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg><span class="voice-input-label">Voice</span>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
+                        </button>
+                        <button type="button" id="voice-stop" aria-label="Stop recording" title="Stop recording and transcribe" hidden>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                        </button>
+                        <span id="voice-progress" aria-hidden="true" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 0 1 9 9"/></svg></span>
+                        <button type="button" id="voice-cancel" aria-label="Cancel voice input" title="Cancel voice input; an upload already submitted may still consume quota" hidden>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
                         </button>
                     </div>
-                    <div id="voice-panel" hidden>
-                    <div class="voice-input-controls">
-                        <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
-                        <button type="button" id="voice-stop" hidden>Stop recording</button>
-                        <button type="button" id="voice-cancel" aria-label="Cancel voice input" hidden>Cancel</button>
-                        <button type="button" id="voice-dismiss" aria-label="Dismiss voice input status" hidden>Dismiss</button>
-                    </div>
-                    <span id="voice-status" role="status" aria-live="polite"></span>
-                    <div id="voice-preview" hidden>
-                        <label for="voice-transcript">Transcript preview — review before inserting</label>
-                        <textarea id="voice-transcript" readonly rows="3" aria-label="Voice transcript preview"></textarea>
-                        <button type="button" id="voice-insert">Insert into prompt</button>
-                        <button type="button" id="voice-discard">Discard transcript</button>
-                    </div>
-                    </div>
+                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
+                    <span id="voice-status" class="voice-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
                 </section>
 
                 <p id="model-description" class="model-description"></p>
@@ -924,6 +918,19 @@
     {{ conversation_row({"id": 0, "title": "", "is_pinned": false}, 0, none, csrf_token) }}
 </template>
 
+<!-- Exceptional voice feedback lives outside the composer and never adds a row. -->
+<section id="voice-panel" class="voice-exception" aria-label="Voice input error" hidden>
+    <p id="voice-error"></p>
+    <button type="button" id="voice-dismiss" aria-label="Dismiss voice input error">Dismiss</button>
+</section>
+<section id="voice-preview" class="voice-exception" aria-labelledby="voice-preview-title" tabindex="-1" hidden>
+    <h2 id="voice-preview-title">Review transcript</h2>
+    <p id="voice-preview-status" role="status" aria-live="polite"></p>
+    <label for="voice-transcript">Transcript preview — review before inserting</label>
+    <textarea id="voice-transcript" readonly rows="3" aria-label="Voice transcript preview"></textarea>
+    <button type="button" id="voice-insert">Insert into prompt</button>
+    <button type="button" id="voice-discard">Discard transcript</button>
+</section>
 <dialog id="settings-dialog" aria-labelledby="settings-title" aria-describedby="voice-settings-description">
     <div class="voice-settings-heading">
         <h2 id="settings-title">Settings</h2>
