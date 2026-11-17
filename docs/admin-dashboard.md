@@ -117,3 +117,30 @@ but **NOT RUN**: Chromium aborts at startup with `socket() failed: Operation not
 permitted`. Native keyboard behavior, actual layouts/contrast in seven themes,
 and live Supabase SELECT privileges remain pending local verification. Python
 rendering tests cover all seven theme attributes, not visual appearance.
+
+
+## ADMIN_02 — presentation-only refinement
+
+Admin now has a compact title/identifier and grouped same-page pill links,
+3/2/1-column metric cards, subordinate Support count chips, clearer user tables
+and pagination, and native daily/weekly accordions. Support kind labels are
+inside compact records alongside their real status, with full author/date,
+receipt, affected feature and expandable text/diagnostics retained. Reviews
+have a prominent existing average, five distribution counts and actual per-item
+ratings. All styling is scoped to `.admin-panel` using existing theme tokens.
+No backend, authorization, filter, query, metric or database behavior changed.
+
+For ADMIN_02, the existing Python suites passed: Admin 27, Dashboard 18,
+Support 20 and authorization 19 (84 total). The browser suite passes JavaScript
+syntax checking. Offline baseline/new template comparisons preserve all original
+text/data tokens, GET controls/hrefs, IDs, disclosure defaults and table header
+scopes across five populated cases plus empty/unavailable states. Non-Admin CSS
+is byte-for-byte unchanged. These checks do not establish visual appearance.
+
+The extended browser suite was attempted but **NOT RUN** because Chromium
+could not launch in Work. Local visual/keyboard verification remains pending:
+review all seven themes at 1648/1366px desktop and 390/320px mobile; check the
+pill anchors, metric grid, table scrolling/focus, Support/review long text,
+filters/pagination, and native disclosures (daily open, weekly closed initially).
+The suite also covers scripts-disabled navigation and form/disclosure behavior.
+Inspect the real locally running application before accepting the visual polish.
