@@ -1,12 +1,14 @@
-# Project Delete — inactive code delivery
+# Project Delete — implementation and BUG_05 recovery
 
 Implementation branch: `feature/ui_fine_tuning`.
 Starting commit: `13d9c2719d0ae46901e0b1822903d22e280146f5`.
 
-**NOT ACTIVATED. NOT LIVE-VERIFIED.** This code-only delivery does not establish
-production safety. No migration, Storage cleanup, live credential configuration
-or real user-data deletion was executed. Voice Input and sidebar visibility are
-outside this task and retain their preceding implementation.
+**User-confirmed live status, 2026-11-17:** the original Project Delete migration
+was manually installed, and a deletion reached `cleaning`. Finalization is
+blocked by the SQL alias fault documented below. Work has not independently
+inspected the live database, applied the fix or resumed any operation. A GitHub
+patch is not an active Supabase fix. Voice Input, sidebar and popup UI are
+unchanged by BUG_05.
 
 ## User-facing behavior
 
@@ -107,10 +109,17 @@ copied into the log.
 
 ## Migration / separate activation prerequisites
 
-Prepared migration: `migrations/20261117060000_safe_project_deletion.sql`.
-**NOT EXECUTED.** Historical migrations were not edited. The forward migration
-adds three private tables, eight writer guards, restricted RPCs and a wrapper;
-it does not activate deletion or change old data/FKs.
+Original migration: `migrations/20261117060000_safe_project_deletion.sql`.
+**Manually installed by the user**, as confirmed in BUG_05; do not edit or rerun
+it. Its original delivery did not apply it. It adds the private tracking tables,
+eight guards and RPCs; installing it alone does not enable deletion.
+
+New forward patch:
+[`20261117080000_fix_project_delete_finalize_alias.sql`](../migrations/20261117080000_fix_project_delete_finalize_alias.sql).
+**Prepared only — NOT EXECUTED by Work.** It replaces only the existing deletion
+function and refreshes only `contract_digest` in the same transaction. Existing
+function identity/grants, security-invoker behavior, eight guards, activation
+settings and operation records are preserved.
 
 Both gates must be separately authorized and verified:
 - Application configuration `TARVX_PROJECT_DELETE_ENABLED=1` (default off).
@@ -120,7 +129,7 @@ Both gates must be separately authorized and verified:
 These are activation requirements, **not instructions or authorization to
 change live settings now**. Work did not read/edit .env or set either gate.
 
-Before any live application: review the SQL in a disposable PostgreSQL/Supabase
+For a new environment, before live application: review the SQL in a disposable PostgreSQL/Supabase
 environment matching the actual schema, verify backups/recovery and project,
 pause all writers for approved migration application, check actual service-role
 permissions, RLS/column grants, RPC ACLs, guard definitions and all dependent
@@ -129,7 +138,7 @@ remove the preflight. Verify Storage is private and browser access remains denie
 Review the source fingerprint contract after installation; never loosen readiness
 to accept a modified guard under its old name.
 
-## Verification status and acceptance
+## Original implementation verification and acceptance (historical)
 
 **Automated Python tests: NOT RUN. Browser tests: NOT RUN.**
 Executor/browser unavailable. JavaScript syntax was parsed and source/diffs
@@ -156,3 +165,63 @@ Local Chrome verification remains pending: checkbox reset/Cancel/Escape, named
 warnings, disabled duplicates, keyboard focus/return, status vs explicit Resume,
 active-chat navigation, saved drafts, narrow screens and all seven themes.
 Voice Input and the preceding sidebar fixes must remain unchanged.
+
+## BUG_05 — confirmed finalization fault and protected recovery
+
+At diagnosis on 2026-11-17 the user supplied PostgreSQL evidence:
+`SQLSTATE 42702: column reference "f.project_id" is ambiguous`.
+The local `f public.tarvx_files%ROWTYPE` record conflicts with the `f` table
+alias in the `finish` consistency check. PostgreSQL aborts that transaction,
+leaving the durable operation in `cleaning`; the UI must continue reporting an
+unconfirmed outcome rather than claiming successful deletion.
+
+The new patch copies the full existing `tarvx_project_delete(bigint,text,jsonb)`
+body faithfully and changes only that query's table alias/references to
+`file_row`. The separate local `f` record and `file_begin` code are unchanged.
+`CREATE OR REPLACE FUNCTION` keeps the signature and identity/ACLs. Recalculating
+the existing exact source/security fingerprint is essential: replacing function
+source without refreshing the contract would fail readiness. The patch does
+not replace the status function, alter guards, change `enabled`, or run cleanup.
+
+**Operation to preserve (user-reported, not modified or independently queried by
+Work):** `test-delete-proj`, state `cleaning`, `delete_conversations=false`,
+one member conversation, zero project files. Keep its original UUID, membership,
+ledger, choice and state. Do not reset it, create a replacement operation, run
+Begin again, manually finalize it or delete rows to bypass the fault.
+
+### User-controlled application and recovery — not Work actions
+
+1. Review the new SQL patch and read-only checks of the installed function,
+   grants, eight guards, fingerprint, activation and original operation.
+2. Stop application writers. After separate approval, manually apply **only**
+   `20261117080000_fix_project_delete_finalize_alias.sql`. Do not replay the
+   original migration. If execution fails, stop and retain the exact error.
+3. Verify the alias, unchanged function identity/permissions, guard definitions,
+   fingerprint and existing operation. Check readiness through the existing
+   Flask service-role path: SQL Editor's ordinary admin role may correctly
+   report `ready=false` because it is not `service_role`.
+4. Restart Flask/refresh TARVX after verification. For the **original operation**,
+   use **Check deletion status → Resume deletion**, deliberately. Reopening
+   the frozen folder after navigation rediscovers the same durable operation;
+   do not start a fresh deletion or force completion.
+5. Confirm the project is gone and the one retained conversation, its messages,
+   Chat Memory and pin/archive properties remain. Other projects and Common
+   Dropbox must be unchanged. Stop and diagnose any new error before another
+   attempt. Fresh checked-mode testing and popup polish are separate tasks.
+
+### BUG_05 verification
+
+Focused command:
+`python -m unittest discover -s tests -p test_project_deletion.py -v`.
+
+**10 passed:** eight mocked HTTP/orchestration tests plus two SQL-source tests.
+The new source test checks the entire replacement function against the original
+with only the approved alias substitution, the exact fingerprint update,
+transaction boundaries and absence of extra activation/reset/permission changes.
+Mutation checks confirmed it rejects both the old alias and a missing digest
+update. These checks do **not** execute PL/pgSQL or prove live finalization.
+
+**PostgreSQL execution: NOT RUN. Browser recovery: NOT RUN.**
+No SQL or live Supabase/Storage action was executed. No .env/configuration or
+frontend changes were made. The user must apply/verify the patch and complete
+the protected recovery sequence separately before calling the live bug fixed.

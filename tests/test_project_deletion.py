@@ -182,3 +182,41 @@ class ProjectDeletionMigrationReviewTests(TestCase):
         self.assertIn('FROM storage.objects', sql)
         self.assertNotIn('DELETE FROM storage.', sql)
         self.assertNotIn('SECURITY DEFINER', '\n'.join(line.split('--', 1)[0] for line in sql.splitlines()))
+
+    def test_bug05_forward_patch_changes_only_finalize_alias_and_refreshes_exact_contract(self):
+        root = Path(__file__).resolve().parents[1]
+        original = (root / 'migrations/20261117060000_safe_project_deletion.sql').read_text()
+        patch = (root / 'migrations/20261117080000_fix_project_delete_finalize_alias.sql').read_text()
+
+        def function(sql, declaration):
+            start = sql.index(declaration)
+            end = sql.index('END $$;', start) + len('END $$;')
+            return sql[start:end]
+
+        declaration = 'CREATE FUNCTION public.tarvx_project_delete(p_user bigint,p_action text,p_data jsonb)'
+        before = function(original, declaration)
+        after = function(patch, declaration.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'))
+        conflict = """OR EXISTS(SELECT 1 FROM public.tarvx_files f WHERE f.project_id=op.project_id AND NOT EXISTS(
+     SELECT 1 FROM public.tarvx_project_delete_files l WHERE l.operation_id=op.id AND l.file_id=f.id AND l.object_key=f.object_key AND l.done AND f.state='deleting'))"""
+        corrected = """OR EXISTS(SELECT 1 FROM public.tarvx_files file_row WHERE file_row.project_id=op.project_id AND NOT EXISTS(
+     SELECT 1 FROM public.tarvx_project_delete_files l WHERE l.operation_id=op.id AND l.file_id=file_row.id AND l.object_key=file_row.object_key AND l.done AND file_row.state='deleting'))"""
+        self.assertEqual(before.count(conflict), 1)
+        self.assertIn(corrected, after)
+        self.assertNotIn(conflict, after)
+        self.assertEqual(after, before.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION', 1).replace(conflict, corrected, 1))
+        # Entire function comparison preserves every guard and the separate local
+        # f record/file_begin logic, including legitimate runtime DELETE statements.
+        prefix = 'UPDATE public.tarvx_project_delete_config SET contract_digest='
+        fingerprint = next(line for line in original.splitlines() if line.startswith(prefix))
+        self.assertEqual([line for line in patch.splitlines() if line.startswith(prefix)], [fingerprint])
+        self.assertIn('SECURITY INVOKER SET search_path=\'\'', after)
+        self.assertEqual(patch.count('CREATE OR REPLACE FUNCTION '), 1)
+        # Only replacement + exact digest update may change installed state.
+        outside = patch.replace(after, '').replace(fingerprint, '')
+        statements = '\n'.join(line.split('--', 1)[0] for line in outside.splitlines())
+        self.assertIn('BEGIN;', statements)
+        self.assertTrue(statements.rstrip().endswith('COMMIT;'))
+        for forbidden in ('DELETE ', 'TRUNCATE ', 'DROP ', 'INSERT ', 'UPDATE ',
+                          'ALTER ', 'GRANT ', 'REVOKE ', 'CREATE TRIGGER', 'SET enabled',
+                          'tarvx_project_delete_status()'):
+            self.assertNotIn(forbidden, statements)
