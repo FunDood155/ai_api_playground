@@ -3,6 +3,7 @@ import json
 import csv
 import secrets
 import new_chat_recovery
+from chat_recovery_readiness import install_chat_recovery_readiness
 from workspace_service import WorkspaceService, WorkspaceError
 from workspace_routes import install_workspaces
 from global_routing import GlobalRouting, RoutingError, install_global_routing
@@ -248,6 +249,7 @@ def capture_response_tone():
     g.response_tone = safe_personalization(get_account(supabase, session["user_id"]))["tone"]
 
 
+install_chat_recovery_readiness(app, lambda: supabase)
 install_regeneration_routes(app, lambda: supabase,
                             lambda *args, **kwargs: create_conversation_chat(*args, **kwargs),
                             capture_response_tone,

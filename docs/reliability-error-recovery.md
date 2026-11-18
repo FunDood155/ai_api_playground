@@ -405,3 +405,21 @@ success. Focused browser coverage delays real offline-fixture status replies to
 check initial/resume visibility, composer geometry, request counts and failure
 recovery across seven themes at 1648/1366/390/320px. Native Alt-Tab and final local
 browser acceptance remain necessary; unavailable browser runs must be NOT RUN.
+
+
+### Existing-chat recovery readiness
+
+`GET /conversation/<id>/recovery-readiness` uses the signed-in session and the
+existing `X-CSRF-Token` header. It checks ownership, pending user messages in
+the target chat, and unresolved regeneration or edit operations across the
+account using only scoped SELECTs. A successful response binds `user_id` and
+`conversation_id` as strings and reports `pending_send`, `unresolved_regeneration`,
+and `checked_at`. `blocked` means a known blocker was observed. Unreadable or
+inconsistent state returns `unavailable`. Responses are private and non-cacheable.
+
+`clear_of_known_blocks` describes the completed observations only. Separate
+queries do not share a database snapshot, and another request can start between
+or after them. The endpoint does not confirm delivery, stop a provider, or grant
+permission to send. Any future manual resume needs explicit risk acknowledgment
+and a second fresh check. Actual sends still use their existing server-side checks.
+This endpoint does not change any composer lock or the existing chat-page GET.
