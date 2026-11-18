@@ -4,18 +4,28 @@
     const $ = id => document.getElementById(id);
     const panel = $('tools-sidebar'), toggle = $('tools-toggle'), close = $('tools-close');
     const backdrop = $('tools-backdrop'), editor = $('tools-prompt-editor');
-    const list = $('quick-prompt-list'), add = $('quick-prompt-add'), status = $('tools-settings-status');
+    const quickLists = {global:$('quick-global-list'), local:$('quick-local-list')};
+    const add = $('quick-prompt-add'), status = $('tools-settings-status');
+    const scopeSelect = $('tools-prompt-scope'), autoScopes = $('auto-repeat-scope');
+    const scopeNames = {global:'Global', local:'This Chat'};
     const prompt = $('auto-repeat-prompt'), count = $('auto-repeat-count'), retry = $('auto-repeat-retry');
     const start = $('auto-repeat-start'), stop = $('auto-repeat-stop'), outsideStop = $('tools-stop-outside'), headerStop = $('tools-stop-header');
     const saveAuto = $('auto-repeat-save'), reload = $('tools-reload');
     const narrow = matchMedia('(max-width:1199px)');
     const closeReview = $('tools-close-review'), models = window.tarvxToolsModels;
     let closing = false;
-    let settings = {quick_prompts:[], auto_repeat:{prompt:'', count:1, retry_once:false}};
+    const emptyAuto = () => ({prompt:'', count:1, retry_once:false});
+    const emptySettings = () => ({quick_prompts:[], auto_repeat:emptyAuto()});
     let boundId = window.tarvxChat.state().conversationId;
-    let ready = !boundId, saving = false, dirty = false, staged = false, departed = false, binding = false;
+    const stores = {global:null, local:boundId ? null : emptySettings()};
+    let autoScope = 'global', pendingWrite, loadSerial = 0;
+    let saving = false, dirty = false, staged = false, departed = false, binding = false;
     let editing = null, run = null, queued = false;
     const clone = value => JSON.parse(JSON.stringify(value));
+    const config = () => stores[autoScope]?.auto_repeat;
+    const canAdd = scope => Boolean(stores[scope] && stores[scope].quick_prompts.length < 5);
+    const defaultScope = () => (stores.local?.auto_repeat.prompt || !stores.global) ? 'local' : 'global';
+    const activeChat = () => Boolean(boundId && boundId === busy().conversationId);
     function say(text) { if (status.textContent !== text) status.textContent = text; }
     function disabled(node,value) { if (node.disabled !== Boolean(value)) node.disabled = Boolean(value); }
     function hidden(node,value) { if (node.hidden !== Boolean(value)) node.hidden = Boolean(value); }
@@ -24,7 +34,7 @@
     let hasRunStatus = false;
     function setStatus(label, job = run) {
         if (job) hasRunStatus = true;
-        const text = label + ' · ' + (job?.completed ?? 0) + '/' + (job?.config.count ?? settings.auto_repeat.count) + ' completed';
+        const text = label + ' · ' + (job?.completed ?? 0) + '/' + (job?.config.count ?? (config()?.count ?? 1)) + ' completed';
         for (const id of ['auto-repeat-status', 'tools-run-summary']) {
             if ($(id).textContent !== text) $(id).textContent = text;
         }
@@ -107,12 +117,13 @@
                 if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
                 if (choice === 'save' && !await saveAutoSettings()) return;
                 if (choice === 'discard') {
-                    if (!ready && boundId) {
+                    if (!stores[autoScope]) {
                         await load();
-                        if (!ready || dirty) return;
+                        if (!stores[autoScope]) return;
+                        fillAuto();
                     } else {
                         fillAuto();
-                        say(boundId ? 'Restored saved Auto Repeat settings.' : 'Restored staged Auto Repeat settings.');
+                        say('Restored ' + scopeNames[autoScope] + ' Auto Repeat settings.');
                     }
                 }
             }
@@ -158,15 +169,33 @@
         if (!panel.hidden && !closing && !models.state().saving &&
             (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])'))) transferTools(false);
         const state = busy(), active = Boolean(run);
-        const guarded = state.blocked || state.busy || saving || binding || active || !ready || !boundId;
-        list.querySelectorAll('.quick-send').forEach(b => { disabled(b,guarded || editor.open); });
-        list.querySelectorAll('.quick-edit, .quick-delete').forEach(b => { disabled(b,saving || active || !ready); });
-        disabled(add,!ready || saving || active || settings.quick_prompts.length >= 5);
-        [prompt,count,saveAuto].forEach(n => { disabled(n,saving || active || !ready); });
-        disabled(retry,saving || active || !ready || !models.retryEligible());
+        const guarded = departed || state.blocked || state.busy || saving || binding || active || !activeChat();
+        for (const [scope, list] of Object.entries(quickLists)) {
+            list.querySelectorAll('.quick-send').forEach(b => { disabled(b,guarded || !stores[scope] || editor.open); });
+            list.querySelectorAll('.quick-edit, .quick-delete').forEach(b => { disabled(b,saving || active || !stores[scope]); });
+        }
+        disabled(add,saving || binding || active || !Object.keys(stores).some(canAdd));
+        const locked = saving || binding || active;
+        const saved = config(), source = $('auto-repeat-source');
+        const sourceText = !saved ? scopeNames[autoScope] + ' settings are unavailable.' :
+            autoScope === 'global' ? (saved.prompt ? 'Start uses the saved Global settings in this chat.' : 'No Global repeat prompt saved.') :
+            saved.prompt ? 'Start uses the saved This Chat settings.' : 'No This Chat override. Global is the default.';
+        if (source.textContent !== sourceText) source.textContent = sourceText;
+        [prompt,count,saveAuto].forEach(n => { disabled(n,locked || !saved); });
+        disabled(retry,locked || !config() || !models.retryEligible());
+        for (const control of autoScopes.querySelectorAll('button')) {
+            disabled(control,locked || !stores[control.dataset.scope]);
+            control.setAttribute('aria-pressed',String(control.dataset.scope === autoScope));
+        }
+        hidden($('auto-repeat-discard'),!dirty);
+        disabled($('auto-repeat-discard'),locked);
+        const remove = $('auto-repeat-remove-override');
+        hidden(remove,autoScope !== 'local' || !config()?.prompt);
+        disabled(remove,locked || dirty || !stores.global);
         const canArm = state.busy && state.request?.source === 'manual' && !state.unknown && !state.modelBlocked;
-        disabled(start,active || saving || binding || !ready || dirty || !settings.auto_repeat.prompt ||
-            (!boundId && !(canArm && staged)) || (!canArm && (state.busy || state.blocked)) ||
+        const canBindNew = !boundId && !state.conversationId && canArm && (autoScope === 'global' || staged);
+        disabled(start,active || saving || binding || dirty || !config()?.prompt ||
+            (!activeChat() && !canBindNew) || (!canArm && (state.busy || state.blocked)) ||
             !navigator.locks || window.tarvxTourActive || Boolean(document.querySelector('dialog[open]')));
         start.textContent = canArm ? 'Start after current reply' : 'Start';
         disabled(stop,!active || run.stop);disabled(outsideStop,stop.disabled);disabled(headerStop,stop.disabled);hidden(headerStop,!active);
@@ -178,110 +207,203 @@
             [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts'), $('fallback-save')]
                 .filter(Boolean).forEach(n => { disabled(n,true); });
         }
-        if (!navigator.locks && ready) say('Auto Repeat needs browser tab coordination (Web Locks). Quick Prompts remain available.');
+        if (!navigator.locks && (stores.global || stores.local)) say('Auto Repeat needs browser tab coordination (Web Locks). Quick Prompts remain available.');
     }
     function schedule() { if (!queued && !departed) { queued = true;requestAnimationFrame(sync); } }
     function fillAuto() {
-        prompt.value = settings.auto_repeat.prompt;count.value = settings.auto_repeat.count;retry.checked = settings.auto_repeat.retry_once;dirty = false;
+        const saved = config() || emptyAuto();
+        prompt.value = saved.prompt;count.value = saved.count;retry.checked = saved.retry_once;dirty = false;
         if (!hasRunStatus) setStatus('Stopped');
     }
+    function chooseAutoScope(scope) {
+        if (!stores[scope] || scope === autoScope || saving || binding || run) return;
+        if (dirty) { say('Save or discard the current Auto Repeat edits before switching scope.');return; }
+        autoScope = scope;
+        hasRunStatus = false;
+        fillAuto();schedule();
+    }
+    autoScopes.addEventListener('click', event => {
+        const control = event.target.closest('button[data-scope]');
+        if (control) chooseAutoScope(control.dataset.scope);
+    });
+    $('auto-repeat-discard').addEventListener('click', () => {
+        if (run || saving || binding) return;
+        const restored = Boolean(config());
+        fillAuto();say(restored ? 'Restored ' + scopeNames[autoScope] + ' Auto Repeat settings.' : 'Unsaved edits discarded. Reload to review saved settings.');schedule();
+    });
     function button(text, className, action, label) {
         const b = document.createElement('button');b.type = 'button';b.textContent = text;b.className = className;
         if (label) b.setAttribute('aria-label', label);b.addEventListener('click', action);return b;
     }
     function renderQuick() {
-        list.replaceChildren();
-        if (!settings.quick_prompts.length) { const p = document.createElement('p');p.className='tools-hint';p.textContent='No Quick Prompts yet.';list.append(p); }
-        settings.quick_prompts.forEach((entry,index) => {
-            const row = document.createElement('div');row.className = 'quick-prompt-row';
-            row.append(button(entry.label,'quick-send',async () => {
-                const state = busy();if (run || !ready || saving || binding || !boundId || state.busy || state.blocked) return;
-                await window.tarvxChat.submit(entry.prompt,'quick');schedule();
-            }, 'Send Quick Prompt: '+entry.label),
-            button('Edit','quick-edit',() => openEditor(index),'Edit '+entry.label),
-            button('Delete','quick-delete',async () => {
-                if (run || saving || !ready) return;
-                const next = clone(settings);next.quick_prompts.splice(index,1);
-                await persist(next);renderQuick();
-            },'Delete '+entry.label));list.append(row);
-        });schedule();
+        for (const [scope, list] of Object.entries(quickLists)) {
+            list.replaceChildren();
+            const current = stores[scope];
+            if (!current?.quick_prompts.length) {
+                const p = document.createElement('p');p.className='tools-hint';
+                p.textContent = current ? 'No Quick Prompts yet.' : 'Settings unavailable.';
+                list.append(p);
+            }
+            current?.quick_prompts.forEach((entry,index) => {
+                const row = document.createElement('div');row.className = 'quick-prompt-row';
+                row.append(button(entry.label,'quick-send',async () => {
+                    const state = busy();
+                    if (departed || run || stores[scope] !== current || saving || binding ||
+                        !activeChat() || state.busy || state.blocked) return;
+                    await window.tarvxChat.submit(entry.prompt,'quick');schedule();
+                }, 'Send Quick Prompt: '+entry.label),
+                button('Edit','quick-edit',() => openEditor(scope,index),'Edit '+entry.label+' ('+scopeNames[scope]+')'),
+                button('Delete','quick-delete',async () => {
+                    if (departed || run || saving || stores[scope] !== current) return;
+                    const next = clone(current);next.quick_prompts.splice(index,1);
+                    await persist(scope,next);
+                },'Delete '+entry.label+' ('+scopeNames[scope]+')'));list.append(row);
+            });
+        }
+        schedule();
     }
-    async function requestSettings(id, data) {
+    function equalSettings(actual, expected) {
+        return actual.quick_prompts.length === expected.quick_prompts.length &&
+            actual.quick_prompts.every((entry,index) => entry.label === expected.quick_prompts[index].label &&
+                entry.prompt === expected.quick_prompts[index].prompt) &&
+            Object.entries(expected.auto_repeat).every(([key,value]) => actual.auto_repeat[key] === value);
+    }
+    async function requestSettings(scope, id, data) {
+        const url = scope === 'global' ? '/account/prompt-tools' : '/conversation/'+encodeURIComponent(id)+'/tools';
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(),15000);
         try {
-            const response = await fetch('/conversation/'+encodeURIComponent(id)+'/tools', {
+            const response = await fetch(url, {
                 method:data ? 'POST' : 'GET', cache:'no-store', redirect:'error', signal:controller.signal,
                 headers:data ? {'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken} : {},
                 ...(data ? {body:JSON.stringify(data)} : {})});
             const result = await response.json();
-            if (!response.ok || !result.settings) {
-                if ([401,403,404].includes(response.status)) stopRun('Error — authentication or conversation access changed');
-                throw new Error(result.error || 'Tools settings unavailable.');
+            if ([400,413].includes(response.status) && typeof result?.error === 'string') {
+                const error = new Error(result.error);
+                error.rejected = true;
+                throw error;
             }
-            return result.settings;
+            const settings = result?.settings, auto = settings?.auto_repeat;
+            if (!response.ok || !Array.isArray(settings?.quick_prompts) || settings.quick_prompts.length > 5 ||
+                settings.quick_prompts.some(entry => typeof entry?.label !== 'string' || typeof entry?.prompt !== 'string') ||
+                typeof auto?.prompt !== 'string' || !Number.isInteger(auto.count) || auto.count < 1 || auto.count > 15 ||
+                typeof auto.retry_once !== 'boolean') {
+                if ([401,403,404].includes(response.status)) stopRun('Error — authentication or conversation access changed');
+                throw new Error('Tools settings unavailable.');
+            }
+            if (data && !equalSettings(settings,data)) throw new Error('Tools save not confirmed.');
+            return settings;
         } finally { clearTimeout(timer); }
     }
-    async function load(preserveEdits = false) {
-        if (!boundId) { say('New Chat: save configuration here to stage it for the first confirmed conversation.');return; }
-        ready = false;saving = true;schedule();const id = boundId;
-        try { const data = await requestSettings(id);if (departed || id !== busy().conversationId) return;
-            settings = data;ready = true;
-            if (!preserveEdits || !dirty) fillAuto();
-            renderQuick();say('Saved per conversation.');reload.hidden=true;
-        } catch (_) { say('Tools unavailable. Check the manual Tools migration and database access. Your chat and draft are unchanged.');reload.hidden=false; }
-        finally { saving = false;schedule(); }
-    }
-    async function persist(next, verifyAuto = false) {
-        if (departed || saving || run && !binding) return false;
+    async function load(preserveEdits = false, localOnly = false) {
+        const serial = ++loadSerial, id = boundId;
+        const scopes = localOnly ? ['local'] : id ? ['global','local'] : ['global'];
         saving = true;schedule();
         try {
-            const id = boundId;
-            const data = id ? await requestSettings(id,next) : clone(next);
-            if (departed || id !== busy().conversationId) return false;
-            if (verifyAuto && Object.entries(next.auto_repeat).some(([key,value]) => data.auto_repeat?.[key] !== value)) {
-                throw new Error('Auto Repeat save was not confirmed.');
+            const values = await Promise.allSettled(scopes.map(scope => requestSettings(scope,id)));
+            if (departed || serial !== loadSerial || id !== boundId || id !== busy().conversationId) return;
+            const failures = [];
+            for (const [index,scope] of scopes.entries()) {
+                const result = values[index];
+                stores[scope] = result.status === 'fulfilled' ? result.value : null;
+                if (!stores[scope]) failures.push(scopeNames[scope]);
             }
-            settings = data;ready = true;staged = !id;
-            say(id ? 'Saved per conversation.' : 'Staged in this page only; saved after the first confirmed reply.');
-            reload.hidden=true;return true;
-        } catch (_) { ready = false;reload.hidden=false;say('Save could not be confirmed. Check the manual Tools migration and database access, then reload settings to verify. Your chat and draft are unchanged.');return false; }
-        finally { saving = false;schedule(); }
+            // A failed reload cannot discard a staged edit or silently switch its scope.
+            if (!(dirty && (preserveEdits || failures.length))) {
+                if (!preserveEdits || !stores[autoScope]) autoScope = defaultScope();
+                fillAuto();
+            }
+            renderQuick();
+            say(failures.length ? failures.join(' and ') + ' settings unavailable. Check the manual Tools migration and reload.' :
+                id ? 'Global and This Chat settings loaded.' : 'Global settings are available. This Chat settings can be staged for the first saved conversation.');
+            reload.hidden = failures.length === 0 && Boolean(stores.global) && Boolean(stores.local);
+        } finally { if (serial === loadSerial) { saving = false;schedule(); } }
     }
-    reload.addEventListener('click', () => { if (!run && !saving) void load(); });
-    function openEditor(index) {
-        if (!ready || run || saving) return;
-        editing = index;const item = index === null ? {label:'',prompt:''} : settings.quick_prompts[index];
+    function persist(scope, next) {
+        if (departed || saving || run && !binding || !stores[scope]) return Promise.resolve(false);
+        saving = true;schedule();
+        const id = boundId;
+        pendingWrite = (async () => {
+            try {
+                const data = scope === 'local' && !id ? clone(next) : await requestSettings(scope,id,next);
+                if (departed || scope === 'local' && id !== busy().conversationId) return false;
+                stores[scope] = data;
+                if (scope === 'local') staged = !id;
+                say(scope === 'local' && !id ? 'Staged in this page only; saved after the first confirmed reply.' :
+                    'Saved ' + (scope === 'global' ? 'globally.' : 'to this chat.'));
+                reload.hidden = Boolean(stores.global) && Boolean(stores.local);
+                renderQuick();
+                return true;
+            } catch (error) {
+                if (error.rejected) {
+                    say(error.message);
+                    return false;
+                }
+                stores[scope] = null;reload.hidden = false;
+                say(scopeNames[scope] + ' save could not be confirmed. Reload Tools settings before trying again.');
+                renderQuick();
+                return false;
+            }
+        })().finally(() => { pendingWrite = null;saving = false;schedule(); });
+        return pendingWrite;
+    }
+    reload.addEventListener('click', () => { if (!run && !saving && !binding) void load(true); });
+    function openEditor(scope, index = null) {
+        if (run || saving || binding) return;
+        if (index === null) scope = ['local','global'].find(canAdd);
+        if (!scope || !stores[scope]) return;
+        editing = index === null ? null : {scope,index};
+        const item = editing ? stores[scope].quick_prompts[index] : {label:'',prompt:''};
+        for (const option of scopeSelect.options) option.disabled = !editing && !canAdd(option.value);
+        scopeSelect.value = scope;scopeSelect.disabled = Boolean(editing);
         $('tools-label').value = item.label;$('tools-message').value = item.prompt;$('tools-editor-error').textContent='';
         editor.showModal();$('tools-label').focus();schedule();
     }
-    add.addEventListener('click', () => openEditor(null));
+    add.addEventListener('click', () => openEditor());
     $('tools-editor-cancel').addEventListener('click', () => { if (!saving) editor.close(); });
     editor.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     editor.addEventListener('close', schedule);
     $('tools-editor-form').addEventListener('submit', async event => {
-        event.preventDefault();if (saving || run) return;
+        event.preventDefault();if (saving || run || binding) return;
+        const scope = editing?.scope || scopeSelect.value;
+        if (!stores[scope] || (!editing && !canAdd(scope))) return;
         const entry = {label:$('tools-label').value.trim(),prompt:$('tools-message').value.trim()};
         if (!entry.label || !entry.prompt) { $('tools-editor-error').textContent='Enter a label and message.';return; }
-        const next = clone(settings);if (editing === null) next.quick_prompts.push(entry);else next.quick_prompts[editing]=entry;
+        const next = clone(stores[scope]);if (editing === null) next.quick_prompts.push(entry);else next.quick_prompts[editing.index]=entry;
+        scopeSelect.disabled = true;
         editor.querySelectorAll('button').forEach(b => { b.disabled=true; });
-        if (await persist(next)) { renderQuick();editor.close(); } else $('tools-editor-error').textContent=status.textContent;
+        if (await persist(scope,next)) editor.close();
+        else $('tools-editor-error').textContent=status.textContent;
+        scopeSelect.disabled = Boolean(editing);
         editor.querySelectorAll('button').forEach(b => { b.disabled=false; });
     });
     [prompt,count,retry].forEach(n => n.addEventListener('input', () => { dirty=true;disabled(start,true);schedule(); }));
     async function saveAutoSettings() {
-        if (run || saving || !ready) return false;
-        const n=Number(count.value);
+        if (run || saving || binding || !config()) return false;
+        const n=Number(count.value), value=prompt.value.trim();
         if (!Number.isInteger(n) || n<1 || n>15 || prompt.value.length>32000) {
             say('Choose 1–15 repetitions and a message up to 32,000 characters.');
             return false;
         }
-        const next=clone(settings);next.auto_repeat={prompt:prompt.value.trim(),count:n,retry_once:retry.checked};
-        const saved = await persist(next,true);
+        if (autoScope === 'local' && !value) {
+            say('Enter a Repeat prompt for This Chat, or use Remove override to return to Global.');
+            return false;
+        }
+        const scope = autoScope, next=clone(stores[scope]);
+        next.auto_repeat={prompt:value,count:n,retry_once:retry.checked};
+        const saved = await persist(scope,next);
         if (saved) fillAuto();
         schedule();
         return saved;
     }
     saveAuto.addEventListener('click', saveAutoSettings);
+    $('auto-repeat-remove-override').addEventListener('click', async () => {
+        if (autoScope !== 'local' || run || saving || binding || dirty || !stores.local?.auto_repeat.prompt || !stores.global) return;
+        const next = clone(stores.local);next.auto_repeat = emptyAuto();
+        if (await persist('local',next)) {
+            chooseAutoScope('global');
+            say(boundId ? 'This Chat override removed. Using saved Global settings.' : 'Staged override removed. Using saved Global settings.');
+        }
+    });
     function finish(job, text) {
         if (run !== job) return;
         run=null;window.tarvxAutomationActive=false;setStatus(text,job);
@@ -358,7 +480,7 @@
     start.addEventListener('click', () => {
         sync();if (start.disabled || run) return;
         const state=busy();
-        run={config:clone(settings.auto_repeat),completed:0,cid:boundId,stop:false,inFlight:false,driving:false,
+        run={config:clone(config()),scope:autoScope,completed:0,cid:boundId,stop:false,inFlight:false,driving:false,
             waiting:state.busy ? state.request.requestId : null};
         window.tarvxAutomationActive=true;
         if (run.waiting!==null) setStatus('Armed / Waiting for current AI response');else void drive(run);
@@ -369,12 +491,24 @@
         if (departed) return;
         if (job?.waiting===result.requestId && result.outcome!=='saved') { stopRun('Error — original manual reply was not confirmed saved');return; }
         if (!boundId && (result.startedConversationId==='' || result.startedConversationId===result.conversationId) && result.outcome==='saved' && result.source==='manual' && result.conversationId===busy().conversationId) {
-            boundId=result.conversationId;binding=true;schedule();
-            if (staged) await persist(clone(settings));else await load(true);
-            binding=false;
+            binding=true;schedule();
+            try {
+                if (pendingWrite) await pendingWrite;
+                if (departed || busy().conversationId !== result.conversationId) return;
+                boundId = result.conversationId;
+                if (staged && stores.local) {
+                    if (!await persist('local', clone(stores.local))) {
+                        if (job?.waiting === result.requestId) stopRun('Error — staged settings could not be confirmed');
+                        return;
+                    }
+                } else await load(true, Boolean(stores.global));
+            } finally {
+                binding = false;
+                schedule();
+            }
         }
         if (job && run===job && !job.stop && job.waiting===result.requestId) {
-            if (!ready || busy().conversationId!==result.conversationId || (job.cid && job.cid!==result.conversationId)) { stopRun('Error — conversation binding could not be confirmed');return; }
+            if (!stores[job.scope] || busy().conversationId!==result.conversationId || (job.cid && job.cid!==result.conversationId)) { stopRun('Error — conversation binding could not be confirmed');return; }
             job.cid=result.conversationId;job.waiting=null;void drive(job);
         }
         schedule();

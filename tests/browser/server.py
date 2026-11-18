@@ -76,6 +76,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if automation:
         from prompt_automation import default_tools
         db.tools_migrated = True
+        db.records['tarvx_global_prompt_tools'] = []
         for row in db.records['conversations']:
             row['prompt_tools'] = default_tools()
     if support:

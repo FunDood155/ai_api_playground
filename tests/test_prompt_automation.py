@@ -18,11 +18,84 @@ class ToolsTests(TestCase):
     def setUp(self):
         self.db=SecurityDatabase();self.module.supabase=self.db
         self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',created_at='2026-11-14T10:00:00Z',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],prompt_tools=default_tools()) for i in (1,2)]
+        self.db.records['tarvx_global_prompt_tools'] = []
         self.user=self.module.app.test_client()
         with self.user.session_transaction() as s:s.update(user_id=1,username='Account 1',dashboard_csrf='test-token')
 
     def post(self,body=None,cid=1,token='test-token'):
         return self.user.post(f'/conversation/{cid}/tools',json=default_tools() if body is None else body,headers={'X-CSRF-Token':token})
+
+    def test_global_and_chat_settings_are_independent(self):
+        self.db.records['conversations'].append(dict(self.db.records['conversations'][0], id=3))
+        url = '/account/prompt-tools'
+        headers = {'X-CSRF-Token': 'test-token'}
+        global_settings = {
+            'quick_prompts': [{'label': str(i), 'prompt': 'Global'} for i in range(5)],
+            'auto_repeat': {'prompt': 'Global repeat', 'count': 15, 'retry_once': True},
+        }
+        local_settings = {
+            'quick_prompts': [{'label': str(i), 'prompt': 'This chat'} for i in range(5)],
+            'auto_repeat': {'prompt': 'Local repeat', 'count': 3, 'retry_once': False},
+        }
+        self.assertEqual(self.post(local_settings).status_code, 200)
+        original = deepcopy(self.db.records['conversations'])
+        self.assertEqual(self.user.get(url).json['settings'], default_tools())
+        self.assertEqual(self.db.records['tarvx_global_prompt_tools'], [])
+        self.assertEqual(self.user.post(url, json=global_settings, headers=headers).json['settings'], global_settings)
+        self.assertEqual(self.user.get(url).json['settings'], global_settings)
+        self.assertEqual(self.db.records['conversations'], original)
+        self.assertEqual(self.user.get('/conversation/3/tools').json['settings'], default_tools())
+        self.assertEqual(self.user.post(url, json=dict(global_settings, user_id=2), headers=headers).status_code, 400)
+
+        second = self.module.app.test_client()
+        with second.session_transaction() as account:
+            account.update(user_id=2, dashboard_csrf='second')
+        self.assertEqual(second.get(url).json['settings'], default_tools())
+        saved = second.post(url, json=local_settings, headers={'X-CSRF-Token': 'second'})
+        self.assertEqual(saved.json['settings'], local_settings)
+        self.assertEqual(second.get('/conversation/1/tools').status_code, 404)
+        self.assertEqual(self.user.get(url).json['settings'], global_settings)
+
+        local_settings['auto_repeat'] = default_tools()['auto_repeat']
+        self.assertEqual(self.post(local_settings).json['settings'], local_settings)
+        global_settings['quick_prompts'].pop()
+        global_settings['quick_prompts'][0]['label'] = 'Edited'
+        self.assertEqual(self.user.post(url, json=global_settings, headers=headers).json['settings'], global_settings)
+        self.assertEqual(self.user.get('/conversation/1/tools').json['settings'], local_settings)
+        self.assertEqual(second.get(url).json['settings']['quick_prompts'][0]['label'], '0')
+
+    def test_global_auth_missing_schema_and_unconfirmed_write(self):
+        url = '/account/prompt-tools'
+        headers = {'X-CSRF-Token': 'test-token'}
+        anon = self.module.app.test_client()
+        self.assertEqual(anon.get(url).status_code, 401)
+        self.assertEqual(anon.post(url).status_code, 401)
+        self.assertEqual(self.user.post(url, json=default_tools()).status_code, 403)
+        self.assertEqual(self.db.queries, [])
+        del self.db.records['tarvx_global_prompt_tools']
+        for response in (
+            self.user.get(url),
+            self.user.post(url, json=default_tools(), headers=headers),
+        ):
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
+        self.assertEqual(self.user.get('/conversation/1/tools').status_code, 200)
+
+        saved = default_tools()
+        saved['auto_repeat']['prompt'] = 'Confirmed only on the next read'
+        self.db.records['tarvx_global_prompt_tools'] = [{'user_id': 1, 'prompt_tools': default_tools()}]
+
+        def lose_write_response(query):
+            if query.name == 'tarvx_global_prompt_tools' and query.updates:
+                self.db.records['tarvx_global_prompt_tools'][0]['prompt_tools'] = deepcopy(query.updates['prompt_tools'])
+                raise RuntimeError('synthetic private diagnostics')
+
+        self.db.before_execute = lose_write_response
+        response = self.user.post(url, json=saved, headers=headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('settings', response.json)
+        self.assertNotIn('diagnostics', response.get_data(as_text=True))
+        self.assertEqual(self.user.get(url).json['settings'], saved)
 
     def test_crud_empty_five_and_reload(self):
         self.assertEqual(self.user.get('/conversation/1/tools').json['settings'],default_tools())

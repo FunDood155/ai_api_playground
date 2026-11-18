@@ -85,7 +85,7 @@ async function main() {
       const quota=page.locator('#auto-repeat-quota');
       assert.match(await section.locator(':scope > summary').innerText(),/Auto Repeat.*Up to 15 repeats/s);
       assert.equal(await quota.innerText(),'Runs in this tab. Each repeat may consume API quota.');
-      assert.equal(await page.locator('#auto-repeat-start').getAttribute('aria-describedby'),'auto-repeat-quota');
+      assert.match(await page.locator('#auto-repeat-start').getAttribute('aria-describedby'),/\bauto-repeat-quota\b/);
       assert.equal(await page.locator('#auto-repeat-status').textContent(),'Stopped · 0/5 completed');
       assert.equal(await details.locator('ul').isVisible(),false);
       await summary.focus();await page.keyboard.press('Enter');
@@ -130,11 +130,14 @@ async function main() {
     await scenario('Quick Prompt CRUD persists five MCQ labels, sends once and preserves draft',async page=>{
       await login(page);await config(page,{quick:[]});
       assert.equal(await page.locator('#tools-quick-section > .tools-hint').textContent(),
-        'Up to 5 prompts per conversation. Each sends once without changing your draft.');
+        'Up to 5 prompts per group. Each sends once without changing your draft.');
       for(const label of ['A','B','C','D','Next']) {
         await page.locator('#quick-prompt-add').click();await page.locator('#tools-label').fill(label);await page.locator('#tools-message').fill('Option '+label);await page.locator('#tools-editor-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#tools-prompt-editor').open);
       }
-      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),true);
+      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),false);
+      await page.locator('#quick-prompt-add').click();
+      assert.equal(await page.locator('#tools-prompt-scope option[value=local]').isDisabled(),true);
+      await page.locator('#tools-editor-cancel').click();
       await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();
       assert.deepEqual(await page.locator('.quick-send').allTextContents(),['A','B','C','D','Next']);
       await page.locator('#prompt-input').fill('Unsent protected draft');
@@ -145,6 +148,52 @@ async function main() {
       await page.locator('.quick-edit').first().click();await page.locator('#tools-label').fill('Edited');await page.locator('#tools-editor-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#tools-prompt-editor').open);
       await page.locator('.quick-delete').last().click();await page.waitForFunction(()=>document.querySelectorAll('.quick-send').length===4);
       await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();assert.equal(await page.locator('.quick-send').first().textContent(),'Edited');
+    });
+    await scenario('Global prompts and selected saved Auto Repeat scope stay independent',async page=>{
+      await login(page);await config(page,{count:2,prompt:'Only this chat',quick:[{label:'Local',prompt:'Local message'}]});
+      const field=page.locator('#auto-repeat-prompt');
+      const globalScope=page.locator('#auto-repeat-scope [data-scope=global]');
+      const localScope=page.locator('#auto-repeat-scope [data-scope=local]');
+      assert.equal(await localScope.getAttribute('aria-pressed'),'true');
+      await page.locator('#quick-prompt-add').click();
+      await page.locator('#tools-prompt-scope').selectOption('global');
+      await page.locator('#tools-label').fill('Global');
+      await page.locator('#tools-message').fill('Global message');
+      await page.locator('#tools-editor-form [type=submit]').click();
+      await page.locator('#quick-global-list .quick-send').waitFor();
+      assert.equal(await page.locator('#quick-local-list .quick-send').textContent(),'Local');
+      await globalScope.click();
+      await field.fill('All chats');
+      await localScope.click();
+      assert.equal(await globalScope.getAttribute('aria-pressed'),'true');
+      await page.locator('#auto-repeat-save').click();
+      await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent==='Saved globally.');
+      await localScope.click();
+      assert.equal(await field.inputValue(),'Only this chat');
+      await globalScope.click();
+      assert.equal(await field.inputValue(),'All chats');
+      const posts=await mockPosts(page,route=>saved(route));
+      await page.locator('#prompt-input').fill('Keep draft');
+      await page.locator('#auto-repeat-start').click();
+      await statusIs(page,'Finished');
+      assert.equal(posts.length,1);
+      assert.match(posts[0].postData(),/All(?:\+|%20| )chats/);
+      assert.equal(await page.locator('#conversation-id').inputValue(),'1');
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft');
+      await localScope.click();
+      await page.locator('#auto-repeat-remove-override').click();
+      await page.waitForFunction(()=>document.querySelector('#auto-repeat-scope [data-scope=global]').getAttribute('aria-pressed')==='true');
+      assert.equal(await field.inputValue(),'All chats');
+      await page.reload();
+      await page.waitForFunction(()=>document.querySelector('#auto-repeat-prompt').value==='All chats');
+      assert.equal(await localScope.getAttribute('aria-pressed'),'false');
+      assert.equal(await page.locator('#quick-global-list .quick-send').count(),1);
+      assert.equal(await page.locator('#quick-local-list .quick-send').count(),1);
+      await page.locator('#tools-toggle').click();
+      await page.locator('#tools-quick-section summary').click();
+      await page.locator('#quick-global-list .quick-delete').click();
+      await page.waitForFunction(()=>!document.querySelector('#quick-global-list .quick-send'));
+      assert.equal(await page.locator('#quick-local-list .quick-send').count(),1);
     });
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' Tools layout, overlay focus, ESC/backdrop and independent sidebar at '+width,async page=>{
@@ -238,6 +287,7 @@ async function main() {
     });
     await scenario('New Chat stages, binds only to confirmed saved first chat, then Smart Starts',async page=>{
       await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section > summary').click();
+      await page.locator('#auto-repeat-scope [data-scope=local]').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-count').fill('1');await page.locator('#auto-repeat-save').click();
       await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
@@ -263,7 +313,7 @@ async function main() {
     await scenario('missing migration disables Tools with setup message while composer works',async page=>{
       await page.route('**/conversation/1/tools',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Tools migration unavailable'})}));
       await login(page);await page.locator('#tools-toggle').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.includes('manual Tools migration'));
-      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),true);await page.locator('#prompt-input').fill('Normal draft');assert.equal(await page.locator('#send-button').isDisabled(),false);
+      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),false);await page.locator('#prompt-input').fill('Normal draft');assert.equal(await page.locator('#send-button').isDisabled(),false);
     });
     await scenario('external sends preserve exact draft and prompt-assistance Undo chain',async page=>{
       await login(page);await config(page,{count:1,quick:[{label:'Next',prompt:'Next'}]});await page.locator('#tools-close').click();

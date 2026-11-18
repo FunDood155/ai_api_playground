@@ -304,12 +304,26 @@
             </details>
         </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
-            <p class="tools-hint">Up to 5 prompts per conversation. Each sends once without changing your draft.</p>
-            <div id="quick-prompt-list"></div>
+            <p class="tools-hint">Up to 5 prompts per group. Each sends once without changing your draft.</p>
+            <div id="quick-prompt-list">
+                <div role="group" aria-labelledby="quick-global-heading">
+                    <h3 id="quick-global-heading">Global — All Chats</h3>
+                    <div id="quick-global-list"></div>
+                </div>
+                <div role="group" aria-labelledby="quick-local-heading">
+                    <h3 id="quick-local-heading">This Chat</h3>
+                    <div id="quick-local-list"></div>
+                </div>
+            </div>
             <button type="button" id="quick-prompt-add">Add Quick Prompt</button>
         </details>
         <details id="tools-auto-section">
             <summary>Auto Repeat <span class="auto-repeat-limit">Up to 15 repeats</span></summary>
+            <div id="auto-repeat-scope" role="group" aria-label="Auto Repeat settings scope">
+                <button type="button" data-scope="global" aria-pressed="true">Global</button>
+                <button type="button" data-scope="local" aria-pressed="false">This Chat</button>
+            </div>
+            <p class="tools-hint" id="auto-repeat-source"></p>
             <label for="auto-repeat-prompt">Repeat prompt</label>
             <textarea id="auto-repeat-prompt" maxlength="32000" rows="2" placeholder="Next"></textarea>
             <label for="auto-repeat-count">Repetitions (1–15)</label>
@@ -318,9 +332,11 @@
             <p class="tools-hint auto-repeat-quota" id="auto-repeat-quota">Runs in this tab. Each repeat may consume API quota.</p>
             <div class="auto-repeat-actions">
                 <button type="button" id="auto-repeat-save">Save settings</button>
-                <button type="button" id="auto-repeat-start" aria-describedby="auto-repeat-quota" disabled>Start</button>
+                <button type="button" id="auto-repeat-start" aria-describedby="auto-repeat-source auto-repeat-quota" disabled>Start</button>
                 <button type="button" id="auto-repeat-stop" disabled>Stop</button>
             </div>
+            <button type="button" id="auto-repeat-discard" hidden>Discard edits</button>
+            <button type="button" id="auto-repeat-remove-override" hidden>Remove override</button>
             <p id="auto-repeat-status" role="status" aria-live="polite" aria-atomic="true">Stopped · 0/1 completed</p>
             <details id="auto-repeat-help">
                 <summary>How Auto Repeat works</summary>
@@ -451,6 +467,11 @@
     <dialog id="tools-prompt-editor" aria-labelledby="tools-editor-heading">
         <form id="tools-editor-form">
             <h2 id="tools-editor-heading">Quick Prompt</h2>
+            <label for="tools-prompt-scope">Scope</label>
+            <select id="tools-prompt-scope">
+                <option value="global">Global — All Chats</option>
+                <option value="local">This Chat</option>
+            </select>
             <label for="tools-label">Button label</label><input id="tools-label" maxlength="40" required>
             <label for="tools-message">Message</label><textarea id="tools-message" maxlength="32000" rows="4" required></textarea>
             <p id="tools-editor-error" role="alert"></p>

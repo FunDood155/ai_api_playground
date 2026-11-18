@@ -14,19 +14,17 @@ are reused; the new styles do not redefine existing components.
 
 ## Saved configuration and migration
 
-Review and manually apply
-`migrations/20261114103140_user_prompt_automation.sql` in the intended Supabase
-project before accepting the feature. **Work has not executed it.** It adds one
-non-null JSONB `conversations.prompt_tools` column with empty Quick Prompts and
-an empty Auto Repeat prompt, count 1, retry off. A shape/count constraint is
-additive. No table, grant, policy, trigger, privileged function or worker is added;
-existing conversation security remains unchanged. Flask sessions use integer user
-IDs, rather than Supabase Auth JWTs. Configuration has no new browser database
-access and no Supabase key is exposed.
+The existing local column is installed by
+`migrations/20261114103140_user_prompt_automation.sql`. Review and manually apply
+`migrations/20261119040000_global_prompt_tools.sql` for Global settings. The
+new migration adds an account-owned JSONB settings table linked to `users`.
+Row-level security is enabled and only the Flask service role has data access.
+Existing conversation settings stay in `conversations.prompt_tools`.
 
-`GET` and CSRF-protected `POST /conversation/<id>/tools` both require an
-authenticated session and filter by conversation ID **and owner ID**. Reads and
-updates fail closed for foreign/missing conversations. POST accepts only:
+Both `/account/prompt-tools` and `/conversation/<id>/tools` offer GET and
+CSRF-protected POST with private, no-store responses. Flask uses the session
+account for Global and filters by both conversation and owner for This Chat.
+Each endpoint reads and writes only its own scope. POST accepts only:
 
 ```json
 {"quick_prompts":[{"label":"A","prompt":"Option A"}],"auto_repeat":{"prompt":"Next","count":3,"retry_once":false}}
@@ -36,22 +34,21 @@ Flask validates exact keys/types, zero to five Quick Prompts, nonblank labels up
 to 40 Unicode characters, nonblank messages up to 32,000 UTF-16 units, count
 1–15 (not a boolean), a boolean retry option, and control characters. An empty
 Auto Repeat prompt is allowed for unconfigured conversations; Start is disabled.
-Settings requests are also capped at 256 KiB. No settings are stored solely in local/session storage. Missing migration or
-unavailable settings produces a setup/reload message and disables Tools actions;
-the ordinary chat does not depend on loading this new column.
+Settings requests are capped at 256 KiB. If a scope is unavailable or a save
+cannot be confirmed, reload its saved settings before using it again. The other
+scope and ordinary chat remain independent.
 
-On New Chat, Save stages configuration in this page's memory only. Quick sends
-and idle Start are disabled until a real conversation exists. Start may arm while
-the first manual request is running. Only that request's explicitly confirmed
-saved result binds the staged configuration to its newly established conversation
-ID, and configuration saving must succeed before the first automated send. Failure
-or an unknown original outcome stops an armed run. Refreshing before binding
-loses staged settings; there is deliberately no durable New Chat queue.
+On New Chat, Global settings are available and This Chat saves stage in page
+memory. Quick sends and idle Start need a saved conversation. Start can arm
+during the first manual request. Only its confirmed saved reply can bind the
+run and staged settings to the new conversation. An unconfirmed first reply or
+staged save stops the armed run. Refreshing before binding loses staged settings.
 
 ## Manual Quick Prompts
 
-Up to five entries have independent labels and message text, with Add/Edit/Delete
-controls. Each click sends its saved text exactly once through the same guarded
+The two groups each hold up to five prompts. Global — All Chats entries appear
+in every owned chat. This Chat entries stay in their original conversation.
+Choose the scope when adding a prompt. Edit and Delete keep its existing scope. Each click sends its saved text exactly once through the same guarded
 `POST /` path as normal chat. It never replaces the textarea or clears its draft.
 The untouched draft's prompt-assistance Undo chain is preserved. Existing model,
 fallback, ownership, pending-operation and recovery checks remain authoritative.
@@ -59,8 +56,11 @@ Quick sends are disabled during a request, blocked recovery or Auto Repeat.
 
 ## Auto Repeat safety
 
-There is one separate saved prompt/count/retry preference per conversation.
-Start snapshots it and settings cannot change during a run. The quota notice
+A nonempty saved This Chat configuration takes precedence when opening a chat.
+Otherwise, Global is the default. Select either scope to view or edit it. Save
+or discard unsaved edits before switching. Remove override clears only that
+chat’s Auto Repeat settings and returns to Global. Start snapshots the single
+saved configuration shown and runs only in the active conversation. The quota notice
 appears before Start. Each repetition may use provider quota and multiple model
 attempts under the saved route. **How Auto Repeat works** expands the execution,
 quota, retry and Stop disclosures. Progress shows confirmed saves against the

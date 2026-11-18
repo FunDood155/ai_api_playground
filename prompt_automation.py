@@ -1,4 +1,4 @@
-"""Conversation-owned Tools configuration; execution remains in the browser."""
+"""Account- and conversation-owned Tools settings. Execution stays in the browser."""
 from flask import jsonify, request, session
 from prompt_assistance import valid_prompt
 
@@ -45,10 +45,19 @@ def transient_repeat_failure(error):
 
 
 def install_prompt_automation_routes(app, database):
-    @app.route('/conversation/<int:conversation_id>/tools', methods=['GET', 'POST'])
-    def conversation_tools(conversation_id):
-        if 'user_id' not in session:
+    global_table = 'tarvx_global_prompt_tools'
+
+    @app.after_request
+    def private_tools_response(response):
+        if request.endpoint in {'conversation_tools', 'global_prompt_tools'}:
+            response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    def settings_request(conversation_id=None):
+        uid = session.get('user_id')
+        if type(uid) is not int or not 1 <= uid <= 9223372036854775807:
             return jsonify(error='Please log in again.'), 401
+
         data = None
         if request.method == 'POST':
             if request.content_length is None or request.content_length > 262144:
@@ -57,23 +66,54 @@ def install_prompt_automation_routes(app, database):
                 data = validate_tools(request.get_json(silent=True))
             except ValueError as error:
                 return jsonify(error=str(error)), 400
+
+        local = conversation_id is not None
         try:
-            # Check ownership before selecting configuration (also for missing schema).
-            owned = database().table('conversations').select('id').eq('id', conversation_id).eq(
-                'user_id', session['user_id']).execute().data
-            if not owned:
-                return jsonify(error='Conversation not found.'), 404
-            if data is None:
-                rows = database().table('conversations').select('prompt_tools').eq('id', conversation_id).eq(
-                    'user_id', session['user_id']).execute().data
+            db = database()
+            if local:
+                authorized = db.table('conversations').select('id').eq(
+                    'id', conversation_id).eq('user_id', uid).limit(1).execute().data
+                if not isinstance(authorized, list):
+                    raise ValueError('Unconfirmed conversation ownership')
+                if not authorized:
+                    return jsonify(error='Conversation not found.'), 404
+                if data is None:
+                    rows = db.table('conversations').select('prompt_tools').eq(
+                        'id', conversation_id).eq('user_id', uid).limit(1).execute().data
+                else:
+                    rows = db.table('conversations').update({'prompt_tools': data}).eq(
+                        'id', conversation_id).eq('user_id', uid).execute().data
+                if rows == []:
+                    return jsonify(error='Conversation not found.'), 404
             else:
-                rows = database().table('conversations').update({'prompt_tools': data}).eq(
-                    'id', conversation_id).eq('user_id', session['user_id']).execute().data
-            if not rows:
-                return jsonify(error='Conversation not found.'), 404
-            if 'prompt_tools' not in rows[0]:
-                raise ValueError('Schema unavailable')
+                rows = db.table(global_table).select('prompt_tools').eq('user_id', uid).limit(1).execute().data
+                if rows == []:
+                    if data is None:
+                        return jsonify(settings=default_tools())
+                    # An insert racing another tab can fail. Never retry an uncertain write.
+                    rows = db.table(global_table).insert({'user_id': uid, 'prompt_tools': data}).execute().data
+                elif data is not None:
+                    if not isinstance(rows, list) or len(rows) != 1:
+                        raise ValueError('Unconfirmed Global settings')
+                    validate_tools(rows[0]['prompt_tools'])
+                    rows = db.table(global_table).update({'prompt_tools': data}).eq('user_id', uid).execute().data
+
+            if not isinstance(rows, list) or len(rows) != 1:
+                raise ValueError('Unconfirmed settings')
             settings = validate_tools(rows[0]['prompt_tools'])
+            if data is not None and settings != data:
+                raise ValueError('Unconfirmed save')
         except Exception:
-            return jsonify(error='Tools settings are unavailable. Check the manual Tools migration and database access; your chat and draft are unchanged.'), 503
+            scope = 'This Chat' if local else 'Global'
+            if data is not None:
+                return jsonify(error=f'{scope} save could not be confirmed. Check the manual Tools migration and reload settings before trying again.'), 503
+            return jsonify(error=f'{scope} settings are unavailable. Check the manual Tools migration and database access.'), 503
         return jsonify(settings=settings)
+
+    @app.route('/conversation/<int:conversation_id>/tools', methods=['GET', 'POST'])
+    def conversation_tools(conversation_id):
+        return settings_request(conversation_id)
+
+    @app.route('/account/prompt-tools', methods=['GET', 'POST'])
+    def global_prompt_tools():
+        return settings_request()
