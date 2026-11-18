@@ -87,7 +87,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     ]){
       await configure(page,order,limit,target);
       await page.locator('#tools-toggle').click();
-      await page.locator('#tools-auto-section summary').click();
+      await page.locator('#tools-auto-section > summary').click();
       await page.waitForFunction(expected=>document.getElementById('auto-repeat-retry').disabled===expected,!eligible);
       await page.locator('#tools-close').click();
     }

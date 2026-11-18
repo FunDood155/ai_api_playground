@@ -150,14 +150,14 @@ async function main(options={}) {
     for(const model of models)await scenario('Quick Prompt and two Auto Repeat steps use Groq and keep draft unchanged '+model,async page=>{
       await login(page,true);await choose(page,model);await page.evaluate(async()=>{await fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[{label:'Next',prompt:'Quick next'}],auto_repeat:{prompt:'Auto next',count:2,retry_once:false}})});});
       await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#prompt-input').fill('Unsent stays here');await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section').locator('summary').click();await page.locator('.quick-send').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
-      await page.locator('#tools-auto-section').locator('summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Finished'));
+      await page.locator('#tools-auto-section > summary').click();assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Finished'));
       assert.equal((await control(page,'inspect')).calls,3);assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent stays here');assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),labels[models.indexOf(model)]);assert.equal(await page.locator('#fallback-mode').isDisabled(),false);
     });
     if(isOpenRouter)for(const model of models)await scenario('OpenRouter Auto Repeat stops on quota failure without automatic retry '+model,async page=>{
       await login(page,true);await choose(page,model);
       await page.evaluate(()=>fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[],auto_repeat:{prompt:'Next',count:3,retry_once:true}})}));
       await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
-      await page.locator('#prompt-input').fill('Keep unsent draft');await page.locator('#tools-toggle').click();await page.locator('#tools-auto-section').locator('summary').click();
+      await page.locator('#prompt-input').fill('Keep unsent draft');await page.locator('#tools-toggle').click();await page.locator('#tools-auto-section > summary').click();
       await control(page,'429');assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),true);
       await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();
       await page.waitForFunction(()=>!window.tarvxAutomationActive&&!window.tarvxChat.state().busy);
@@ -167,7 +167,7 @@ async function main(options={}) {
     });
     await scenario('Stop during Groq request allows saved completion but prevents the next step',async page=>{
       await login(page,true);await choose(page);await page.evaluate(()=>fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[],auto_repeat:{prompt:'Next',count:3,retry_once:false}})}));
-      await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#tools-toggle').click();await page.locator('#tools-auto-section').locator('summary').click();await control(page,'delay');await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxChat.state().busy);await page.locator('#auto-repeat-stop').click();
+      await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);await page.locator('#tools-toggle').click();await page.locator('#tools-auto-section > summary').click();await control(page,'delay');await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxChat.state().busy);await page.locator('#auto-repeat-stop').click();
       assert((await page.locator('#auto-repeat-status').textContent()).startsWith('Stopping'));await control(page,'release');await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Stopped'));assert.equal((await control(page,'inspect')).calls,1);
     });
     for(const model of models)await scenario('Profile links to global settings shared by new and existing chats '+model,async page=>{
