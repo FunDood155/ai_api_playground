@@ -1023,6 +1023,11 @@
             ...(replace ? {replace, acknowledged: true} : {})});
     }
 
+    window.tarvxExistingRecoveryReady = id => conversationIdInput.value === id &&
+        snapshot?.state === "ready" && snapshot.pending_send === false && snapshot.active === null &&
+        !leftPage && !deletedConversation && !needsCheck && !statusLoading && !busy &&
+        !editor && !recoveryDraft && !cancelAttempt && !cancellationWatch;
+
     document.addEventListener("tarvx-chat-updated", refresh);
     document.addEventListener("tarvx-provider-changed", () => { if (snapshot) { renderExchanges();render(); } });
     window.addEventListener("focus", resumeChecks);

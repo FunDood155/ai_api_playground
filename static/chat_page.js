@@ -2685,10 +2685,121 @@ if (
         } catch (_) {}
         return legacyId === id ? legacy : null;
     }
+    async function checkRecoveryReadiness(id, userId, controller) {
+        const started = Date.now();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch("/conversation/" + encodeURIComponent(id) + "/recovery-readiness", {
+                method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+                headers: {"X-CSRF-Token": csrfToken}, signal: controller.signal
+            });
+            if (!response.ok || response.redirected ||
+                !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") || "")) return null;
+            const data = await response.json();
+            const stamp = typeof data?.checked_at === "string" &&
+                /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(data.checked_at)
+                ? Date.parse(data.checked_at) : NaN;
+            if (controller.signal.aborted || data?.user_id !== userId || data.conversation_id !== id ||
+                !Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 19) !== data.checked_at.slice(0, 19) ||
+                stamp < started - 5000 || stamp > Date.now() + 5000 ||
+                typeof data.pending_send !== "boolean" || typeof data.unresolved_regeneration !== "boolean") return null;
+            if (data.state === "blocked" && (data.pending_send || data.unresolved_regeneration)) return {blocked: true};
+            return data.state === "clear_of_known_blocks" && !data.pending_send && !data.unresolved_regeneration
+                ? {stamp, checkedAt: data.checked_at} : null;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function resumeExistingChat(button, feedback, hint, panel) {
+        if (button.disabled || existingRecoveryController || document.querySelector("dialog[open]")) return;
+        const id = conversationIdInput.value, userId = String(chatPageConfig.userId);
+        const key = draftKey(id);
+        const revision = draftRevision, submission = submittedDraft, serial = chatRequestSerial;
+        const draft = promptInput.value, plan = planSignature();
+        const controller = new AbortController();
+        const current = () => Boolean(id && outcomeUnknown && button.isConnected &&
+            !controller.signal.aborted && !loggingOut && !recoveryPageDeparted && !document.hidden &&
+            conversationIdInput.value === id && String(chatPageConfig.userId) === userId &&
+            chatRequestSerial === serial && submittedDraft === submission &&
+            draftRevision === revision && promptInput.value === draft && planSignature() === plan &&
+            !isRequestInProgress && !activeChatRequest && !routingReviewPending &&
+            !modelSaving && !fallbackSaving && !fallbackDirty && !customReviewRequired() &&
+            !providerUnavailable() && !window.tarvxAutomationActive &&
+            !conversationSendBlocked() && window.tarvxExistingRecoveryReady?.(id) === true);
+        const unavailable = "Can't verify chat status right now. Try again.";
+        const blocked = "This chat or another generation is still pending. Try checking again later.";
+        if (!current()) {
+            feedback.textContent = unavailable;
+            return;
+        }
+        existingRecoveryController = controller;
+        button.disabled = true;
+        feedback.textContent = "Checking chat status…";
+        let originalRecord;
+        try {
+            originalRecord = sessionStorage.getItem(key);
+            const record = JSON.parse(originalRecord);
+            if (record?.unknown !== true || String(record.id) !== id ||
+                record.submitted !== submission || record.text !== draft ||
+                storedDraftId !== id || legacyDraftId === id) throw new Error("Recovery draft unavailable");
+
+            const first = await checkRecoveryReadiness(id, userId, controller);
+            if (!current() || !first || first.blocked) {
+                feedback.textContent = first?.blocked ? blocked : unavailable;
+                return;
+            }
+            feedback.textContent = "";
+            if (!await window.tarvxConfirm({
+                title: "Resume this chat?",
+                message: "We still can't confirm whether your previous message reached the AI. It could appear later. Review your history before intentionally sending it again. TARVX won't resend it automatically. Resume sending new messages here?",
+                confirmLabel: "Resume chat",
+                invoker: button
+            })) return;
+
+            if (!current() || sessionStorage.getItem(key) !== originalRecord) {
+                feedback.textContent = unavailable;
+                return;
+            }
+            feedback.textContent = "Checking chat status…";
+            const second = await checkRecoveryReadiness(id, userId, controller);
+            if (!current() || !second || second.blocked || second.stamp < first.stamp || second.checkedAt === first.checkedAt ||
+                sessionStorage.getItem(key) !== originalRecord) {
+                feedback.textContent = second?.blocked ? blocked : unavailable;
+                return;
+            }
+
+            if (!rememberDraft(false)) {
+                // Keep the uncertainty and its snapshots even if a write failed partway.
+                rememberDraft(true);
+                feedback.textContent = "Couldn't save recovery in your browser. Copy your draft before reloading.";
+                return;
+            }
+            outcomeUnknown = false;
+            submittedDraft = "";
+            existingNoticeDismissed = false;
+            hint.classList.remove("existing-recovery-status");
+            hint.removeAttribute("role");
+            hint.textContent = "Enter to send · Shift+Enter for newline";
+            panel.replaceWith(hint);
+            updateConversationSendControls();
+            promptInput.focus();
+        } catch (_) {
+            feedback.textContent = unavailable;
+        } finally {
+            if (existingRecoveryController === controller) existingRecoveryController = null;
+            button.disabled = false;
+            if (button.isConnected && !loggingOut && !recoveryPageDeparted &&
+                (document.activeElement === document.body || document.activeElement === button)) button.focus();
+        }
+    }
+
     function showExistingRecoveryStatus(storageFailed = false) {
         const hint = form.querySelector(".composer-hint");
         hint.classList.add("existing-recovery-status");
         hint.setAttribute("role", "status");
+        const existingPanel = hint.closest(".existing-recovery-panel");
+        if (existingPanel) existingPanel.replaceWith(hint);
         if (storageFailed) {
             hint.textContent = "Sending paused. Browser storage is unavailable; copy your draft before reloading.";
             return;
@@ -2697,6 +2808,16 @@ if (
         link.href = "/new-chat";
         link.textContent = "start a new chat";
         hint.replaceChildren("Previous send unconfirmed. Refresh to review, or ", link, ".");
+        const panel = document.createElement("div");
+        panel.className = "existing-recovery-panel";
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.textContent = "Resume chat";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        resume.onclick = () => resumeExistingChat(resume, feedback, hint, panel);
+        hint.replaceWith(panel);
+        panel.append(hint, resume, feedback);
     }
 
     function showRecovery() {

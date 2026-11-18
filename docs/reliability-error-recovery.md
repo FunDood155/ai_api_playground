@@ -423,3 +423,9 @@ or after them. The endpoint does not confirm delivery, stop a provider, or grant
 permission to send. Any future manual resume needs explicit risk acknowledgment
 and a second fresh check. Actual sends still use their existing server-side checks.
 This endpoint does not change any composer lock or the existing chat-page GET.
+
+After dismissing the interruption notice, **Resume chat** makes two fresh,
+identity-bound readiness checks with explicit user acknowledgment between them.
+Only then can the current tab clear its local uncertainty while keeping its
+draft. TARVX does not resend the interrupted message. Independent send guards
+still apply, and concurrent work may start after the last read.

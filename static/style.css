@@ -2383,6 +2383,11 @@ html[data-theme] .jump-to-latest:focus-visible {
 .chat-main #prompt-form .composer-actions { grid-column:2; align-self:end; margin:0; }
 .chat-main #prompt-form .composer-hint { display:none; }
 .chat-main #prompt-form .composer-hint.existing-recovery-status { display:block; max-width:min(24rem, 52vw); }
+.existing-recovery-panel { max-width:min(24rem, 52vw); font-size:11px; color:var(--muted); }
+.existing-recovery-panel button { padding:0; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; cursor:pointer; }
+.existing-recovery-panel button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.existing-recovery-panel button:disabled { cursor:wait; }
+.existing-recovery-panel > [role="status"]:last-child:not(:empty) { display:block; }
 .existing-recovery-status a { color:inherit; text-decoration:underline; }
 .existing-recovery-status a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .chat-main #prompt-form #send-button { padding:8px 9px; background:var(--accent); color:var(--on-accent); }

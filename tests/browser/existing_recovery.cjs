@@ -15,6 +15,65 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
     await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:1',JSON.stringify({id:'1',text:'Independent newer draft',submitted:'Original uncertain request',unknown:true})));
     await page.reload();await page.locator('.existing-chat-recovery').waitFor();
   }
+  for(const mode of ['clean','cancel','foreign','stale','blocked-second','draft-changed','storage-denied']){
+    await scenario('Resume keeps recovery scoped and fails closed: '+mode,async page=>{
+      await open(page);
+      await seed(page);
+      let checks=0,posts=0;
+      page.on('request',request=>{if(request.method()==='POST')posts++;});
+      await page.route('**/conversation/1/recovery-readiness',async route=>{
+        checks++;
+        assert.equal(route.request().method(),'GET');
+        assert.ok(route.request().headers()['x-csrf-token']);
+        const blocked=mode==='blocked-second'&&checks===2;
+        await route.fulfill({json:{
+          state:blocked?'blocked':'clear_of_known_blocks',
+          user_id:mode==='foreign'?'2':'1',conversation_id:'1',
+          pending_send:blocked,unresolved_regeneration:false,
+          checked_at:new Date(Date.now()-(mode==='stale'?60000:0)).toISOString()
+        }});
+      });
+      await page.waitForFunction(()=>window.tarvxExistingRecoveryReady?.('1')===true);
+      await page.getByRole('button',{name:'Close notice',exact:true}).click();
+      const resume=page.locator('.existing-recovery-panel').getByRole('button',{name:'Resume chat',exact:true});
+      await resume.click();
+      const dialog=page.getByRole('dialog',{name:'Resume this chat?'});
+      if(mode==='foreign'||mode==='stale') {
+        await page.getByText("Can't verify chat status right now. Try again.",{exact:true}).waitFor();
+        assert.equal(await dialog.count(),0);
+      } else {
+        await dialog.waitFor();
+        if(mode==='draft-changed') {
+          await page.locator('#prompt-input').evaluate(input=>{
+            input.value='Draft changed during confirmation';
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+          });
+        }
+        if(mode==='storage-denied') {
+          await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new Error('Storage denied');};});
+        }
+        await dialog.getByRole('button',{name:mode==='cancel'?'Cancel':'Resume chat',exact:true}).click();
+        if(mode==='clean') {
+          await resume.waitFor({state:'detached'});
+          await page.waitForFunction(()=>!document.getElementById('send-button').disabled);
+          await page.reload();
+          await page.waitForFunction(()=>!document.getElementById('send-button').disabled);
+          assert.equal(await resume.count(),0);
+        } else {
+          await page.waitForFunction(()=>!document.querySelector('.existing-recovery-panel button').disabled);
+          assert.equal(await dialog.count(),0);
+        }
+      }
+      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));
+      assert.equal(record.unknown,mode!=='clean');
+      if(mode!=='clean')assert.equal(record.submitted,'Original uncertain request');
+      assert.equal(await page.locator('#send-button').isDisabled(),mode!=='clean');
+      assert.equal(await page.locator('#prompt-input').inputValue(),
+        mode==='draft-changed'?'Draft changed during confirmation':'Independent newer draft');
+      assert.equal(checks,['clean','blocked-second','storage-denied'].includes(mode)?2:1);
+      assert.equal(posts,0);
+    });
+  }
   await scenario('existing saved reply with lost acknowledgment remains honest and cannot duplicate without request identity',async(page,context)=>{
     await open(page);let arrived,release,saved,posts=0;
     const started=new Promise(r=>{arrived=r;}),gate=new Promise(r=>{release=r;});
