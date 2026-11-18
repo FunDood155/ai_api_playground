@@ -816,7 +816,8 @@
             if (banner.hidden && cancellationWatch && !snapshot) showStatus();
             statusCheckControl();
         } else {
-            showStatus("Checking saved status…");
+            // Routine reads stay silent; keep any existing operation/recovery notice.
+            statusCheckControl();
         }
         try {
             const requestAtStart = lastRequest;

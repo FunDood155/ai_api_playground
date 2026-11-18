@@ -65,6 +65,74 @@ async function main(exchangeScenarios, options={}) {
     if (exchangeScenarios) {
       await exchangeScenarios({scenario,open,base});
     } else {
+    // Delay only the reply to the existing GET: guards and resume triggers must still run.
+    async function delayedStatus(page) {
+      const held=[];let reads=0,mutations=0,arrive;let fail=false;
+      await page.route('**/conversation/1/regeneration',async route=>{
+        if(route.request().method()!=='GET'){mutations++;return route.continue();}
+        reads++;
+        const response=await route.fetch();
+        await new Promise(resolve=>{held.push(resolve);if(arrive){const ready=arrive;arrive=null;ready();}});
+        if(fail)await route.fulfill({status:503,json:{error:'Synthetic status unavailable'}});
+        else await route.fulfill({response});
+      });
+      return {
+        next:()=>held.length?Promise.resolve():new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('Expected the existing response-status GET')),10000);
+          arrive=()=>{clearTimeout(timer);resolve();};
+        }),
+        release:()=>{assert.equal(held.length,1);held.shift()();},
+        count:()=>reads,mutations:()=>mutations,fail:value=>fail=value
+      };
+    }
+    async function settled(page) {
+      await page.waitForFunction(()=>!window.tarvxConversationSendGuard.blocked('1'));
+      await page.evaluate(()=>document.fonts.ready);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    async function silent(page,position) {
+      assert.equal(await page.locator('.regeneration-status:visible').count(),0);
+      // No detached placeholder or reserved space should be inserted for routine reads.
+      assert.equal(await page.locator('.chat > .regeneration-status').count(),0);
+      if(position){const box=await page.locator('#prompt-form').boundingBox();assert(Math.abs(box.y-position.y)<1&&Math.abs(box.height-position.height)<1);}
+    }
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320]) {
+      await scenario(theme+' silent initial/focus/visibility/online/restored-page status checks '+width,async(page,context)=>{
+        const status=await delayedStatus(page);await open(page,context);await status.next();
+        await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+        await silent(page);assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+        status.release();await settled(page);await silent(page);assert.equal(status.count(),1);
+        const position=await page.locator('#prompt-form').boundingBox();
+        for(const type of ['focus','visibility','focus','visibility','online','pageshow']){
+          const before=status.count();
+          await page.evaluate(type=>{
+            if(type==='visibility'){
+              Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));
+              Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
+            }else if(type==='pageshow')window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+            else window.dispatchEvent(new Event(type));
+          },type);
+          await status.next();assert.equal(status.count(),before+1);
+          assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+          await silent(page,position);status.release();await settled(page);await silent(page,position);
+        }
+        assert.equal(status.mutations(),0);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      },{viewport:{width,height:844},hasTouch:width<700});
+    }
+    await scenario('silent interim reads still report real verification failures and preserve explicit recovery',async(page,context)=>{
+      const status=await delayedStatus(page);await open(page,context);await status.next();status.release();await settled(page);
+      status.fail(true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await status.next();await silent(page);
+      status.release();await page.locator('.regeneration-status').getByText('Synthetic status unavailable',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+      const recovery=page.locator('.regeneration-status').getByRole('button',{name:'Check status',exact:true});await recovery.click();await status.next();
+      assert.equal(await page.locator('.regeneration-status').isVisible(),true);
+      assert.equal(await page.locator('.regeneration-status > span').innerText(),'Synthetic status unavailable');
+      assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+      status.fail(false);status.release();await settled(page);
+      assert.equal(await page.locator('.regeneration-status').isVisible(),false);assert.equal(status.mutations(),0);
+    });
+
     await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{
       await open(page,context);
       const reply=page.locator('#message-2'),regenerate=reply.getByRole('button',{name:'Regenerate Response',exact:true});
@@ -136,6 +204,11 @@ async function main(exchangeScenarios, options={}) {
       await page.getByRole('button',{name:'Regenerate Response',exact:true}).click();
       await page.getByText(/result is unclear/).waitFor();
       await page.reload();await page.getByText(/result is unclear/).waitFor();
+      const status=await delayedStatus(page);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await status.next();
+      assert.match(await page.locator('.regeneration-status > span').innerText(),/result is unclear/);
+      assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+      status.release();await page.getByRole('button',{name:'Check status',exact:true}).waitFor();
+      await page.unroute('**/conversation/1/regeneration');
       assert.equal(starts,1);
       assert.equal(await page.getByRole('button',{name:'Retry regeneration',exact:true}).isVisible(),false);
       await control({advance:'yes'});

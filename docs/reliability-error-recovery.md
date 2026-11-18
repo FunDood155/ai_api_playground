@@ -384,3 +384,20 @@ Supabase behavior. Local checks should include a real saved existing exchange wi
 a lost browser acknowledgement, newer drafts, rejected/failed/pending outcomes,
 close/reload retaining the lock, foreign/malformed history, and late responses after
 navigation/logout, alongside the unchanged New Chat receipt scenarios.
+
+
+## UI_10 — silent routine response-status checks
+
+Initial and resumed read-only response-history checks no longer insert a temporary
+Checking saved status banner or its Checking button. Existing status GETs, focus,
+visibility, online/restored-page triggers, serialization, cancellation polling and
+Send/Retry guards are unchanged. A routine read updates the existing check control
+without showing or replacing a banner; no empty placeholder is added.
+
+Actual progress, failed/unknown outcomes, cancellation, explicit Check status,
+Retry and draft recovery retain their notifications and controls. A failed status
+read still reports its error and keeps the existing guard; silence is not proof of
+success. Focused browser coverage delays real offline-fixture status replies to
+check initial/resume visibility, composer geometry, request counts and failure
+recovery across seven themes at 1648/1366/390/320px. Native Alt-Tab and final local
+browser acceptance remain necessary; unavailable browser runs must be NOT RUN.
