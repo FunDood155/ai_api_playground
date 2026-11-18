@@ -8,7 +8,6 @@
     const sidebar = get("conversation-sidebar");
     const search = get("conversation-search");
     const fallback = get("fallback-settings");
-    const fallbackToggle = get("fallback-settings-toggle");
     const exportMenu = get("export-menu");
     // With the mobile sidebar open, only its navigation controls are in front of the backdrop.
     const sidebarCommands = new Set(["n", "a", "q", "u", "j", "k"]);
@@ -48,10 +47,8 @@
     }
 
     function openFallback() {
-        if (!available(fallbackToggle) || get("fallback-mode").disabled) return false;
-        // Clicking an open panel can save dirty settings. Only click to open.
-        if (fallback.hidden) fallbackToggle.click();
-        return !fallback.hidden && (focus(get("fallback-mode")) || focus(fallbackToggle));
+        if (isRequestInProgress || get('fallback-mode').disabled) return false;
+        return window.tarvxTools?.open('fallback-settings') && focus(document.querySelector('[name="fallback-mode-choice"]:checked'));
     }
 
     function navigate(action) {

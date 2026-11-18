@@ -9,6 +9,8 @@
     const start = $('auto-repeat-start'), stop = $('auto-repeat-stop'), outsideStop = $('tools-stop-outside'), headerStop = $('tools-stop-header');
     const saveAuto = $('auto-repeat-save'), reload = $('tools-reload');
     const narrow = matchMedia('(max-width:1199px)');
+    const closeReview = $('tools-close-review'), models = window.tarvxToolsModels;
+    let closing = false;
     let settings = {quick_prompts:[], auto_repeat:{prompt:'', count:1, retry_once:false}};
     let boundId = window.tarvxChat.state().conversationId;
     let ready = !boundId, saving = false, dirty = false, staged = false, departed = false, binding = false;
@@ -31,12 +33,21 @@
         if (open && (window.tarvxTourActive || document.querySelector('dialog[open]'))) return;
         if (open) {
             window.tarvxWorkspace?.close(false);
-            if (fresh) panel.querySelectorAll(':scope > details').forEach(d => { d.open=false; });
+            if (fresh) panel.querySelectorAll(':scope > details').forEach(d => {
+                d.open = d.id === 'fallback-settings' && models.state().dirty ||
+                    dirty && d.contains(prompt);
+            });
             if (!$('prompt-suggestions-menu').hidden) $('prompt-suggestions-toggle').click();
         }
         if (open && narrow.matches && document.body.classList.contains('sidebar-open')) $('sidebar-toggle').click();
         panel.hidden = !open;document.body.classList.toggle('tools-open', open);
         if (open) $('user-prompt-navigation').hidden = true;
+        syncDrawerLayout();
+        window.dispatchEvent(new Event('resize'));
+        if (focus) (open ? close : toggle).focus({preventScroll:true});
+    }
+    function syncDrawerLayout() {
+        const open = !panel.hidden;
         document.body.style.overflow = (open && narrow.matches) || document.body.classList.contains('sidebar-open') ? 'hidden' : '';
         toggle.setAttribute('aria-expanded', String(open));
         backdrop.hidden = !open || !narrow.matches;
@@ -46,33 +57,87 @@
         chatInert(open && narrow.matches);
         $('conversation-sidebar').inert = open && narrow.matches ? true :
             (matchMedia('(max-width:700px)').matches ? !document.body.classList.contains('sidebar-open') : document.body.classList.contains('sidebar-collapsed'));
-        window.dispatchEvent(new Event('resize'));
-        if (focus) (open ? close : toggle).focus({preventScroll:true});
     }
-    window.addEventListener('resize', () => {
+    function transferTools(focus) {
         if (panel.hidden) return;
-        backdrop.hidden = !narrow.matches;
-        chatInert(narrow.matches);
-        if (narrow.matches) {
-            $('conversation-sidebar').inert = true;
-            document.body.style.overflow = 'hidden';
+        if (dirty) say('Auto Repeat changes are still in Tools. Reopen Tools to save or discard them.');
+        showTools(false,focus);
+    }
+
+    function chooseClose(title, detail, saveLabel, discardLabel) {
+        $('tools-close-heading').textContent = title;
+        $('tools-close-detail').textContent = detail;
+        $('tools-close-save').textContent = saveLabel;
+        $('tools-close-discard').textContent = discardLabel;
+        closeReview.returnValue = 'keep';
+        return new Promise(resolve => {
+            closeReview.addEventListener('close', () => resolve(closeReview.returnValue), {once:true});
+            closeReview.showModal();
+        });
+    }
+
+    async function requestToolsClose() {
+        if (panel.hidden || closing || document.querySelector('dialog[open]')) return;
+        if (saving || models.state().saving) {
+            say('Wait for settings to finish saving before closing Tools.');
+            return;
         }
-    });
-    window.tarvxTools={close:focus=>showTools(false,focus),open(section){
+        const invoker = document.activeElement;
+        closing = true;
+        try {
+            const model = models.state();
+            if (model.dirty || model.review) {
+                $('fallback-settings').open = true;
+                const choice = model.dirty
+                    ? await chooseClose('Unsaved model settings', 'Save or discard your staged model changes before closing Tools.', 'Save changes', 'Discard changes')
+                    : await chooseClose('Review model recipients', 'Your saved Custom route still needs recipient review before you can send.', 'Review & save', 'Close anyway');
+                if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
+                const current = models.state();
+                if (current.saving || current.dirty !== model.dirty || current.review !== model.review) return;
+                if (choice === 'save' && !await models.save()) return;
+                if (choice === 'discard' && model.dirty && !await models.discard()) return;
+            }
+            if (dirty && !departed && !panel.hidden) {
+                prompt.closest('details').open = true;
+                const choice = await chooseClose('Unsaved Auto Repeat settings', 'Save or discard your staged Auto Repeat changes before closing Tools.', 'Save changes', 'Discard changes');
+                if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
+                if (choice === 'save' && !await saveAutoSettings()) return;
+                if (choice === 'discard') {
+                    if (!ready && boundId) {
+                        await load();
+                        if (!ready || dirty) return;
+                    } else {
+                        fillAuto();
+                        say(boundId ? 'Restored saved Auto Repeat settings.' : 'Restored staged Auto Repeat settings.');
+                    }
+                }
+            }
+            if (!departed && !panel.hidden) showTools(false);
+        } finally {
+            closing = false;
+            if (!panel.hidden && !document.querySelector('dialog[open]')) {
+                const focus = invoker?.isConnected && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
+                focus.focus({preventScroll:true});
+            }
+            schedule();
+        }
+    }
+    window.tarvxTools={close:transferTools,open(section){
         showTools(true,false);if(panel.hidden)return false;
         const target=$(section==='export'?'export-menu':section==='shortcuts'?'keyboard-shortcuts-guide':section);
         if(target){target.open=true;target.querySelector('summary').focus({preventScroll:true});}else close.focus({preventScroll:true});
         return true;
     }};
-    toggle.addEventListener('click', () => showTools(panel.hidden));
+    toggle.addEventListener('click', () => panel.hidden ? showTools(true) : void requestToolsClose());
     ['selected-export-dialog','export-preview-dialog'].forEach(id=>$(id).addEventListener('close',()=>setTimeout(()=>{
         if(!document.querySelector('dialog[open]')&&!window.tarvxTourActive)window.tarvxTools.open('export');
     },0)));
-    close.addEventListener('click', () => showTools(false));backdrop.addEventListener('click', () => showTools(false));
-    narrow.addEventListener('change', () => showTools(!panel.hidden, false));
+    close.addEventListener('click', requestToolsClose);
+    backdrop.addEventListener('click', requestToolsClose);
+    narrow.addEventListener('change', () => { if (!panel.hidden) syncDrawerLayout(); });
     document.addEventListener('keydown', event => {
         if (panel.hidden || editor.open || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-        if (event.key === 'Escape') { event.preventDefault();showTools(false); }
+        if (event.key === 'Escape') { event.preventDefault();void requestToolsClose(); }
         if (event.key === 'Tab' && narrow.matches) {
             const nodes = [...panel.querySelectorAll('button, textarea, input, select, summary, a[href]')].filter(n => !n.disabled && n.getClientRects().length);
             const first = nodes[0], last = nodes[nodes.length-1];
@@ -82,18 +147,19 @@
     });
     // Opening a different modal/sidebar wins; no simultaneous narrow overlays.
     document.addEventListener('sidebar-state-changed', () => {
-        if (narrow.matches && document.body.classList.contains('sidebar-open') && !panel.hidden) showTools(false, false);
+        if (narrow.matches && document.body.classList.contains('sidebar-open') && !panel.hidden) transferTools(false);
     });
     function sync() {
         queued = false;if (departed) return;
-        if (!panel.hidden && (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])'))) showTools(false,false);
+        if (!panel.hidden && !closing && !models.state().saving &&
+            (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])'))) transferTools(false);
         const state = busy(), active = Boolean(run);
         const guarded = state.blocked || state.busy || saving || binding || active || !ready || !boundId;
         list.querySelectorAll('.quick-send').forEach(b => { disabled(b,guarded || editor.open); });
         list.querySelectorAll('.quick-edit, .quick-delete').forEach(b => { disabled(b,saving || active || !ready); });
         disabled(add,!ready || saving || active || settings.quick_prompts.length >= 5);
-        [prompt,count,retry,saveAuto].forEach(n => { disabled(n,saving || active || !ready); });
-        disabled(retry,saving || active || !ready || geminiOnlyPlanBlocked());
+        [prompt,count,saveAuto].forEach(n => { disabled(n,saving || active || !ready); });
+        disabled(retry,saving || active || !ready || !models.retryEligible());
         const canArm = state.busy && state.request?.source === 'manual' && !state.unknown && !state.modelBlocked;
         disabled(start,active || saving || binding || !ready || dirty || !settings.auto_repeat.prompt ||
             (!boundId && !(canArm && staged)) || (!canArm && (state.busy || state.blocked)) ||
@@ -103,8 +169,9 @@
         hidden($('tools-run-indicator'),!active);
         // Leave the draft editable. Its Send path is separately gated as well.
         if (active) {
+            document.querySelectorAll('#fallback-settings input, #fallback-settings select, #fallback-settings button').forEach(n=>disabled(n,true));
             disabled($('send-button'),true);
-            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-save')]
+            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts'), $('fallback-save')]
                 .filter(Boolean).forEach(n => { disabled(n,true); });
         }
         if (!navigator.locks && ready) say('Auto Repeat needs browser tab coordination (Web Locks). Quick Prompts remain available.');
@@ -149,21 +216,26 @@
             return result.settings;
         } finally { clearTimeout(timer); }
     }
-    async function load() {
+    async function load(preserveEdits = false) {
         if (!boundId) { say('New Chat: save configuration here to stage it for the first confirmed conversation.');return; }
         ready = false;saving = true;schedule();const id = boundId;
         try { const data = await requestSettings(id);if (departed || id !== busy().conversationId) return;
-            settings = data;ready = true;fillAuto();renderQuick();say('Saved per conversation.');reload.hidden=true;
+            settings = data;ready = true;
+            if (!preserveEdits || !dirty) fillAuto();
+            renderQuick();say('Saved per conversation.');reload.hidden=true;
         } catch (_) { say('Tools unavailable. Check the manual Tools migration and database access. Your chat and draft are unchanged.');reload.hidden=false; }
         finally { saving = false;schedule(); }
     }
-    async function persist(next) {
+    async function persist(next, verifyAuto = false) {
         if (departed || saving || run && !binding) return false;
         saving = true;schedule();
         try {
             const id = boundId;
             const data = id ? await requestSettings(id,next) : clone(next);
             if (departed || id !== busy().conversationId) return false;
+            if (verifyAuto && Object.entries(next.auto_repeat).some(([key,value]) => data.auto_repeat?.[key] !== value)) {
+                throw new Error('Auto Repeat save was not confirmed.');
+            }
             settings = data;ready = true;staged = !id;
             say(id ? 'Saved per conversation.' : 'Staged in this page only; saved after the first confirmed reply.');
             reload.hidden=true;return true;
@@ -191,22 +263,30 @@
         editor.querySelectorAll('button').forEach(b => { b.disabled=false; });
     });
     [prompt,count,retry].forEach(n => n.addEventListener('input', () => { dirty=true;disabled(start,true);schedule(); }));
-    saveAuto.addEventListener('click', async () => {
-        if (run || saving) return;
-        const n=Number(count.value);if (!Number.isInteger(n) || n<1 || n>15 || prompt.value.length>32000) { say('Choose 1–15 repetitions and a message up to 32,000 characters.');return; }
+    async function saveAutoSettings() {
+        if (run || saving || !ready) return false;
+        const n=Number(count.value);
+        if (!Number.isInteger(n) || n<1 || n>15 || prompt.value.length>32000) {
+            say('Choose 1–15 repetitions and a message up to 32,000 characters.');
+            return false;
+        }
         const next=clone(settings);next.auto_repeat={prompt:prompt.value.trim(),count:n,retry_once:retry.checked};
-        if (await persist(next)) fillAuto();schedule();
-    });
+        const saved = await persist(next,true);
+        if (saved) fillAuto();
+        schedule();
+        return saved;
+    }
+    saveAuto.addEventListener('click', saveAutoSettings);
     function finish(job, text) {
         if (run !== job) return;
         run=null;window.tarvxAutomationActive=false;setStatus(text+' — '+job.completed+' of '+job.config.count+' completed');
         // Restore through existing model/fallback guards, then let their renderers refresh.
         if (!busy().busy) {
-            modelSelector.disabled = modelSaving || fallbackSaving || fallbackDirty;
+            modelSelector.disabled = modelSaving || fallbackSaving;
             [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=false; });
             sendButton.disabled=customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         }
-        changed();schedule();
+        updateFallbackDirty();changed();schedule();
     }
     function stopRun(reason='Stopped') {
         const job=run;if (!job) return;job.stop=true;job.reason=reason;
@@ -216,6 +296,7 @@
         else if (!job.driving) finish(job,reason);
         schedule();
     }
+    document.addEventListener('tarvx-routing-settings-changed',()=>stopRun('Stopped — global model settings changed; review before restarting.'));
     document.addEventListener('tarvx-key-settings-changed',()=>stopRun('Stopped — key settings changed; review recipients before starting again.'));
     stop.addEventListener('click', () => stopRun());outsideStop.addEventListener('click', () => stopRun());headerStop.addEventListener('click', () => stopRun());
     async function awaitSendGate(job) {
@@ -251,7 +332,7 @@
                             break;
                         }
                         if (result?.outcome==='saved' && result.conversationId===job.cid) break;
-                        if (attempt===0 && result?.outcome==='failed' && result.autoRetrySafe===true && job.config.retry_once) {
+                        if (attempt===0 && result?.outcome==='failed' && result.autoRetrySafe===true && job.config.retry_once && models.retryEligible()) {
                             setStatus('Retrying in 30s — '+job.completed+' of '+job.config.count+' completed');
                             await new Promise(resolve => {
                                 const timer=setTimeout(() => { job.wake=null;resolve(); },30000);
@@ -283,7 +364,7 @@
         if (job?.waiting===result.requestId && result.outcome!=='saved') { stopRun('Error — original manual reply was not confirmed saved');return; }
         if (!boundId && (result.startedConversationId==='' || result.startedConversationId===result.conversationId) && result.outcome==='saved' && result.source==='manual' && result.conversationId===busy().conversationId) {
             boundId=result.conversationId;binding=true;schedule();
-            if (staged) await persist(clone(settings));else await load();
+            if (staged) await persist(clone(settings));else await load(true);
             binding=false;
         }
         if (job && run===job && !job.stop && job.waiting===result.requestId) {
@@ -294,7 +375,7 @@
     });
     // Mutating chat/model controls cannot interleave during the entire sequence,
     // including retry countdowns and Armed. Draft text itself remains editable.
-    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-save, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
+    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-third, #fallback-fourth, #fallback-fifth, #fallback-max-attempts, #fallback-save, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
     for (const name of ['click','change','submit']) document.addEventListener(name,event => {
         if (!run) return;
         if (event.target.closest(mutationControls) || (name==='submit' && event.target.id==='prompt-form')) {

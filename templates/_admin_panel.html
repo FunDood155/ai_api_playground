@@ -1,0 +1,156 @@
+<section class="admin-panel" aria-labelledby="admin-title">
+    <header class="admin-heading admin-header">
+        <div>
+            <div class="admin-brand"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="24" height="24"><img src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="92" height="20"></div>
+            <span class="eyebrow admin-identifier">Administrator · read-only</span>
+            <h1 id="admin-title">Admin Control Panel</h1>
+            <p>Stored account activity and private Support submissions. No management actions.</p>
+        </div>
+        <a class="button" href="{{ url_for('home') }}">← Back to chat</a>
+    </header>
+    {% if not admin.available %}
+    <section class="panel" role="status"><h3>Admin data temporarily unavailable</h3>
+        <p>Required reads could not be confirmed. Check backend SELECT access and existing schema, or the reporting limit. No partial totals are shown.</p>
+        <a class="button" href="{{ url_for('dashboard', tab='admin') }}">Retry admin view</a>
+    </section>
+    {% else %}
+    {% macro page_link(section, page) -%}
+        {{ url_for('dashboard', tab='admin', admin_range=admin.activity.range_key,
+            users_page=page if section == 'users' else admin.users.page,
+            support_page=page if section == 'support' else admin.support.page,
+            reviews_page=page if section == 'reviews' else admin.reviews.page,
+            support_kind=admin.support_kind) }}#admin-{{ section }}
+    {%- endmacro %}
+    {% macro pagination(section, data) %}
+    <nav class="admin-pagination" aria-label="{{ section|capitalize }} pages">
+        <span class="admin-page-position">{{ data.total }} records · Page {{ data.page }} of {{ data.pages }}</span>
+        {% if data.page > 1 %}<a class="button" href="{{ page_link(section, data.page - 1) }}">Previous {{ section }}</a>{% endif %}
+        {% if data.page < data.pages %}<a class="button" href="{{ page_link(section, data.page + 1) }}">Next {{ section }}</a>{% endif %}
+    </nav>
+    {% endmacro %}
+    {% macro activity_table(rows, weekly=false, monthly=false) %}
+    <div class="admin-table-scroll" tabindex="0" role="region" aria-label="{{ 'Weekly' if weekly else 'Monthly' if monthly else 'Daily' }} activity table">
+        <table class="admin-table admin-activity-table"><caption>{{ 'Last 8 ISO weeks, Monday–Sunday' if weekly else 'Monthly activity' if monthly else 'Daily activity' }} · UTC · {{ 'current month is partial' if monthly else 'current day/week is partial' }}</caption>
+            <thead><tr><th scope="col">{{ 'Week' if weekly else 'Month' if monthly else 'Date' }}</th><th scope="col">Prompts</th><th scope="col">Active users</th><th scope="col">AI responses</th><th scope="col">Failed prompts</th><th scope="col">Pending prompts</th><th scope="col">New users</th></tr></thead>
+            <tbody>{% for row in rows %}<tr><th scope="row">{{ row.date[:7] if monthly else row.date }}{% if weekly %} – {{ row.end }}{% endif %}</th>
+                <td>{{ row.prompts }}</td><td>{{ row.active }}</td><td>{{ row.responses }}</td><td>{{ row.failed }}</td><td>{{ row.pending }}</td><td>{{ row.new_users }}</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% endmacro %}
+    {% macro submission(row) %}
+    <article class="admin-submission">
+        <div class="admin-submission-heading">
+            <div class="admin-record-title">
+                <span class="admin-kind" data-kind="{{ row.kind }}">{{ {'error':'Error report','feedback':'General feedback','suggestion':'Feature suggestion','review':'App review'}[row.kind] }}</span>
+                <h4>{{ row.title }}</h4>
+            </div>
+            <div class="admin-record-labels">
+                <span class="admin-badge admin-status">{{ row.status if row.status in ('submitted', 'reviewed', 'closed') else 'Unknown status' }}</span>
+                {% if row.kind == 'review' %}<span class="admin-record-rating"><span aria-hidden="true">★</span> {{ row.rating if row.rating is integer and 1 <= row.rating <= 5 else 'Unavailable' }}/5 stars</span>{% endif %}
+            </div>
+        </div>
+        <p class="admin-meta admin-record-author"><span>{{ row.username }} · User {{ row.user_id }}</span> · <span>{{ row.created }}</span></p>
+        <p class="admin-meta admin-record-receipt">Receipt: <span class="admin-reference">{{ row.id }}</span>{% if row.feature %} · Affected feature: {{ row.feature }}{% endif %}</p>
+        <details><summary>Submission details</summary>
+            <p class="admin-submitted-text">{{ row.details or 'No details provided.' }}</p>
+            {% if row.diagnostics %}<h5>User-reported diagnostics · consent-limited, unverified</h5>
+            <dl class="admin-diagnostics">{% for key, value in row.diagnostics.items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>{% endif %}
+        </details>
+    </article>
+    {% endmacro %}
+    <nav class="admin-jump" aria-label="Admin sections">
+        {% for section in ('Overview', 'Users', 'Activity', 'Support', 'Reviews') %}<a href="#admin-{{ section|lower }}">{{ section }}</a>{% endfor %}
+    </nav>
+    <p class="footer-note admin-read-note">Read at {{ admin.generated }}. Independent database reads, not an atomic audit snapshot. Deleted history is excluded; counts describe currently saved records.</p>
+    <section class="panel" id="admin-overview" aria-labelledby="admin-overview-title">
+        <div class="admin-overview-heading"><h3 id="admin-overview-title">Overview</h3>
+        <form class="admin-filter" method="GET" action="{{ url_for('dashboard') }}">
+            <input type="hidden" name="tab" value="admin">
+            <label for="admin-range">Activity window (UTC)</label><select id="admin-range" name="admin_range"><option value="7" {% if admin.activity.days == 7 %}selected{% endif %}>Recent 7 days</option><option value="30" {% if not admin.activity.lifetime and admin.activity.days == 30 %}selected{% endif %}>Recent 30 days</option><option value="all" {% if admin.activity.lifetime %}selected{% endif %}>Lifetime</option></select>
+            <button class="button" type="submit">Apply window</button>
+        </form>
+        </div>
+        <p class="admin-meta">{% if admin.activity.lifetime %}Lifetime · all currently saved activity. {% if admin.activity.start %}Known dates: {{ admin.activity.start }} through {{ admin.activity.end }} UTC.{% else %}No usable recorded dates.{% endif %}{% else %}{{ admin.activity.start }} through {{ admin.activity.end }} UTC, through the read time today.{% endif %}</p>
+        <dl class="admin-summary">
+            <div><dt>Registered users</dt><dd>{{ admin.total_users }}</dd></div>
+            <div><dt>Saved conversations</dt><dd>{{ admin.total_conversations }}</dd></div>
+            <div><dt>Recorded prompts · {{ 'lifetime' if admin.activity.lifetime else 'window' }}</dt><dd>{{ admin.activity.summary.prompts }}</dd></div>
+            <div><dt>Active users · {{ 'lifetime' if admin.activity.lifetime else 'window' }}</dt><dd>{{ admin.activity.summary.active }}</dd></div>
+            <div><dt>AI responses · {{ 'lifetime' if admin.activity.lifetime else 'window' }}</dt><dd>{{ admin.activity.summary.responses }}</dd></div>
+            <div><dt>New users · known dates</dt><dd>{{ admin.activity.summary.new_users }}</dd></div>
+        </dl>
+        <ul class="admin-counts">{% for kind, label in [('error','Error reports'),('feedback','General feedback'),('suggestion','Feature suggestions'),('review','App reviews')] %}<li>{{ label }}: <strong>{{ admin.support_counts[kind] }}</strong></li>{% endfor %}</ul>
+    </section>
+    <section class="panel" id="admin-users" aria-labelledby="admin-users-title">
+        <h3 id="admin-users-title">Users</h3>
+        <p class="admin-meta">Recorded prompts and latest prompt time are not logins or online presence.</p>
+        <div class="admin-table-scroll" tabindex="0" role="region" aria-label="Registered users table">
+            <table class="admin-table"><caption>Registered accounts · ascending stable user ID</caption>
+                <thead><tr><th scope="col">ID</th><th scope="col">Username</th><th scope="col">Display name</th><th scope="col">Registered (UTC)</th><th scope="col">Saved chats</th><th scope="col">Recorded prompts</th><th scope="col">Last recorded prompt</th></tr></thead>
+                <tbody>{% for row in admin.users.rows %}<tr><th scope="row">{{ row.id }}</th><td><span class="admin-user-identity"><strong class="admin-username">{{ row.username }}</strong>{% if row.id == account.id %} <span class="admin-badge">Administrator</span>{% endif %}</span></td><td>{{ row.display_name or '—' }}</td><td>{{ row.created }}</td><td>{{ row.conversations }}</td><td>{{ row.prompts }}</td><td>{{ row.last_prompt }}</td></tr>
+                {% else %}<tr><td colspan="7">No registered accounts recorded.</td></tr>{% endfor %}</tbody>
+            </table>
+        </div>{{ pagination('users', admin.users) }}
+    </section>
+    <section class="panel" id="admin-activity" aria-labelledby="admin-activity-title">
+        <h3 id="admin-activity-title">Activity</h3>
+        <div class="admin-chart-grid">
+            <section class="admin-chart-card" aria-labelledby="admin-daily-chart-title">
+                <h4 id="admin-daily-chart-title">{{ 'Monthly' if admin.activity.lifetime else 'Daily' }} prompts and AI responses</h4>
+                <p class="admin-meta">{% if admin.activity.lifetime %}Lifetime · monthly UTC totals · current month is partial{% else %}Recent {{ admin.activity.days }} UTC days · current day is partial{% endif %}</p>
+                <ul class="admin-chart-legend" aria-label="Prompt and response chart series"><li><span class="admin-series-prompts" aria-hidden="true"></span>Prompts</li><li><span class="admin-series-responses" aria-hidden="true"></span>AI responses</li></ul>
+                <svg id="admin-daily-chart" class="admin-chart" hidden></svg>
+                <p class="admin-chart-readout" id="admin-daily-readout" aria-live="polite">Chart requires JavaScript. Exact values remain in View detailed activity.</p>
+            </section>
+            <section class="admin-chart-card" aria-labelledby="admin-weekly-chart-title">
+                <h4 id="admin-weekly-chart-title">Weekly active users</h4>
+                <p class="admin-meta">Last 8 ISO weeks · Monday–Sunday UTC · current week is partial</p>
+                <p class="admin-chart-legend">Distinct users per week · independent of the selected range</p>
+                <svg id="admin-weekly-chart" class="admin-chart" hidden></svg>
+                <p class="admin-chart-readout" id="admin-weekly-readout" aria-live="polite">Chart requires JavaScript. Exact values remain in View detailed activity.</p>
+            </section>
+        </div>
+        {% set chart = namespace(daily=[], weekly=[]) %}
+        {% for row in (admin.activity.monthly if admin.activity.lifetime else admin.activity.daily) %}{% set chart.daily = chart.daily + [dict(date=row.date, prompts=row.prompts, responses=row.responses)] %}{% endfor %}
+        {% for row in admin.activity.weekly %}{% set chart.weekly = chart.weekly + [dict(date=row.date, end=row.end, active=row.active)] %}{% endfor %}
+        <script id="admin-chart-data" type="application/json">{{ (dict(daily=chart.daily, weekly=chart.weekly, period='monthly') if admin.activity.lifetime else dict(daily=chart.daily, weekly=chart.weekly))|tojson }}</script>
+        <details class="admin-info"><summary>Activity definitions and missing data</summary>
+            <p class="admin-meta">Active users are distinct account owners with a persisted user-role prompt in that UTC period. Model attempts and separate regenerated versions are not fresh prompts. Missing status is not a recorded failure.</p>
+            <p class="admin-meta">{{ admin.activity.unknown_times }} saved prompt/response records have no usable timestamp and are excluded from dated totals. {{ admin.activity.unknown_registrations }} accounts have unknown registration dates.</p>
+            {% if admin.activity.lifetime %}<p class="admin-meta">Lifetime totals include saved prompts and responses with missing or future timestamps. Dated charts and tables exclude those records ({{ admin.activity.future_times }} future-dated); no dates are inferred. Monthly active users are distinct within each month; lifetime active users are distinct across all saved prompts. Deleted history remains excluded.</p>{% endif %}
+        </details>
+        <details id="admin-activity-details" class="admin-activity-disclosure"><summary>View detailed activity</summary>
+            <div class="admin-detailed-tables">
+                {% if admin.activity.lifetime %}<h4>Monthly · lifetime (UTC)</h4>{{ activity_table(admin.activity.monthly, monthly=true) }}{% else %}<h4>Daily · recent {{ admin.activity.days }} UTC days</h4>{{ activity_table(admin.activity.daily) }}{% endif %}
+                <h4>Weekly · last 8 ISO weeks (UTC)</h4>{{ activity_table(admin.activity.weekly, true) }}
+            </div>
+        </details>
+    </section>
+    <section class="panel" id="admin-support" aria-labelledby="admin-support-title">
+        <h3 id="admin-support-title">Support</h3><p class="admin-meta">Private saved submissions. Status labels are informational; updates and replies are not available here.</p>
+        <form class="admin-filter" method="GET" action="{{ url_for('dashboard') }}#admin-support">
+            <input type="hidden" name="tab" value="admin"><input type="hidden" name="admin_range" value="{{ admin.activity.range_key }}">
+            <label for="admin-support-kind">Type</label><select id="admin-support-kind" name="support_kind">
+                {% for code, label in [('all','All support'),('error','Error reports'),('feedback','General feedback'),('suggestion','Feature suggestions')] %}<option value="{{ code }}" {% if admin.support_kind == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select><button class="button" type="submit">Filter support</button>
+        </form>
+        {% for row in admin.support.rows[:4] %}{{ submission(row) }}{% else %}<p>No saved submissions for this filter.</p>{% endfor %}
+        {% if admin.support.rows|length > 4 %}
+        <details id="admin-support-more" class="admin-support-more"><summary>View all submissions on this page</summary>
+            {% for row in admin.support.rows[4:] %}{{ submission(row) }}{% endfor %}
+        </details>
+        {% endif %}
+        {{ pagination('support', admin.support) }}
+    </section>
+    <section class="panel" id="admin-reviews" aria-labelledby="admin-reviews-title">
+        <h3 id="admin-reviews-title">Reviews</h3>
+        <div class="admin-review-summary">
+            <div class="admin-average"><p><strong>{{ admin.average if admin.average is not none else 'Unavailable' }}</strong> / 5 average</p><p class="admin-meta">{{ admin.valid_ratings }} valid ratings{% if not admin.valid_ratings %} · No rated reviews yet{% endif %}</p></div>
+            <dl class="admin-rating-distribution" aria-label="Rating distribution">{% for stars, count in admin.ratings.items() %}<div><dt>{{ stars }} star{{ 's' if stars != 1 }}</dt><dd>{{ count }}</dd></div>{% endfor %}</dl>
+        </div>
+        {% if admin.unrated %}<p class="admin-meta">{{ admin.unrated }} review records have an invalid or missing rating; excluded from the average.</p>{% endif %}
+        {% for row in admin.reviews.rows %}{{ submission(row) }}{% else %}<p>No saved app reviews.</p>{% endfor %}
+        {{ pagination('reviews', admin.reviews) }}
+    </section>
+    {% endif %}
+</section>

@@ -61,9 +61,9 @@ def load_provider_history(database, conversation_id, user_id, types, before_id=N
     return history
 
 
-def load_groq_history(database, conversation_id, user_id):
+def load_groq_history(database, conversation_id, user_id, before_id=None):
     history = []
-    for prompt, answer in load_completed_pairs(database, conversation_id, user_id):
+    for prompt, answer in load_completed_pairs(database, conversation_id, user_id, before_id):
         history.extend([{"role":"user", "content":prompt}, {"role":"assistant", "content":answer}])
     return history
 

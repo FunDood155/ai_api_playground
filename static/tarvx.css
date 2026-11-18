@@ -105,27 +105,25 @@ html[data-theme="tarvx"] .conversation-row:has(a[aria-current="page"]) {
     background: var(--tarvx-active);
     box-shadow: inset 2px 0 var(--accent), inset 0 0 0 1px var(--border);
 }
+/* The chat page and sticky mask paint the same opaque, viewport-fixed layers.
+   Matching the gradient's viewport anchor too avoids seams when the toolbar sticks.
+   Keep the base color: transparent sky pixels must never reveal scrolling messages. */
+html[data-theme="tarvx"] .tarvx-chat-page {
+    --tarvx-chat-wallpaper:
+        linear-gradient(180deg, #080d12ed 0%, #080d127a 56%, #080d1259 100%) center / cover no-repeat fixed,
+        url("tarvx-landscape.webp") center bottom / cover no-repeat fixed,
+        var(--bg);
+    background: var(--tarvx-chat-wallpaper);
+}
+html[data-theme="tarvx"] .tarvx-chat-page .chat-toolbar,
+html[data-theme="tarvx"] .tarvx-chat-page .chat-toolbar::before {
+    background: var(--tarvx-chat-wallpaper);
+}
 html[data-theme="tarvx"] .chat-toolbar {
-    background: #0b131bef;
     border-bottom: 1px solid var(--border);
 }
 html[data-theme="tarvx"] .export-menu summary { background: var(--tarvx-active); border-radius: 4px; }
 
-html[data-theme="tarvx"] .chat > .user-message {
-    --message-card-border: 0px;
-    background: var(--tarvx-surface);
-    border: 0;
-    border-radius: 0;
-    isolation: isolate;
-}
-html[data-theme="tarvx"] .chat > .user-message::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background: url("tarvx-frame.svg") center / 100% 100% no-repeat;
-}
 html[data-theme="tarvx"] .chat > .ai-message {
     border: 0;
     border-radius: 0;

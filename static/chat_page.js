@@ -968,6 +968,8 @@ if (
     }
 
     updateSearchRoleButtons();
+    conversationSearch.dataset.searchRole = searchRole;
+    conversationSearch.dataset.searchPending = "false";
 
     // Change filter without changing the search keyword.
     searchRoleButtons.forEach(function (button) {
@@ -1037,6 +1039,7 @@ if (
         searching = false,
         failed = false
     ) {
+        document.dispatchEvent(new Event("sidebar-search-rendering"));
         const items = document.querySelectorAll(
             ".conversation-list .conversation-item"
         );
@@ -1152,6 +1155,7 @@ if (
         });
 
         window.tarvxSidebarProjects?.search(query);
+        document.dispatchEvent(new Event("sidebar-search-rendered"));
         if (!query || matchCount > 0) {
             searchEmpty.hidden = true;
             return;
@@ -1212,6 +1216,10 @@ if (
             // Remove any cache stored by the older implementation.
             storeSidebarSearch(searchResultsKey);
         }
+
+        // Publish only UI state for the one-shot sidebar scroll bridge.
+        conversationSearch.dataset.searchRole = searchRole;
+        conversationSearch.dataset.searchPending = String(query.length >= 2);
 
         // Cancel the previous scheduled search
         clearTimeout(searchTimer);
@@ -1341,6 +1349,7 @@ if (
                 );
             } finally {
                 if (currentVersion === searchVersion) {
+                    conversationSearch.dataset.searchPending = "false";
                     document.dispatchEvent(new Event("sidebar-search-settled"));
                 }
             }
@@ -1491,6 +1500,10 @@ if (
     // Markdown rendering
     // -------------------------
 
+    const MESSAGE_COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>';
+    const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    const MESSAGE_COPY_ERROR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>';
+
     const originalAiMarkdown = new WeakMap();
 
     function renderAiMarkdown(container, markdown) {
@@ -1537,8 +1550,9 @@ if (
             const copyButton = document.createElement("button");
             copyButton.type = "button";
             copyButton.className = "copy-code-button";
-            copyButton.textContent = "Copy code";
-            copyButton.setAttribute("aria-label", "Copy code to clipboard");
+            copyButton.innerHTML = MESSAGE_COPY_ICON;
+            copyButton.title = "Copy code";
+            copyButton.setAttribute("aria-label", "Copy code");
 
             header.append(languageLabel, copyButton);
 
@@ -1789,9 +1803,6 @@ if (
     [chat, form, document.querySelector(".chat-main")].forEach(element => latestResizeObserver.observe(element));
     scheduleLatestButton();
 
-    const MESSAGE_COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>';
-    const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-
     function ensureMessageCopyButton(message) {
         const isAi = message.classList.contains("ai-message");
         let actions = message;
@@ -1830,88 +1841,86 @@ if (
     chat.querySelectorAll(".message.user-message, .message.ai-message")
         .forEach(ensureMessageCopyButton);
 
-    chat.addEventListener("click", async function (event) {
-        const button = event.target.closest(".copy-message-button");
-        if (!button || button.getAttribute("aria-disabled") === "true") return;
+    // One last successful in-app Copy, shared by messages and code. Never poll the clipboard.
+    let copiedControl = null;
+    let clipboardBusy = false;
+    const copyFailures = new Map();
+    function copyLabel(button) {
+        return button.matches(".copy-code-button") ? "Copy code" :
+            button.closest(".ai-message") ? "Copy AI response" : "Copy user message";
+    }
+    function copySource(button) {
+        if (button.matches(".copy-code-button")) return button.closest(".code-block")?.querySelector("pre code")?.textContent;
         const message = button.closest(".message");
-        const label = message.classList.contains("ai-message")
-            ? "Copy AI response" : "Copy user message";
-        // Prevent overlapping clipboard writes and keep keyboard focus.
+        return message?.classList.contains("ai-message")
+            ? originalAiMarkdown.get(message.querySelector(".ai-response"))
+            : message?.querySelector(":scope > p")?.textContent;
+    }
+    function copyStamp(button) {
+        return JSON.stringify([button.closest(".message")?.dataset.copyRevision || "", copySource(button)]);
+    }
+    function copyFeedback(button, state = "") {
+        const label = copyLabel(button);
+        const text = state === "success" ? "Copied!" : state === "failed" ? "Copy failed" : "";
+        const icon = button.querySelector(".copy-message-icon");
+        if (icon) icon.innerHTML = state === "success" ? MESSAGE_CHECK_ICON : MESSAGE_COPY_ICON;
+        else button.innerHTML = state === "success" ? MESSAGE_CHECK_ICON : state === "failed" ? MESSAGE_COPY_ERROR_ICON : MESSAGE_COPY_ICON;
+        const status = button.querySelector(".copy-message-feedback");
+        if (status) status.textContent = text;
+        button.title = text || label;
+        button.setAttribute("aria-label", text ? label + ": " + text : label);
+        if (state) button.dataset.copyState = state;
+        else delete button.dataset.copyState;
+    }
+    function invalidateCopyFeedback(message) {
+        if (copiedControl && message.contains(copiedControl.button)) {
+            copyFeedback(copiedControl.button);
+            copiedControl = null;
+        }
+        for (const [button, timer] of copyFailures) if (message.contains(button)) {
+            clearTimeout(timer); copyFailures.delete(button); copyFeedback(button);
+        }
+    }
+    new MutationObserver(() => {
+        if (copiedControl && (!copiedControl.button.isConnected || copyStamp(copiedControl.button) !== copiedControl.stamp)) {
+            copyFeedback(copiedControl.button); copiedControl = null;
+        }
+    }).observe(chat, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:["data-copy-revision"]});
+    chat.addEventListener("click", async event => {
+        const button = event.target.closest(".copy-message-button, .copy-code-button");
+        if (!button || button.disabled || button.getAttribute("aria-disabled") === "true" || clipboardBusy) return;
+        const source = copySource(button), stamp = copyStamp(button);
+        if (typeof source !== "string") return;
+        clipboardBusy = true;
+        clearTimeout(copyFailures.get(button)); copyFailures.delete(button);
         button.setAttribute("aria-disabled", "true");
         button.setAttribute("aria-busy", "true");
-        let feedback = "Copy failed";
-        try {
-            let source;
-            if (message.classList.contains("ai-message")) {
-                const response = message.querySelector(".ai-response");
-                if (!response || !originalAiMarkdown.has(response)) throw new Error("Missing message source");
-                source = originalAiMarkdown.get(response);
-            } else {
-                const prompt = message.querySelector(":scope > p");
-                if (!prompt) throw new Error("Missing message source");
-                source = prompt.textContent;
-            }
-            await navigator.clipboard.writeText(source);
-            feedback = "Copied!";
-        } catch (error) {
-            // No rendered-text fallback, telemetry, or private content in logs.
+        let success = false;
+        try { await navigator.clipboard.writeText(source); success = true; }
+        catch (_) { /* No raw errors or message contents in logs. */ }
+        finally {
+            clipboardBusy = false;
+            button.removeAttribute("aria-disabled"); button.removeAttribute("aria-busy");
         }
-        button.removeAttribute("aria-busy");
-        const icon = button.querySelector(".copy-message-icon");
-        const status = button.querySelector(".copy-message-feedback");
-        icon.innerHTML = feedback === "Copied!" ? MESSAGE_CHECK_ICON : MESSAGE_COPY_ICON;
-        status.textContent = feedback;
-        button.dataset.copyState = feedback === "Copied!" ? "success" : "failed";
-        button.setAttribute("aria-label", label + ": " + feedback);
-        button.title = feedback;
-        setTimeout(function () {
-            icon.innerHTML = MESSAGE_COPY_ICON;
-            status.textContent = "";
-            delete button.dataset.copyState;
-            button.setAttribute("aria-label", label);
-            button.title = label;
-            button.removeAttribute("aria-disabled");
-        }, 1600);
+        // Even a detached/changed destination copied successfully: the previous marker
+        // can no longer describe the last successful TARVX Copy.
+        if (success && copiedControl) {
+            copyFeedback(copiedControl.button); copiedControl = null;
+        }
+        // A response/revision may have changed while clipboard permission was pending.
+        if (!button.isConnected || copyStamp(button) !== stamp) return;
+        if (success) {
+            copiedControl = {button, stamp};
+            copyFeedback(button, "success");
+        } else {
+            if (copiedControl?.button === button) copiedControl = null;
+            copyFeedback(button, "failed");
+            copyFailures.set(button, setTimeout(() => {
+                copyFailures.delete(button);
+                if (button.dataset.copyState === "failed") copyFeedback(button);
+            }, 1600));
+        }
     });
-
-    // -------------------------
-    // Copy code to clipboard
-    // -------------------------
-
-    chat.addEventListener("click", async function (event) {
-
-        const copyButton = event.target.closest(".copy-code-button");
-
-        if (!copyButton || copyButton.disabled) {
-            return;
-        }
-
-        const codeBlock = copyButton.closest(".code-block");
-        const code = codeBlock?.querySelector("pre code");
-
-        if (!code) {
-            return;
-        }
-
-        const originalText = copyButton.textContent;
-        copyButton.disabled = true;
-
-        try {
-            await navigator.clipboard.writeText(code.textContent);
-
-            copyButton.textContent = "Copied!";
-
-        } catch (error) {
-            console.error("Copy failed:", error);
-
-            copyButton.textContent = "Copy failed";
-        }
-
-        setTimeout(function () {
-            copyButton.textContent = originalText;
-            copyButton.disabled = false;
-        }, 1600);
-    });    
 
     let isRequestInProgress = false;
     let outcomeUnknown = false;
@@ -1922,18 +1931,31 @@ if (
 
     const modelSelector = document.getElementById("model-selector");
     const modelStatus = document.getElementById("model-status");
-    let savedModel = modelSelector.value;
     let modelSaving = false;
-
     const modelCatalog = chatPageConfig.modelCatalog;
     const modelDescription = document.getElementById("model-description");
+    const routeDetails = document.getElementById("route-details");
+    const routeSummary = document.getElementById("route-summary");
+    const routeRisk = document.getElementById("route-risk");
+    const routeRiskText = document.getElementById("route-risk-text");
+    routeDetails.addEventListener("toggle", () => scheduleComposerAlignment());
     const modelInfoToggle = document.getElementById("model-info-toggle");
-    modelInfoToggle.addEventListener("click", function () {
+    modelInfoToggle.addEventListener("click", () => {
         const expanded = modelInfoToggle.getAttribute("aria-expanded") !== "true";
         modelInfoToggle.setAttribute("aria-expanded", String(expanded));
         modelDescription.classList.toggle("is-open", expanded);
     });
-    const fallbackToggle = document.getElementById("fallback-settings-toggle");
+    const fallbackLimit = document.getElementById("fallback-max-attempts");
+    const fallbackSelectors = [...document.querySelectorAll("[data-fallback-slot]")];
+    const fallbackPrimary = document.getElementById("fallback-primary");
+    const fallbackModes = [...document.querySelectorAll('[name="fallback-mode-choice"]')];
+    const fallbackAdd = document.getElementById("fallback-add-backup");
+    let backupCount = 1;
+    let routingState = chatPageConfig.globalRouting;
+    let routingStale = !routingState?.revision;
+    let savedModel = routingState?.mode === "auto" ? routingState?.effective_primary || "" : routingState?.primary || "";
+    let savedLimit = routingState?.max_attempts || 3;
+    fallbackLimit.value = String(savedLimit);
     const fallbackPanel = document.getElementById("fallback-settings");
     const fallbackModeSelect = document.getElementById("fallback-mode");
     const fallbackFirst = document.getElementById("fallback-first");
@@ -1945,185 +1967,246 @@ if (
     const modelAvailabilityButton = document.getElementById("model-availability-check");
     const modelAvailabilityResults = document.getElementById("model-availability-results");
     const loadingModelStatus = document.getElementById("loading-model-status");
-
-    const automaticBackupOrder = chatPageConfig.automaticBackupOrder;
-
+    const automaticBackupOrder = chatPageConfig.automaticBackupOrder; // All nine eligible IDs, for manual selectors.
     let savedFallbackMode = chatPageConfig.fallbackMode;
     let savedBackups = chatPageConfig.fallbackModels;
     let fallbackSaving = false;
     let fallbackDirty = false;
+    let fallbackSaveError = "";
+    let keySettingsRevision = chatPageConfig.keySettingsRevision;
 
-    function modelName(modelId) {
-        return modelCatalog[modelId]?.label || modelId;
-    }
+    function modelName(modelId) { return modelCatalog[modelId]?.label || modelId || "Choose a model"; }
     function isNonGeminiModel(id = modelSelector.value) { return ["groq", "openrouter"].includes(modelCatalog[id]?.provider); }
     function providerName(id = modelSelector.value) { return modelCatalog[id]?.provider === "openrouter" ? "OpenRouter" : modelCatalog[id]?.provider === "groq" ? "Groq" : "Gemini"; }
-    function providerUnavailable() {
-        return !automaticBackupOrder.includes(modelSelector.value);
-    }
+    function sourceName(id) { if (!automaticBackupOrder.includes(id)) return "unavailable — review"; return chatPageConfig.providerSources?.[modelCatalog[id]?.provider || "gemini"] === "personal" ? "My Key" : "TARVX Key"; }
+    function displayedBackups() { return fallbackSelectors.slice(0, backupCount).map(select => select.value); }
     function effectiveOrder() {
-        return [modelSelector.value, ...(fallbackModeSelect.value === 'auto'
-            ? automaticBackupOrder.filter(id => id !== modelSelector.value).slice(0,2)
-            : fallbackModeSelect.value === 'custom' ? displayedBackups() : [])];
+        if (fallbackModeSelect.value === "auto") {
+            // Both caps are computed by the central Python resolver, never re-ranked in JavaScript.
+            return [...(routingState?.automatic_orders?.[fallbackLimit.value] || [])];
+        }
+        return [fallbackPrimary.value, ...(fallbackModeSelect.value === "custom" ? displayedBackups() : [])];
     }
-    let keySettingsRevision = chatPageConfig.keySettingsRevision;
-    document.addEventListener('tarvx-key-settings-changed', event => {
-        const state = event.detail;
-        keySettingsRevision = state.revision;
-        chatPageConfig.keySettingsRevision = state.revision;
-        chatPageConfig.providerSources = Object.fromEntries(Object.entries(state.providers).map(([p,r])=>[p,r.mode]));
-        automaticBackupOrder.splice(0, automaticBackupOrder.length, ...state.eligible);
-        [modelSelector, fallbackFirst, fallbackSecond].forEach(select => {
-            const current = select.value;
-            [...select.options].forEach(o => { if (o.value) o.remove(); });
-            if(current && !state.eligible.includes(current)) {
-                const o=new Option('Review unavailable saved model', current, true, true);o.disabled=true;select.add(o);
-            }
-            state.eligible.forEach(id => select.add(new Option(modelName(id),id,false,id===current)));
-            select.value = current;
-        });
-        reviewedOrders=[];
-        updateFallbackDirty();
-        setFallbackPanelOpen(true);
-        fallbackStatus.textContent='Key settings changed. Review the displayed model recipients before sending.';
-    });
-    function geminiOnlyPlanBlocked() {
-        return isNonGeminiModel() || (fallbackModeSelect.value === "custom" && displayedBackups().some(id => isNonGeminiModel(id)));
+    function providerUnavailable() {
+        const order = effectiveOrder();
+        return routingStale || !order.length || order.some(id => !automaticBackupOrder.includes(id));
     }
-    // Old non-Gemini Custom settings used to be suspended. Require an explicit
-    // Save/review before activating them; remember only model IDs in this tab.
+    function regenerationPlanReason(lifetimeProtocol) {
+        if (fallbackDirty || fallbackSaving || modelSaving) return "Save and review global settings before regenerating or resending.";
+        if (providerUnavailable()) return "Reload and review eligible global recipients in Tools.";
+        if (customReviewRequired()) return "Review and save these recipients in Tools before regenerating or resending.";
+        if (lifetimeProtocol !== 1 && (effectiveOrder().some(isNonGeminiModel) ||
+            (fallbackModeSelect.value !== "off" && Number(fallbackLimit.value) > 3))) {
+            return "Regeneration lifecycle activation is required for this saved route. Verify UI_12A on the server.";
+        }
+        return "";
+    }
     const reviewStorageKey = "tarvx-custom-fallback:" + chatPageConfig.userId;
     let reviewedOrders = [];
     try { const saved = JSON.parse(sessionStorage.getItem(reviewStorageKey) || "[]"); if (Array.isArray(saved)) reviewedOrders = saved.filter(v => typeof v === "string").slice(-30); } catch (_) {}
-    function planSignature() { return JSON.stringify([keySettingsRevision, modelSelector.value, ...displayedBackups()]); }
+    function planSignature() { return JSON.stringify([keySettingsRevision, routingState?.revision, Number(fallbackLimit.value), ...effectiveOrder()]); }
     function customReviewRequired() {
-        return fallbackModeSelect.value === "custom" && (displayedBackups().some(id => !automaticBackupOrder.includes(id)) || ([modelSelector.value,...displayedBackups()].some(id => isNonGeminiModel(id)) && !reviewedOrders.includes(planSignature())));
+        return fallbackModeSelect.value === "custom" && (providerUnavailable() || (effectiveOrder().some(isNonGeminiModel) && !reviewedOrders.includes(planSignature())));
     }
     function rememberReviewedOrder() {
-        reviewedOrders = [...reviewedOrders.filter(v => v !== planSignature()),planSignature()].slice(-30);
-        try { sessionStorage.setItem(reviewStorageKey,JSON.stringify(reviewedOrders)); } catch (_) {}
+        reviewedOrders = [...reviewedOrders.filter(v => v !== planSignature()), planSignature()].slice(-30);
+        try { sessionStorage.setItem(reviewStorageKey, JSON.stringify(reviewedOrders)); } catch (_) {}
     }
-    function providerControls() {
-        const nonGemini = isNonGeminiModel(), name = providerName(), note = document.getElementById("provider-note");
-        if (note) {
-            const order=effectiveOrder();
-            const source=id=>!automaticBackupOrder.includes(id)?'unavailable — review fallback':chatPageConfig.providerSources?.[modelCatalog[id]?.provider || 'gemini']==='personal'?'My Key':'TARVX Key';
-            note.hidden=false;
-            note.textContent = providerUnavailable() ? 'Saved primary is disabled or unavailable. Choose an eligible model; history is unchanged.' :
-                'Recipients: '+order.map(id=>modelName(id)+' ('+source(id)+')').join(' → ')+'. '+
-                (new Set(order.map(id=>modelCatalog[id]?.provider || 'gemini')).size>1 ? 'Cross-provider sends share owned chat context; provider policies and selected key quotas apply.' : 'Selected key quota applies.') +
-                (order.some(id=>modelCatalog[id]?.provider==='openrouter') ? ' OpenRouter upstream data policies apply, including NVIDIA logging.' : '');
-        }
-        [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton].forEach(control => {
-            control.disabled = isRequestInProgress || modelSaving || fallbackSaving;
-        });
-        const autoOption = fallbackModeSelect.querySelector('[value="auto"]');
-        if (autoOption) { autoOption.disabled=false; autoOption.textContent="Automatic"; }
-        document.dispatchEvent(new Event("tarvx-provider-changed"));
-    }
-
-
-    function showModelDescription() {
-        const info = modelCatalog[modelSelector.value];
-        modelDescription.textContent = info
-            ? info.description + " · " + info.speed +
-              " · " + info.strength + " · " + info.cost
-            : "";
-    }
-
-    function displayedBackups() {
-        return [fallbackFirst.value, fallbackSecond.value].filter(Boolean);
-    }
-
     function currentFallbackConfig() {
         const mode = fallbackModeSelect.value;
         const backups = mode === "custom" ? displayedBackups() : [];
-        if (mode === "custom" && backups.length === 0) {
-            throw new Error("Choose at least one backup model.");
-        }
-        if (new Set(backups).size !== backups.length) {
-            throw new Error("Choose two different backup models.");
-        }
-        if (backups.includes(modelSelector.value)) {
-            throw new Error("Your preferred model cannot be a backup.");
-        }
-        return { mode, backups };
+        const primary = mode === "auto" ? routingState?.primary : fallbackPrimary.value;
+        if (![3, 6].includes(Number(fallbackLimit.value))) throw Error("Choose 3 or 6 maximum attempts.");
+        if (!modelCatalog[primary]) throw Error("Choose a supported primary.");
+        if (mode === "custom" && (!backups.length || backups.some(id => !id))) throw Error("Choose each displayed backup, or remove its row. Backup 1 is required.");
+        if (mode === "custom" && backups.length > Number(fallbackLimit.value) - 1) throw Error("Remove extra backups explicitly before saving 3 attempts, or keep 6.");
+        if (new Set(backups).size !== backups.length || backups.includes(primary)) throw Error("Choose distinct models; the primary cannot be a backup.");
+        const order = effectiveOrder();
+        if (!order.length) throw Error("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or choose Custom/Off. Automatic never uses Gemini.");
+        if (order.some(id => !automaticBackupOrder.includes(id))) throw Error("A selected model is disabled or unavailable. Review My API Keys and the route.");
+        return {primary, mode, backups};
     }
-
+    function syncComposer() {
+        const current = routingState?.mode === "auto" ? routingState?.effective_primary || "" : routingState?.primary || "";
+        if (![...modelSelector.options].some(option => option.value === current)) {
+            const option = new Option(current ? "Unavailable saved primary — review Tools" : "No eligible Automatic model — review Tools", current);
+            option.disabled = true;
+            modelSelector.add(option);
+        }
+        modelSelector.value = current;
+        savedModel = current;
+        showModelDescription();
+    }
+    function providerControls() {
+        const order = effectiveOrder();
+        const invalid = !order.length || order.some(id => !automaticBackupOrder.includes(id)) || new Set(order).size !== order.length;
+        const crossProvider = new Set(order.filter(Boolean).map(id => modelCatalog[id]?.provider || "gemini")).size > 1;
+        const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
+        routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" : invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
+        const warning = [invalid ? "Review the selected route." : "", crossProvider ? "Cross-provider context sharing." : "", upstream ? "OpenRouter data policies apply." : ""].filter(Boolean).join(" ");
+        routeRiskText.textContent = warning;
+        routeRisk.hidden = !warning;
+        const risk = document.getElementById("fallback-risk");
+        document.getElementById("fallback-risk-summary").textContent = crossProvider
+            ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
+            : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
+        risk.hidden = !invalid && !crossProvider && !upstream;
+        const details = (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
+            order.map((id, index) => (index + 1) + ". " + modelName(id) + " (" + sourceName(id) + ")").join("; ") +
+            ". " + (crossProvider ? "Cross-provider sends share owned chat context. " : "") + "Each recipient receives the prompt and owned chat context. Selected key quotas and provider policies apply." +
+            (upstream ? " OpenRouter upstream data-use policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
+        const note = document.getElementById("provider-note");
+        if (note) { note.hidden = false; note.textContent = details; }
+        document.getElementById("fallback-provider-summary").textContent = details;
+        const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
+        [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
+        fallbackPanel.querySelectorAll("[data-backup-handle], [data-backup-remove]").forEach(button => {
+            button.disabled = busy || routingStale || (button.hasAttribute("data-backup-handle") && backupCount < 2);
+        });
+        if (backupDrag && (busy || routingStale)) cancelBackupDrag();
+        fallbackAdd.disabled = busy || backupCount >= Number(fallbackLimit.value) - 1 || displayedBackups().some(id => !id);
+        let invalidConfig = false;
+        try { currentFallbackConfig(); } catch (_) { invalidConfig = true; }
+        renderFallbackSave(busy, invalidConfig);
+        document.dispatchEvent(new Event("tarvx-provider-changed"));
+    }
+    function fallbackReviewOutstanding() {
+        const order = effectiveOrder();
+        return customReviewRequired() || (new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1 && !reviewedOrders.includes(planSignature()));
+    }
+    function renderFallbackSave(busy, invalid) {
+        const review = fallbackReviewOutstanding();
+        const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : review ? "review" : "saved";
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Review & save settings", dirty:"Save global settings", saved:"Saved globally"};
+        fallbackSaveButton.dataset.state = state;
+        fallbackSaveButton.textContent = labels[state];
+        fallbackSaveButton.disabled = !["dirty", "review"].includes(state);
+        fallbackSaveButton.setAttribute("aria-busy", String(state === "saving"));
+    }
+    function showModelDescription() {
+        const info = modelCatalog[modelSelector.value];
+        modelDescription.textContent = info ? info.description + " · " + info.speed + " · " + info.strength + " · " + info.cost : "No eligible Automatic primary. Review Models & Fallback in Tools.";
+    }
     function setFallbackControls() {
-        fallbackCustomList.hidden = fallbackModeSelect.value !== "custom";
-        [fallbackFirst, fallbackSecond].forEach(function (select) {
-            Array.from(select.options).forEach(function (option) {
-                option.disabled = Boolean(
-                    option.value && (!automaticBackupOrder.includes(option.value) || option.value === modelSelector.value || option.value === (select === fallbackFirst ? fallbackSecond.value : fallbackFirst.value))
-                );
+        const mode = fallbackModeSelect.value;
+        fallbackModes.forEach(input => { input.checked = input.value === mode; });
+        fallbackCustomList.hidden = mode !== "custom";
+        document.getElementById("fallback-manual-primary").hidden = mode === "auto";
+        document.getElementById("fallback-limit-control").hidden = mode === "off";
+        document.getElementById("fallback-mode-help").textContent = mode === "auto"
+            ? "Automatic chooses its own primary from eligible Groq/OpenRouter models. Gemini is excluded."
+            : mode === "custom" ? "Primary first, then your ordered backups. Add only the models you want." : "One selected primary. No backup attempts.";
+        fallbackSelectors.forEach((select, index) => {
+            select.closest("[data-backup-row]").hidden = index >= backupCount;
+            [...select.options].forEach(option => {
+                option.disabled = Boolean(option.value && (!automaticBackupOrder.includes(option.value) || option.value === fallbackPrimary.value || fallbackSelectors.slice(0, backupCount).some(other => other !== select && other.value === option.value)));
             });
         });
+        [...fallbackPrimary.options].forEach(option => { option.disabled = !automaticBackupOrder.includes(option.value); });
+        const order = effectiveOrder();
+        document.getElementById("global-primary-label").textContent = order[0] ? modelName(order[0]) : "None available";
+        document.getElementById("fallback-preview-count").textContent = mode === "auto"
+            ? order.length + " available of maximum " + fallbackLimit.value : mode === "off" ? "Exactly one attempt" : order.length + " of maximum " + fallbackLimit.value + " attempts";
+        fallbackOrderPreview.replaceChildren(...order.map((id, index) => {
+            const row = document.createElement("li");
+            const position = document.createElement("span"); position.className = "fallback-position"; position.textContent = index ? "Backup " + index : "Primary";
+            const name = document.createElement("strong"); name.textContent = modelName(id);
+            const source = document.createElement("small"); source.textContent = sourceName(id);
+            row.append(position, name, source); return row;
+        }));
+    }
+    function warnBeforeLosingModelEdits(event) { event.preventDefault(); event.returnValue = true; }
+    function editorHasChanges() {
+        const mode = fallbackModeSelect.value;
+        return Number(fallbackLimit.value) !== savedLimit || mode !== savedFallbackMode ||
+            (mode !== "auto" && fallbackPrimary.value !== routingState?.primary) ||
+            (mode === "custom" && JSON.stringify(displayedBackups()) !== JSON.stringify(savedBackups));
+    }
+    function modelSettingsBlockReason() {
+        if (fallbackSaving || modelSaving) return "Saving model settings…";
+        if (routingStale) return "Model settings could not be verified. Reload saved settings before sending.";
+        if (editorHasChanges()) return "Save or discard model changes before sending.";
+        if (providerUnavailable() || fallbackDirty) return "The saved route is unavailable. Review models and API keys.";
+        if (customReviewRequired()) return "Review model recipients before sending.";
+        return "";
+    }
 
-        providerControls();
-        let models = [modelSelector.value];
-        if (fallbackModeSelect.value === "auto") {
-            models.push(...automaticBackupOrder.filter(
-                id => id !== modelSelector.value
-            ).slice(0, 2));
-        } else if (fallbackModeSelect.value === "custom") {
-            models.push(...displayedBackups().filter(
-                id => id !== modelSelector.value
-            ));
-        }
-
-        fallbackOrderPreview.textContent =
-            "Attempt order: " + models.map(modelName).join(" → ") +
-            " (maximum 3; recipients use your selected credential sources)";
+    const composerModelGate = document.getElementById("composer-model-gate");
+    const composerModelReason = document.getElementById("composer-model-gate-reason");
+    document.getElementById("composer-model-gate-review").addEventListener("click", revealOpenFallbackPanel);
+    function updateModelBlockFeedback() {
+        const reason = modelSettingsBlockReason();
+        if (composerModelReason.textContent !== reason) composerModelReason.textContent = reason;
+        composerModelGate.hidden = !reason;
     }
 
     function updateFallbackDirty() {
+        const mode = fallbackModeSelect.value;
+        let error = null;
+        try { currentFallbackConfig(); } catch (failure) { error = failure.message; }
+        fallbackDirty = routingStale || Boolean(error) || editorHasChanges();
+        window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
+        if (editorHasChanges()) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
         setFallbackControls();
-        if (!conversationIdInput.value) {
-            fallbackDirty = false;
-            fallbackStatus.textContent =
-                "Settings will be saved when you send your first prompt.";
-        } else {
-            const chosen = displayedBackups();
-            fallbackDirty =
-                fallbackModeSelect.value !== savedFallbackMode ||
-                (fallbackModeSelect.value === "custom" &&
-                 JSON.stringify(chosen) !== JSON.stringify(savedBackups));
-            fallbackStatus.textContent = fallbackDirty
-                ? "Unsaved fallback changes — save before sending."
-                : "Fallback settings saved.";
-        }
-
-        if (customReviewRequired()) fallbackStatus.textContent = "Review the displayed Custom order and Save fallback settings before sending.";
-        sendButton.disabled =
-            customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
-            fallbackDirty || !promptInput.value.trim();
-        modelSelector.disabled =
-            isRequestInProgress || modelSaving || fallbackSaving ||
-            fallbackDirty;
+        fallbackStatus.textContent = routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
+            : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "Saved globally.");
+        if (!fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review recipients and Save global settings before sending.";
+        if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError + " Reload saved settings if the save was not confirmed.";
+        providerControls();
+        sendButton.disabled = customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
+        modelSelector.disabled = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
+        updateModelBlockFeedback();
     }
-
     function applySavedFallback(mode, backups) {
         savedFallbackMode = mode;
         savedBackups = Array.isArray(backups) ? [...backups] : [];
         fallbackModeSelect.value = mode;
-        fallbackFirst.value = savedBackups[0] || "";
-        fallbackSecond.value = savedBackups[1] || "";
-        fallbackDirty = false;
+        fallbackPrimary.value = routingState?.primary || "";
+        backupCount = Math.max(1, savedBackups.length);
+        fallbackSelectors.forEach((select, index) => { select.value = savedBackups[index] || ""; });
+        syncComposer();
         updateFallbackDirty();
     }
-
-    function correctBackupAfterPrimarySwitch() {
-        let list = displayedBackups().filter(id => id !== modelSelector.value);
-        fallbackFirst.value = list[0] || "";
-        fallbackSecond.value = list[1] || "";
+    function editorChanged() {
+        cancelBackupDrag();
+        if (!routingStale) fallbackSaveError = "";
         updateFallbackDirty();
+        document.dispatchEvent(new Event("tarvx-routing-editor-changed"));
     }
-
-    function setFallbackPanelOpen(isOpen) {
-        fallbackPanel.hidden = !isOpen;
-        fallbackToggle.setAttribute("aria-expanded", String(isOpen));
+    function correctBackupAfterPrimarySwitch() { editorChanged(); }
+    function setFallbackPanelOpen(open) {
+        if (open) { window.tarvxTools?.open("fallback-settings"); fallbackPanel.open = true; }
+        else fallbackPanel.open = false;
     }
+    document.addEventListener("tarvx-key-settings-changed", async event => {
+        const state = event.detail;
+        keySettingsRevision = chatPageConfig.keySettingsRevision = state.revision;
+        chatPageConfig.providerSources = Object.fromEntries(Object.entries(state.providers).map(([p, row]) => [p, row.mode]));
+        automaticBackupOrder.splice(0, automaticBackupOrder.length, ...state.eligible);
+        [modelSelector, fallbackPrimary, ...fallbackSelectors].forEach(select => {
+            const current = select.value;
+            [...select.options].forEach(option => { if (option.value) option.remove(); });
+            if (current && !state.eligible.includes(current)) { const option = new Option("Unavailable saved model — review", current); option.disabled = true; select.add(option); }
+            state.eligible.forEach(id => select.add(new Option(modelName(id), id)));
+            select.value = current;
+        });
+        reviewedOrders = [];
+        routingStale = true;
+        routingState.automatic_orders = {};
+        updateFallbackDirty();
+        setFallbackPanelOpen(true);
+        try {
+            const response = await fetch("/models/settings", {cache:"no-store"});
+            const data = await response.json();
+            if (response.ok && data.key_revision === keySettingsRevision && data.revision === routingState.revision) {
+                routingState.automatic_orders = data.automatic_orders;
+                routingState.order = data.order;
+                routingState.effective_primary = data.effective_primary;
+                syncComposer();
+            }
+        } catch (_) { /* An unavailable read never restores send permission. */ }
+        updateFallbackDirty();
+    });
 
     // Position the WHOLE composer, not just the settings panel, so the
     // textarea and Send button remain visible with some space underneath.
@@ -2168,112 +2251,269 @@ if (
         });
     }
 
-    function revealOpenFallbackPanel() {
-        scheduleComposerAlignment({ tallAlign: "top" });
-    }
+    function focusFallbackMode() { fallbackModes.find(input => input.checked)?.focus({preventScroll:true}); }
+    function revealOpenFallbackPanel() { setFallbackPanelOpen(true); focusFallbackMode(); }
 
-    // Share this save routine between the Save button and closing the panel.
-    // The panel remains open if the settings are invalid or saving fails.
     async function saveFallbackSettings() {
-        if (isRequestInProgress || modelSaving || fallbackSaving) {
-            return false;
-        }
-
-        let config;
-        try {
-            config = currentFallbackConfig();
-            const missing = config.backups.find(id => modelCatalog[id]?.provider === "groq" && !chatPageConfig.groqReady || modelCatalog[id]?.provider === "openrouter" && !chatPageConfig.openrouterReady);
-            if (missing) throw new Error(modelName(missing) + " is not configured. Configure its key privately or choose another backup.");
-        } catch (error) {
-            fallbackStatus.textContent = error.message;
-            modelStatus.textContent = "Fallback settings not saved.";
-            return false;
-        }
-
-        if (!conversationIdInput.value) {
-            // New chats have no database row until their first prompt.
-            if (config.mode === "custom") rememberReviewedOrder();
-            applySavedFallback(config.mode, config.backups);
-            fallbackStatus.textContent =
-                "Settings ready — they will be saved with your first prompt.";
-            modelStatus.textContent = "Fallback settings ready.";
-            return true;
-        }
-
+        if (isRequestInProgress || modelSaving || fallbackSaving || window.tarvxAutomationActive) return false;
+        fallbackSaveError = "";
         fallbackSaving = true;
-        [fallbackSaveButton, fallbackModeSelect, fallbackFirst, fallbackSecond]
-            .forEach(control => { control.disabled = true; });
-        modelSelector.disabled = true;
         sendButton.disabled = true;
-        fallbackStatus.textContent = "Saving fallback settings...";
-
-        const body = new URLSearchParams();
-        body.set("fallback_mode", config.mode);
-        config.backups.forEach(id => body.append("backup_models", id));
-
+        modelSelector.disabled = true;
+        providerControls();
+        fallbackStatus.textContent = "Saving global settings…";
+        updateModelBlockFeedback();
+        let saveError = null, dispatched = false;
         try {
-            const response = await fetch(
-                "/conversation/" +
-                encodeURIComponent(conversationIdInput.value) +
-                "/fallback",
-                { method: "POST", headers: {"X-CSRF-Token": csrfToken}, body }
-            );
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.error || "Could not save fallback.");
+            if (routingStale) throw Error("Reload saved global settings before saving.");
+            const config = currentFallbackConfig(), order = effectiveOrder(), signature = planSignature();
+            const payload = {primary:config.primary, mode:config.mode, backups:config.backups, max_attempts:Number(fallbackLimit.value), revision:routingState.revision, key_revision:keySettingsRevision, confirmed_models:order};
+            if (new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1 && !reviewedOrders.includes(signature)) {
+                const confirmed = await window.tarvxConfirm({title:"Review model recipients", message:"Future prompts and owned chat context may be sent sequentially to: " + order.map(id => modelName(id) + " (" + sourceName(id) + ")").join(" → ") + ". Provider privacy policies and selected key quotas apply." + (order.some(id => modelCatalog[id]?.provider === "openrouter") ? " OpenRouter upstream data policies apply, including NVIDIA logging." : ""), confirmLabel:"Save these recipients", invoker:fallbackSaveButton});
+                if (!confirmed) return false;
+                if (signature !== planSignature() || routingStale) throw Error("Recipients changed during review. Review again.");
             }
-
-            if (config.mode === "custom") rememberReviewedOrder();
-            applySavedFallback(data.fallback_mode, data.fallback_models);
-            fallbackStatus.textContent = "Fallback settings saved.";
-            modelStatus.textContent = "Fallback settings saved.";
+            dispatched = true;
+            const response = await fetch("/models/settings", {method:"POST", headers:{"Content-Type":"application/json", "X-CSRF-Token":csrfToken}, body:JSON.stringify(payload)});
+            const data = await response.json();
+            if (!response.ok) throw Error(data.error || "Global save was not confirmed.");
+            if (data.mode !== payload.mode || data.primary !== payload.primary || data.max_attempts !== payload.max_attempts ||
+                data.key_revision !== payload.key_revision || data.revision !== payload.revision + 1 ||
+                JSON.stringify(data.backups) !== JSON.stringify(payload.backups) || JSON.stringify(data.order) !== JSON.stringify(order) || data.effective_primary !== order[0]) throw Error("Saved route could not be verified.");
+            routingState = chatPageConfig.globalRouting = data;
+            savedLimit = data.max_attempts;
+            chatPageConfig.fallbackMode = data.mode; chatPageConfig.fallbackModels = data.backups;
+            chatPageConfig.globalRoutingError = null; routingStale = false;
+            applySavedFallback(data.mode, data.backups); rememberReviewedOrder();
+            try { localStorage.setItem("tarvx-routing-revision:" + chatPageConfig.userId, String(data.revision)); } catch (_) {}
+            document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
             return true;
-        } catch (error) {
-            fallbackStatus.textContent =
-                error.message || "Could not save fallback settings.";
-            modelStatus.textContent =
-                "Fallback settings not saved — check the open panel.";
+        } catch (error) { saveError = fallbackSaveError = error.message; if (dispatched) routingStale = true; return false; }
+        finally { fallbackSaving = false; updateFallbackDirty(); if (saveError) fallbackStatus.textContent = saveError + " Reload saved settings if the save was not confirmed."; }
+    }
+    async function discardModelChanges() {
+        if (fallbackSaving || modelSaving || !editorHasChanges()) return false;
+        fallbackSaving = true;
+        updateFallbackDirty();
+        try {
+            if (routingStale || fallbackSaveError) {
+                const response = await fetch("/models/settings", {
+                    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000)
+                });
+                const saved = await response.json();
+                if (!response.ok || !Number.isSafeInteger(saved.revision) || saved.revision < routingState?.revision ||
+                    saved.key_revision !== keySettingsRevision || !["off", "auto", "custom"].includes(saved.mode) ||
+                    ![3, 6].includes(saved.max_attempts) || !modelCatalog[saved.primary] ||
+                    !Array.isArray(saved.backups) || !Array.isArray(saved.order) ||
+                    saved.backups.some(id => !modelCatalog[id]) || saved.order.some(id => !modelCatalog[id]) ||
+                    !saved.automatic_orders || typeof saved.automatic_orders !== "object") {
+                    throw Error("Saved settings could not be verified.");
+                }
+                const order = saved.mode === "auto" ? saved.automatic_orders[saved.max_attempts] :
+                    [saved.primary, ...(saved.mode === "custom" ? saved.backups : [])];
+                if (!Array.isArray(order) || JSON.stringify(order) !== JSON.stringify(saved.order) ||
+                    new Set(order).size !== order.length) throw Error("Saved order could not be verified.");
+                reviewedOrders = [];
+                routingState = chatPageConfig.globalRouting = saved;
+                savedLimit = saved.max_attempts;
+                chatPageConfig.fallbackMode = saved.mode;
+                chatPageConfig.fallbackModels = saved.backups;
+                chatPageConfig.globalRoutingError = null;
+                routingStale = false;
+            }
+            fallbackSaveError = "";
+            fallbackLimit.value = String(savedLimit);
+            // The saved route can include a model that is no longer eligible.
+            [fallbackPrimary, ...fallbackSelectors].forEach((select, index) => {
+                const id = index === 0 ? routingState.primary : routingState.backups[index - 1];
+                if (id && ![...select.options].some(option => option.value === id)) {
+                    const option = new Option("Unavailable saved model — review", id);
+                    option.disabled = true;
+                    select.add(option);
+                }
+            });
+            applySavedFallback(routingState.mode, routingState.backups);
+            return true;
+        } catch (_) {
+            fallbackSaveError = "Saved model settings could not be verified.";
+            routingStale = true;
             return false;
         } finally {
             fallbackSaving = false;
-            [fallbackSaveButton, fallbackModeSelect, fallbackFirst, fallbackSecond]
-                .forEach(control => { control.disabled = isRequestInProgress; });
-            modelSelector.disabled =
-                isRequestInProgress || modelSaving || fallbackDirty;
-            sendButton.disabled =
-                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackDirty ||
-                !promptInput.value.trim();
+            updateFallbackDirty();
         }
     }
 
-    fallbackToggle.addEventListener("click", async function () {
-        if (isRequestInProgress || modelSaving || fallbackSaving) {
-            return;
-        }
-        if (fallbackPanel.hidden) {
-            setFallbackPanelOpen(true);
-            revealOpenFallbackPanel();
-            return;
-        }
+    window.tarvxToolsModels = Object.freeze({
+        state: () => ({
+            dirty: editorHasChanges(),
+            review: !fallbackDirty && !providerUnavailable() && customReviewRequired(),
+            saving: fallbackSaving || modelSaving
+        }),
+        save: saveFallbackSettings,
+        discard: discardModelChanges,
+        retryEligible: () => !modelSettingsBlockReason() && Array.isArray(routingState?.order) &&
+            routingState.order.length > 0 && routingState.order.every(id =>
+                automaticBackupOrder.includes(id) && modelCatalog[id] && (modelCatalog[id].provider || "gemini") === "gemini")
+    });
 
-        // Closing with pending edits performs one save, not one request per
-        // dropdown change. Invalid choices or API failures keep the panel open.
-        if (fallbackDirty || !conversationIdInput.value) {
-            const saved = await saveFallbackSettings();
-            if (!saved) {
-                scheduleComposerAlignment();
-                return;
+    fallbackModes.forEach(input => input.addEventListener("change", () => {
+        if (!input.checked) return;
+        fallbackModeSelect.value = input.value; editorChanged();
+    }));
+    [fallbackModeSelect, fallbackPrimary, ...fallbackSelectors, fallbackLimit].forEach(control => control.addEventListener("change", editorChanged));
+    fallbackAdd.addEventListener("click", () => {
+        if (fallbackAdd.disabled || backupCount >= 5) return;
+        backupCount++; editorChanged(); fallbackSelectors[backupCount - 1].focus();
+    });
+    fallbackPanel.querySelectorAll("[data-backup-remove]").forEach(button => button.addEventListener("click", () => {
+        if (button.disabled) return;
+        cancelBackupDrag();
+        const values = displayedBackups(), index = Number(button.dataset.backupRemove);
+        values.splice(index, 1); backupCount = Math.max(1, values.length);
+        assignBackupValues(values);
+        editorChanged(); fallbackSelectors[Math.min(index, backupCount - 1)].focus();
+    }));
+    // One staged-values operation for pointer, touch and keyboard; never saves.
+    let backupDrag = null;
+    const reorderStatus = document.getElementById("fallback-reorder-status");
+    const dragHandles = [...fallbackPanel.querySelectorAll("[data-backup-handle]")];
+    function backupMutationLocked() {
+        return document.hidden || !fallbackPanel.open || isRequestInProgress || modelSaving || fallbackSaving || routingStale ||
+            Boolean(window.tarvxAutomationActive) || fallbackModeSelect.value !== "custom" ||
+            Boolean(document.querySelector("dialog[open]")) || Boolean(fallbackPanel.closest("[hidden]"));
+    }
+    function backupSnapshot() {
+        return JSON.stringify([displayedBackups(), fallbackPrimary.value, fallbackLimit.value, fallbackModeSelect.value, routingState?.revision, keySettingsRevision]);
+    }
+    function assignBackupValues(values) {
+        fallbackSelectors.forEach((select, index) => {
+            const value = values[index] || "";
+            // An unavailable saved ID may originally exist only in its old slot.
+            // Preserve it visibly when moving/removing earlier rows; never reset it silently.
+            [...select.options].filter(option => option.value && !automaticBackupOrder.includes(option.value) && option.value !== value).forEach(option => option.remove());
+            if (value && ![...select.options].some(option => option.value === value)) {
+                const option = new Option(modelName(value) + " — unavailable; review", value);
+                option.disabled = true; select.add(option);
             }
-        }
-        setFallbackPanelOpen(false);
-        scheduleComposerAlignment();
+            select.value = value;
+        });
+    }
+    function moveBackup(from, to) {
+        if (backupMutationLocked() || from === to || from < 0 || to < 0 || from >= backupCount || to >= backupCount) return;
+        const values = displayedBackups();
+        const model = values.splice(from, 1)[0]; values.splice(to, 0, model);
+        assignBackupValues(values);
+        editorChanged();
+        dragHandles[to].focus({preventScroll:true});
+        reorderStatus.textContent = "Backup " + (from + 1) + " moved to Backup " + (to + 1) + ". Unsaved; Save global settings to keep this order.";
+    }
+    function cancelBackupDrag() {
+        const drag = backupDrag;
+        if (!drag) return;
+        backupDrag = null;
+        clearTimeout(drag.armTimer); cancelAnimationFrame(drag.frame);
+        fallbackPanel.querySelectorAll("[data-backup-row]").forEach(row => row.classList.remove("drag-ready", "is-dragging", "drop-before", "drop-after"));
+        try { if (drag.handle.hasPointerCapture(drag.id)) drag.handle.releasePointerCapture(drag.id); } catch (_) {}
+        if (drag.active || (drag.touch && drag.armed)) reorderStatus.textContent = "Order unchanged; no settings were saved.";
+    }
+    function dragTarget(drag) {
+        let to = drag.from, distance = Infinity;
+        fallbackSelectors.slice(0, backupCount).forEach((select, index) => {
+            const row = select.closest("[data-backup-row]"), bounds = row.getBoundingClientRect();
+            const next = Math.abs(drag.y - (bounds.top + bounds.bottom) / 2);
+            if (next < distance) { distance = next; to = index; }
+            row.classList.remove("drop-before", "drop-after");
+        });
+        if (to !== drag.from) fallbackSelectors[to].closest("[data-backup-row]").classList.add(to < drag.from ? "drop-before" : "drop-after");
+        if (to !== drag.to) reorderStatus.textContent = "Release at Backup " + (to + 1) + ". Changes remain unsaved.";
+        drag.to = to;
+    }
+    function dragScroll(drag) {
+        if (backupDrag !== drag || !drag.active) return;
+        if (document.hidden || backupMutationLocked() || backupSnapshot() !== drag.snapshot) { cancelBackupDrag(); return; }
+        const panel = document.getElementById("tools-sidebar"), bounds = panel.getBoundingClientRect();
+        const amount = drag.y < bounds.top + 28 ? -8 : drag.y > bounds.bottom - 28 ? 8 : 0;
+        if (amount) { panel.scrollTop += amount; dragTarget(drag); }
+        drag.frame = requestAnimationFrame(() => dragScroll(drag));
+    }
+    dragHandles.forEach(handle => {
+        handle.addEventListener("keydown", event => {
+            if (event.key === "Escape") { cancelBackupDrag(); return; }
+            if (!event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault(); event.stopPropagation();
+            if (handle.disabled) return;
+            const from = Number(handle.dataset.backupHandle);
+            moveBackup(from, from + (event.key === "ArrowUp" ? -1 : 1));
+        });
+        handle.addEventListener("contextmenu", event => event.preventDefault());
+        handle.addEventListener("pointerdown", event => {
+            if (handle.disabled || event.button !== 0 || event.isPrimary === false || backupMutationLocked()) return;
+            cancelBackupDrag();
+            const from = Number(handle.dataset.backupHandle);
+            const drag = backupDrag = {id:event.pointerId, handle, from, to:from, x:event.clientX, y:event.clientY,
+                startX:event.clientX, startY:event.clientY, lastY:event.clientY, snapshot:backupSnapshot(),
+                touch:event.pointerType === "touch", armed:event.pointerType !== "touch", active:false, scrolling:false};
+            // Only this small handle suppresses native touch panning. An early move
+            // pans the drawer instead; holding first explicitly arms a touch drag.
+            if (drag.touch) drag.armTimer = setTimeout(() => {
+                if (backupDrag !== drag || drag.scrolling || backupMutationLocked()) return;
+                drag.armed = true; handle.closest("[data-backup-row]").classList.add("drag-ready");
+                reorderStatus.textContent = "Ready to reorder. Move, then release at a backup position.";
+            }, 220);
+            try { handle.setPointerCapture(event.pointerId); } catch (_) { /* Synthetic events have no native capture. */ }
+        });
+        handle.addEventListener("pointermove", event => {
+            const drag = backupDrag;
+            if (!drag || drag.id !== event.pointerId) return;
+            if (backupMutationLocked() || drag.snapshot !== backupSnapshot()) { cancelBackupDrag(); return; }
+            const delta = event.clientY - drag.lastY;
+            drag.x = event.clientX; drag.y = event.clientY; drag.lastY = event.clientY;
+            const moved = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 8;
+            if (drag.touch && moved && !drag.armed) { drag.scrolling = true; clearTimeout(drag.armTimer); }
+            if (drag.scrolling) { document.getElementById("tools-sidebar").scrollTop -= delta; event.preventDefault(); return; }
+            if (!drag.armed || !moved) return;
+            event.preventDefault();
+            if (!drag.active) { drag.active = true; handle.closest("[data-backup-row]").classList.add("is-dragging"); dragScroll(drag); }
+            dragTarget(drag);
+        }, {passive:false});
+        handle.addEventListener("pointerup", event => {
+            const drag = backupDrag;
+            if (!drag || drag.id !== event.pointerId) return;
+            const bounds = document.getElementById("tools-sidebar").getBoundingClientRect();
+            const commit = drag.active && !document.hidden && !backupMutationLocked() && drag.snapshot === backupSnapshot() &&
+                event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+            if (commit) { drag.y = event.clientY; dragTarget(drag); }
+            const from = drag.from, to = drag.to;
+            cancelBackupDrag();
+            if (commit) moveBackup(from, to);
+        });
+        ["pointercancel", "lostpointercapture"].forEach(type => handle.addEventListener(type, cancelBackupDrag));
     });
-
-    [fallbackModeSelect, fallbackFirst, fallbackSecond].forEach(function (control) {
-        control.addEventListener("change", updateFallbackDirty);
-    });
-
+    document.addEventListener("visibilitychange", () => { if (document.hidden) cancelBackupDrag(); });
+    window.addEventListener("blur", cancelBackupDrag);
+    window.addEventListener("pagehide", cancelBackupDrag);
+    new MutationObserver(() => { if (backupDrag && (fallbackPanel.closest("[hidden]") || !fallbackPanel.open)) cancelBackupDrag(); })
+        .observe(document.getElementById("tools-sidebar"), {attributes:true, subtree:true, attributeFilter:["hidden", "open"]});
     fallbackSaveButton.addEventListener("click", saveFallbackSettings);
+    document.getElementById("global-routing-reload").addEventListener("click", async () => {
+        if (isRequestInProgress || fallbackSaving || window.tarvxAutomationActive) return;
+        if (editorHasChanges() && !await window.tarvxConfirm({title:"Discard unsaved model settings?", message:"Reload saved global settings. Your message draft stays unchanged.", confirmLabel:"Reload settings"})) return;
+        try {
+            const response = await fetch("/models/settings", {cache:"no-store"});
+            const data = await response.json(); if (!response.ok) throw Error(data.error);
+            window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
+            window.location.reload();
+        } catch (error) { markRoutingStale(); fallbackStatus.textContent = error.message; }
+    });
+    function markRoutingStale() { routingStale = true; reviewedOrders = []; updateFallbackDirty(); document.dispatchEvent(new Event("tarvx-routing-settings-changed")); }
+    window.addEventListener("storage", event => { if (event.key === "tarvx-routing-revision:" + chatPageConfig.userId && event.newValue !== String(routingState?.revision)) markRoutingStale(); });
+    window.addEventListener("focus", async () => {
+        try {
+            const response = await fetch("/models/settings", {cache:"no-store"}); const data = await response.json();
+            if (!response.ok || data.revision !== routingState?.revision || data.key_revision !== keySettingsRevision || JSON.stringify(data.order) !== JSON.stringify(routingState?.order)) markRoutingStale();
+        } catch (_) { markRoutingStale(); }
+    });
 
     modelAvailabilityButton.addEventListener("click", async function () {
         modelAvailabilityButton.disabled = true;
@@ -2300,7 +2540,6 @@ if (
             );
             modelAvailabilityResults.textContent =
                 rows.join("\n") + "\n" + data.notice;
-            scheduleComposerAlignment();
         } catch (error) {
             modelAvailabilityResults.textContent =
                 error.message || "Unable to check models.";
@@ -2310,63 +2549,21 @@ if (
     });
 
     applySavedFallback(savedFallbackMode, savedBackups);
+    if(chatPageConfig.globalRoutingError)modelStatus.textContent=chatPageConfig.globalRoutingError;
+    window.addEventListener("load",()=>{if(new URLSearchParams(location.search).get("tools")==="models")revealOpenFallbackPanel();});
     showModelDescription();
 
-    modelSelector.addEventListener("change", async function () {
-        const selected = modelSelector.value;
-        const conversationId = conversationIdInput.value;
-
-        if (isRequestInProgress || fallbackSaving || modelSaving) {
-            modelSelector.value = savedModel;
-            return;
-        }
-
-        showModelDescription();
-
-        if (!conversationId) {
-            // The first prompt persists both preferred model and fallback.
-            savedModel = selected;
-            correctBackupAfterPrimarySwitch();
-            modelStatus.textContent = "Model set for new chat.";
-            return;
-        }
-
-        modelSaving = true;
-        modelSelector.disabled = true;
-        sendButton.disabled = true;
-        modelStatus.textContent = "Saving model...";
-
-        try {
-            const body = new URLSearchParams({ model_id: selected });
-            const response = await fetch(
-                "/conversation/" +
-                encodeURIComponent(conversationId) +
-                "/model",
-                { method: "POST", headers: {"X-CSRF-Token": csrfToken}, body: body }
-            );
-
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.error || "Could not save model.");
-            }
-
-            savedModel = data.model_id;
-            applySavedFallback(data.fallback_mode, data.fallback_models);
-            showModelDescription();
-            modelStatus.textContent = "Preferred model saved.";
-        } catch (error) {
-            modelSelector.value = savedModel;
-            showModelDescription();
-            modelStatus.textContent =
-                error.message || "Could not save model.";
-        } finally {
-            modelSaving = false;
-            providerControls();
-            modelSelector.disabled = fallbackSaving || isRequestInProgress;
-            sendButton.disabled =
-                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || fallbackSaving || fallbackDirty ||
-                !promptInput.value.trim();
-        }
+    modelSelector.addEventListener("change", () => {
+        const chosen = modelSelector.value;
+        syncComposer(); // Staging never changes the saved effective primary.
+        if (isRequestInProgress || fallbackSaving || modelSaving || routingStale || window.tarvxAutomationActive) return;
+        const fromAutomatic = fallbackModeSelect.value === "auto";
+        if (fromAutomatic) fallbackModeSelect.value = "custom";
+        fallbackPrimary.value = chosen;
+        editorChanged();
+        setFallbackPanelOpen(true);
+        fallbackStatus.textContent = "Primary staged in " + (fallbackModeSelect.value === "custom" ? "Custom" : "Off") + ". Review the order and Save global settings." + (fromAutomatic ? " Automatic cannot pin a primary." : "");
+        fallbackPrimary.focus({preventScroll:true});
     });
 
     // -------------------------
@@ -2435,18 +2632,62 @@ if (
     const legacyDraftKey = "chat-recovery-" + chatPageConfig.userId;
     const draftKey = id => draftPrefix + (id || "new");
     let submittedDraft = "";
-    let recoveryRefreshToken = "";
     let draftRevision = 0;
     let loggingOut = false;
     let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
+    let existingNoticeDismissed = false;
+    let existingRecoveryController = null;
+    let recoveryPageDeparted = false;
+    let pristineStarter = false;
+    let insertingStarter = false;
+    let newReceiptId = "";
+    let receiptNoticeShown = false;
+    let recoveryEdited = false;
+    let recoveryInitialText = "";
+    let recoverySource = "manual";
+    let verifiedRecovery = null;
+    let receiptEpoch = 0;
+    let receiptTimer;
+    let receiptController;
+    const validReceipt = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+    window.tarvxStarterDraft = Object.freeze({
+        isPristine: () => pristineStarter,
+        insert: card => {
+            if (!(card instanceof HTMLButtonElement) || !card.isConnected || card.disabled ||
+                !card.matches(".starter-prompts button[data-starter-prompt]") ||
+                isRequestInProgress || outcomeUnknown || window.tarvxAutomationActive ||
+                document.querySelector("dialog[open]")) return false;
+            insertingStarter = true;
+            pristineStarter = true;
+            try {
+                promptInput.value = card.dataset.starterPrompt;
+                promptInput.dispatchEvent(new Event("input", {bubbles:true}));
+            } finally { insertingStarter = false; }
+            return true;
+        }
+    });
 
     // A cached, departed New Chat must not rewrite a slot abandoned in a
     // later document. On browser Back, restore from current tab storage.
-    window.addEventListener("pagehide", () => { leftNewChat = !conversationIdInput.value; });
+    window.addEventListener("pagehide", () => {
+        leftNewChat = !conversationIdInput.value;
+        recoveryPageDeparted = true;
+        existingRecoveryController?.abort();
+        stopReceiptChecks();
+    });
+    document.addEventListener("visibilitychange", () => {
+        stopReceiptChecks();
+        if (document.hidden) existingRecoveryController?.abort();
+        if (!document.hidden && !loggingOut && !leftNewChat) startReceiptChecks();
+    });
     window.addEventListener("pageshow", event => {
         if (event.persisted && leftNewChat) location.reload();
+        else if (event.persisted && recoveryPageDeparted && conversationIdInput.value) {
+            if (outcomeUnknown || Boolean(submittedDraft)) { location.reload(); return; }
+            recoveryPageDeparted = false;
+        }
     });
 
     function warnBeforeLosingDraft(event) {
@@ -2457,14 +2698,15 @@ if (
     function retireLegacyDraft(id) {
         if (legacyDraftId !== id) return;
         sessionStorage.removeItem(legacyDraftKey);
+        if (sessionStorage.getItem(legacyDraftKey) !== null) throw new Error("Storage removal failed");
         legacyDraftId = undefined;
     }
 
     function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
-        if (loggingOut || leftNewChat) return false;
+        if (loggingOut || leftNewChat || (conversationIdInput.value && recoveryPageDeparted)) return false;
         const id = conversationIdInput.value;
-        const text = promptInput.value;
-        const hasDraft = Boolean(text || unknown);
+        const text = pristineStarter && !unknown ? "" : promptInput.value;
+        const hasDraft = Boolean(text || unknown || verifiedRecovery);
         let stored = false;
         try {
             if (firstSendSaved && storedDraftId !== id) {
@@ -2475,14 +2717,26 @@ if (
             }
             // For unconfirmed sends, keep the original until the move succeeds.
             if (hasDraft) {
-                sessionStorage.setItem(draftKey(id), JSON.stringify({
+                const record = JSON.stringify({
                     id, text, submitted: unknown ? submittedDraft : "", unknown,
-                    refreshToken: unknown ? recoveryRefreshToken : ""
-                }));
+                    requestId: unknown && !id ? newReceiptId : "",
+                    notificationShown: receiptNoticeShown,
+                    editedAfterSubmit: recoveryEdited,
+                    initialText: recoveryInitialText,
+                    source: recoverySource,
+                    verified: verifiedRecovery,
+                    ...(unknown && id ? {noticeDismissed:existingNoticeDismissed} : {})
+                });
+                sessionStorage.setItem(draftKey(id), record);
+                if (sessionStorage.getItem(draftKey(id)) !== record) throw new Error("Storage write failed");
             } else {
                 sessionStorage.removeItem(draftKey(id));
+                if (sessionStorage.getItem(draftKey(id)) !== null) throw new Error("Storage removal failed");
             }
-            if (storedDraftId !== id) sessionStorage.removeItem(draftKey(storedDraftId));
+            if (storedDraftId !== id) {
+                sessionStorage.removeItem(draftKey(storedDraftId));
+                if (sessionStorage.getItem(draftKey(storedDraftId)) !== null) throw new Error("Storage removal failed");
+            }
             retireLegacyDraft(storedDraftId);
             storedDraftId = id;
             stored = true;
@@ -2490,7 +2744,7 @@ if (
 
         // Use one native warning for links, shortcuts, reload and browser history.
         window.removeEventListener("beforeunload", warnBeforeLosingDraft);
-        if (!stored && hasDraft) window.addEventListener("beforeunload", warnBeforeLosingDraft);
+        if (!stored && (hasDraft || promptInput.value)) window.addEventListener("beforeunload", warnBeforeLosingDraft);
         return stored;
     }
 
@@ -2503,7 +2757,11 @@ if (
             legacyDraftId = legacyId;
             try {
                 const key = draftKey(legacyId);
-                if (sessionStorage.getItem(key) === null) sessionStorage.setItem(key, JSON.stringify(legacy));
+                if (sessionStorage.getItem(key) === null) {
+                    const record = JSON.stringify(legacy);
+                    sessionStorage.setItem(key, record);
+                    if (sessionStorage.getItem(key) !== record) throw new Error("Storage write failed");
+                }
                 retireLegacyDraft(legacyId);
             } catch (_) { /* Retain the old record if storage cannot migrate it. */ }
         }
@@ -2513,27 +2771,183 @@ if (
         } catch (_) {}
         return legacyId === id ? legacy : null;
     }
-    function showRecovery(readyToReview = false) {
+    async function checkRecoveryReadiness(id, userId, controller) {
+        const started = Date.now();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch("/conversation/" + encodeURIComponent(id) + "/recovery-readiness", {
+                method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+                headers: {"X-CSRF-Token": csrfToken}, signal: controller.signal
+            });
+            if (!response.ok || response.redirected ||
+                !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") || "")) return null;
+            const data = await response.json();
+            const stamp = typeof data?.checked_at === "string" &&
+                /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(data.checked_at)
+                ? Date.parse(data.checked_at) : NaN;
+            if (controller.signal.aborted || data?.user_id !== userId || data.conversation_id !== id ||
+                !Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 19) !== data.checked_at.slice(0, 19) ||
+                stamp < started - 5000 || stamp > Date.now() + 5000 ||
+                typeof data.pending_send !== "boolean" || typeof data.unresolved_regeneration !== "boolean") return null;
+            if (data.state === "blocked" && (data.pending_send || data.unresolved_regeneration)) return {blocked: true};
+            return data.state === "clear_of_known_blocks" && !data.pending_send && !data.unresolved_regeneration
+                ? {stamp, checkedAt: data.checked_at} : null;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function resumeExistingChat(button, feedback, hint, panel) {
+        if (button.disabled || existingRecoveryController || document.querySelector("dialog[open]")) return;
+        const id = conversationIdInput.value, userId = String(chatPageConfig.userId);
+        const key = draftKey(id);
+        const revision = draftRevision, submission = submittedDraft, serial = chatRequestSerial;
+        const draft = promptInput.value, plan = planSignature();
+        const controller = new AbortController();
+        const current = () => Boolean(id && outcomeUnknown && button.isConnected &&
+            !controller.signal.aborted && !loggingOut && !recoveryPageDeparted && !document.hidden &&
+            conversationIdInput.value === id && String(chatPageConfig.userId) === userId &&
+            chatRequestSerial === serial && submittedDraft === submission &&
+            draftRevision === revision && promptInput.value === draft && planSignature() === plan &&
+            !isRequestInProgress && !activeChatRequest && !routingReviewPending &&
+            !modelSaving && !fallbackSaving && !fallbackDirty && !customReviewRequired() &&
+            !providerUnavailable() && !window.tarvxAutomationActive &&
+            !conversationSendBlocked() && window.tarvxExistingRecoveryReady?.(id) === true);
+        const unavailable = "Can't verify chat status right now. Try again.";
+        const blocked = "This chat or another generation is still pending. Try checking again later.";
+        if (!current()) {
+            feedback.textContent = unavailable;
+            return;
+        }
+        existingRecoveryController = controller;
+        button.disabled = true;
+        feedback.textContent = "Checking chat status…";
+        let originalRecord;
+        try {
+            originalRecord = sessionStorage.getItem(key);
+            const record = JSON.parse(originalRecord);
+            if (record?.unknown !== true || String(record.id) !== id ||
+                record.submitted !== submission || record.text !== draft ||
+                storedDraftId !== id || legacyDraftId === id) throw new Error("Recovery draft unavailable");
+
+            const first = await checkRecoveryReadiness(id, userId, controller);
+            if (!current() || !first || first.blocked) {
+                feedback.textContent = first?.blocked ? blocked : unavailable;
+                return;
+            }
+            feedback.textContent = "";
+            if (!await window.tarvxConfirm({
+                title: "Resume this chat?",
+                message: "We still can't confirm whether your previous message reached the AI. It could appear later. Review your history before intentionally sending it again. TARVX won't resend it automatically. Resume sending new messages here?",
+                confirmLabel: "Resume chat",
+                invoker: button
+            })) return;
+
+            if (!current() || sessionStorage.getItem(key) !== originalRecord) {
+                feedback.textContent = unavailable;
+                return;
+            }
+            feedback.textContent = "Checking chat status…";
+            const second = await checkRecoveryReadiness(id, userId, controller);
+            if (!current() || !second || second.blocked || second.stamp < first.stamp || second.checkedAt === first.checkedAt ||
+                sessionStorage.getItem(key) !== originalRecord) {
+                feedback.textContent = second?.blocked ? blocked : unavailable;
+                return;
+            }
+
+            if (!rememberDraft(false)) {
+                // Keep the uncertainty and its snapshots even if a write failed partway.
+                rememberDraft(true);
+                feedback.textContent = "Couldn't save recovery in your browser. Copy your draft before reloading.";
+                return;
+            }
+            outcomeUnknown = false;
+            submittedDraft = "";
+            existingNoticeDismissed = false;
+            hint.classList.remove("existing-recovery-status");
+            hint.removeAttribute("role");
+            hint.textContent = "Enter to send · Shift+Enter for newline";
+            panel.replaceWith(hint);
+            updateConversationSendControls();
+            promptInput.focus();
+        } catch (_) {
+            feedback.textContent = unavailable;
+        } finally {
+            if (existingRecoveryController === controller) existingRecoveryController = null;
+            button.disabled = false;
+            if (button.isConnected && !loggingOut && !recoveryPageDeparted &&
+                (document.activeElement === document.body || document.activeElement === button)) button.focus();
+        }
+    }
+
+    function showExistingRecoveryStatus(storageFailed = false) {
+        const hint = form.querySelector(".composer-hint");
+        hint.classList.add("existing-recovery-status");
+        hint.setAttribute("role", "status");
+        const existingPanel = hint.closest(".existing-recovery-panel");
+        if (existingPanel) existingPanel.replaceWith(hint);
+        if (storageFailed) {
+            hint.textContent = "Sending paused. Browser storage is unavailable; copy your draft before reloading.";
+            return;
+        }
+        const link = document.createElement("a");
+        link.href = "/new-chat";
+        link.textContent = "start a new chat";
+        hint.replaceChildren("Previous send unconfirmed. Refresh to review, or ", link, ".");
+        const panel = document.createElement("div");
+        panel.className = "existing-recovery-panel";
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.textContent = "Resume chat";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        resume.onclick = () => resumeExistingChat(resume, feedback, hint, panel);
+        hint.replaceWith(panel);
+        panel.append(hint, resume, feedback);
+    }
+
+    function showRecovery() {
         outcomeUnknown = true;
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
-        rememberDraft(true);
+        const stored = rememberDraft(true);
+        existingRecoveryController?.abort();
         chat.querySelectorAll(".recovery-notice").forEach(notice => notice.remove());
+        const newChatRecovery = !conversationIdInput.value;
+        if (!newChatRecovery && existingNoticeDismissed) {
+            showExistingRecoveryStatus(!stored);
+            return;
+        }
         const notice = document.createElement("div");
         notice.className = "error-message recovery-notice";
         notice.setAttribute("role", "status");
-        const newChatRecovery = !conversationIdInput.value;
         const heading = document.createElement("strong");
-        heading.textContent = newChatRecovery ? "Message interrupted" :
-            readyToReview ? "Check your message" : "Connection interrupted";
+        heading.textContent = newChatRecovery ? "Message interrupted" : "Connection interrupted";
         const description = document.createElement("p");
         description.style.margin = ".35rem 0";
-        description.textContent = newChatRecovery
-            ? "Your message may have been saved. Check Recent conversations before sending it again."
-            : readyToReview
-            ? "If your message isn't in the chat, you can try sending it again."
-            : "We're not sure if your message went through. Refresh the chat to check before trying again.";
-        notice.append(heading, description);
+        description.textContent = "We couldn't confirm whether your last message was sent. It may already be saved. Refresh the chat to review it.";
+        if (newChatRecovery) {
+            notice.className = "new-chat-recovery recovery-notice";
+            const alert = document.createElement("div");
+            alert.className = "recovery-alert";
+            description.textContent = "Checking whether your response was saved. Your draft is preserved.";
+            if (!receiptNoticeShown) {
+                alert.append(heading, description);
+                notice.append(alert);
+                receiptNoticeShown = true;
+                rememberDraft(true);
+                setTimeout(() => alert.remove(), 5000);
+            }
+            const compact = document.createElement("p");
+            compact.className = "recovery-compact-status";
+            compact.textContent = newReceiptId
+                ? "Checking saved response… Send is locked; your draft is kept."
+                : "Outcome not confirmed; draft kept. Send is locked. This older request has no saved receipt.";
+            notice.append(compact);
+        } else {
+            notice.className = "existing-chat-recovery recovery-notice";
+            notice.append(heading, description);
+        }
         let recoveryActionPending = false;
         const fresh = document.createElement("button");
         fresh.type = "button";
@@ -2578,9 +2992,11 @@ if (
                 freshStatus.hidden = false;
                 return;
             }
+            stopReceiptChecks();
             outcomeUnknown = false;
             submittedDraft = "";
-            recoveryRefreshToken = "";
+            newReceiptId = "";
+            verifiedRecovery = null;
             promptInput.value = "";
             draftRevision++;
             window.removeEventListener("beforeunload", warnBeforeLosingDraft);
@@ -2588,92 +3004,69 @@ if (
             // Replace this recovery page, with no resend or server mutation.
             location.replace("/new-chat");
         };
-        if (!newChatRecovery && readyToReview) {
-            const hint = document.createElement("p");
-            hint.style.margin = ".35rem 0";
-            hint.textContent = "If you can see it already, choose Close.";
-            notice.append(hint);
-        }
-        if (!newChatRecovery && submittedDraft) {
-            const details = document.createElement("details");
-            const label = document.createElement("summary"); label.textContent = "Your message";
-            const text = document.createElement("pre"); text.textContent = submittedDraft;
-            details.append(label, text); notice.append(details);
-        }
-        function dismiss() {
-            outcomeUnknown = false;
-            submittedDraft = "";
-            recoveryRefreshToken = "";
-            rememberDraft(false);
-            notice.remove();
-            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = !canRetry(); });
-            promptInput.dispatchEvent(new Event("input", {bubbles:true}));
-        }
-        if (!newChatRecovery && readyToReview) {
-            const retry = document.createElement("button");
-            retry.type = "button"; retry.textContent = "Try again";
-            retry.disabled = !submittedDraft.trim();
-            retry.onclick = async () => {
-                if (!outcomeUnknown || !canRetry() || document.querySelector("dialog[open]")) return;
-                const original = submittedDraft;
-                if (!original.trim()) return;
-                const draft = promptInput.value;
-                if (draft && draft !== original) {
-                    if (!await confirmRetryReplacement(retry)) return;
-                    if (!retry.isConnected || !outcomeUnknown || !canRetry() ||
-                        submittedDraft !== original || promptInput.value !== draft) return;
-                }
-                dismiss();
-                promptInput.value = original;
-                promptInput.dispatchEvent(new Event("input", {bubbles:true}));
-                form.requestSubmit();
-            };
+        if (!newChatRecovery) {
             const close = document.createElement("button");
-            close.type = "button"; close.textContent = "Close";
-            close.onclick = () => { if (outcomeUnknown) dismiss(); };
-            notice.append(retry, close);
-        } else if (!newChatRecovery) {
+            close.type = "button";
+            close.textContent = "Close notice";
+            close.onclick = () => {
+                if (!outcomeUnknown || loggingOut || recoveryPageDeparted || !notice.isConnected) return;
+                existingNoticeDismissed = true;
+                showExistingRecoveryStatus(!rememberDraft(true));
+                existingRecoveryController?.abort();
+                notice.remove();
+                promptInput.focus();
+            };
+            notice.append(close);
             const refresh = document.createElement("button");
             refresh.type = "button"; refresh.textContent = "Refresh chat";
             const status = document.createElement("p");
             status.style.margin = ".35rem 0 0";
             status.hidden = true;
             refresh.onclick = async () => {
-                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || leftNewChat) return;
+                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || loggingOut || recoveryPageDeparted || document.hidden) return;
                 recoveryActionPending = true;
                 updateFresh();
                 refresh.disabled = true; status.hidden = true;
+                const originalId = conversationIdInput.value, originalSubmission = submittedDraft;
+                const current = () => !loggingOut && !recoveryPageDeparted && !document.hidden && notice.isConnected && outcomeUnknown &&
+                    conversationIdInput.value === originalId && submittedDraft === originalSubmission;
+                const controller = new AbortController();
+                existingRecoveryController?.abort(); existingRecoveryController = controller;
+                const deadline = setTimeout(() => controller.abort(), 8000);
                 try {
                     const token = crypto.randomUUID();
                     const url = new URL(location.href);
                     url.searchParams.set("_chat_recovery", token);
                     if (conversationIdInput.value) url.searchParams.set("conversation_id", conversationIdInput.value);
                     // A fresh GET must return this account/chat, not a login page or gateway error.
-                    const response = await fetch(url.href, {cache:"no-store", redirect:"error"});
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
+                    const response = await fetch(url.href, {cache:"no-store", redirect:"error", signal:controller.signal});
+                    if (!current()) return;
                     if (!response.ok || !(response.headers.get("content-type") || "").includes("text/html")) throw new Error();
                     const page = new DOMParser().parseFromString(await response.text(), "text/html");
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
+                    if (!current()) return;
                     const refreshed = page.querySelector("#prompt-form");
                     if (!refreshed || refreshed.dataset.recoveryCheck !== token ||
                         refreshed.dataset.recoveryUser !== form.dataset.recoveryUser ||
                         page.querySelector("#conversation-id")?.value !== conversationIdInput.value) throw new Error();
-                    recoveryRefreshToken = token;
+                    existingNoticeDismissed = true;
                     if (!rememberDraft(true)) {
-                        recoveryRefreshToken = "";
+                        existingNoticeDismissed = false;
+                        rememberDraft(true);
                         status.textContent = "Your browser couldn't keep your message for refresh. Copy it before reloading.";
                         status.hidden = false;
                         return;
                     }
-                    // Unique URL + server-echoed token prevents an offline/cached page promoting Step 1.
+                    // This proves only a fresh owned history page, never saved/failed delivery.
                     location.assign(url.href);
                 } catch (_) {
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
-                    recoveryRefreshToken = "";
+                    if (!current()) return;
+                    existingNoticeDismissed = false;
                     rememberDraft(true);
                     status.textContent = "Couldn't refresh the chat. Check your connection and try again.";
                     status.hidden = false;
                 } finally {
+                    clearTimeout(deadline);
+                    if (existingRecoveryController === controller) existingRecoveryController = null;
                     recoveryActionPending = false;
                     refresh.disabled = false;
                     updateFresh();
@@ -2684,23 +3077,163 @@ if (
         notice.append(fresh, freshStatus);
         chat.appendChild(notice);
         updateFresh();
+        if (newChatRecovery && !isRequestInProgress) startReceiptChecks();
+    }
+
+    function stopReceiptChecks() {
+        receiptEpoch++;
+        clearTimeout(receiptTimer);
+        receiptController?.abort();
+        receiptController = null;
+    }
+    function matchingReceipt(rid) {
+        if (loggingOut || leftNewChat || conversationIdInput.value || !outcomeUnknown || newReceiptId !== rid) return false;
+        try {
+            const record = JSON.parse(sessionStorage.getItem(draftKey("")));
+            return record?.unknown === true && record.requestId === rid && String(record.id) === "";
+        } catch (_) { return false; }
+    }
+    function savedDestination(data) {
+        const validId = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+        if (!data || !["saved", "failed"].includes(data.state) ||
+            !validId(data.conversation_id) || !validId(data.prompt_id) || !["active", "archived"].includes(data.view)) return null;
+        const url = new URL("/", location.origin);
+        url.searchParams.set("conversation_id", data.conversation_id);
+        url.searchParams.set("jump_message_id", data.prompt_id);
+        if (data.view === "archived") url.searchParams.set("view", "archived");
+        return url;
+    }
+    function showVerifiedLink(data) {
+        const url = savedDestination(data);
+        if (!url) return;
+        let status = chat.querySelector(".recovery-verified");
+        if (!status) {
+            status = document.createElement("p");
+            status.className = "recovery-verified";
+            status.setAttribute("role", "status");
+            chat.append(status);
+        }
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.textContent = data.state === "saved" ? "Open saved conversation" : "Open failed prompt";
+        status.replaceChildren(document.createTextNode(data.state === "saved" ? "Response saved. Your newer draft is kept. " : "Failure confirmed. Review the saved prompt before Retry. "), link);
+    }
+    function resolveReceipt(data, rid) {
+        const url = savedDestination(data);
+        if (!url || !matchingReceipt(rid)) return;
+        if (data.state === "failed") {
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Failure confirmed. Send is locked here; open the failed prompt to review Retry.";
+            showVerifiedLink(data); // Never automatically retry or unlock a failed first request.
+            return;
+        }
+        try {
+            const destination = sessionStorage.getItem(draftKey(data.conversation_id));
+            if (!fallbackDirty && !recoveryEdited && recoverySource === "manual" && promptInput.value === recoveryInitialText &&
+                destination === null && !document.querySelector("dialog[open]")) {
+                const prior = sessionStorage.getItem(draftKey(""));
+                sessionStorage.removeItem(draftKey(""));
+                if (sessionStorage.getItem(draftKey("")) !== null) throw new Error();
+                stopReceiptChecks();
+                leftNewChat = true;
+                window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+                try { location.replace(url.href); }
+                catch (_) { leftNewChat = false; sessionStorage.setItem(draftKey(""), prior); throw new Error(); }
+                return;
+            }
+        } catch (_) {
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Response saved, but browser recovery could not be safely cleared. Send remains locked; open the saved conversation.";
+            window.addEventListener("beforeunload", warnBeforeLosingDraft);
+            showVerifiedLink(data);
+            return;
+        }
+        const oldSubmitted = submittedDraft;
+        verifiedRecovery = data;
+        outcomeUnknown = false;
+        submittedDraft = "";
+        newReceiptId = "";
+        if (!rememberDraft(false)) {
+            // A no-op/denied rewrite must not unlock a recovery that will reappear on reload.
+            outcomeUnknown = true;
+            submittedDraft = oldSubmitted;
+            newReceiptId = rid;
+            verifiedRecovery = null;
+            rememberDraft(true);
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Response saved, but browser recovery could not be safely cleared. Send remains locked; open the saved conversation.";
+            showVerifiedLink(data);
+            return;
+        }
+        stopReceiptChecks();
+        chat.querySelectorAll(".recovery-notice").forEach(item => item.remove());
+        showVerifiedLink(data);
+        promptInput.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    function startReceiptChecks() {
+        stopReceiptChecks();
+        if (document.hidden || isRequestInProgress || !validReceipt(newReceiptId) || !matchingReceipt(newReceiptId)) return;
+        const epoch = receiptEpoch, rid = newReceiptId;
+        const delays = [0, 1500, 2500, 4000, 6000, 8000, 8000];
+        let attempt = 0;
+        async function check() {
+            if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+            const controller = new AbortController();
+            receiptController = controller;
+            const timeout = setTimeout(() => controller.abort(), 4000);
+            try {
+                const response = await fetch("/chat/new-request-status?request_id=" + encodeURIComponent(rid), {
+                    cache:"no-store", redirect:"error", signal:controller.signal
+                });
+                if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) throw new Error();
+                const data = await response.json();
+                if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+                if (savedDestination(data)) { resolveReceipt(data, rid); return; }
+            } catch (_) { /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
+            finally { clearTimeout(timeout); if (receiptController === controller) receiptController = null; }
+            if (epoch !== receiptEpoch || !matchingReceipt(rid) || document.hidden) return;
+            attempt++;
+            if (attempt < delays.length) receiptTimer = setTimeout(check, delays[attempt]);
+            else {
+                const compact = chat.querySelector(".recovery-compact-status");
+                if (compact) compact.textContent = "Outcome not confirmed; draft kept. Send is locked. Automatic checks paused; return to this tab to check again.";
+            }
+        }
+        void check();
     }
     const restoredDraft = readDraft(conversationIdInput.value);
     if (restoredDraft) {
         promptInput.value = typeof restoredDraft.text === "string" ? restoredDraft.text : "";
         submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
-        recoveryRefreshToken = typeof restoredDraft.refreshToken === "string" ? restoredDraft.refreshToken : "";
-        if (restoredDraft.unknown) showRecovery(Boolean(recoveryRefreshToken) &&
-            form.dataset.recoveryCheck === recoveryRefreshToken);
+        existingNoticeDismissed = Boolean(conversationIdInput.value) && restoredDraft.noticeDismissed === true;
+        newReceiptId = !conversationIdInput.value && validReceipt(restoredDraft.requestId) ? restoredDraft.requestId : "";
+        receiptNoticeShown = restoredDraft.notificationShown === true;
+        recoveryEdited = restoredDraft.editedAfterSubmit === true;
+        recoveryInitialText = typeof restoredDraft.initialText === "string" ? restoredDraft.initialText : promptInput.value;
+        recoverySource = restoredDraft.source === "manual" ? "manual" : "external";
+        verifiedRecovery = savedDestination(restoredDraft.verified) ? restoredDraft.verified : null;
+        if (restoredDraft.unknown) showRecovery();
         else rememberDraft(false);
+        if (verifiedRecovery && !restoredDraft.unknown) showVerifiedLink(verifiedRecovery);
         updatePromptInput();
     }
     promptInput.addEventListener("input", () => {
+        if (!insertingStarter) {
+            pristineStarter = false;
+            if (isRequestInProgress || outcomeUnknown) recoveryEdited = true;
+        }
         draftRevision++;
         rememberDraft();
     });
     document.querySelector('form[action="/logout"]')?.addEventListener("submit", () => {
         loggingOut = true;
+        recoveryPageDeparted = true;
+        existingRecoveryController?.abort();
+        window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
+        stopReceiptChecks();
         window.removeEventListener("beforeunload", warnBeforeLosingDraft);
         try {
             sessionStorage.removeItem(legacyDraftKey);
@@ -2723,34 +3256,56 @@ if (
     async function reviewRouting(source) {
         routingReviewPending = true;
         try {
+        if (source === "regeneration" && document.getElementById("workspace-attachment")?.textContent.trim()) {
+            fallbackStatus.textContent = "This Dropbox attachment is reserved for a new manual Send. Remove it before regenerating or editing. Earlier one-send files are not reattached; select and consent again in a new manual send when needed.";
+            setFallbackPanelOpen(true);
+            return false;
+        }
         try { if(chatPageConfig.keySettingsInstalled)await window.tarvxKeySettings?.verify(keySettingsRevision); }
         catch(error) { fallbackStatus.textContent=error.message;setFallbackPanelOpen(true);return false; }
+        const routeCheck=await fetch("/models/settings",{cache:"no-store"});
+        const currentRoute=await routeCheck.json();
+        if(!routeCheck.ok || currentRoute.revision!==routingState?.revision || currentRoute.key_revision!==keySettingsRevision || JSON.stringify(currentRoute.order)!==JSON.stringify(effectiveOrder())){markRoutingStale();return false;}
         const recipients = effectiveOrder();
+        const signature = planSignature();
         const consentRevision = keySettingsRevision;
+        if (new Set(recipients.map(id=>modelCatalog[id]?.provider)).size>1 && !reviewedOrders.includes(signature)) {
+            if(source==='auto') {fallbackStatus.textContent='Review and save these cross-provider recipients before Auto Repeat.';setFallbackPanelOpen(true);return false;}
+            const confirmed=await window.tarvxConfirm({title:'Review model recipients',message:'This prompt and owned chat context may be sent sequentially to: '+recipients.map(id=>modelName(id)+' ('+(chatPageConfig.providerSources[modelCatalog[id]?.provider || 'gemini']==='personal'?'My Key':'TARVX Key')+')').join(' → ')+'. Provider privacy policies and quotas apply.'+(recipients.some(id=>modelCatalog[id]?.provider==='openrouter')?' OpenRouter upstream data policies apply, including NVIDIA logging.':''),confirmLabel:'Use these recipients'});
+            if(!confirmed || signature!==planSignature() || routingStale)return false;
+            rememberReviewedOrder();
+        }
         if(consentRevision!==keySettingsRevision || JSON.stringify(recipients)!==JSON.stringify(effectiveOrder())) {
             fallbackStatus.textContent='Recipient settings changed. Review again before sending.';return false;
         }
         return true;
-        } finally { routingReviewPending = false; }
+        } catch(error) {markRoutingStale();fallbackStatus.textContent='Could not verify global model settings. Reload and review; your draft is unchanged.';return false;}
+        finally { routingReviewPending = false; }
+    }
+    function preparationError(message) {
+        chat.querySelectorAll(".chat-send-error").forEach(item => item.remove());
+        const notice = document.createElement("p");
+        notice.className = "error-message chat-send-error";
+        notice.dataset.outcome = "rejected";
+        notice.setAttribute("role", "status");
+        notice.textContent = message;
+        chat.append(notice);
     }
     async function submitChat(override = null, source = "manual") {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
-        if (providerUnavailable() || outcomeUnknown || conversationSendBlocked()) return;
-        if (routingReviewPending || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) return {outcome:'blocked'};
+        if (outcomeUnknown || conversationSendBlocked()) return;
+        if (modelSettingsBlockReason()) {
+            updateModelBlockFeedback();
+            return {outcome:"blocked"};
+        }
+        if (routingReviewPending || isRequestInProgress) return {outcome:"blocked"};
         const automationRevision=window.tarvxAutomationRevision||0;
         if (!await reviewRouting(source)) return {outcome:'blocked'};
         if(source==='auto' && automationRevision!==(window.tarvxAutomationRevision||0))return {outcome:'blocked'};
-        if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
-            if (fallbackDirty) {
-                fallbackStatus.textContent =
-                    "Save your fallback settings before sending.";
-            }
-            return;
-        }
-
-        if (customReviewRequired()) {
-            setFallbackPanelOpen(true); fallbackStatus.textContent = "Review the displayed Custom order and Save fallback settings before sending."; revealOpenFallbackPanel(); return {outcome:"blocked"};
+        if (isRequestInProgress || outcomeUnknown || conversationSendBlocked() || modelSettingsBlockReason()) {
+            updateModelBlockFeedback();
+            return {outcome:"blocked"};
         }
         let newChatFallback = null;
         if (!conversationIdInput.value) {
@@ -2773,18 +3328,46 @@ if (
         preserveExternalDraft = source !== "manual";
         const requestId = ++chatRequestSerial;
         const startedConversationId = conversationIdInput.value;
+        const requestPageCurrent = () => !leftNewChat && (!startedConversationId ||
+            (!loggingOut && !recoveryPageDeparted && conversationIdInput.value === startedConversationId));
         let verifiedResult = {outcome:"unknown"};
         activeChatRequest = {requestId, source, startedConversationId};
         const submittedRevision = draftRevision;
         const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
-        recoveryRefreshToken = "";
-        rememberDraft(true); // An interruption from this point has an unknown outcome.
+        existingNoticeDismissed = false;
+        pristineStarter = false;
+        recoveryEdited = false;
+        recoveryInitialText = promptInput.value;
+        recoverySource = source;
+        verifiedRecovery = null;
+        receiptNoticeShown = false;
+        newReceiptId = "";
+        if (!startedConversationId) {
+            try {
+                newReceiptId = crypto.randomUUID();
+                if (!validReceipt(newReceiptId)) throw new Error();
+            } catch (_) {
+                activeChatRequest = null;
+                submittedDraft = "";
+                preparationError("Secure request tracking is unavailable. Keep your draft and use a secure browser context.");
+                return {outcome:"blocked"};
+            }
+        }
+        if (!rememberDraft(true) && !startedConversationId) {
+            newReceiptId = "";
+            submittedDraft = "";
+            activeChatRequest = null;
+            rememberDraft(false);
+            preparationError("Your browser could not protect this first-send draft. Copy it and enable tab storage before sending.");
+            return {outcome:"blocked"};
+        }
         isRequestInProgress = true;
+        providerControls(); // Lock every progressive editor control with this immutable send snapshot.
         document.dispatchEvent(new Event("tarvx-chat-request-state"));
         sendButton.disabled = true;
         modelSelector.disabled = true;
-        [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
+        [fallbackModeSelect, ...fallbackSelectors, fallbackLimit, fallbackSaveButton]
             .forEach(control => { control.disabled = true; });
 
         chat.querySelectorAll(".retry-button").forEach(function (button) {
@@ -2793,7 +3376,7 @@ if (
         sendButton.textContent = "Sending...";
         loading.style.display = "block";
         loadingModelStatus.textContent =
-            " Preferred model first; " + (fallbackModeSelect.value === "custom" ? "selected Custom backups only." : fallbackModeSelect.value === "off" ? "one attempt." : "displayed eligible backups if needed.");
+            " Effective primary first; " + (fallbackModeSelect.value === "custom" ? "selected Custom backups only." : fallbackModeSelect.value === "off" ? "one attempt." : "displayed eligible backups if needed.");
 
         // Remove the empty-state message, if present
         const emptyState = chat.querySelector(".empty-state");
@@ -2839,18 +3422,15 @@ if (
             const requestBody = new FormData(form);
             requestBody.set("model_id", modelSelector.value);
             requestBody.set("prompt", prompt);
+            if (!startedConversationId) requestBody.set("new_chat_request_id", newReceiptId);
             requestBody.set("send_source", source);
             requestBody.set("credential_revision", keySettingsRevision);
+            requestBody.set("routing_revision",String(routingState.revision));
             if (window.tarvxWorkspace?.available()) requestBody.set("workspace_expected", "1");
             const workspaceGrant = window.tarvxWorkspace?.takeGrant(source);
             if (workspaceGrant) requestBody.set("workspace_grant", workspaceGrant);
             effectiveOrder().forEach(id => requestBody.append("confirmed_models",id));
-            if (newChatFallback) {
-                requestBody.set("fallback_mode", newChatFallback.mode);
-                newChatFallback.backups.forEach(function (id) {
-                    requestBody.append("backup_models", id);
-                });
-            }
+
 
             const response = await fetch("/", {
                 method: "POST",
@@ -2858,7 +3438,7 @@ if (
             });
 
             const data = await response.json();
-            if (leftNewChat) return verifiedResult;
+            if (!requestPageCurrent()) return verifiedResult;
             if (!data || typeof data !== "object" || (response.ok &&
                 (data.outcome !== "saved" || typeof data.ai_message !== "string" ||
                     !/^[1-9]\d*$/.test(String(data.conversation_id)) ||
@@ -2867,7 +3447,7 @@ if (
             }
             if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed && data.outcome !== "rejected")) {
                 // Bind a server-confirmed new conversation before preserving its draft.
-                if (!conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
+                if (!newReceiptId && !conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
                     conversationIdInput.value = String(data.conversation_id);
                     history.replaceState(null, "", "/?conversation_id=" + encodeURIComponent(data.conversation_id));
                 }
@@ -2938,6 +3518,7 @@ if (
                     autoRetrySafe:data.outcome === "failed" && data.auto_retry_safe === true && data.retry_allowed === true &&
                         String(data.conversation_id) === conversationIdInput.value && Boolean(data.user_message_id)};
                 submittedDraft = "";
+                newReceiptId = "";
                 rememberDraft(false);
                 if (data.error_code === "models_exhausted") {
                     const tried = (data.attempted_models || []).map(modelName);
@@ -2946,7 +3527,9 @@ if (
                         ". All failed.";
                 }
                 const errorMessage = document.createElement("div");
-                errorMessage.className = "error-message";
+                errorMessage.className = "error-message chat-send-error";
+                errorMessage.dataset.outcome = data.error_code === "request_in_progress" ? "pending" : verifiedResult.outcome;
+                errorMessage.setAttribute("role", "status");
                 errorMessage.textContent =
                     data.error || "Something went wrong. Please try again.";
 
@@ -3059,6 +3642,7 @@ if (
             // Clear the input after a successful response
             if (source === "manual" && draftRevision === submittedRevision) promptInput.value = "";
             submittedDraft = "";
+            newReceiptId = "";
             rememberDraft(false, true);
             updatePromptInput();
 
@@ -3068,20 +3652,21 @@ if (
             verifiedResult = {outcome:"saved", conversationId:String(data.conversation_id)};
 
         } catch (error) {
-            if (leftNewChat) return verifiedResult;
+            if (!requestPageCurrent()) return verifiedResult;
             showRecovery();
             scrollToLatest();
 
         } finally {
             isRequestInProgress = false;
-            if (leftNewChat) return verifiedResult;
+            if (outcomeUnknown && newReceiptId) startReceiptChecks();
+            if (!requestPageCurrent()) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
-            [fallbackModeSelect, fallbackFirst, fallbackSecond, fallbackSaveButton]
+            [fallbackModeSelect, ...fallbackSelectors, fallbackLimit, fallbackSaveButton]
                 .forEach(control => { control.disabled = false; });
             providerControls();
             modelSelector.disabled =
-                modelSaving || fallbackSaving || fallbackDirty;
+                modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
             sendButton.disabled =
                 customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
                 !promptInput.value.trim();

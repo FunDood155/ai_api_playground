@@ -11,13 +11,13 @@
 </head>
 <body>
 <main class="support-page">
-    <header><div><p class="eyebrow">TARVX</p><h1>Feedback &amp; Support</h1></div><a href="{{ url_for('home') }}">← Back to chat</a></header>
+    <header><div><p class="eyebrow">TARVX</p><h1>Feedback &amp; Support</h1></div><a class="support-back" href="{{ url_for('home') }}">← Back to Chat</a></header>
     <p class="intro">Report a problem or share an idea.</p>
     <nav class="support-tabs" aria-label="Submission type">
         <button type="button" id="report-error" aria-pressed="true" aria-controls="support-form">Report an Error</button>
         <button type="button" id="share-feedback" aria-pressed="false" aria-controls="support-form">Share Feedback</button>
     </nav>
-    <form id="support-form">
+    <form id="support-form" data-fresh-url="{{ url_for('support_page') }}">
         <input type="hidden" id="support-csrf" value="{{ csrf_token }}">
         <div id="feedback-category" hidden><label for="support-kind">Category</label>
             <select id="support-kind"><option value="feedback">General feedback</option><option value="suggestion">Feature suggestion</option><option value="review">App review</option></select>
@@ -40,12 +40,16 @@
             <p class="hint">Browser, operating system and limited error context only. No chat messages or logs.</p>
         </section>
         <p id="support-error" role="alert" hidden></p>
-        <div id="support-success" role="status" tabindex="-1" hidden></div>
         <button type="submit" id="support-submit">Submit report</button>
         <p class="hint">Private to the developer. Up to five submissions per hour.</p>
-        <a id="support-another" href="{{ url_for('support_page') }}" hidden>Open a new form</a>
     </form>
 </main>
+<dialog id="support-success-dialog" aria-labelledby="support-success-title" aria-describedby="support-success support-success-note">
+    <header><h2 id="support-success-title">Submission saved</h2><button type="button" id="support-success-close" aria-label="Close success confirmation">×</button></header>
+    <p id="support-success" role="status"></p>
+    <p id="support-success-note" class="hint">Receipt confirmed. No review or response is promised.</p>
+    <button type="button" id="support-success-done" autofocus>Done</button>
+</dialog>
 <script id="support-config" type="application/json">{{ support_config|tojson }}</script>
 </body>
 </html>

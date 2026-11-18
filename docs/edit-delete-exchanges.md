@@ -275,3 +275,24 @@ Local acceptance remains pending: verify the sequence in Chrome with the user's
 already-applied migrations and actual services, including switching conversations,
 a failed status/cancel response, and eventual status reconciliation. Do not merge
 before that review. No live service, user data or migration was touched here.
+
+## UI_12A activation and UI_12 saved routing
+
+The canceled-edit prerequisite and opt-in lifetime migration were separately approved,
+applied and catalog-verified on 18 November 2026. See `docs/response-regeneration.md`
+for history versions, rollback-only PostgreSQL evidence and the remaining two-session
+concurrency limitation. The local Flask gate still requires private operator setup.
+
+With `TARVX_REGEN_LIFETIME_ENABLED=1`, Save & Resend and Regenerate use the user's current
+saved global Automatic, Custom or Off route and 3/6 attempt cap, regardless of the
+original answer's provider. Route/key revisions, exact recipients, operation permits,
+cancellation, late-result fencing and unknown-outcome protection remain enforced.
+The legacy path cannot run non-Gemini or six-attempt plans. Earlier versions and deletion
+semantics are unchanged. References above to Gemini describe the original implementation;
+for UI_12 the same cancellation warning applies to any already-permitted provider call.
+
+Provider history stops before the target canonical prompt and uses effective earlier
+revisions. No later exchange or duplicate target is included. One-send Dropbox files
+are not inherited or reauthorized inside editing; use a new manual send with fresh
+selection/consent when the file is required again. Pending composer attachments remain
+for that separate manual send. No new SQL migration or Delete UI change is part of UI_12.

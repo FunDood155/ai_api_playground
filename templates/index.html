@@ -66,6 +66,16 @@
                 <span>New Chat</span>
             </a>
 
+            <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
+                {% if sidebar_view %}
+                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
+                    <span>Back to conversations</span>
+                {% else %}
+                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v5H4zM6 9v11h12V9M10 13h4"/></svg>
+                    <span>Archived conversations</span>
+                {% endif %}
+            </a>
+
             <div class="sidebar-search">
                 <div class="sidebar-search-field">
                     <svg class="sidebar-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
@@ -101,6 +111,10 @@
 
             <div class="conversation-list">
                 <p id="project-org-feedback" role="status" hidden></p>
+                <div id="sidebar-project-recovery" hidden>
+                    <p id="sidebar-project-recovery-status" role="status"></p>
+                    <button type="button" id="sidebar-project-refresh">Refresh Projects</button>
+                </div>
                 {% if sidebar_view == "archived" %}
                     <section data-conversation-group aria-labelledby="archive-heading">
                         <h4 id="archive-heading">Archived</h4>
@@ -113,10 +127,10 @@
                 {% else %}
                     {% for group, label in [('pinned', 'Pinned'), ('projects', 'Projects'), ('recent', 'Recent')] %}
                     <section id="{{ 'recent-conversations' if group == 'recent' else group + '-conversations' }}" data-conversation-group data-sidebar-group="{{ group }}" aria-labelledby="{{ group }}-heading">
-                        <h4 id="{{ group }}-heading"><button type="button" class="sidebar-group-toggle" data-sidebar-toggle="{{ group }}" aria-expanded="true" aria-controls="sidebar-{{ group }}-content">{{ label }}<span class="sidebar-chevron" aria-hidden="true">⌄</span></button></h4>
+                        <h4 id="{{ group }}-heading"><button type="button" class="sidebar-group-toggle" data-sidebar-toggle="{{ group }}" aria-expanded="true" aria-controls="sidebar-{{ group }}-content"><span class="sidebar-section-label">{{ label }}</span><span class="sidebar-section-divider" aria-hidden="true"></span><span class="sidebar-chevron" aria-hidden="true">⌄</span></button></h4>
                         <div id="sidebar-{{ group }}-content">
                             {% if group == 'projects' %}
-                                <div class="sidebar-project-tools"><button type="button" id="sidebar-project-new" disabled>+ New Project</button><button type="button" id="sidebar-project-refresh" aria-label="Refresh projects" disabled>↻</button></div>
+                                <div class="sidebar-project-tools"><button type="button" id="sidebar-project-new" disabled>+ New Project</button></div>
                                 <p id="sidebar-project-status" class="conversation-list-note" role="status">Loading projects…</p>
                                 <div id="sidebar-project-folders"></div>
                             {% else %}
@@ -134,15 +148,6 @@
                 <p id="search-empty" hidden>No matching conversations.</p>
             </div>
 
-            <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
-                {% if sidebar_view %}
-                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
-                    Back to conversations
-                {% else %}
-                    <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v5H4zM6 9v11h12V9M10 13h4"/></svg>
-                    Archived conversations
-                {% endif %}
-            </a>
 
     <!-- Bottom user account section -->
     <div class="account-section">
@@ -161,8 +166,8 @@
                 <span data-workspace-launch-label>Memory</span>
             </button>
 
-            <button type="button" class="account-menu-item">
-                <span>⚙️</span>
+            <button type="button" id="settings-launcher" class="account-menu-item" aria-haspopup="dialog" aria-controls="settings-dialog">
+                <span aria-hidden="true">⚙️</span>
                 Settings
             </button>
 
@@ -229,6 +234,75 @@
         <header><h2 id="tools-heading">Tools</h2><button type="button" id="tools-stop-header" hidden>Stop</button><button type="button" id="tools-close" aria-label="Close Tools">×</button></header>
         <p id="tools-settings-status" role="status">Loading settings…</p>
         <button type="button" id="tools-reload" hidden>Reload settings</button>
+        <details id="fallback-settings" class="fallback-settings">
+            <summary>Models &amp; Fallback</summary>
+            <p class="tools-hint">One global plan for future sends in all chats.</p>
+            <fieldset class="fallback-mode-segments">
+                <legend>Mode</legend>
+                {% for mode, label in [('auto','Automatic'),('custom','Custom'),('off','Off')] %}
+                <label><input type="radio" id="fallback-mode-{{ mode }}" name="fallback-mode-choice" value="{{ mode }}"><span>{{ label }}</span></label>
+                {% endfor %}
+            </fieldset>
+            <select id="fallback-mode" hidden aria-label="Fallback mode state" tabindex="-1">
+                <option value="auto">Automatic</option><option value="custom">Custom</option><option value="off">Off</option>
+            </select>
+            <div id="fallback-limit-control" class="fallback-limit-control">
+                <label for="fallback-max-attempts">Maximum attempts</label>
+                <select id="fallback-max-attempts"><option value="3">3 total</option><option value="6">6 total</option></select>
+            </div>
+            <p id="fallback-mode-help" class="tools-hint"></p>
+            <div class="fallback-sequence">
+                <div id="fallback-manual-primary" class="fallback-editor-row">
+                    <label for="fallback-primary">Primary</label>
+                    <select id="fallback-primary">
+                        {% if global_routing_state.primary not in selectable_model_labels %}<option value="{{ global_routing_state.primary }}" disabled>Unavailable saved primary — review</option>{% endif %}
+                        {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div id="custom-fallback-list" hidden>
+                {% for slot in range(5) %}{% set slot_id = ['fallback-first','fallback-second','fallback-third','fallback-fourth','fallback-fifth'][slot] %}
+                    <div class="fallback-editor-row" data-backup-row="{{ slot }}" {{ 'hidden' if slot else '' }}>
+                        <button type="button" class="fallback-drag-handle" data-backup-handle="{{ slot }}" draggable="false"
+                            aria-label="Reorder Backup {{ slot + 1 }}. Drag, or use Alt plus Arrow Up or Arrow Down. On touch, hold then drag."
+                            aria-describedby="fallback-reorder-help" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                            title="Drag to reorder. Touch: hold then drag. Keyboard: Alt + ↑ or ↓.">
+                            <svg aria-hidden="true" focusable="false" width="14" height="18" viewBox="0 0 14 18" fill="currentColor"><circle cx="4" cy="4" r="1.3"/><circle cx="10" cy="4" r="1.3"/><circle cx="4" cy="9" r="1.3"/><circle cx="10" cy="9" r="1.3"/><circle cx="4" cy="14" r="1.3"/><circle cx="10" cy="14" r="1.3"/></svg>
+                        </button>
+                        <label for="{{ slot_id }}">Backup {{ slot + 1 }}</label>
+                        <select id="{{ slot_id }}" data-fallback-slot>
+                            <option value="">Choose a model</option>
+                            {% if slot < fallback_models|length and fallback_models[slot] not in selectable_model_labels %}<option value="{{ fallback_models[slot] }}" disabled>Unavailable saved backup — review</option>{% endif %}
+                            {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
+                        </select>
+                        <div class="fallback-row-actions">
+                            <button type="button" data-backup-remove="{{ slot }}" aria-label="Remove Backup {{ slot + 1 }}" title="Remove Backup {{ slot + 1 }}">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                {% endfor %}
+                    <button type="button" id="fallback-add-backup">+ Add backup</button>
+                    <p id="fallback-reorder-help" class="tools-hint">Drag a handle to reorder. Touch: hold, then drag. Keyboard: Alt + ↑/↓. Save to keep changes.</p>
+                    <p id="fallback-reorder-status" role="status" aria-live="polite" class="tools-hint"></p>
+                </div>
+            </div>
+            <p class="fallback-effective-label">Effective primary: <strong id="global-primary-label"></strong></p>
+            <p id="fallback-preview-count" class="tools-hint"></p>
+            <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
+            <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
+            <details id="fallback-provider-details">
+                <summary>Provider details &amp; data use</summary>
+                <p id="fallback-provider-summary"></p>
+                <p>Attempts are sequential. Failed attempts may consume quota. Six attempts may take longer. Availability does not confirm quota.</p>
+            </details>
+            <button type="button" id="fallback-save">Save global settings</button>
+            <p id="fallback-status" role="status" aria-live="polite"></p>
+            <details class="fallback-advanced"><summary>Advanced</summary>
+                <button type="button" id="model-availability-check">Check model availability</button>
+                <button type="button" id="global-routing-reload">Reload saved global settings</button>
+                <div id="model-availability-results" aria-live="polite"></div>
+            </details>
+        </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
             <p class="tools-hint">One click sends once. Your composer draft stays untouched.</p>
             <div id="quick-prompt-list"></div>
@@ -351,6 +425,17 @@
     </p>
 </details>
     </aside>
+    <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
+        <form method="dialog">
+            <h2 id="tools-close-heading"></h2>
+            <p id="tools-close-detail"></p>
+            <div class="tools-close-actions">
+                <button value="save" id="tools-close-save">Save changes</button>
+                <button value="discard" id="tools-close-discard">Discard changes</button>
+                <button value="keep" autofocus>Keep editing</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="tools-prompt-editor" aria-labelledby="tools-editor-heading">
         <form id="tools-editor-form">
             <h2 id="tools-editor-heading">Quick Prompt</h2>
@@ -378,7 +463,9 @@
             <h1 class="tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">AI API Playground</span></h1>
 
     <div class="tools-launcher">
-        <button type="button" id="tools-toggle" aria-controls="tools-sidebar" aria-expanded="false">Tools</button>
+        <button type="button" id="tools-toggle" aria-label="Tools" title="Tools" aria-controls="tools-sidebar" aria-expanded="false">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h2m4 0h12"/><path d="M8 3v6m6 0v6M5 15v6"/></svg>
+        </button>
         <div id="tools-run-indicator" hidden><span id="tools-run-summary"></span>
             <button type="button" id="tools-stop-outside">Stop</button></div>
     </div>
@@ -621,21 +708,21 @@
                     <p>Start a new conversation</p>
                     {% if not conversation_id %}
                         <div class="starter-prompts" role="group" aria-label="Example prompts">
-                            <button type="button" data-starter-prompt="Explain how APIs work in simple terms, using an everyday example.">
-                                <strong>Explain a concept</strong>
-                                <span>Make a topic easy to understand</span>
+                            <button type="button" data-starter-prompt="Explain [topic] in clear, simple terms, step by step, with an everyday example. The bracketed topic is an editable placeholder, not a real topic. If the topic is missing, ask only which topic I mean; otherwise explain it directly.">
+                                <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1m0-15c3-2 6-2 9-1v15c-3-1-6-1-9 1V5Z"/></svg>
+                                <span class="starter-card-copy"><strong>Explain a topic</strong><span>Understand anything, step by step</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me debug a Python error. First ask me for the error message and relevant code.">
-                                <strong>Help with code</strong>
-                                <span>Understand and debug code</span>
+                            <button type="button" data-starter-prompt="Help me [write/debug/explain] code in [language or framework] for [task, code, or error]. The bracketed parts are editable placeholders, not answers. If essential details are missing, ask only for the missing information, especially the code and error message when debugging. Otherwise help immediately with a useful solution.">
+                                <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/></svg>
+                                <span class="starter-card-copy"><strong>Help me code</strong><span>Write, explain or debug code</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs.">
-                                <strong>Compare ideas</strong>
-                                <span>Weigh the pros and cons</span>
+                            <button type="button" data-starter-prompt="Compare [option A] and [option B] on their features, strengths, weaknesses, trade-offs and best use cases. Recommend which is better depending on needs. These bracketed options are placeholders, not actual choices. If one or both options are missing, ask only for them; if both are filled, compare them immediately without asking their names again.">
+                                <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
+                                <span class="starter-card-copy"><strong>Compare options</strong><span>Explore differences and trade-offs</span></span>
                             </button>
-                            <button type="button" data-starter-prompt="Help me create a four-week learning plan. First ask which topic I want to study.">
-                                <strong>Plan my learning</strong>
-                                <span>Make a practical study plan</span>
+                            <button type="button" data-starter-prompt="Create a practical [duration] plan to learn or achieve [topic or goal], with milestones, manageable steps and a realistic schedule. The bracketed parts are placeholders. If the duration or goal is missing, ask only for what is missing; otherwise give the plan directly.">
+                                <svg class="starter-card-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 8 9-5 9 5-9 5-9-5Zm4 3v6c3 3 7 3 10 0v-6m4-3v9"/></svg>
+                                <span class="starter-card-copy"><strong>Create a plan</strong><span>Build a practical learning roadmap</span></span>
                             </button>
                         </div>
                     {% endif %}
@@ -655,7 +742,7 @@
             role="status"
             aria-live="polite">
                 <span class="loading-spinner" aria-hidden="true"></span>
-                AI is thinking...
+                Generating response…
                 <span id="loading-model-status"></span>
             </p>        
 
@@ -675,53 +762,52 @@
 
             <div class="prompt-composer">
 
-                <div class="prompt-assistance" aria-label="Prompt assistance">
-                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
-                        <span aria-hidden="true">✧</span> Make Good Prompt
-                    </button>
-                    <div class="prompt-suggestions">
-                        <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
-                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
-                        <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
-                    </div>
-                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
-                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
-                </div>
-
-                <section class="voice-input" aria-label="Voice input">
+                <section class="voice-input is-idle" aria-label="Voice input">
                     <div class="voice-input-launch">
                         <button type="button" id="voice-start" aria-label="Start voice input" title="Record up to 60 seconds; Stop transcribes without sending the prompt">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg><span class="voice-input-label">Voice</span>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
                         </button>
-                        <button type="button" id="voice-settings-toggle" aria-label="Voice input settings" aria-controls="voice-panel" aria-expanded="false" title="Voice input settings">⌄</button>
+                        <button type="button" id="voice-stop" aria-label="Stop recording" title="Stop recording and transcribe" hidden>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                        </button>
+                        <span id="voice-progress" aria-hidden="true" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" opacity=".25"/><path d="M12 3a9 9 0 0 1 9 9"/></svg></span>
+                        <button type="button" id="voice-cancel" aria-label="Cancel voice input" title="Cancel voice input; an upload already submitted may still consume quota" hidden>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                        </button>
                     </div>
-                    <div id="voice-panel" hidden>
-                    <div class="voice-input-controls">
-                        <select id="voice-mode" aria-label="Voice transcription mode" title="Auto prefers Turbo; no automatic fallback">
-                            <option value="auto">Auto (recommended)</option>
-                            <option value="fast">Fast — Whisper V3 Turbo</option>
-                            <option value="accuracy">Accuracy — Whisper V3</option>
-                        </select>
-                        <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
-                        <button type="button" id="voice-stop" hidden>Stop recording</button>
-                        <button type="button" id="voice-cancel" aria-label="Cancel voice input" hidden>Cancel</button>
-                    </div>
-                    <span id="voice-status" role="status" aria-live="polite"></span>
-                    <div id="voice-preview" hidden>
-                        <label for="voice-transcript">Transcript preview — review before inserting</label>
-                        <textarea id="voice-transcript" readonly rows="3" aria-label="Voice transcript preview"></textarea>
-                        <button type="button" id="voice-insert">Insert into prompt</button>
-                        <button type="button" id="voice-discard">Discard transcript</button>
-                    </div>
-                    </div>
+                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
+                    <span id="voice-status" class="voice-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
                 </section>
 
+                <p id="model-description" class="model-description"></p>
+                <details id="route-details" class="route-details">
+                    <summary><span id="route-summary">Model recipients</span><span class="route-details-label">Details <span aria-hidden="true">⌄</span></span></summary>
+                    <p id="provider-note" class="model-feedback" role="status" hidden></p>
+                </details>
+                <p id="route-risk" class="route-risk" role="status" hidden><span id="route-risk-text"></span></p>
+                <p id="model-status" class="model-feedback"
+                   role="status" aria-live="polite"></p>
+
+
+
+                <textarea
+                    id="prompt-input"
+                    name="prompt"
+                    autocomplete="off"
+                    maxlength="32000"
+                    placeholder="Ask anything..."
+                    rows="2"
+                    aria-label="Your message"
+                    required
+                ></textarea>
+
+                <div class="composer-control-row">
                 <div class="model-picker">
                     <label for="model-selector">AI model</label>
                     <div class="model-selector-group">
                         <select id="model-selector" name="model_id"
                                 aria-label="Select AI model">
-                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
+                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>{{ 'No eligible Automatic model — review Tools' if not selected_model else 'Unavailable saved model — review Tools' }}</option>{% endif %}
                             {% for model_id, model_name in selectable_model_labels.items() %}
                             <option value="{{ model_id }}"
                                     {% if model_id == selected_model %}selected{% endif %}>
@@ -735,79 +821,20 @@
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></svg><span class="model-info-label">Model details</span>
                         </button>
                     </div>
-                    <button type="button" id="fallback-settings-toggle"
-                            aria-controls="fallback-settings"
-                            aria-expanded="false">
-                        <span class="fallback-label-full">Fallback settings</span>
-                        <span class="fallback-label-compact"><svg class="fallback-settings-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.5 2.4 1.4.8 2.3-.8 2 3.4-1.8 1.6v1.6l1.8 1.6-2 3.4-2.3-.8-1.4.8L14 21h-4l-.5-2.4-1.4-.8-2.3.8-2-3.4 1.8-1.6v-1.6L3.8 10l2-3.4 2.3.8 1.4-.8L10 3Z"/><circle cx="12" cy="12" r="3"/></svg> Fallback</span>
-                    </button>
+
                 </div>
-
-                <p id="model-description" class="model-description"></p>
-                <p id="provider-note" class="model-feedback" role="status" hidden></p>
-                <p id="model-status" class="model-feedback"
-                   role="status" aria-live="polite"></p>
-
-                <section id="fallback-settings" class="fallback-settings" hidden
-                         aria-label="Model fallback settings">
-                    <p class="fallback-explanation">Custom sends owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared limits. Failed attempts may consume quota. Avoid confidential or personal data.</p>
-                    <label for="fallback-mode">If the preferred model fails</label>
-                    <select id="fallback-mode">
-                        <option value="auto">Automatic backups (default)</option>
-                        <option value="custom">Custom backup order</option>
-                        <option value="off">No fallback</option>
-                    </select>
-
-                    <div id="custom-fallback-list" hidden>
-                        <label for="fallback-first">First backup</label>
-                        <select id="fallback-first">
-                            {% if fallback_models|length > 0 and fallback_models[0] not in selectable_model_labels %}<option value="{{ fallback_models[0] }}" disabled>Review unavailable saved backup</option>{% endif %}
-                            <option value="">Choose a model</option>
-                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
-                            <option value="{{ model_id }}">{{ info.label }}</option>
-                            {% endfor %}
-                        </select>
-
-                        <label for="fallback-second">Second backup (optional)</label>
-                        <select id="fallback-second">
-                            {% if fallback_models|length > 1 and fallback_models[1] not in selectable_model_labels %}<option value="{{ fallback_models[1] }}" disabled>Review unavailable saved backup</option>{% endif %}
-                            <option value="">No second backup</option>
-                            {% for model_id, label in selectable_model_labels.items() %}{% set info = model_catalog[model_id] %}
-                            <option value="{{ model_id }}">{{ info.label }}</option>
-                            {% endfor %}
-                        </select>
+                <div class="prompt-assistance" aria-label="Prompt assistance">
+                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
+                        <span aria-hidden="true">✧</span> Make Good Prompt
+                    </button>
+                    <div class="prompt-suggestions">
+                        <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
+                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
+                        <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
                     </div>
-
-                    <p id="fallback-order-preview" class="fallback-order-preview"></p>
-
-                    <p class="fallback-explanation">
-                        The primary is tried first. Custom uses only your ordered backups
-                        for eligible failures. Automatic uses the eligible static priority across providers. The preferred
-                        selection never changes; replies show the model that answered.
-                    </p>
-
-                    <div class="fallback-controls">
-                        <button type="button" id="fallback-save">Save fallback settings</button>
-                        <button type="button" id="model-availability-check">
-                            Check model availability
-                        </button>
-                    </div>
-
-                    <p id="fallback-status" role="status" aria-live="polite"></p>
-                    <div id="model-availability-results" aria-live="polite"></div>
-                </section>
-
-                <textarea
-                    id="prompt-input"
-                    name="prompt"
-                    autocomplete="off"
-                    maxlength="32000"
-                    placeholder="Ask anything..."
-                    rows="2"
-                    aria-label="Your message"
-                    required
-                ></textarea>
-
+                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
+                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
+                </div>
                 <div class="composer-actions">
 
                     <span class="composer-hint">
@@ -818,6 +845,11 @@
                         ↑ Send
                     </button>
 
+                </div>
+                <div id="composer-model-gate" hidden>
+                    <span id="composer-model-gate-reason" role="status"></span>
+                    <button type="button" id="composer-model-gate-review">Review settings</button>
+                </div>
                 </div>
 
             </div>
@@ -851,21 +883,21 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports one or two ordered backups across the nine text models. Automatic uses the eligible static priority across providers.</li>
-                <li>Optionally configure fallback choices.</li>
+                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic chooses its own primary from eligible Groq/OpenRouter models; it never includes Gemini.</li>
+                <li>Open Tools → Models &amp; Fallback to review and save account-wide choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
             </ol>
             <h3>Chat and drafts</h3>
             <p>Conversations are associated with your signed-in account. Unsent text is saved separately for each chat in this browser tab (session storage). Drafts do not sync across devices and may not survive closing the tab. Use Send when your message is ready.</p>
             <h3>Models &amp; fallback</h3>
-            <p>Your preferred model is tried first. You can configure compatible backups for eligible errors. What works depends on model and API availability.</p>
+            <p>Automatic chooses up to 3 or 6 eligible non-Gemini models in the reviewed priority order. Custom lets you choose a primary and ordered backups; Off uses one model. The composer stages manual changes in Tools, where one Save global settings commits the complete plan. Availability and quotas still apply.</p>
             <h3>Find and manage chats</h3>
             <p>Sidebar search matches conversation titles and messages. Open a result to see the highlighted match, or use sidebar controls to manage your conversations.</p>
             <h3>Export</h3>
             <p>Once a conversation exists, use Export to choose the available content and format.</p>
             <h3>Dashboard &amp; preferences</h3>
-            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance and new-chat defaults.</p>
+            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance. Account-wide model settings live in Tools → Models &amp; Fallback.</p>
             <h3>Keyboard shortcuts</h3>
             <p>Use Tools → Keyboard Shortcuts or <kbd>Alt</kbd> + <kbd>/</kbd> to open the shortcuts guide. In the composer, <kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line.</p>
             <h3>Use AI output with care</h3>
@@ -894,7 +926,7 @@
 <div id="sidebar-project-menu" role="group" aria-label="Project actions" hidden>
     <button type="button" data-project-action="start">New conversation</button>
     <button type="button" data-project-action="rename">Rename project</button>
-    <button type="button" data-project-action="delete">Delete empty project</button>
+    <button type="button" data-project-action="delete">Delete Project</button>
 </div>
 <dialog id="project-org-dialog" aria-labelledby="project-org-title" aria-describedby="project-org-notice">
     <form id="project-org-form">
@@ -906,10 +938,55 @@
         <div class="project-org-actions"><button id="project-org-cancel" type="button">Cancel</button><button id="project-org-submit" type="submit">Save</button></div>
     </form>
 </dialog>
+<dialog id="project-delete-dialog" aria-labelledby="project-delete-title" aria-describedby="project-delete-name project-delete-warning project-delete-outcome project-delete-irreversible">
+    <form id="project-delete-form">
+        <header>
+            <h2 id="project-delete-title">Delete project?</h2>
+            <p id="project-delete-name"></p>
+        </header>
+        <p id="project-delete-warning">Project Memory and Project Dropbox files will be permanently deleted. Other projects and Common Dropbox are not affected.</p>
+        <label id="project-delete-choice"><input type="checkbox" id="project-delete-chats"> <span>Also delete project conversations</span></label>
+        <p id="project-delete-outcome" aria-live="polite">Conversations, their history, Chat Memory and pin/archive settings are kept.</p>
+        <p id="project-delete-irreversible">This can’t be undone.</p>
+        <p id="project-delete-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="project-delete-recovery" hidden>Outcome unconfirmed. Check status before resuming; no automatic retry. Closing cannot cancel server work.</p>
+        <div class="project-org-actions"><button type="button" id="project-delete-cancel">Cancel</button><button type="submit" id="project-delete-submit" disabled>Delete project</button></div>
+    </form>
+</dialog>
 <template id="new-conversation-row">
     {{ conversation_row({"id": 0, "title": "", "is_pinned": false}, 0, none, csrf_token) }}
 </template>
 
+<!-- Exceptional voice feedback lives outside the composer and never adds a row. -->
+<section id="voice-panel" class="voice-exception" aria-label="Voice input error" hidden>
+    <p id="voice-error"></p>
+    <button type="button" id="voice-dismiss" aria-label="Dismiss voice input error">Dismiss</button>
+</section>
+<section id="voice-preview" class="voice-exception" aria-labelledby="voice-preview-title" tabindex="-1" hidden>
+    <h2 id="voice-preview-title">Review transcript</h2>
+    <p id="voice-preview-status" role="status" aria-live="polite"></p>
+    <label for="voice-transcript">Transcript preview — review before inserting</label>
+    <textarea id="voice-transcript" readonly rows="3" aria-label="Voice transcript preview"></textarea>
+    <button type="button" id="voice-insert">Insert into prompt</button>
+    <button type="button" id="voice-discard">Discard transcript</button>
+</section>
+<dialog id="settings-dialog" aria-labelledby="settings-title" aria-describedby="voice-settings-description">
+    <div class="voice-settings-heading">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" id="settings-close" aria-label="Close Settings">Close</button>
+    </div>
+    <section aria-labelledby="voice-settings-title">
+        <h3 id="voice-settings-title">Voice Input</h3>
+        <label for="voice-mode">Transcription model</label>
+        <select id="voice-mode" aria-label="Voice transcription mode" title="Auto prefers Turbo; no automatic fallback">
+            <option value="auto">Auto (recommended)</option>
+            <option value="fast">Fast — Whisper V3 Turbo</option>
+            <option value="accuracy">Accuracy — Whisper V3</option>
+        </select>
+        <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. This page's choice applies to your next recording and does not change your chat model.</p>
+        <p>Record up to 60 seconds. Stop uploads audio to Groq for transcription; Cancel before Stop discards it. Transcripts become editable drafts and never send automatically. An upload already submitted may still consume quota.</p>
+    </section>
+</dialog>
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
@@ -922,6 +999,8 @@
         "automaticBackupOrder": auto_backup_order,
         "fallbackMode": fallback_mode,
         "fallbackModels": fallback_models,
+        "globalRouting": global_routing_state,
+        "globalRoutingError": global_routing_error,
         "tour": tour,
         "tourEndpoint": url_for("walkthrough_status"),
         "welcomeMessages": welcome_messages,
@@ -935,9 +1014,11 @@
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='welcome_messages.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
+<script src="{{ url_for('static', filename='sidebar_scroll.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar_projects.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
 <script src="{{ url_for('static', filename='project_organization.js') }}"></script>
+<script src="{{ url_for('static', filename='project_deletion.js') }}"></script>
 <script src="{{ url_for('static', filename='keyboard_shortcuts.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding_help.js') }}"></script>
 <script src="{{ url_for('static', filename='response_regeneration.js') }}"></script>

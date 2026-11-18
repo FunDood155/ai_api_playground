@@ -1,3 +1,4 @@
+from support import routing_fields
 """OpenRouter boundary tests with synthetic keys/transports; no live services or .env."""
 import io
 import json
@@ -91,7 +92,7 @@ class OpenRouterAdapterTests(TestCase):
         self.assertEqual(run_model_fallback(list(OPENROUTER_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(OPENROUTER_API_MODELS)))
         for internal in OPENROUTER_API_MODELS:
             for mode in ['auto','off']:
-                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),[internal]+([m for m in AUTO_BACKUP_ORDER if m!=internal][:2] if mode=="auto" else []))
+                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),(list(AUTO_BACKUP_ORDER[:3]) if mode=="auto" else [internal]))
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in OPENROUTER_API_MODELS if mid!=internal]),[internal]+[mid for mid in OPENROUTER_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
@@ -133,7 +134,7 @@ class OpenRouterAdapterTests(TestCase):
         self.assertEqual([m for m in MODEL_CATALOG if m.startswith('openrouter:')],list(OPENROUTER_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
         self.assertEqual(len(AUTO_BACKUP_ORDER),9);self.assertEqual(set(AUTO_BACKUP_ORDER),set(MODEL_CATALOG))
-        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),[DEFAULT_MODEL]+([m for m in AUTO_BACKUP_ORDER if m!=DEFAULT_MODEL][:2] if mode=="auto" else []))
+        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),(list(AUTO_BACKUP_ORDER[:3]) if mode=="auto" else [DEFAULT_MODEL]))
         self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,'custom',['gemini-3.8-flash']),[DEFAULT_MODEL,'gemini-3.8-flash'])
         for primary,backups in [(DEFAULT_GEMINI_MODEL,[DEFAULT_MODEL]),(DEFAULT_MODEL,[DEFAULT_GEMINI_MODEL])]:
             self.assertEqual(normalize_backup_models(primary,backups),backups)
@@ -152,18 +153,35 @@ class OpenRouterRoutes(TestCase):
         self.module.client=Mock();self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Gemini fake',model_version='fake',usage_metadata=None)
         self.module.openrouter_client=OpenRouterProvider('offline-openrouter')
         self.generated=SimpleNamespace(text='OpenRouter fake',model_version=API_MODEL,usage_metadata=SimpleNamespace(total_token_count=5))
+        self.db.records['users'][0]['default_model_id']=DEFAULT_MODEL
         self.user=self.module.app.test_client()
         with self.user.session_transaction() as s:s.update(user_id=1,username='Account 1',dashboard_csrf='test-token')
 
-    def post(self,url='/',data=None):return self.user.post(url,data={'csrf_token':'test-token',**(data or {})})
-    def send(self,cid='1',**extra):return self.post(data=dict(conversation_id=cid,prompt='Hello OpenRouter',model_id=DEFAULT_MODEL,**extra))
+    def select_model(self, model):
+        route=self.module.global_routing.read(1); keys=self.module.key_service.read(1)
+        body=dict(primary=model,mode=route['mode'],backups=route['backups'],max_attempts=route['max_attempts'],revision=route['revision'],key_revision=keys.revision)
+        try:body['confirmed_models']=keys.order(model,body['mode'],body['backups'],body['max_attempts'])
+        except ValueError:body['confirmed_models']=[]
+        return self.user.post('/models/settings',json=body,headers={'X-CSRF-Token':'test-token'})
+
+    def post(self,url='/',data=None):
+        data=dict(data or {})
+        if url=='/':
+            # Set up this provider scenario through the account fixture, never a conversation override.
+            model=data.get('model_id',DEFAULT_MODEL)
+            if model in MODEL_CATALOG and 'backup_models' not in data:
+                self.module.supabase.records['users'][0]['default_model_id']=model
+            data.pop('fallback_mode',None)
+            data={**routing_fields(self.module),**data}
+        return self.user.post(url,data={'csrf_token':'test-token',**data})
+    def send(self,cid='1',**extra):return self.post(data=dict(conversation_id=cid,prompt='Hello provider',model_id=DEFAULT_MODEL,**extra))
 
     def test_missing_key_rejects_before_conversation_or_pending_insert_and_gemini_still_works(self):
         self.module.openrouter_client=OpenRouterProvider(None);before=deepcopy(self.db.records)
         for cid in ('1',''):
-            response=self.send(cid);self.assertEqual(response.status_code,503);self.assertEqual(response.json['outcome'],'rejected')
+            response=self.send(cid);self.assertEqual(response.status_code,409);self.assertEqual(response.json['outcome'],'rejected')
         self.assertEqual(self.db.records,before)
-        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_MODEL}).status_code,400)
+        self.assertEqual(self.select_model(DEFAULT_MODEL).status_code,409)
         self.assertEqual(self.post(data=dict(conversation_id='1',prompt='Gemini works',model_id=DEFAULT_GEMINI_MODEL)).status_code,200)
 
     def test_openrouter_new_and_owned_send_single_attempt_attribution_usage_and_no_gemini(self):
@@ -177,18 +195,18 @@ class OpenRouterRoutes(TestCase):
         self.assertEqual(self.db.rpc_calls[-1][1]['p_model_usage']['total_token_count'],5)
 
     def test_switching_preserves_gemini_settings_and_never_changes_past_metadata(self):
-        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
+        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
         before=deepcopy(self.db.records['messages'])
-        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_MODEL}).status_code,200)
-        self.assertEqual(self.db.records['conversations'][0]['fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
-        self.assertEqual(self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':DEFAULT_MODEL}).status_code,400)
-        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_GEMINI_MODEL}).status_code,200)
-        self.assertEqual(self.db.records['conversations'][0]['fallback_mode'],'custom');self.assertEqual(self.db.records['messages'],before)
+        self.assertEqual(self.select_model(DEFAULT_MODEL).status_code,200)
+        self.assertEqual(self.db.records['users'][0]['default_fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
+        self.assertEqual(self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':DEFAULT_MODEL}).status_code,409)
+        self.assertEqual(self.select_model(DEFAULT_GEMINI_MODEL).status_code,200)
+        self.assertEqual(self.db.records['users'][0]['default_fallback_mode'],'custom');self.assertEqual(self.db.records['messages'],before)
         self.assertEqual(self.post('/conversation/2/model',{'model_id':DEFAULT_MODEL}).status_code,404)
 
     def test_new_openrouter_custom_requires_explicit_order_review_before_insert(self):
         before=deepcopy(self.db.records)
-        self.assertEqual(self.send('',fallback_mode='custom',backup_models=DEFAULT_GEMINI_MODEL).status_code,400)
+        self.assertEqual(self.send('',fallback_mode='custom',backup_models=DEFAULT_GEMINI_MODEL).status_code,409)
         self.assertEqual(self.db.records,before)
 
     def test_ownership_auth_and_csrf_stop_before_openrouter_calls(self):
@@ -211,15 +229,15 @@ class OpenRouterRoutes(TestCase):
         with patch.object(self.module.openrouter_client,'generate',return_value=self.generated):self.assertEqual(self.send().json['outcome'],'unknown')
         self.module.client.chats.create.assert_not_called()
 
-    def test_rewrite_uses_eligible_provider_while_regeneration_stays_gemini_only(self):
-        self.db.records['conversations'][0]['model_id']=DEFAULT_MODEL
+    def test_rewrite_uses_eligible_provider_while_regeneration_needs_lifetime_activation(self):
+        self.db.records['users'][0]['default_model_id']=DEFAULT_MODEL
         with patch.object(self.module.openrouter_client,'generate',return_value=SimpleNamespace(text='Improved draft')) as auxiliary:
             response=self.user.post('/prompt-assistance/rewrite',json=dict(prompt='Rewrite',conversation_id='1',model_id=DEFAULT_MODEL,fallback_mode='off',backup_models=[]),headers={'X-CSRF-Token':'test-token'})
             self.assertEqual(response.status_code,200);auxiliary.assert_called_once()
         self.module.client.models.generate_content.assert_not_called()
         for suffix,payload in [('',{'answer_id':2}),('/edit',{'prompt_id':1,'prompt':'Changed'})]:
             response=self.user.post('/conversation/1/regeneration'+suffix,json={**payload,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
-            self.assertEqual(response.status_code,409);self.assertIn('Gemini-only',response.json['error'])
+            self.assertEqual(response.status_code,409);self.assertIn('lifecycle activation',response.json['error'])
         self.assertEqual(self.db.rpc_calls,[])
 
     def test_availability_does_not_send_openrouter_id_to_gemini(self):
@@ -246,9 +264,9 @@ class OpenRouterRoutes(TestCase):
         db.records['conversations']=[dict(id=1,user_id=1,title='Chat',created_at='2026-11-15T00:00:00Z',model_id=DEFAULT_GEMINI_MODEL,fallback_mode='off',fallback_models=[])]
         first=self.post(data=dict(conversation_id='1',prompt='Original',model_id=DEFAULT_GEMINI_MODEL)).json
         prompt_id=int(first['user_message_id']);answer=next(r['id'] for r in db.records['messages'] if r.get('reply_to_message_id')==prompt_id)
-        edited=self.user.post('/conversation/1/regeneration/edit',json=dict(prompt_id=prompt_id,prompt='Edited prompt',request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
+        edited=self.user.post('/conversation/1/regeneration/edit',json=dict(**routing_fields(self.module),prompt_id=prompt_id,prompt='Edited prompt',request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(edited.status_code,200,edited.json)
-        regenerated=self.user.post('/conversation/1/regeneration',json=dict(answer_id=answer,request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
+        regenerated=self.user.post('/conversation/1/regeneration',json=dict(**routing_fields(self.module),answer_id=answer,request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(regenerated.status_code,200,regenerated.json)
         history=load_groq_history(db,1,1)
         self.assertEqual(history[0],{'role':'user','content':'Edited prompt'});self.assertEqual(history[1]['role'],'assistant')
@@ -258,7 +276,7 @@ class OpenRouterRoutes(TestCase):
         account=self.db.records['users'][0]
         account.update(default_model_id=DEFAULT_GEMINI_MODEL,default_fallback_mode='custom',default_fallback_models=['gemini-3.8-flash'])
         response=self.post('/dashboard/profile',{'action':'preferences','default_model_id':DEFAULT_MODEL,'default_fallback_mode':'custom','backup_models':['gemini-3.8-flash']})
-        self.assertEqual(response.status_code,302);self.assertEqual(account['default_model_id'],DEFAULT_MODEL)
+        self.assertEqual(response.status_code,302);self.assertEqual(account['default_model_id'],DEFAULT_GEMINI_MODEL)
         self.assertEqual(account['default_fallback_models'],['gemini-3.8-flash'])
         self.assertIn(DEFAULT_MODEL.encode(),self.user.get('/').data)
         self.assertEqual(self.db.records['conversations'][0]['model_id'],DEFAULT_GEMINI_MODEL)
@@ -278,9 +296,9 @@ class OpenRouterRoutes(TestCase):
         self.module.client.chats.create.assert_not_called()
 
     def test_three_model_switching_routes_exact_requests_history_and_persisted_labels(self):
-        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
+        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=['gemini-3.8-flash','gemini-3.5-flash-lite'])
         for internal,api in OPENROUTER_API_MODELS.items():
-            self.assertEqual(self.post('/conversation/1/model',{'model_id':internal}).status_code,200)
+            self.assertEqual(self.select_model(internal).status_code,200)
             for turn in range(2):
                 opener=OpenRouterAdapterTests().setup_transport(dict(response_body(),model=api))
                 with patch('openrouter_provider.build_opener',return_value=opener):
@@ -292,14 +310,14 @@ class OpenRouterRoutes(TestCase):
                 self.assertEqual(self.db.rpc_calls[-1][1]['p_model_id'],internal);self.assertEqual(result.json['attempt_count'],1)
             page=self.user.get('/?conversation_id=1').get_data(as_text=True)
             self.assertIn('value="'+internal+'"',page);self.assertIn(MODEL_CATALOG[internal]['label'],page)
-            self.assertEqual(self.db.records['conversations'][0]['fallback_mode'],'custom')
+            self.assertEqual(self.db.records['users'][0]['default_fallback_mode'],'custom')
         exported=self.user.get('/export-conversation/1?format=json').get_data(as_text=True)
         dashboard=self.user.get('/dashboard?range=all').get_data(as_text=True)
         for internal in OPENROUTER_API_MODELS:
             self.assertIn(internal,exported);self.assertIn(MODEL_CATALOG[internal]['label'],dashboard)
         self.module.client.chats.create.assert_not_called()
-        self.assertEqual(self.post('/conversation/1/model',{'model_id':DEFAULT_GEMINI_MODEL}).status_code,200)
-        self.assertEqual(self.db.records['conversations'][0]['fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
+        self.assertEqual(self.select_model(DEFAULT_GEMINI_MODEL).status_code,200)
+        self.assertEqual(self.db.records['users'][0]['default_fallback_models'],['gemini-3.8-flash','gemini-3.5-flash-lite'])
 
     def test_openrouter_attribution_is_carried_by_json_exports_and_dashboard(self):
         with patch.object(self.module.openrouter_client,'generate',return_value=self.generated):
@@ -332,9 +350,9 @@ class OpenRouterRoutes(TestCase):
         with patch('openrouter_provider.build_opener') as transport:
             for internal,api in OPENROUTER_API_MODELS.items():
                 for model in (api,api.removesuffix(':free'),'openrouter:'+api.removesuffix(':free'),'openrouter/free','openrouter:unknown:free'):
-                    self.assertEqual(self.post(data=dict(conversation_id='',model_id=model,prompt='Test',fallback_mode='off')).status_code,400)
-                    self.assertEqual(self.post('/conversation/1/model',{'model_id':model}).status_code,400)
-                self.assertEqual(self.post(data=dict(conversation_id='',model_id=internal,prompt='Test',fallback_mode='off',backup_models=DEFAULT_GEMINI_MODEL)).status_code,400)
+                    self.assertEqual(self.post(data=dict(conversation_id='',model_id=model,prompt='Test',fallback_mode='off')).status_code,409)
+                    self.assertEqual(self.post('/conversation/1/model',{'model_id':model}).status_code,409)
+                self.assertEqual(self.post(data=dict(conversation_id='',model_id=internal,prompt='Test',fallback_mode='off',backup_models=DEFAULT_GEMINI_MODEL)).status_code,409)
             transport.assert_not_called()
         self.assertEqual(self.db.records,before)
         from model_fallback import GROQ_MODEL

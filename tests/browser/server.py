@@ -16,6 +16,8 @@ from werkzeug.serving import make_server, WSGIRequestHandler
 
 class BrowserQuery(SearchQuery):
     def insert(self, values):
+        if self.name == "users":
+            values={"default_model_id":None,"default_fallback_mode":None,"default_fallback_models":None,"default_fallback_max_attempts":3,"model_routing_revision":1,**values}
         if self.name == "users" and getattr(self.db, "tour_migrated", False):
             values = {"tour_status": "pending", **values}
         if self.name == "conversations" and getattr(self.db, "tools_migrated", False):
@@ -37,7 +39,8 @@ class QuietHandler(WSGIRequestHandler):
 
 
 def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False):
-    module = load_test_app()
+    protected = (regeneration or exchanges or final_regressions) and (groq or openrouter)
+    module = load_test_app({'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else None)
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
         db = ExchangeDatabase()
@@ -46,6 +49,17 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         db = RegenerationDatabase()
     else:
         db = BrowserDatabase()
+    if protected:
+        from test_regeneration_lifetime import ProtocolModel
+        protocol = ProtocolModel(db)
+        original_rpc = db.rpc
+        def protected_rpc(name, params):
+            if name == 'tarvx_regen_lifetime_status':
+                return original_rpc('tarvx_regen_status', params)
+            if name.startswith('tarvx_regen_lifetime_'):
+                return SimpleNamespace(execute=lambda:SimpleNamespace(data=protocol.call(name.removeprefix('tarvx_regen_'), **params)))
+            return original_rpc(name, params)
+        db.rpc = protected_rpc
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
     if personalization:
         for account in db.records['users']:
@@ -312,7 +326,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 db.records['conversations']=[dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
                 from prompt_automation import default_tools
                 db.records['conversations'][0]['prompt_tools']=default_tools()
-                db.records['users'][0].update(default_model_id='gemini-3.6-flash',default_fallback_mode='off',default_fallback_models=[])
+                db.records['users'][0].update(default_model_id='gemini-3.6-flash',default_fallback_mode='off',default_fallback_models=[],default_fallback_max_attempts=3,model_routing_revision=db.records['users'][0]['model_routing_revision']+1)
             if 'failures' in data:failures.update(data['failures'])
             if data.get('clear_calls'):calls.clear()
             return jsonify(calls=calls,models=list(MODEL_CATALOG))

@@ -100,7 +100,7 @@ def model_provider(model_id):
     return MODEL_CATALOG[model_id].get("provider", "gemini")
 
 # Reviewed, stable preference list: compatible free-tier text models only.
-# Excluding the primary automatically gives a deterministic backup sequence.
+# Automatic filters this unchanged ranking to eligible non-Gemini models.
 AUTO_BACKUP_ORDER = (
     "groq:openai/gpt-oss-20b",
     "openrouter:nvidia/nemotron-3.5-lightning:free",
@@ -117,12 +117,19 @@ FALLBACK_MODES = ("auto", "custom", "off")
 FALLBACK_API_CODES = frozenset((404, 429, 500, 502, 503, 504))
 
 
-def normalize_backup_models(primary, raw_models):
+def validate_attempt_limit(value):
+    if type(value) is not int or value not in (3, 6):
+        raise ValueError("Total model attempts must be 3 or 6.")
+    return value
+
+
+def normalize_backup_models(primary, raw_models, max_attempts=3):
     """Validate a complete submitted custom order; never silently accept bad IDs."""
+    validate_attempt_limit(max_attempts)
     if not isinstance(raw_models, list):
         raise ValueError("Backup models must be a list.")
-    if len(raw_models) > MAX_MODEL_ATTEMPTS - 1:
-        raise ValueError("Choose no more than two backup models.")
+    if len(raw_models) > max_attempts - 1:
+        raise ValueError("Choose no more than " + str(max_attempts - 1) + " backup models.")
     if any(not isinstance(model, str) or model not in MODEL_CATALOG for model in raw_models):
         raise ValueError("Choose supported text backup models only.")
     if len(set(raw_models)) != len(raw_models):
@@ -132,32 +139,33 @@ def normalize_backup_models(primary, raw_models):
     return list(raw_models)
 
 
-def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None):
-    """Return primary + at most 2 backups; explicit custom order overrides auto."""
+def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3):
+    """Resolve the entire route. Auto chooses its own non-Gemini primary."""
+    validate_attempt_limit(max_attempts)
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
         raise ValueError("Unsupported AI model.")
     if fallback_mode not in FALLBACK_MODES:
         raise ValueError("Unsupported fallback mode.")
 
     allowed = set(MODEL_CATALOG if eligible is None else eligible)
+    if fallback_mode == "auto":
+        order = [model for model in AUTO_BACKUP_ORDER
+                 if model in allowed and model_provider(model) != "gemini"
+                 and MODEL_CATALOG[model]["free_tier"]][:max_attempts]
+        if not order:
+            raise ValueError("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or save a Custom/Off plan. Automatic never uses Gemini.")
+        return order
     if primary not in allowed:
         raise ValueError("This model is disabled or unavailable. Choose a valid model; saved history is unchanged.")
     if fallback_mode == "off":
         return [primary]
     if fallback_mode == "custom":
-        backups = normalize_backup_models(primary, custom_models)
+        backups = normalize_backup_models(primary, custom_models, max_attempts)
         if any(model not in allowed for model in backups):
             raise ValueError("Review fallback: a saved backup is disabled or unavailable.")
         if not backups:
-            raise ValueError("Custom fallback requires one or two backups. Review fallback settings.")
-    else:
-        backups = [
-            model for model in AUTO_BACKUP_ORDER
-            if model in allowed
-            and MODEL_CATALOG[model]["free_tier"]
-            and model != primary
-        ]
-    return [primary] + backups[:MAX_MODEL_ATTEMPTS - 1]
+            raise ValueError("Custom fallback requires at least one backup. Review fallback settings.")
+    return [primary] + backups[:max_attempts - 1]
 
 
 class ModelUnavailable(Exception):
@@ -181,17 +189,18 @@ def _api_code(exc):
         return None
 
 
-def run_model_fallback(model_ids, invoke):
+def run_model_fallback(model_ids, invoke, max_attempts=3):
     """Try distinct models until one returns text, or stop on an unsafe error.
 
     invoke(model_id) returns text and optional usage metadata. Unexpected Python
     exceptions are intentionally *not* treated as a reason to repeat a prompt.
     The SDK's internal HTTP retries must be disabled separately.
     """
-    if (not isinstance(model_ids, list) or not 1 <= len(model_ids) <= MAX_MODEL_ATTEMPTS
+    validate_attempt_limit(max_attempts)
+    if (not isinstance(model_ids, list) or not 1 <= len(model_ids) <= max_attempts
             or any(not isinstance(model, str) or model not in MODEL_CATALOG for model in model_ids)
             or len(set(model_ids)) != len(model_ids)):
-        raise ValueError("Choose up to three distinct supported text models.")
+        raise ValueError("Choose distinct supported text models within the selected attempt limit.")
     attempts = []
     for index, model_id in enumerate(model_ids):
         start = perf_counter()

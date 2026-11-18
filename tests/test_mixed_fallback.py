@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from model_fallback import (MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
+from model_fallback import (AUTO_BACKUP_ORDER,MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
     normalize_backup_models, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed, ModelUnavailable,
     friendly_model_error, model_provider)
 from groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome
@@ -33,7 +33,7 @@ class MixedPolicyTests(TestCase):
         for primary in MODEL_CATALOG:
             self.assertEqual(resolve_model_attempts(primary,'off'),[primary])
             auto=resolve_model_attempts(primary)
-            self.assertEqual(len(auto),3);self.assertEqual(auto[0],primary);self.assertEqual(len(set(auto)),3)
+            self.assertEqual(len(auto),3);self.assertEqual(auto,list(AUTO_BACKUP_ORDER[:3]));self.assertEqual(len(set(auto)),3)
 
     def test_invalid_plans_fail_closed_before_invoking(self):
         for raw in (None,{},'bad',[],[G],[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):
@@ -87,6 +87,7 @@ class MixedRoutes(TestCase):
 
     def setUp(self):
         self.setUpBase()
+        self.db.records['users'][0]['default_model_id']=G
         self.module.openrouter_client=OpenRouterProvider('offline-mixed-key')
         self.db.records['conversations'][0].update(fallback_mode='off',fallback_models=[])
         self.calls=[];self.failures={}
@@ -99,18 +100,25 @@ class MixedRoutes(TestCase):
         self.groq_patch=patch.object(self.module.groq_client,'generate',side_effect=lambda *args,model_id,**kwargs:invoke(model_id));self.groq_patch.start();self.addCleanup(self.groq_patch.stop)
         self.or_patch=patch.object(self.module.openrouter_client,'generate',side_effect=lambda *args,model_id,**kwargs:invoke(model_id));self.or_patch.start();self.addCleanup(self.or_patch.stop)
 
+    def save_fallback(self,data):
+        route=self.module.global_routing.read(1);keys=self.module.key_service.read(1)
+        config=dict(primary=route['primary'],mode=data['fallback_mode'],backups=data.get('backup_models',[]),max_attempts=3,revision=route['revision'],key_revision=keys.revision)
+        try:config['confirmed_models']=keys.order(config['primary'],config['mode'],config['backups'])
+        except ValueError:config['confirmed_models']=[]
+        return self.user.post('/models/settings',json=config,headers={'X-CSRF-Token':'test-token'})
+
     def configure(self,order):
-        self.db.records['conversations'][0].update(model_id=order[0],fallback_mode='custom',fallback_models=list(order[1:]))
+        self.db.records['users'][0].update(default_model_id=order[0],default_fallback_mode='custom',default_fallback_models=list(order[1:]))
 
     def send(self,order,ack=True,**extra):
         data=dict(conversation_id='1',prompt='One prompt',model_id=order[0],**extra)
-        if ack:data['confirmed_models']=list(order)
+        data['confirmed_models']=list(order) if ack else []
         return self.post(data=data)
 
     def test_all_72_primary_backup_pairs_save_and_send_without_extra_calls(self):
         for order in permutations(MODEL_CATALOG,2):
             self.db.records['messages']=[];self.calls.clear();self.configure(order)
-            saved=self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':list(order[1:])})
+            saved=self.save_fallback({'fallback_mode':'custom','backup_models':list(order[1:])})
             self.assertEqual(saved.status_code,200,saved.json)
             response=self.send(order)
             self.assertEqual(response.status_code,200,response.json);self.assertEqual(self.calls,[order[0]])
@@ -134,14 +142,14 @@ class MixedRoutes(TestCase):
     def test_legacy_suspended_custom_requires_explicit_review_before_pending_or_model_update(self):
         order=[Q,G];self.configure(order);before=deepcopy(self.db.records)
         result=self.send(order,ack=False)
-        self.assertEqual(result.status_code,400);self.assertEqual(self.db.records,before);self.assertEqual(self.calls,[])
+        self.assertEqual(result.status_code,409);self.assertEqual(self.db.records,before);self.assertEqual(self.calls,[])
         self.assertEqual(self.send(order).status_code,200)
 
     def test_unavailable_custom_backup_blocks_saves_and_sends_before_provider(self):
         order=[G,Q,O];self.configure(order);self.module.groq_client=GroqProvider(None)
         before=deepcopy(self.db.records)
-        saved=self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':[Q,O]})
-        self.assertEqual(saved.status_code,400);self.assertIn('Review fallback',saved.json['error']);self.assertEqual(self.db.records,before)
+        saved=self.save_fallback({'fallback_mode':'custom','backup_models':[Q,O]})
+        self.assertEqual(saved.status_code,409);self.assertIn('Review fallback',saved.json['error']);self.assertEqual(self.db.records,before)
         self.failures[G]=APIError(429)
         result=self.send(order)
         self.assertEqual(result.json['outcome'],'rejected',result.json);self.assertFalse(result.json['retry_allowed'])
@@ -169,18 +177,15 @@ class MixedRoutes(TestCase):
             self.assertEqual(self.user.post('/conversation/'+cid+'/fallback',data={'fallback_mode':'custom','backup_models':[Q]}).status_code,403)
         self.assertEqual(self.post('/conversation/2/fallback',{'fallback_mode':'custom','backup_models':[Q]}).status_code,404)
         for raw in ([G],[Q,Q],[Q,O,G],['paid/model'],[O.removesuffix(':free')]):
-            self.assertEqual(self.post('/conversation/1/fallback',{'fallback_mode':'custom','backup_models':raw}).status_code,400)
+            self.assertEqual(self.save_fallback({'fallback_mode':'custom','backup_models':raw}).status_code,400)
         self.assertEqual(self.calls,[])
 
-    def test_profile_custom_all_providers_and_primary_switch_removes_only_that_backup(self):
+    def test_legacy_profile_and_conversation_writes_cannot_override_global(self):
+        before=deepcopy(self.db.records)
         response=self.post('/dashboard/profile',dict(action='preferences',default_model_id=Q,default_fallback_mode='custom',backup_models=[G,O]))
-        self.assertEqual(response.status_code,302);account=self.db.records['users'][0]
-        self.assertEqual(account['default_fallback_models'],[G,O]);self.assertEqual(account['default_fallback_mode'],'custom')
-        self.configure([G,Q,O]);self.assertEqual(self.post('/conversation/1/model',{'model_id':Q}).status_code,200)
-        self.assertEqual(self.db.records['conversations'][0]['fallback_models'],[O])
-        before=deepcopy(self.db.records['conversations'])
-        result=self.post('/conversation/1/model',{'model_id':O});self.assertEqual(result.status_code,400)
-        self.assertEqual(self.db.records['conversations'],before)
+        self.assertEqual(response.status_code,302)
+        self.assertEqual(self.post('/conversation/1/model',{'model_id':Q}).status_code,409)
+        self.assertEqual(self.db.records,before)
 
     def test_mixed_rewrite_supported_but_revision_claims_remain_blocked(self):
         self.configure([G,Q,O])
@@ -206,13 +211,11 @@ class MixedRoutes(TestCase):
         self.assertEqual([p.text for item in gemini['history'] for p in item.parts],['Past','Answer'])
         self.assertNotIn('SECRET',str(gemini['history']))
 
-    def test_malformed_stored_custom_never_inherits_profile_backups_or_calls_provider(self):
-        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
-        for raw in (None,'bad',[Q,Q],[G],[{}],[Q,O,G],['paid/model']):
-            self.db.records['messages']=[];self.calls.clear()
-            self.db.records['conversations'][0].update(model_id=G,fallback_mode='custom',fallback_models=raw)
-            result=self.send([G,Q,O]);self.assertEqual(result.status_code,400,result.json)
-            self.assertEqual(self.calls,[]);self.assertEqual(self.db.records['messages'],[])
+    def test_malformed_conversation_history_cannot_override_global(self):
+        self.db.records['conversations'][0].update(model_id=O,fallback_mode='custom',fallback_models=['invalid'])
+        self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='off',default_fallback_models=[])
+        result=self.send([G]);self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(self.calls,[G]);self.assertEqual(self.db.records['conversations'][0]['fallback_models'],['invalid'])
 
     def test_all_72_primary_backup_pairs_can_fail_over_exactly_once(self):
         for order in permutations(MODEL_CATALOG,2):

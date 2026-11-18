@@ -382,3 +382,18 @@ reproduced against the exact starting application snapshot at
 and after this sidebar change. They remain outside this navigation scope. Its old
 shortcuts-dialog assertion now checks the already-existing Tools/Keyboard Shortcuts
 section. No composer layout or shortcuts implementation was redesigned.
+
+## Project Delete follow-up (inactive implementation)
+
+The sidebar's legacy empty-only deletion action is replaced by the separately
+gated Project Delete confirmation and recoverable backend. Conversations are
+kept by default; deleting member conversations requires an explicit unchecked-
+by-default checkbox. See [project-deletion.md](project-deletion.md) for the
+durable operation/Storage protocol, pending-upload safeguards and limitations.
+
+The forward migration `20261117060000_safe_project_deletion.sql` is prepared,
+**not executed**. Both application and operator-controlled database activation
+gates remain off by default. Code review is not proof of real database/Storage
+safety; offline Python/browser tests and live activation are unverified.
+This supersedes earlier empty-project-only behavior descriptions when the
+separately approved migration/configuration are activated.

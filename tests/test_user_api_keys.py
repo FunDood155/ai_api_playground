@@ -157,8 +157,13 @@ class SettingsTests(TestCase):
             active={p for i,p in enumerate(('gemini','groq','openrouter')) if mask & (1<<i)}
             eligible=[m for m in expected if model_provider(m) in active]
             for primary in eligible:
-                expected_order=[primary]+[m for m in eligible if m!=primary][:2]
-                self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_order)
+                expected_order=[m for m in eligible if model_provider(m)!='gemini'][:3]
+                if expected_order:
+                    self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_order)
+                    self.assertEqual(self.s.read(1).order(primary,'auto'),list(AUTO_BACKUP_ORDER[:3]))
+                else:
+                    with self.assertRaisesRegex(ValueError,'No eligible Automatic'):
+                        resolve_model_attempts(primary,'auto',eligible=eligible)
                 self.assertEqual(resolve_model_attempts(primary,'off',eligible=eligible),[primary])
         mutate(self.s,'groq','mode',mode='disabled')
         with self.assertRaises(KeySettingsError):self.s.read(1).client('groq')
@@ -368,7 +373,7 @@ class OwnerRoutingIntegration(TestCase):
         user=self.module.app.test_client()
         with user.session_transaction() as session:session.update(user_id=1,dashboard_csrf='test-token')
         service=self.module.key_service;old=service.read(1).revision
-        body=dict(cid=1,file_id=fid,expected_project_id=None,prompt='Question',order=['gemini-3.6-flash'],consent=True,credential_revision=old)
+        body=dict(routing_revision=1,cid=1,file_id=fid,expected_project_id=None,prompt='Question',order=['gemini-3.6-flash'],consent=True,credential_revision=old)
         headers={'X-CSRF-Token':'test-token'}
         granted=user.post('/workspace/grant',json=body,headers=headers)
         self.assertEqual(granted.status_code,200,granted.json)
@@ -376,7 +381,7 @@ class OwnerRoutingIntegration(TestCase):
         self.assertEqual(user.post('/workspace/grant',json=body,headers=headers).status_code,409)
         with patch.object(self.module,'create_conversation_chat') as outbound:
             result=user.post('/',data=dict(conversation_id='1',model_id='gemini-3.6-flash',prompt='Question',
-                workspace_grant=granted.json['grant'],credential_revision=service.read(1).revision),headers=headers)
+                workspace_grant=granted.json['grant'],routing_revision='1',confirmed_models=['gemini-3.6-flash'],credential_revision=service.read(1).revision),headers=headers)
             self.assertEqual(result.status_code,409,result.json);outbound.assert_not_called()
         self.assertTrue(fixture.grants[granted.json['grant']]['used'])
         self.assertEqual(self.db.records['messages'],[])

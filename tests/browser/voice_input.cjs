@@ -25,7 +25,8 @@ main(async({scenario,open,base})=>{
           if(this.state==='inactive')return;this.state='inactive';
           const header=[0x1a,0x45,0xdf,0xa3,...new TextEncoder().encode('webm'+'\0'.repeat(20)+'A_OPUS'),0x1f,0x43,0xb6,0x75,0x81,0x82,...new TextEncoder().encode('audio')];
           const data=new Blob(state.empty?[]:[state.oversize?new Uint8Array(8*1024*1024+1):new Uint8Array(header)],{type:'audio/webm'});
-          queueMicrotask(()=>{this.ondataavailable?.({data});this.onstop?.();if(state.duplicate)this.onstop?.();});
+          const deliver=()=>{this.ondataavailable?.({data});this.onstop?.();if(state.duplicate)this.onstop?.();};
+          if(state.holdStop)state.releaseStop=deliver;else queueMicrotask(deliver);
         }
       };
       window.mockAudio=[];
@@ -36,7 +37,99 @@ main(async({scenario,open,base})=>{
   }
   const status=page=>page.locator('#voice-status');
   async function start(page){await page.locator('#voice-start').focus();await page.keyboard.press('Enter');await page.locator('#voice-stop').waitFor();}
-  async function finish(page){await page.locator('#voice-stop').click();await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);}
+  async function finish(page){await page.locator('#voice-stop').click();await page.waitForFunction(()=>document.querySelector('#voice-cancel').hidden);}
+  async function geometry(page){
+    return page.evaluate(()=>{
+      const rect=n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height];};
+      const selectors=['.prompt-composer','#prompt-input','#model-selector','#fallback-settings-toggle','#improve-prompt','#prompt-suggestions-toggle','#send-button'];
+      return {rects:selectors.map(s=>rect(document.querySelector(s))),pageScroll:document.scrollingElement.scrollTop,chatScroll:document.querySelector('.chat').scrollTop};
+    });
+  }
+  async function stable(page,before){
+    const after=await geometry(page);assert.equal(after.pageScroll,before.pageScroll);assert.equal(after.chatScroll,before.chatScroll);
+    after.rects.forEach((r,i)=>r.forEach((n,j)=>assert(Math.abs(n-before.rects[i][j])<.6,'composer/control geometry changed')));
+  }
+  async function quiet(page,phase='idle'){
+    assert.equal(await page.locator('.voice-input').getAttribute('data-phase'),phase);
+    assert.equal(await page.locator('#voice-panel').isVisible(),false);
+    assert.equal(await page.locator('#voice-preview').isVisible(),false);
+    assert.equal(await page.locator('#voice-duration').isVisible(),false);
+    assert.equal((await page.locator('.voice-input-launch').innerText()).trim(),'');
+    assert.equal(await page.locator('#voice-status').evaluate(n=>getComputedStyle(n).clipPath),'inset(50%)');
+    const names=await page.locator('.voice-input-launch button:visible').evaluateAll(ns=>ns.map(n=>n.getAttribute('aria-label')));
+    assert.deepEqual(names,phase==='recording'?['Stop recording','Cancel voice input']:phase==='idle'?['Start voice input']:['Cancel voice input']);
+    assert.equal(await page.locator('#voice-progress').isVisible(),['permission','stopping','transcribing'].includes(phase));
+  }
+  await scenario('idle microphone only; Settings owns mode selection without microphone permission',async(page,context)=>{
+    await setup(page,context);
+    assert.equal(await page.locator('#voice-start').isVisible(),true);
+    assert.equal(await page.locator('#voice-panel').isVisible(),false);
+    assert.equal(await page.locator('.voice-input button:visible').count(),1);
+    assert.equal(await page.locator('#voice-settings-toggle').count(),0);
+    assert.equal(await page.locator('#prompt-form #voice-mode').count(),0);
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    assert.equal(await page.locator('#account-menu').isVisible(),false);
+    assert.equal(await page.locator('#settings-dialog').evaluate(n=>n.matches(':modal')),true);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
+    await page.locator('#voice-mode').selectOption('accuracy');
+    await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-close');
+    await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
+    await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
+    assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    assert.equal(await page.locator('#voice-mode').inputValue(),'accuracy');
+    await page.locator('#settings-close').click();
+    await start(page);await finish(page);assert.equal((await control(page,'inspect')).requests[0].mode,'accuracy');
+    await quiet(page);
+  });
+  await scenario('compact transcription keeps Cancel accessible while typing and Escape cancels from draft',async(page,context)=>{
+    await setup(page,context);await control(page,'delay');await start(page);
+    assert.equal(await page.locator('#voice-mode').isDisabled(),true);
+    assert.equal(await page.locator('#settings-launcher').isDisabled(),true);
+    await quiet(page,'recording');
+    await page.locator('#voice-stop').click();
+    await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.startsWith('Transcribing'));
+    await page.locator('#prompt-input').fill('Keep typed draft');
+    assert.equal(await page.locator('#voice-cancel').isVisible(),true);
+    await page.locator('#prompt-input').focus();await page.keyboard.press('Escape');await quiet(page);await control(page,'release');
+    await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep typed draft');
+    assert.equal(await page.locator('#voice-preview').isVisible(),false);
+  });
+  await scenario('Stop shows spinner during recorder shutdown and success returns quietly without layout movement',async(page,context)=>{
+    await setup(page,context);const before=await geometry(page);await control(page,'delay');
+    await page.evaluate(()=>window.mockMic.holdStop=true);await start(page);await stable(page,before);
+    await page.locator('#voice-stop').click();await quiet(page,'stopping');await stable(page,before);
+    await page.evaluate(()=>window.mockMic.releaseStop());
+    await page.waitForFunction(()=>document.querySelector('.voice-input').dataset.phase==='transcribing');
+    await quiet(page,'transcribing');await stable(page,before);
+    await control(page,'release');await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);
+    await quiet(page);await stable(page,before);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'A synthetic transcript');
+    assert.equal((await control(page,'inspect')).calls,1);
+  });
+  await scenario('error feedback is separate, accessible and dismissible without expanding composer',async(page,context)=>{
+    await setup(page,context);const before=await geometry(page);
+    await page.evaluate(()=>window.mockMic.error='NotAllowedError');await page.locator('#voice-start').click();
+    await page.locator('#voice-panel').waitFor();await stable(page,before);
+    assert.equal(await page.locator('#prompt-form #voice-panel').count(),0);
+    assert.equal(await page.locator('#voice-panel').evaluate(n=>getComputedStyle(n).position),'fixed');
+    assert.match(await page.locator('#voice-error').innerText(),/permission was denied/);
+    assert.equal(await page.locator('#voice-start').isVisible(),true);
+    await page.locator('#voice-dismiss').focus();await page.keyboard.press('Enter');await quiet(page);await stable(page,before);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-start');
+    assert.equal((await control(page,'inspect')).calls,0);
+  });
+  await scenario('Cancel while recorder stops prevents even a late stop callback from uploading',async(page,context)=>{
+    await setup(page,context);await page.evaluate(()=>window.mockMic.holdStop=true);await start(page);
+    await page.locator('#voice-stop').click();await quiet(page,'stopping');
+    await page.locator('#voice-cancel').click();await quiet(page);
+    await page.evaluate(()=>window.mockMic.releaseStop());
+    assert.equal((await control(page,'inspect')).calls,0);
+    assert.equal(await page.evaluate(()=>window.mockMic.stopped),1);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'');
+  });
   await scenario('definitive personal audio rejection permits one active browser acknowledgement only',async(page,context)=>{
     await setup(page,context);let requests=0;
     await page.route('**/audio/transcribe',async route=>{
@@ -52,7 +145,8 @@ main(async({scenario,open,base})=>{
     await start(page);await page.locator('#voice-stop').click();await arrived;await page.locator('#voice-cancel').click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal(await page.locator('#prompt-input').inputValue(),'');
   });
   for(const [mode,model] of [['auto','whisper-large-v3-turbo'],['fast','whisper-large-v3-turbo'],['accuracy','whisper-large-v3']])await scenario(mode+' recording appends editable text, saves draft and never sends chat automatically',async(page,context)=>{
-    await setup(page,context);await page.locator('#voice-settings-toggle').click();await page.locator('#voice-mode').selectOption(mode);await page.locator('#prompt-input').fill('Typed first');
+    await setup(page,context);await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    await page.locator('#voice-mode').selectOption(mode);await page.locator('#settings-close').click();await page.locator('#prompt-input').fill('Typed first');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);const before=await page.locator('.message').count();let sends=0;
     page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')sends++;});
     await start(page);await page.locator('#voice-start').evaluate(n=>{n.click();n.click();});assert.equal(await page.evaluate(()=>window.mockMic.calls),1);
@@ -62,7 +156,7 @@ main(async({scenario,open,base})=>{
     await page.reload();assert.equal(await page.locator('#prompt-input').inputValue(),'Typed first\nA synthetic transcript');
   });
   await scenario('Cancel discards recording without upload and releases mic; recorder can be used again',async(page,context)=>{
-    await setup(page,context);await page.locator('#prompt-input').fill('Keep draft');await start(page);await page.locator('#voice-cancel').click();
+    await setup(page,context);await page.locator('#prompt-input').fill('Keep draft');const before=await geometry(page);await start(page);await quiet(page,'recording');await stable(page,before);await page.locator('#voice-cancel').click();await quiet(page);await stable(page,before);
     assert.equal((await control(page,'inspect')).calls,0);assert.equal(await page.evaluate(()=>window.mockMic.stopped),1);
     assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft');
     await start(page);await finish(page);assert.equal((await control(page,'inspect')).calls,1);
@@ -70,7 +164,8 @@ main(async({scenario,open,base})=>{
   for(const error of ['NotAllowedError','NotFoundError','NotReadableError'])await scenario(error+' microphone error is safe and never uploads',async(page,context)=>{
     await setup(page,context);await page.evaluate(error=>window.mockMic.error=error,error);await page.locator('#voice-start').click();
     await page.waitForFunction(()=>!document.querySelector('#voice-start').disabled);assert.equal((await control(page,'inspect')).calls,0);
-    assert.match(await status(page).innerText(),/microphone/i);
+    assert.match(await status(page).textContent(),/microphone/i);
+    assert.match(await page.locator('#voice-error').innerText(),/microphone/i);assert.equal(await page.locator('#voice-panel').isVisible(),true);
   });
   for(const kind of ['api','format'])await scenario('unsupported microphone '+kind+' explains browser requirements without permission request',async(page,context)=>{
     await setup(page,context);await page.evaluate(kind=>{if(kind==='api')window.MediaRecorder=undefined;else window.mockMic.format='none';},kind);
@@ -78,14 +173,19 @@ main(async({scenario,open,base})=>{
   });
   await scenario('cancel while permission is pending ignores late stream and releases its track',async(page,context)=>{
     await setup(page,context);await page.evaluate(()=>window.mockMic.error='pending');await page.locator('#voice-start').click();await page.locator('#voice-cancel').waitFor();
-    await page.locator('#voice-cancel').click();await page.evaluate(()=>window.mockMic.resolve());
+    await quiet(page,'permission');await page.locator('#voice-cancel').click();await quiet(page);await page.evaluate(()=>window.mockMic.resolve());
     await page.waitForFunction(()=>window.mockMic.stopped===1);assert.equal((await control(page,'inspect')).calls,0);
   });
   await scenario('typing and ABA edits during transcription preserve draft and require explicit preview insertion',async(page,context)=>{
-    await setup(page,context);await page.locator('#prompt-input').fill('Original');await control(page,'delay');await start(page);await page.locator('#voice-stop').click();
+    await setup(page,context);await page.locator('#prompt-input').fill('Original');const before=await geometry(page);await control(page,'delay');await start(page);await page.locator('#voice-stop').click();
     await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.startsWith('Transcribing'));
     await page.locator('#prompt-input').fill('New draft');await page.locator('#prompt-input').fill('Original');await control(page,'release');
     await page.locator('#voice-preview').waitFor();assert.equal(await page.locator('#prompt-input').inputValue(),'Original');
+    assert.equal(await page.locator('#voice-start').isDisabled(),true);await stable(page,before);
+    assert.equal(await page.locator('#prompt-form #voice-preview').count(),0);
+    assert.equal(await page.locator('#voice-preview').evaluate(n=>getComputedStyle(n).position),'fixed');
+    await page.locator('#voice-discard').focus();await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#voice-preview').isVisible(),true);
     await page.locator('#voice-insert').click();assert.equal(await page.locator('#prompt-input').inputValue(),'Original\nA synthetic transcript');assert.equal((await control(page,'inspect')).calls,1);
   });
   await scenario('conflicting editor holds returned transcript in preview until composer is safe',async(page,context)=>{
@@ -113,7 +213,7 @@ main(async({scenario,open,base})=>{
   await scenario('prompt cap never truncates transcript or draft and preview remains discardable',async(page,context)=>{
     await setup(page,context);await page.locator('#prompt-input').fill('x'.repeat(32000));await start(page);await finish(page);
     await page.locator('#voice-preview').waitFor();assert.equal(await page.locator('#voice-insert').isDisabled(),true);assert.equal((await page.locator('#prompt-input').inputValue()).length,32000);
-    assert.match(await status(page).innerText(),/32,000/);
+    assert.match(await page.locator('#voice-preview-status').innerText(),/32,000/);
     await page.locator('#voice-discard').click();assert.equal(await page.locator('#voice-preview').isVisible(),false);
   });
   await scenario('literal HTML/multilingual transcript stays plain editable text without translation or execution',async(page,context)=>{
@@ -124,10 +224,12 @@ main(async({scenario,open,base})=>{
     await setup(page,context);await page.locator('#prompt-input').fill('Draft stays');await control(page,failure);await start(page);await finish(page);
     assert.equal(await page.locator('#prompt-input').inputValue(),'Draft stays');assert.equal((await control(page,'inspect')).calls,failure==='missing'?0:1);
     assert.equal(await page.evaluate(()=>window.mockMic.stopped),1);assert.equal(await page.locator('#voice-preview').isVisible(),false);
+    assert.equal(await page.locator('#voice-panel').isVisible(),true);assert(await page.locator('#voice-error').innerText());
   });
   for(const kind of ['empty','oversize'])await scenario(kind+' local recording is discarded before uploading',async(page,context)=>{
     await setup(page,context);await page.evaluate(kind=>window.mockMic[kind]=true,kind);await start(page);await finish(page);
     assert.equal((await control(page,'inspect')).calls,0);assert.equal(await page.evaluate(()=>window.mockMic.stopped),1);
+    assert.equal(await page.locator('#voice-panel').isVisible(),true);
   });
   await scenario('duplicate recorder stop events cannot upload twice',async(page,context)=>{
     await setup(page,context);await page.evaluate(()=>window.mockMic.duplicate=true);await start(page);await finish(page);assert.equal((await control(page,'inspect')).calls,1);
@@ -157,10 +259,43 @@ main(async({scenario,open,base})=>{
     await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#prompt-input').inputValue(),'Saved draft');
   });
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' compact voice controls fit '+width+'px with keyboard recording',async(page,context)=>{
-    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await start(page);
+    await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    if(width<=700)await page.locator('#sidebar-toggle').click();
+    await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    const settingsBox=await page.locator('#settings-dialog').boundingBox();
+    assert(settingsBox.x>=0&&settingsBox.x+settingsBox.width<=width+1);
+    await page.locator('#settings-close').click();
+    if(width<=700)await page.locator('#sidebar-toggle').click();
+    const before=await geometry(page),mic=await page.locator('#voice-start').boundingBox();
+    await start(page);await quiet(page,'recording');await stable(page,before);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    const bounds=await page.locator('.prompt-composer').boundingBox(),cluster=await page.locator('.voice-input-launch').boundingBox();
+    assert(cluster.x>=bounds.x&&cluster.x+cluster.width<=bounds.x+bounds.width+1);
+    assert(cluster.y>=bounds.y&&cluster.y+cluster.height<=bounds.y+bounds.height+1);
+    const right=await page.locator('#voice-cancel').boundingBox();assert(Math.abs(right.x+right.width-mic.x-mic.width)<.6);
+    const clearText=await page.locator('#prompt-input').evaluate(n=>{const r=n.getBoundingClientRect();return r.right-parseFloat(getComputedStyle(n).paddingRight);});
+    assert(clearText<=cluster.x);
     for(const id of ['voice-stop','voice-cancel']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
     if(process.env.VOICE_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.VOICE_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
-    await page.locator('#voice-cancel').click();assert.equal((await control(page,'inspect')).calls,0);
+    await page.locator('#voice-cancel').click();await quiet(page);await stable(page,before);
+    assert.equal((await control(page,'inspect')).calls,0);
+    // Permission and transcription also occupy the same two icon slots.
+    await page.evaluate(()=>window.mockMic.error='pending');await page.locator('#voice-start').click();
+    await quiet(page,'permission');await stable(page,before);await page.locator('#voice-cancel').click();await quiet(page);await stable(page,before);
+    await page.evaluate(()=>{window.mockMic.error=null;window.mockMic.resolve();});await control(page,'delay');await start(page);
+    await page.locator('#voice-stop').click();await page.waitForFunction(()=>document.querySelector('.voice-input').dataset.phase==='transcribing');
+    await quiet(page,'transcribing');await stable(page,before);
+    await page.locator('#voice-cancel').click();await quiet(page);await stable(page,before);await control(page,'release');
+    await page.waitForFunction(async()=>{const r=await fetch('/__test__/voice',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({mode:'inspect'})});return !(await r.json()).waiting;});
+    await control(page,'quota');await start(page);await finish(page);await stable(page,before);
+    const error=await page.locator('#voice-panel').boundingBox();assert(error.x>=0&&error.y>=0&&error.x+error.width<=width+1&&error.y+error.height<=844+1);
+    await page.locator('#voice-dismiss').click();await quiet(page);
+    await control(page);await control(page,'delay');await start(page);await page.locator('#voice-stop').click();
+    await page.waitForFunction(()=>document.querySelector('.voice-input').dataset.phase==='transcribing');
+    await page.locator('#prompt-input').fill('Edited draft');await control(page,'release');await page.locator('#voice-preview').waitFor();
+    const review=await page.locator('#voice-preview').boundingBox();assert(review.x>=0&&review.y>=0&&review.x+review.width<=width+1&&review.y+review.height<=844+1);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Edited draft');
+    await page.locator('#voice-discard').click();await quiet(page);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'prompt-input');
   },{viewport:{width,height:844}});
 },{voice:true,speech:true,groq:true}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

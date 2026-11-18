@@ -1,0 +1,95 @@
+"""Account-only text routing, optimistic saves and immutable send snapshots."""
+from flask import jsonify, session, request
+from model_fallback import MODEL_CATALOG, DEFAULT_GEMINI_MODEL, FALLBACK_MODES, normalize_backup_models, validate_attempt_limit
+
+COLUMNS = 'id,default_model_id,default_fallback_mode,default_fallback_models,default_fallback_max_attempts,model_routing_revision'
+SETUP = 'Global Models & Fallback is unavailable. Verify the MODEL_01 migration before sending. Your draft is unchanged.'
+
+class RoutingError(ValueError):
+    def __init__(self, text=SETUP, status=503):
+        super().__init__(text); self.status=status
+
+class GlobalRouting:
+    def __init__(self, database, keys):
+        self.database, self.keys=database,keys
+    def read(self, uid):
+        if type(uid) is not int or uid<1:raise RoutingError('Please log in again.',401)
+        try:
+            rows=self.database().table('users').select(COLUMNS).eq('id',uid).limit(2).execute().data
+            if not isinstance(rows,list) or len(rows)!=1 or rows[0].get('id')!=uid:raise ValueError()
+            r=rows[0]; revision=r.get('model_routing_revision')
+            if type(revision) is not int or not 0<revision<9223372036854775807:raise ValueError()
+            config=dict(primary=r['default_model_id'] if r['default_model_id'] is not None else DEFAULT_GEMINI_MODEL,mode=r['default_fallback_mode'] if r['default_fallback_mode'] is not None else 'auto',backups=r['default_fallback_models'] if r['default_fallback_models'] is not None else [],max_attempts=r['default_fallback_max_attempts'],revision=revision)
+            self.validate(config)
+            return config
+        except Exception:raise RoutingError() from None
+    def validate(self, c):
+        if not isinstance(c.get('primary'),str) or c['primary'] not in MODEL_CATALOG or c.get('mode') not in FALLBACK_MODES:raise ValueError('Choose a supported model and mode.')
+        validate_attempt_limit(c.get('max_attempts'))
+        normalize_backup_models(c['primary'],c.get('backups'),c['max_attempts'])
+        if c['mode']=='custom' and not c['backups']:raise ValueError('Choose at least one Custom backup.')
+    def order(self, c, keys):
+        return keys.order(c['primary'],c['mode'],c['backups'],c['max_attempts'])
+    def current(self, uid):
+        c=self.read(uid); keys=self.keys.read(uid)
+        try: order=self.order(c,keys)
+        except ValueError as e:raise RoutingError(str(e),409) from None
+        return c,keys,order
+    def verify(self, uid, c, key_revision):
+        if self.read(uid)!=c or self.keys.read(uid).revision!=key_revision:
+            raise RoutingError('Model or key settings changed. Reload and review recipients; no further model attempt was made.',409)
+    def public(self, uid):
+        c=self.read(uid);keys=self.keys.read(uid)
+        try:order=self.order(c,keys);error=None
+        except ValueError as e:order=[];error=str(e)
+        automatic_orders = {}
+        for limit in (3, 6):
+            try: automatic_orders[str(limit)] = keys.order(c['primary'], 'auto', [], limit)
+            except ValueError: automatic_orders[str(limit)] = []
+        return dict(**c,key_revision=keys.revision,order=order,
+                    effective_primary=order[0] if order else None, automatic_orders=automatic_orders,
+                    eligible=keys.eligible,
+                    sources={p:r['mode'] for p,r in keys.rows.items()},error=error)
+    def save(self, uid, body):
+        if not isinstance(body,dict) or set(body)!={'primary','mode','backups','max_attempts','revision','key_revision','confirmed_models'}:raise RoutingError('Invalid global settings request.',400)
+        old=self.read(uid)
+        if type(body['revision']) is not int or body['revision']!=old['revision']:raise RoutingError('Another tab changed global settings. Reload and review before saving.',409)
+        c={k:body[k] for k in ('primary','mode','backups','max_attempts')}
+        try:self.validate(c)
+        except ValueError as e:raise RoutingError(str(e),400) from None
+        if c['mode']=='auto' and c['primary']!=old['primary']:
+            raise RoutingError('Automatic chooses its own primary. Stage a Custom/Off plan to change your manual primary.',400)
+        keys=self.keys.read(uid)
+        if body['key_revision']!=keys.revision:raise RoutingError('Key settings changed. Reload and review recipients.',409)
+        try:order=self.order(c,keys)
+        except ValueError as e:raise RoutingError(str(e),409) from None
+        if body['confirmed_models']!=order:raise RoutingError('Review the exact recipient order before saving.',409)
+        updates=dict(default_model_id=c['primary'],default_fallback_mode=c['mode'],default_fallback_models=c['backups'],default_fallback_max_attempts=c['max_attempts'],model_routing_revision=old['revision']+1)
+        try:
+            result=self.database().table('users').update(updates).eq('id',uid).eq('model_routing_revision',old['revision']).execute().data
+        except Exception:
+            # Read-after-uncertain-write is safe; never replay an update blindly.
+            try:latest=self.read(uid)
+            except RoutingError:raise RoutingError('Save outcome uncertain. Reload global settings before trying again.') from None
+            if latest != dict(c,revision=old['revision']+1):raise RoutingError('Save outcome uncertain or settings changed. Reload and review.',409) from None
+        else:
+            if not isinstance(result,list) or len(result)!=1:raise RoutingError('Settings changed or save was not acknowledged. Reload and review.',409)
+        latest=self.read(uid)
+        if latest!=dict(c,revision=old['revision']+1) or self.keys.read(uid).revision!=keys.revision:
+            raise RoutingError('Settings or keys changed while saving. Reload and review the current route.',409)
+        return self.public(uid)
+
+def install_global_routing(app, service):
+    app.extensions['global_routing']=service
+    @app.route('/models/settings',methods=['GET','POST'])
+    def global_model_settings():
+        if 'user_id' not in session:return jsonify(error='Please log in again.'),401
+        try:
+            value=service.public(session['user_id']) if request.method=='GET' else service.save(session['user_id'],request.get_json(silent=True))
+            response=jsonify(value)
+        except (RoutingError,ValueError) as e:
+            response=jsonify(error=str(e),outcome='rejected',retry_allowed=False);response.status_code=getattr(e,'status',503)
+        except Exception:
+            response=jsonify(error=SETUP,outcome='rejected',retry_allowed=False);response.status_code=503
+        response.headers['Cache-Control']='private, no-store'
+        return response

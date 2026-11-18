@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock,patch
 from uuid import uuid4
 
-from support import load_test_app
+from support import load_test_app, routing_fields
 from test_authorization import IsolationDatabase
 from workspace_service import WorkspaceService,WorkspaceError,digest
 from workspace_extract import inspect_file,MAX_FILE
@@ -32,7 +32,7 @@ class WorkspaceTests(TestCase):
         with self.user.session_transaction() as s:s.update(user_id=1,username='User',dashboard_csrf='token')
         self.module.client=Mock();self.module.client.chats.create.return_value.send_message.return_value=SimpleNamespace(text='Reply',model_version='fake',usage_metadata=None)
         self.module.groq_client=GroqProvider('offline');self.module.openrouter_client=OpenRouterProvider('offline')
-    def post(self,path,data):return self.user.post(path,json=data,headers={'X-CSRF-Token':'token'})
+    def post(self,path,data):return self.user.post(path,json={**(routing_fields(self.module) if path=='/workspace/grant' or path.endswith('/regeneration') else {}),**data},headers={'X-CSRF-Token':'token'})
     def action(self,action,**data):return self.post('/workspace/action',dict(action=action,**data))
     def project(self,uid=1):
         pid=str(uuid4());self.ws.apply(uid,'project_create',dict(id=pid,name='Project',nonce=str(uuid4())));return pid
@@ -40,14 +40,13 @@ class WorkspaceTests(TestCase):
         return self.action('memory_save',title='Entry',content=content,nonce=str(uuid4()),**scope)
     def file(self,raw=b'PRIVATE FILE',name='file.md',pid=None,uid=1,nonce=None):
         return self.service.save_file(uid,raw,name,pid,nonce or str(uuid4()))['id']
-    def send(self,prompt='Question',**more):return self.user.post('/',data=dict(conversation_id='1',model_id=G,prompt=prompt,**more),headers={'X-CSRF-Token':'token'})
+    def send(self,prompt='Question',**more):return self.user.post('/',data=dict(routing_fields(self.module),conversation_id='1',model_id=G,prompt=prompt,**more),headers={'X-CSRF-Token':'token'})
     def grant(self,fid,**more):return self.post('/workspace/grant',{'cid':1,'file_id':fid,'expected_project_id':self.ws.members.get(1),'prompt':'Question','order':[G],'consent':True,**more})
 
     def test_sidebar_organization_reuses_owner_scoped_project_and_move_routes(self):
         owned=self.project();foreign=self.project(uid=2)
         before=deepcopy(self.ws.projects)
         for action,data in [('project_rename',dict(id=foreign,name='No access',version=1)),
-                            ('project_delete',dict(id=foreign)),
                             ('move',dict(cid=1,project_id=foreign)),
                             ('move',dict(cid=2,project_id=owned))]:
             response=self.action(action,**data)
@@ -56,7 +55,9 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.action('move',cid=1,project_id=owned).status_code,200)
         self.assertEqual(self.action('project_delete',id=owned).status_code,409)
         self.assertEqual(self.action('move',cid=1,project_id=None).status_code,200)
-        self.assertEqual(self.action('project_delete',id=owned).status_code,200)
+        # Legacy empty-only route is deliberately retired even before activation.
+        self.assertEqual(self.action('project_delete',id=owned).status_code,409)
+        self.assertIn(owned,self.ws.projects)
         self.assertEqual([c['id'] for c in self.db.records['conversations']],[1,2])
 
     def test_off_missing_key_schema_role_or_public_bucket_leave_routes_inactive_and_chat_works(self):
@@ -116,7 +117,7 @@ class WorkspaceTests(TestCase):
             self.assertEqual(anonymous.post(path,json={}).status_code,401)
             self.assertEqual(self.user.post(path,json={}).status_code,403)
         before=len(self.ws.storage_calls)
-        for action,data in [('overview',{'cid':2}),('move',{'cid':1,'project_id':pid}),('memories',{'project_id':pid}),('files',{'project_id':pid}),('project_delete',{'id':pid}),('file_rename',{'id':fid,'name':'other.md','version':1})]:
+        for action,data in [('overview',{'cid':2}),('move',{'cid':1,'project_id':pid}),('memories',{'project_id':pid}),('files',{'project_id':pid}),('file_rename',{'id':fid,'name':'other.md','version':1})]:
             self.assertEqual(self.action(action,**data).status_code,404)
         self.assertEqual(self.user.get('/workspace/file/'+fid).status_code,404)
         self.assertEqual(self.post('/workspace/file/'+fid+'/delete',{}).status_code,404)
@@ -143,7 +144,7 @@ class WorkspaceTests(TestCase):
         for i in range(5):self.memory('X'*4000,cid=1)
         before=deepcopy(self.db.records['messages']);self.assertEqual(self.send().status_code,400);self.assertEqual(self.db.records['messages'],before)
         self.ws.memories.clear();self.memory('Scoped memory',cid=1)
-        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=[Q,O])
+        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
         class Rejection(Exception):code=429
         self.module.client.chats.create.return_value.send_message.side_effect=Rejection()
         with patch.object(self.module.groq_client,'generate',side_effect=Rejection()) as q,patch.object(self.module.openrouter_client,'generate',return_value=SimpleNamespace(text='Saved',usage_metadata=None,model_version='fake')) as o:
@@ -166,11 +167,11 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.send(prompt='',workspace_grant=token).status_code,400)
         self.assertTrue(self.ws.grants[token]['used']);self.assertEqual(self.send(workspace_grant=token).status_code,409)
         for change in ['expiry','prompt','chain','move','rename','automation','unknown']:
-            self.ws.expired=False;self.db.records['conversations'][0].update(fallback_mode='off',fallback_models=[]);self.ws.members.clear()
+            self.ws.expired=False;self.db.records['users'][0].update(default_fallback_mode='off',fallback_models=[]);self.ws.members.clear()
             token=self.grant(fid).json['grant'];data={'workspace_grant':token}
             if change=='expiry':self.ws.expired=True
             if change=='prompt':data['prompt']='Changed'
-            if change=='chain':self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=[Q]);data['confirmed_models']=[G,Q]
+            if change=='chain':self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q]);data['confirmed_models']=[G,Q]
             if change=='move':self.ws.members[1]=self.project()
             if change=='rename':self.ws.files[fid]['version']+=1
             if change=='automation':data['send_source']='auto'
@@ -183,7 +184,7 @@ class WorkspaceTests(TestCase):
     def test_grant_requires_complete_recipient_chain_and_current_project_file(self):
         pid=self.project();fid=self.file(pid=pid)
         self.assertEqual(self.grant(fid).status_code,404)
-        self.ws.members[1]=pid;self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=[Q,O])
+        self.ws.members[1]=pid;self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
         self.assertEqual(self.grant(fid).status_code,409)
         self.assertEqual(self.grant(fid,order=[G,Q,O],consent=False).status_code,400)
         self.assertEqual(self.grant(fid,order=[G,Q,O]).status_code,200)
@@ -294,8 +295,55 @@ class WorkspaceTests(TestCase):
             self.assertIn(self.action(action,**data).status_code,(404,409))
         self.assertEqual(self.ws.memories[mid]['content'],'Other user')
 
+    def test_six_recipient_file_consent_and_routing_revision_binding(self):
+        from model_fallback import AUTO_BACKUP_ORDER
+        order=[G]+[m for m in AUTO_BACKUP_ORDER if m!=G][:5]
+        self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='custom',default_fallback_models=order[1:],default_fallback_max_attempts=6)
+        fid=self.file();token=self.grant(fid,order=order).json['grant'];calls=[]; before=len(self.db.records['messages'])
+        class Reject(Exception):code=429
+        def invoke(model):
+            calls.append(model)
+            if model!=order[-1]:raise Reject()
+            return SimpleNamespace(text='Sixth reply',model_version='mock',usage_metadata=None)
+        self.module.client.chats.create.return_value.send_message.side_effect=lambda prompt:invoke(G)
+        with patch.object(self.module.groq_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)), patch.object(self.module.openrouter_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)):
+            result=self.send(workspace_grant=token,confirmed_models=order)
+        self.assertEqual(result.status_code,200,result.json);self.assertEqual(calls,order)
+        self.assertEqual(len(self.db.records['messages']),before+2)
+        self.assertTrue(self.ws.grants[token]['used'])
+        # Same recipients but a newer global revision cannot reuse old consent.
+        token=self.grant(fid,order=order).json['grant']
+        self.db.records['users'][0]['model_routing_revision']+=1
+        with patch.object(self.module,'create_conversation_chat') as outgoing:
+            result=self.send(workspace_grant=token,confirmed_models=order)
+            self.assertEqual(result.status_code,409);outgoing.assert_not_called()
+        self.assertTrue(self.ws.grants[token]['used'])
+
+    def test_automatic_six_file_recipients_match_effective_primary_and_never_gemini(self):
+        from model_fallback import AUTO_BACKUP_ORDER
+        order=list(AUTO_BACKUP_ORDER[:6])
+        self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='auto',default_fallback_models=[],default_fallback_max_attempts=6)
+        fid=self.file()
+        self.assertEqual(self.grant(fid,order=[G]+order[:5]).status_code,409)
+        approved=self.grant(fid,order=order)
+        self.assertEqual(approved.status_code,200,approved.json)
+        self.assertEqual(approved.json['order'],order)
+        token=approved.json['grant'];calls=[]
+        class Reject(Exception):code=429
+        def invoke(model):
+            calls.append(model)
+            if model!=order[-1]:raise Reject()
+            return SimpleNamespace(text='Last allowed reply',model_version='synthetic',usage_metadata=None)
+        with patch.object(self.module.groq_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)),patch.object(self.module.openrouter_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)):
+            result=self.user.post('/',data={**routing_fields(self.module),'conversation_id':'1','model_id':order[0],'prompt':'Question','workspace_grant':token,'confirmed_models':order},headers={'X-CSRF-Token':'token'})
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(calls,order)
+        self.assertEqual(result.json['preferred_model'],order[0])
+        self.assertEqual(self.module.client.chats.create.call_count,0)
+        self.assertTrue(self.ws.grants[token]['used'])
+
     def test_one_file_snapshot_reaches_exact_approved_fallback_chain_only(self):
-        fid=self.file();self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=[Q,O])
+        fid=self.file();self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
         token=self.grant(fid,order=[G,Q,O]).json['grant']
         class Rejection(Exception):code=429
         self.module.client.chats.create.return_value.send_message.side_effect=Rejection()
@@ -326,7 +374,7 @@ class WorkspaceTests(TestCase):
 
     def test_project_membership_and_file_deletion_revalidated_between_attempts(self):
         pid=self.project();self.ws.members[1]=pid;self.memory('Project context',project_id=pid)
-        self.db.records['conversations'][0].update(fallback_mode='custom',fallback_models=[Q,O])
+        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
         class Rejection(Exception):code=429
         def changed_scope(prompt):
             self.ws.members.pop(1,None)
@@ -375,6 +423,15 @@ class WorkspaceTests(TestCase):
         pid=self.project();result=self.post('/workspace/start-chat',{'project_id':pid});self.assertEqual(result.status_code,200,result.json)
         row=self.db.records['conversations'][-1]
         self.assertEqual(row['model_id'],Q);self.assertEqual(row['fallback_models'],[G,O]);self.assertEqual(self.ws.members[row['id']],pid)
+
+    def test_project_chat_records_effective_auto_primary_without_changing_manual_preference(self):
+        self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='auto',default_fallback_models=[])
+        pid=self.project();result=self.post('/workspace/start-chat',{'project_id':pid})
+        self.assertEqual(result.status_code,200,result.json)
+        row=self.db.records['conversations'][-1]
+        self.assertEqual(row['model_id'],Q)
+        self.assertEqual(self.ws.members[row['id']],pid)
+        self.assertEqual(self.db.records['users'][0]['default_model_id'],G)
 
 
 

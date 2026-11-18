@@ -211,7 +211,7 @@ async function main() {
       assert.equal(await improve(page).isDisabled(),true);assert.equal(await toggle(page).isDisabled(),true);
       await page.evaluate(()=>window.tarvxConversationSendGuard.update('1',false));
       await page.waitForFunction(()=>!document.querySelector('#improve-prompt').disabled);
-      await page.locator('#fallback-settings-toggle').click();await page.locator('#fallback-mode').selectOption('auto');
+      await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();
       await page.waitForFunction(()=>document.querySelector('#improve-prompt').disabled);
       assert.equal(await toggle(page).isDisabled(),true);
     });

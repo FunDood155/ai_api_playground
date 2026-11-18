@@ -26,3 +26,23 @@
         }
     }
 }
+
+/* Keep the conversation sidebar discreet without hiding or replacing native
+   scrollbar controls. Width/gutter stay fixed in every interaction state. */
+@media (forced-colors: none) {
+    .conversation-list { scrollbar-gutter:stable; }
+    @supports selector(::-webkit-scrollbar) {
+        .conversation-list::-webkit-scrollbar-thumb { background:transparent; }
+        .conversation-menu:is(:hover, :focus-within, .sidebar-is-scrolling) .conversation-list::-webkit-scrollbar-thumb {
+            background:var(--scrollbar-thumb);
+        }
+        .conversation-menu .conversation-list::-webkit-scrollbar-thumb:hover,
+        .conversation-menu .conversation-list::-webkit-scrollbar-thumb:active { background:var(--scrollbar-thumb-hover); }
+    }
+    @supports not selector(::-webkit-scrollbar) {
+        .conversation-list { scrollbar-width:thin; scrollbar-color:transparent transparent; }
+        .conversation-menu:is(:hover, :focus-within, .sidebar-is-scrolling) .conversation-list {
+            scrollbar-color:var(--scrollbar-thumb) transparent;
+        }
+    }
+}

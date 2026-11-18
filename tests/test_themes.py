@@ -68,6 +68,7 @@ class Database:
                 "id": uid, "username": "Account " + str(uid),
                 "appearance": theme, "display_name": None, "avatar_preset": "initial",
                 "avatar_image": None, "created_at": None,
+                "default_fallback_max_attempts":3,"model_routing_revision":1,
                 "default_model_id": "gemini-3.6-flash", "default_fallback_mode": "off",
                 "default_fallback_models": [], "password_hash": "unused",
             })
@@ -149,7 +150,7 @@ class ThemeTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.db.records["users"][0]["appearance"], "espresso")
-        self.assertEqual(self.db.records["users"][0]["default_fallback_mode"], "auto")
+        self.assertEqual(self.db.records["users"][0]["default_fallback_mode"], "off")  # Legacy Profile writes are disabled.
 
     def test_authentication_and_csrf_are_required(self):
         for token in ("", "wrong"):
@@ -178,7 +179,7 @@ class ThemeTests(unittest.TestCase):
         self.assertNotIn("appearance", self.db.records["users"][0])
 
     def test_all_dashboard_tabs_use_saved_theme(self):
-        for tab in ("overview", "analytics", "activity", "profile", "admin"):
+        for tab in ("overview", "analytics", "activity", "profile"):
             response = self.client.get("/dashboard?tab=" + tab)
             self.assertEqual(response.status_code, 200)
             self.assertIn(b'<html lang="en" data-theme="espresso">', response.data)

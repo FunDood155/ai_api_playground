@@ -2,8 +2,11 @@ import os
 import json
 import csv
 import secrets
+import new_chat_recovery
+from chat_recovery_readiness import install_chat_recovery_readiness
 from workspace_service import WorkspaceService, WorkspaceError
 from workspace_routes import install_workspaces
+from global_routing import GlobalRouting, RoutingError, install_global_routing
 from groq_provider import GroqProvider
 from openrouter_provider import OpenRouterProvider
 from groq_speech import GroqSpeech
@@ -19,6 +22,7 @@ from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
 from dashboard_metrics import load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
+from admin_dashboard import authorized_account, load_admin
 from conversation_export import (
     build_dated_export_groups, build_export_filename, build_export_groups,
     filter_duplicate_failed_messages, filter_successful_messages,
@@ -82,7 +86,7 @@ workspace_service = WorkspaceService.configured(os.environ, create_client)
 
 # Flask configuration
 from flask import (
-    Flask, render_template, request, session, redirect, jsonify, url_for, g, has_request_context,
+    Flask, render_template, request, session, redirect, jsonify, url_for, g, has_request_context, abort,
     send_file, make_response, flash,
 )
 app = Flask(__name__)
@@ -96,6 +100,8 @@ if app.config["AI_COMPLETION_RPC"] not in {
     "complete_ai_prompt_with_model", "complete_ai_prompt_with_model_v2"
 }:
     raise RuntimeError("AI_COMPLETION_RPC must name the legacy or prepared v2 completion RPC.")
+# Private operator configuration; never derive an admin from a username alone.
+app.config["TARVX_ADMIN_USER_ID"] = os.getenv("TARVX_ADMIN_USER_ID")
 login_throttle = LoginThrottle()
 registration_throttle = RegistrationThrottle()
 # Verify a password hash for unknown users too, without real credentials.
@@ -114,6 +120,10 @@ def private_authenticated_pages(response):
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
     }:
         response.headers["Cache-Control"] = "private, no-store"
+        if request.endpoint == "dashboard":
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+            response.vary.add("Cookie")
     return response
 
 
@@ -166,6 +176,9 @@ install_user_keys(app, key_service)
 app.extensions['user_keys'] = key_service
 
 
+global_routing = GlobalRouting(lambda: supabase, key_service)
+install_global_routing(app, global_routing)
+
 def resolve_model_attempts(primary, mode='auto', backups=None):
     return key_service.current().order(primary, mode, backups)
 
@@ -206,6 +219,8 @@ def require_configured_models(model_ids):
 def create_conversation_chat(conversation_id, user_id, model_id, before_id=None):
     require_owned_conversation(conversation_id, user_id)
     state = key_service.current() if has_request_context() else key_service.read(user_id)
+    if has_request_context() and 'routing_snapshot' in g:
+        global_routing.verify(user_id, g.routing_snapshot, g.routing_key_revision)
     if key_service.read(user_id).revision != state.revision:
         raise KeySettingsError('Key settings changed during this send. No further model attempt was made.')
     context = g.get("workspace_context") if has_request_context() else None
@@ -217,9 +232,7 @@ def create_conversation_chat(conversation_id, user_id, model_id, before_id=None)
     if model_id not in state.eligible:
         raise ModelUnavailable()
     if model_provider(model_id) in {"groq", "openrouter"}:
-        if before_id is not None:
-            raise ValueError("Regeneration is Gemini-only.")
-        history = load_groq_history(supabase, conversation_id, user_id)
+        history = load_groq_history(supabase, conversation_id, user_id, before_id)
         if context: history = history + [{"role":"user", "content":context["text"]}]
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
         provider_client = state.client(model_provider(model_id))
@@ -236,6 +249,7 @@ def capture_response_tone():
     g.response_tone = safe_personalization(get_account(supabase, session["user_id"]))["tone"]
 
 
+install_chat_recovery_readiness(app, lambda: supabase)
 install_regeneration_routes(app, lambda: supabase,
                             lambda *args, **kwargs: create_conversation_chat(*args, **kwargs),
                             capture_response_tone,
@@ -265,6 +279,22 @@ def sidebar_return_id(excluding=None):
         if 1 <= candidate <= 9223372036854775807 and candidate != excluding:
             return candidate
     return None
+
+
+@app.get("/chat/new-request-status")
+def new_chat_request_status():
+    if "user_id" not in session:
+        response = jsonify(state="unknown")
+        response.status_code = 401
+    else:
+        try:
+            rid = new_chat_recovery.receipt_id(request.args.get("request_id"))
+        except (ValueError, TypeError, AttributeError):
+            response = jsonify(state="not_found")
+        else:
+            response = jsonify(new_chat_recovery.status(supabase, session["user_id"], rid))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -300,15 +330,35 @@ def home():
 
         return "Conversation not found.", 404
 
-    # Load profile for chat avatar and new-conversation default preferences.
+    new_request_id = None
+    if request.method == "POST" and "new_chat_request_id" in request.form:
+        try:
+            new_request_id = new_chat_recovery.receipt_id(request.form["new_chat_request_id"])
+            if conversation_id is not None:
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            return jsonify(error="Invalid first-send request identifier.", outcome="rejected", retry_allowed=False), 400
+        try:
+            prior = new_chat_recovery.find_receipt(supabase, session["user_id"], new_request_id)
+        except new_chat_recovery.ReceiptUnavailable as error:
+            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 503
+        if prior is not None:
+            return jsonify(error="This first-send request already exists. Check its saved status; do not resend.", outcome="unknown", retry_allowed=False), 409
+
+    # Load profile for chat avatar, personalization and legacy preference display.
     user_account = get_account(supabase, session["user_id"])
     g.response_tone = safe_personalization(user_account)["tone"]
 
-    # Conversation-specific settings always take precedence over profile defaults.
     preferences = safe_preferences(user_account)
-    conversation_model = preferences["model"] if conversation_id is None else DEFAULT_GEMINI_MODEL
-    fallback_mode = preferences["mode"] if conversation_id is None else "auto"
-    fallback_models = preferences["backups"][:] if conversation_id is None else []
+    routing_error = None
+    try:
+        routing = global_routing.public(session['user_id'])
+        routing_error = routing.get('error')
+    except RoutingError as e:
+        routing_error = str(e)
+        routing = dict(primary=preferences['model'],mode=preferences['mode'],backups=preferences['backups'],max_attempts=3,revision=None)
+    conversation_model = (routing.get('effective_primary') or '') if routing['mode']=='auto' else routing['primary']
+    fallback_mode, fallback_models = routing['mode'], routing['backups'][:]
     conversation_title = None
     view = sidebar_view(request.args)
     if conversation_id is not None:
@@ -338,22 +388,23 @@ def home():
                     _chat_recovery=request.args.get("_chat_recovery"),
                 ))
         conversation_title = saved_settings.get("title")
-        saved_model = saved_settings.get("model_id")
-        if isinstance(saved_model, str) and saved_model in MODEL_LABELS:
-            conversation_model = saved_model
-        saved_mode = saved_settings.get("fallback_mode")
-        if saved_mode in FALLBACK_MODES:
-            fallback_mode = saved_mode
-        saved_backups = saved_settings.get("fallback_models")
-        # Malformed conversation settings must not inherit a different profile chain.
-        fallback_models = saved_backups if isinstance(saved_backups, list) else []
-
     error = None
 
     if request.method == "POST":
-        revision = request.form.get('credential_revision')
-        if (key_service.current().installed or revision is not None) and revision != key_service.current().revision:
-            return jsonify(error='Key settings changed. Review model recipients before sending.', outcome='rejected', retry_allowed=False), 409
+        try:
+            if 'fallback_mode' in request.form or 'backup_models' in request.form:
+                raise RoutingError('Conversation fallback overrides are no longer supported. Reload global settings.',409)
+            routing, routing_keys, authoritative_order = global_routing.current(session['user_id'])
+            if request.form.get('routing_revision') != str(routing['revision']) or request.form.get('credential_revision') != routing_keys.revision:
+                raise RoutingError('Global model or key settings changed. Reload and review recipients before sending; your draft is unchanged.',409)
+            if request.form.get('model_id',authoritative_order[0]) != authoritative_order[0]:
+                raise RoutingError('Conversation model overrides are no longer supported. Reload global settings.',409)
+            if request.form.getlist('confirmed_models') != authoritative_order:
+                raise RoutingError('Review the exact current recipient order before sending.',409)
+            g.routing_snapshot, g.routing_key_revision = dict(routing), routing_keys.revision
+            conversation_model, fallback_mode, fallback_models = authoritative_order[0],routing['mode'],routing['backups'][:]
+        except RoutingError as error:
+            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
         consumed_grant = None
         grant_id = request.form.get("workspace_grant")
         if grant_id:
@@ -371,104 +422,47 @@ def home():
         if len(prompt) > 32000:
             return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
 
-        selected_model = request.form.get("model_id", conversation_model)
-        if selected_model not in MODEL_LABELS:
-            return jsonify({"error": "Unsupported AI model."}), 400
-
-        if model_provider(selected_model) == "groq" and not groq_client.configured:
-            return jsonify(outcome="rejected", retry_allowed=False, error_code="provider_unavailable", error="Groq is not configured on this server. Set GROQ_API_KEY privately and restart; no message was sent."), 503
-        if model_provider(selected_model) == "openrouter" and not openrouter_client.configured:
-            return jsonify(outcome="rejected", retry_allowed=False, error_code="provider_unavailable", error="OpenRouter is not configured on this server. Set OPENROUTER_API_KEY privately and restart; no message was sent."), 503
+        selected_model = authoritative_order[0]
+        model_order = authoritative_order
         is_new_conversation = conversation_id is None
-
         if is_new_conversation:
-            # New chats can choose a custom fallback order before the first prompt.
-            fallback_mode = request.form.get("fallback_mode", fallback_mode)
-            submitted_backups = request.form.getlist("backup_models")
-            if fallback_mode not in FALLBACK_MODES:
-                return jsonify({"error": "Unsupported fallback mode."}), 400
-            if fallback_mode == "custom":
-                try:
-                    fallback_models = normalize_backup_models(
-                        selected_model, submitted_backups
-                    )
-                except ValueError as error:
-                    return jsonify({"error": str(error)}), 400
-                if not fallback_models:
-                    return jsonify({
-                        "error": "Choose a backup or use Automatic."
-                    }), 400
-            else:
-                if submitted_backups:
-                    return jsonify({"error": "Unexpected backup models."}), 400
-                fallback_models = []
-
+            try:global_routing.verify(session['user_id'], routing, routing_keys.revision)
+            except RoutingError as error:return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
+            creation = dict(title=fallback_title(prompt), user_id=session['user_id'], model_id=selected_model,
+                            fallback_mode=fallback_mode, fallback_models=fallback_models)
+            if new_request_id:
+                creation['new_chat_request_id'] = new_request_id
             try:
-                new_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
-                require_configured_models(new_order)
-                if len({model_provider(mid) for mid in new_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in new_order)):
-                    if request.form.getlist("confirmed_models") != new_order:
-                        raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
-            except ValueError as error:
-                return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
-
-            result = supabase.table("conversations").insert({
-                "title": fallback_title(prompt),
-                "user_id": session["user_id"],
-                "model_id": selected_model,
-                "fallback_mode": fallback_mode,
-                "fallback_models": fallback_models
-            }).execute()
-
-            conversation_id = result.data[0]["id"]
-            conversation_title = result.data[0]["title"]
-
-        elif selected_model != conversation_model:
-            # Keep the submitted primary model and stored backup list compatible.
-            if fallback_mode == "custom":
-                fallback_models = [
-                    mid for mid in fallback_models if mid != selected_model
-                ]
-                if not fallback_models:
-                    return jsonify(error="The selected primary removes the only backup. Save Off or choose a different Custom backup first."), 400
-            try:
-                changed_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
-                if len({model_provider(mid) for mid in changed_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in changed_order)):
-                    if request.form.getlist("confirmed_models") != changed_order:
-                        raise ValueError("Review and save the changed Custom order before sending.")
-            except ValueError as error:
-                return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
-            model_update = supabase.table("conversations").update({
-                "model_id": selected_model,
-                "fallback_mode": fallback_mode,
-                "fallback_models": fallback_models,
-            }).eq("id", conversation_id).eq(
-                "user_id", session["user_id"]
-            ).execute()
-
-            if not model_update.data:
-                return jsonify({"error": "Conversation not found."}), 404
-
-        try:
-            model_order = resolve_model_attempts(selected_model, fallback_mode, fallback_models)
-            if len({model_provider(mid) for mid in model_order}) > 1 or (fallback_mode == "custom" and any(model_provider(mid) != "gemini" for mid in model_order)):
-                if request.form.getlist("confirmed_models") != model_order:
-                    raise ValueError("Review the displayed Custom order and save fallback settings before sending.")
-        except ValueError as error:
-            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 400
+                result = supabase.table('conversations').insert(creation).execute()
+                if new_request_id and (not isinstance(result.data, list) or len(result.data) != 1):
+                    raise ValueError()
+                conversation_id = result.data[0]['id']
+                conversation_title = result.data[0]['title']
+            except Exception:
+                if not new_request_id:
+                    raise
+                # Unique conflict, lost acknowledgement or uncertain write: never insert again.
+                return jsonify(error="First-send outcome could not be confirmed. Keep your draft and check saved status.", outcome="unknown", retry_allowed=False), 503
 
         # Recheck after creation/settings changes before accepting an inserted ID.
         try:
             require_owned_conversation(conversation_id, session["user_id"])
         except PermissionError:
+            if new_request_id:
+                return jsonify(error="First-send outcome could not be confirmed.", outcome="unknown", retry_allowed=False), 503
             return jsonify({"error": "Conversation not found."}), 404
 
         try:
             g.workspace_context = workspace_service.context(session["user_id"], conversation_id,
-                consumed_grant, model_order, consent_prompt(prompt, key_service.current().revision), request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
+                consumed_grant, model_order, consent_prompt(prompt, [key_service.current().revision, routing['revision']]), request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
         except WorkspaceError as error:
             return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
 
+        # Save only after rechecking the accepted immutable account/key snapshot.
+        try:
+            global_routing.verify(session['user_id'], routing, routing_keys.revision)
+        except RoutingError as error:
+            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
         # Save the user's prompt
         try:
             result = supabase.table("messages").insert({
@@ -495,7 +489,16 @@ def home():
 
             raise
 
-        message_id = result.data[0]["id"]
+        if new_request_id:
+            try:
+                if not isinstance(result.data, list) or len(result.data) != 1:
+                    raise ValueError()
+                message_id = result.data[0]["id"]
+                new_chat_recovery.bind_prompt(supabase, session["user_id"], conversation_id, new_request_id, message_id)
+            except Exception:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
+        else:
+            message_id = result.data[0]["id"]
         completion_started = False
 
         try:
@@ -505,10 +508,11 @@ def home():
                 chat = create_conversation_chat(
                     conversation_id, session["user_id"], model_id
                 )
+                global_routing.verify(session['user_id'], routing, routing_keys.revision)
                 return chat.send_message(prompt)
 
             response, used_model, attempts = run_model_fallback(
-                model_order, invoke_model
+                model_order, invoke_model, routing['max_attempts']
             )
             model_version = getattr(response, "model_version", None)
 
@@ -653,6 +657,7 @@ def home():
         openrouter_ready=key_service.current().usable("openrouter"),
         model_catalog=MODEL_CATALOG,
         auto_backup_order=key_service.current().eligible,
+        global_routing_state=routing, global_routing_error=routing_error,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,
         tour=tour_preferences(user_account),
@@ -1069,10 +1074,13 @@ def dashboard():
     if "user_id" not in session:
         return redirect(url_for("login"))
 
-    tabs = ("Overview", "Analytics", "Activity", "Profile", "Admin")
-    requested_tab = request.args.get("tab", "overview").lower()
+    admin_account = authorized_account(supabase, session["user_id"], app.config.get("TARVX_ADMIN_USER_ID"))
+    requested_tab = request.args.get("tab", "overview").strip().lower()
+    if requested_tab == "admin" and admin_account is None:
+        abort(403)
+    tabs = ("Overview", "Analytics", "Activity", "Profile") + (("Admin",) if admin_account else ())
     active_tab = next((tab for tab in tabs if tab.lower() == requested_tab), "Overview")
-    account = get_account(supabase, session["user_id"])
+    account = admin_account if active_tab == "Admin" else get_account(supabase, session["user_id"])
     if account is None:
         session.clear()
         return redirect(url_for("login"))
@@ -1101,6 +1109,8 @@ def dashboard():
     }
     response = make_response(render_template(
         "dashboard.html", tabs=tabs, active_tab=active_tab,
+        admin=load_admin(supabase, request.args) if active_tab == "Admin" else None,
+        admin_verified=admin_account is not None,
         stats=stats, regeneration_stats=regeneration_stats, edit_stats=edit_stats, window=window, account=public_account,
         activity_calendar=activity_months(stats["heatmap"]) if active_tab == "Activity" else [],
         preferences=safe_preferences(account),
@@ -1225,12 +1235,7 @@ def dashboard_profile_update():
             updates = validate_appearance(request.form.get("appearance"))
 
         elif action == "preferences":
-            updates = validate_preferences(request.form)
-            require_configured_models(resolve_model_attempts(updates["default_model_id"], updates["default_fallback_mode"], updates["default_fallback_models"]))
-            if model_provider(updates.get("default_model_id")) == "openrouter" and not openrouter_client.configured:
-                raise ValueError("OpenRouter is not configured on this server. Existing preferences were kept.")
-            if model_provider(updates.get("default_model_id")) == "groq" and not groq_client.configured:
-                raise ValueError("Groq is not configured on this server. Existing preferences were kept.")
+            raise ValueError('Model settings are now global. Open Tools → Models & Fallback in chat; legacy preference saves are disabled.')
 
         else:
             raise ValueError("Unsupported profile action.")
@@ -1446,129 +1451,18 @@ def new_chat():
 
 @app.route("/conversation/<int:conversation_id>/model", methods=["POST"])
 def set_conversation_model(conversation_id):
-    if "user_id" not in session:
-        return jsonify({"error": "Please log in again."}), 401
-
-    model_id = request.form.get("model_id", "")
-    if model_id not in MODEL_LABELS:
-        return jsonify({"error": "Unsupported AI model."}), 400
-
-    if not model_configured(model_id):
-        return jsonify(error="This model is disabled or unavailable. Review My API Keys."), 400
-    existing = (
-        supabase.table("conversations")
-        .select("id, fallback_mode, fallback_models")
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
-    if not existing.data:
-        return jsonify({"error": "Conversation not found."}), 404
-
-    config = existing.data[0]
-    mode = config.get("fallback_mode") or "auto"
-    backups = config.get("fallback_models")
-    if not isinstance(backups, list):
-        backups = []
-
-    if mode == "custom":
-        # Remove any backup that is now the preferred model.
-        backups = [mid for mid in backups if mid != model_id]
-        if not backups:
-            return jsonify(error="The selected primary removes the only backup. Save Off or choose a different Custom backup first."), 400
-        try:
-            normalize_backup_models(model_id, backups)
-        except ValueError as error:
-            return jsonify(error=str(error)), 400
-
-    try:
-        resolve_model_attempts(model_id, mode, backups)
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-    result = (
-        supabase.table("conversations")
-        .update({
-            "model_id": model_id,
-            "fallback_mode": mode,
-            "fallback_models": backups
-        })
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
-    if not result.data:
-        return jsonify({"error": "Conversation not found."}), 404
-
-    return jsonify({
-        "model_id": model_id,
-        "fallback_mode": mode,
-        "fallback_models": backups,
-    })
+    if 'user_id' not in session:return jsonify(error='Please log in again.'),401
+    try:require_owned_conversation(conversation_id,session['user_id'])
+    except PermissionError:return jsonify(error='Conversation not found.'),404
+    return jsonify(error='Model settings are now global. Reload and review Models & Fallback in Tools.',outcome='rejected',retry_allowed=False),409
 
 
 @app.route("/conversation/<int:conversation_id>/fallback", methods=["POST"])
 def set_conversation_fallback(conversation_id):
-    if "user_id" not in session:
-        return jsonify({"error": "Please log in again."}), 401
-
-    mode = request.form.get("fallback_mode", "")
-    raw_backups = request.form.getlist("backup_models")
-
-    if mode not in FALLBACK_MODES:
-        return jsonify({"error": "Unsupported fallback mode."}), 400
-
-    existing = (
-        supabase.table("conversations")
-        .select("id, model_id")
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
-    if not existing.data:
-        return jsonify({"error": "Conversation not found."}), 404
-
-    if mode == "custom":
-        try:
-            backups = normalize_backup_models(
-                existing.data[0]["model_id"], raw_backups
-            )
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-
-        if not backups:
-            return jsonify({
-                "error": "Choose at least one custom backup, or use Automatic."
-            }), 400
-    else:
-        if raw_backups:
-            return jsonify({"error": "Remove backups for this mode."}), 400
-        backups = []
-
-    try:
-        require_configured_models(resolve_model_attempts(existing.data[0]["model_id"], mode, backups))
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-
-    result = (
-        supabase.table("conversations")
-        .update({
-            "fallback_mode": mode,
-            "fallback_models": backups
-        })
-        .eq("id", conversation_id)
-        .eq("user_id", session["user_id"])
-        .execute()
-    )
-    if not result.data:
-        return jsonify({"error": "Conversation not found."}), 404
-
-    return jsonify({
-        "fallback_mode": mode,
-        "fallback_models": backups,
-        "attempt_order": resolve_model_attempts(
-            existing.data[0]["model_id"], mode, backups
-        )
-    })
+    if 'user_id' not in session:return jsonify(error='Please log in again.'),401
+    try:require_owned_conversation(conversation_id,session['user_id'])
+    except PermissionError:return jsonify(error='Conversation not found.'),404
+    return jsonify(error='Model settings are now global. Reload and review Models & Fallback in Tools.',outcome='rejected',retry_allowed=False),409
 
 
 @app.route("/models/availability", methods=["GET"])

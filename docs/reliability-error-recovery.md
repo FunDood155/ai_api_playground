@@ -228,3 +228,204 @@ Chrome acceptance, including real connectivity interruptions and browser cache
 behavior, remains pending. No backend, SQL, migration, dependency, stylesheet,
 matching endpoint or provider behavior was changed. The original interrupted
 provider request may still complete and use quota; Start fresh is local only.
+
+## UI_09 — first New Chat receipts and draft provenance
+
+This section supersedes the older advice to search Recent manually. A pristine
+starter-card insertion is ephemeral: leaving/reloading New Chat does not save it.
+Any subsequent input event marks it authored, even if its final text is identical
+to a starter. Clicking another card preserves Replace draft confirmation for an
+authored draft. Submitting any starter protects the submitted payload immediately.
+Other tools continue to create authored drafts. Nothing sends merely on card click.
+
+Before a first-send POST, the browser creates a secure UUIDv4 and verifies a
+sessionStorage write/readback containing the submitted text and receipt. Storage
+or secure-crypto failure blocks that first send with an actionable notice; it does
+not claim a protected draft or call a provider. Existing account/tab draft keys
+are unchanged. Pending/unknown records override pristine-template handling.
+
+An interrupted first send shows Message interrupted once for approximately five
+seconds, then keeps a compact status and Start fresh. **Five seconds changes only
+presentation: Send/Retry/Auto Repeat remain blocked while the outcome is unknown.**
+The displayed notification state is retained with the receipt; reload does not
+replay the large alert. Start fresh retains its explicit confirmation and verified
+local-storage removal. It cannot stop remote work, undo usage, or delete a chat.
+Legacy unknown records without receipts stay locked and cannot be guessed/matched.
+Existing-conversation refresh and review gates remain unchanged.
+
+`GET /chat/new-request-status?request_id=<UUIDv4>` is authenticated, private/no-store,
+and strictly read-only. Ownership comes only from the session. It returns no prompt,
+response, title, credential or file contents. Invalid, missing and foreign IDs do
+not disclose existence. Status errors/partial records remain unknown. The original
+prompt must be explicitly bound to that receipt before a provider call; completion
+requires that exact owned prompt marked completed AND one nonempty stored linked AI
+answer. Later prompts, titles, matching text or timestamps cannot establish success.
+Ownership/receipt metadata is rechecked after the message reads. Missing linked
+completion schema (`reply_to_message_id`) cannot produce a saved result.
+
+Checks run only in the foreground, at most seven per window, over at most about
+58 seconds including four-second request timeouts. Exhaustion leaves a stable
+locked status. Foreground return/reload can start another bounded read-only window.
+Page departure, logout and abandonment abort/retire checks; epochs and the current
+local receipt reject stale callbacks. No check retries generation, closes pending
+messages, advances fallback or writes analytics. Replaying an existing receipt is
+rejected before generation; concurrent creation is stopped by the unique index.
+Lost creation/prompt-binding acknowledgements are unknown and are never blindly
+retried. Legacy clients without receipts retain their conservative behavior.
+
+Verified success auto-opens the exact saved conversation only when no newer edits,
+external-tool draft, existing destination draft or open dialog would be lost, and
+local recovery removal is confirmed. Otherwise the newer draft remains in New Chat
+with an **Open saved conversation** link, retained across reload. If storage cannot
+be safely rewritten, recovery stays locked and the verified link remains available.
+Verified failure links to its exact failed prompt for the existing explicit Retry
+flow; it never resends or silently unlocks. Archived destinations retain their view.
+
+### Migration review and activation — UNAPPLIED
+
+`migrations/20261118004500_new_chat_request_receipt.sql` is a **new, unapplied** manual
+migration. Work has not queried or modified live Supabase. It adds two nullable
+conversation fields and one owner-scoped partial unique index, plus a narrow check.
+The extra prompt-ID field is necessary to prove which pending prompt belongs to the
+original request if creation/prompt insertion is partial or another send interleaves.
+No foreign-key/cascade changes are added: deleting the original prompt makes status
+unknown. No permissions, RLS, previous migrations, existing records or completion
+RPCs are changed. The MODEL_01 migration must not be replayed.
+
+After separate approval, apply this exact file once as a transaction (including its
+unique index), then confirm the following **read-only** checks locally/operator-side:
+
+```sql
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'conversations'
+  AND column_name IN ('new_chat_request_id', 'new_chat_request_prompt_id');
+SELECT indexdef FROM pg_indexes
+WHERE schemaname = 'public' AND indexname = 'tarvx_new_chat_request_owner_unique';
+SELECT pg_get_constraintdef(oid) FROM pg_constraint
+WHERE conrelid = 'public.conversations'::regclass
+  AND conname = 'tarvx_new_chat_request_prompt_check';
+```
+
+Require UUID/bigint nullable columns, the unique `(user_id,new_chat_request_id)`
+index with its non-null predicate and the supplied check; do not partially activate
+by applying columns alone. Confirm the existing linked AI-completion schema is
+installed. Before activation the new frontend's first sends fail closed with a
+setup message and the draft retained; no conversation/provider call is started.
+Existing-chat sending is unaffected. Restart/reload the local application after
+schema readiness; the file is not executed at Flask startup.
+
+Local acceptance still required: four untouched vs edited/identical starter drafts;
+interrupted first send after server persistence (one POST, one conversation), five
+second notice with Send still locked, successful automatic opening and newer-draft
+link, Start fresh with a late callback, pending/failure/legacy records, denied/no-op
+storage, ownership isolation, archived destinations, global 3/6/Off, Dropbox consent,
+Retry/regeneration/Auto Repeat and seven themes at 320/390/1366/1648 widths. Offline
+mocks do not prove live PostgreSQL constraints, Supabase acknowledgement behavior,
+real provider persistence or browser acceptance.
+
+## MODEL_03 — existing-conversation review correction (PARTIAL)
+
+This section supersedes the older existing-chat Refresh → Check your message →
+Try again/Close behavior. A fresh authenticated history GET is proof of a current
+owned page, **not proof of which exchange belongs to an interrupted request**.
+The short Connection interrupted notice offers Close notice and Refresh chat.
+Close removes the whole warning. A verified refresh saves the same visual dismissal
+before navigation, so ordinary reloads keep it dismissed in that tab. A small composer
+status explains the Send/Retry lock. Dismissal is stored with the unresolved
+account-and-conversation record and both draft snapshots. It cannot resolve the
+request or enable Send, Retry or Auto Repeat. A new interrupted submission starts
+with a fresh notice. If browser storage is unavailable, Close still hides the
+notice in the current document, but dismissal may not survive reload. Refresh
+stays on the current page if it cannot save the unresolved state and dismissal.
+Known, acknowledged failures retain their backend-authorized Retry flow.
+
+History refresh remains explicitly user-triggered, read-only, owner/page-token
+checked, abortable and bounded to eight seconds. Missing/foreign/tampered pages,
+timeouts and login walls do not establish delivery. Late GET or generation
+acknowledgements after logout/departure/conversation change cannot overwrite the
+newer local record or navigate back. A cached departed existing recovery document
+reloads current tab storage instead of restoring its stale in-memory state.
+There is no automatic generation retry, provider cancellation, content matching,
+time/title/DOM matching or new existing-chat polling endpoint.
+
+### Why complete automatic recovery is not implemented
+
+Source inspection confirmed that normal existing-chat POSTs do not carry a durable
+client request ID. Their pending `messages.id` is generated after dispatch, and the
+unknown-outcome response does not provide an original prompt ID to this client.
+If the successful acknowledgement is completely lost, the browser has no reliable
+binding to that ID. `chatRequestSerial` is in-memory only; a conversation ID or
+fresh-page echo token cannot identify one request among its messages. A successful
+response does contain a prompt ID, but the current client already handles that as
+saved; it does not solve the completely lost acknowledgement case.
+
+The MODEL_03 handoff reports existing `messages.id/status/reply_to_message_id` and
+first-New-Chat receipt columns. Those first-send receipts must not be reused for
+an unrelated existing-chat attempt. This task did not inspect live user data or
+reverify database installation. No schema change, SQL file or endpoint was added.
+Consequently, the reported stale-recovery symptom is **not fully fixed**: safe
+wording/guarding is implemented, but an unidentified existing request remains locked
+in that tab even when a saved exchange is visible. Do not claim automatic dismissal.
+
+### Separate proposal requiring approval — no migration prepared or executed
+
+A future additive contract could add a nullable, validated client request UUID to
+normal user prompts with an appropriate conversation-scoped unique constraint.
+The browser would persist the unpredictable UUID and both drafts before dispatch;
+the server would atomically bind it on the original pending prompt insert and
+reject replays before provider execution. An authenticated no-store GET could then
+verify the exact owned prompt status and exactly one linked completed nonempty AI
+reply, with bounded foreground checks and stale-callback protection. Pending,
+missing, ambiguous or failed checks must not replay a provider request. Any
+schema/RPC/permission implications need separate design review and authorization;
+this paragraph authorizes none of them and is not executable migration SQL.
+
+First-New-Chat UI_09 receipts, their five-second presentation-only alert, automatic
+saved lookup, protected draft provenance and Start fresh remain a separate flow.
+Offline backend regressions do not prove native browser behavior or live provider/
+Supabase behavior. Local checks should include a real saved existing exchange with
+a lost browser acknowledgement, newer drafts, rejected/failed/pending outcomes,
+close/reload retaining the lock, foreign/malformed history, and late responses after
+navigation/logout, alongside the unchanged New Chat receipt scenarios.
+
+
+## UI_10 — silent routine response-status checks
+
+Initial and resumed read-only response-history checks no longer insert a temporary
+Checking saved status banner or its Checking button. Existing status GETs, focus,
+visibility, online/restored-page triggers, serialization, cancellation polling and
+Send/Retry guards are unchanged. A routine read updates the existing check control
+without showing or replacing a banner; no empty placeholder is added.
+
+Actual progress, failed/unknown outcomes, cancellation, explicit Check status,
+Retry and draft recovery retain their notifications and controls. A failed status
+read still reports its error and keeps the existing guard; silence is not proof of
+success. Focused browser coverage delays real offline-fixture status replies to
+check initial/resume visibility, composer geometry, request counts and failure
+recovery across seven themes at 1648/1366/390/320px. Native Alt-Tab and final local
+browser acceptance remain necessary; unavailable browser runs must be NOT RUN.
+
+
+### Existing-chat recovery readiness
+
+`GET /conversation/<id>/recovery-readiness` uses the signed-in session and the
+existing `X-CSRF-Token` header. It checks ownership, pending user messages in
+the target chat, and unresolved regeneration or edit operations across the
+account using only scoped SELECTs. A successful response binds `user_id` and
+`conversation_id` as strings and reports `pending_send`, `unresolved_regeneration`,
+and `checked_at`. `blocked` means a known blocker was observed. Unreadable or
+inconsistent state returns `unavailable`. Responses are private and non-cacheable.
+
+`clear_of_known_blocks` describes the completed observations only. Separate
+queries do not share a database snapshot, and another request can start between
+or after them. The endpoint does not confirm delivery, stop a provider, or grant
+permission to send. Any future manual resume needs explicit risk acknowledgment
+and a second fresh check. Actual sends still use their existing server-side checks.
+This endpoint does not change any composer lock or the existing chat-page GET.
+
+After dismissing the interruption notice, **Resume chat** makes two fresh,
+identity-bound readiness checks with explicit user acknowledgment between them.
+Only then can the current tab clear its local uncertainty while keeping its
+draft. TARVX does not resend the interrupted message. Independent send guards
+still apply, and concurrent work may start after the last read.

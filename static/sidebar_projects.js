@@ -29,7 +29,7 @@ function sync(){
 }
 function toggle(kind,id){if(query)return;const before=list.scrollTop;preferences[kind][id]=!expanded(kind,id,kind==='projects'?Boolean(folders.querySelector('[data-sidebar-project="'+CSS.escape(id)+'"] [aria-current="page"]')):true);persist();sync();list.scrollTop=before;}
 list.addEventListener('click',event=>{const group=event.target.closest('[data-sidebar-toggle]'),project=event.target.closest('[data-project-toggle]');if(group)toggle('groups',group.dataset.sidebarToggle);else if(project)toggle('projects',project.dataset.projectToggle);});
-function notice(text){const top=list.scrollTop,status=$('sidebar-project-status');status.textContent=text;status.hidden=false;sync();list.scrollTop=top;ready=true;document.dispatchEvent(new Event('sidebar-projects-settled'));}
+function notice(text){const top=list.scrollTop,status=$('sidebar-project-status');status.textContent=text;status.hidden=false;window.tarvxProjectOrganization?.recovery(text);sync();list.scrollTop=top;ready=true;document.dispatchEvent(new Event('sidebar-projects-settled'));}
 function update(data){
  if(!Array.isArray(data.projects)||!Array.isArray(data.chats)){notice('Projects could not be refreshed. Existing chats remain available.');return;}
  overview=data;rebuilding=true;const top=list.scrollTop;

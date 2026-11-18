@@ -30,7 +30,9 @@ def text_field(value,limit,label):
 
 
 class WorkspaceService:
-    def __init__(self,enabled=False,client=None):self.enabled=enabled;self.client=client;self.activated=False
+    def __init__(self,enabled=False,client=None,project_delete_enabled=False):
+        self.enabled=enabled;self.client=client;self.activated=False
+        self.project_delete_enabled=project_delete_enabled
 
     @classmethod
     def configured(cls,environment,factory):
@@ -48,7 +50,7 @@ class WorkspaceService:
         except ValueError:return cls(True)
         if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:return cls(True)
         transport=httpx.Client(timeout=20.0,follow_redirects=False,trust_env=False,transport=httpx.HTTPTransport(retries=0,trust_env=False))
-        try:return cls(True,factory(url,key,options=ClientOptions(httpx_client=transport,auto_refresh_token=False,persist_session=False)))
+        try:return cls(True,factory(url,key,options=ClientOptions(httpx_client=transport,auto_refresh_token=False,persist_session=False)),project_delete_enabled=environment.get('TARVX_PROJECT_DELETE_ENABLED')=='1')
         except Exception:
             transport.close()
             return cls(True)

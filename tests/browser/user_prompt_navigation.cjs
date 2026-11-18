@@ -253,7 +253,7 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       assert.deepEqual(requestsBefore,[]);
     },{viewport:{width:320,height:700},reducedMotion:'reduce'});
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) {
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' right-edge centered controls fit at '+width+'px and sidebar/modal behavior stays independent',async(page)=>{
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);await fixture(page,4);await nav(page).waitFor();
         const before=await nav(page).boundingBox();
@@ -267,6 +267,18 @@ async function main() {
         const after=await nav(page).boundingBox();assert.ok(after&&Math.abs(after.y-before.y)<2,'controls must stay fixed during scrolling');
         const latest=await page.locator('#jump-to-latest').boundingBox();
         if(latest)assert.ok(after.x>=latest.x+latest.width||after.y>=latest.y+latest.height||after.y+after.height<=latest.y,'covers Jump to Latest');
+        const jump=page.locator('#jump-to-latest');await jump.waitFor();
+        const compact=await jump.evaluate(n=>{const s=getComputedStyle(n),v=getComputedStyle(n,'::before'),r=n.getBoundingClientRect();return {w:r.width,h:r.height,circleW:parseFloat(v.width),circleH:parseFloat(v.height),font:s.fontSize,bg:s.backgroundColor,pointer:v.pointerEvents};});
+        assert.equal(compact.w,44);assert.equal(compact.h,44);assert.equal(compact.circleW,36);assert.equal(compact.circleH,36);assert.equal(compact.font,'18px');assert.equal(compact.bg,'rgba(0, 0, 0, 0)');assert.equal(compact.pointer,'none');
+        assert.equal(await jump.getAttribute('title'),'Jump to latest message');assert.equal(await jump.getAttribute('aria-label'),'Jump to latest message');
+        await jump.focus();assert.equal(await jump.evaluate(n=>n===document.activeElement),true);assert.equal(await jump.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');
+        assert.equal(await jump.evaluate(n=>{const r=n.getBoundingClientRect();return document.elementFromPoint(r.x+1,r.y+22)===n;}),true,'transparent rim remains a hit target');
+        await page.locator('#tools-toggle').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        const centered=await jump.evaluate(n=>{const r=n.getBoundingClientRect(),c=document.querySelector('.chat').getBoundingClientRect();return Math.abs(r.x+r.width/2-c.x-c.width/2)<2;});assert.equal(centered,true);
+        await page.locator('#tools-close').click();await nav(page).waitFor();await jump.waitFor();
+        await jump.focus();await page.keyboard.press('Enter');await jump.waitFor({state:'hidden'});await position(page,1);await nav(page).waitFor();await jump.waitFor();
+        await jump.click({position:{x:1,y:22}});await jump.waitFor({state:'hidden'});await position(page,1);await nav(page).waitFor();
         if(width<700) {
           await page.locator('#sidebar-toggle').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
           await page.locator('#sidebar-close').click();await nav(page).waitFor();

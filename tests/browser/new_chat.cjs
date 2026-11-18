@@ -7,6 +7,24 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
+const STARTER_SNIPPETS=[
+  [
+    "Explain a topic",
+    "Explain [topic] in clear, simple terms, step by step, with an everyday example. The bracketed topic is an editable placeholder, not a real topic. If the topic is missing, ask only which topic I mean; otherwise explain it directly."
+  ],
+  [
+    "Help me code",
+    "Help me [write/debug/explain] code in [language or framework] for [task, code, or error]. The bracketed parts are editable placeholders, not answers. If essential details are missing, ask only for the missing information, especially the code and error message when debugging. Otherwise help immediately with a useful solution."
+  ],
+  [
+    "Compare options",
+    "Compare [option A] and [option B] on their features, strengths, weaknesses, trade-offs and best use cases. Recommend which is better depending on needs. These bracketed options are placeholders, not actual choices. If one or both options are missing, ask only for them; if both are filled, compare them immediately without asking their names again."
+  ],
+  [
+    "Create a plan",
+    "Create a practical [duration] plan to learn or achieve [topic or goal], with milestones, manageable steps and a realistic schedule. The bracketed parts are placeholders. If the duration or goal is missing, ask only for what is missing; otherwise give the plan directly."
+  ]
+];
 async function main() {
   let chromium;
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
@@ -56,13 +74,17 @@ async function main() {
       }
       await page.goto(base+'/new-chat');await page.waitForURL(base+'/');
     }
+    async function firstPlaceholder(input,prompt,slot) {
+      const selection=await input.evaluate(e=>({start:e.selectionStart,end:e.selectionEnd,text:e.value.slice(e.selectionStart,e.selectionEnd)}));
+      assert.deepEqual(selection,{start:prompt.indexOf(slot),end:prompt.indexOf(slot)+slot.length,text:slot});
+    }
     async function minimalRecovery(page) {
       const notice=page.locator('.recovery-notice');
       await notice.getByRole('button',{name:'Start fresh',exact:true}).waitFor();
-      assert.equal(await page.locator('.error-message').count(),1);
-      assert.equal(await notice.locator('strong').textContent(),'Message interrupted');
-      assert.equal(await notice.locator('p').first().textContent(),
-        'Your message may have been saved. Check Recent conversations before sending it again.');
+      assert.equal(await notice.count(),1);
+      assert.equal(await page.locator('.error-message').count(),0);
+      assert.match(await notice.locator('.recovery-compact-status').textContent(),/Send is locked/);
+      assert.equal(await notice.getByText(/Check Recent conversations/).count(),0);
       assert.deepEqual(await notice.getByRole('button').allTextContents(),['Start fresh']);
       assert.equal(await notice.locator('details').count(),0);
       for(const name of ['Refresh chat','Try again','Close','Check Recent']) {
@@ -73,7 +95,7 @@ async function main() {
     }
     async function fits(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page has horizontal overflow');
-      for(const selector of ['#prompt-form','#prompt-input','#model-selector','#fallback-settings-toggle','#send-button']) {
+      for(const selector of ['#prompt-form','#prompt-input','#model-selector','#send-button']) {
         const b=await page.locator(selector).boundingBox();
         assert.ok(b.x>=0&&b.x+b.width<=await page.evaluate(()=>innerWidth)+1,selector+' overflows');
       }
@@ -89,98 +111,25 @@ async function main() {
       assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area '+JSON.stringify(alignment));
       assert.ok(alignment.greetingBottom<=alignment.boxTop+1,'welcome text overlaps composer');
     }
-    for(const theme of ['dark','light','espresso','aqua','forest','plum']) {
-      for(const width of [390,320]) {
-        await scenario(theme+' empty composer at '+width+'px with model/fallback access',async(page,context)=>{
-          await open(page,context);
-          const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
-          const saved=await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
-          assert.equal(saved.status(),200);await page.goto(base+'/new-chat');
-          assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
-          assert.equal(await page.locator('.empty-state h2').textContent(),'What can I help you with?');
-          assert.equal(await page.locator('#model-description').isVisible(),false);
-          assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
-          assert.equal(await page.locator('#model-info-toggle').evaluate(e=>e.parentElement.className),'model-selector-group');
-          assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-label'),'About the selected model');
-          assert.equal(await page.locator('#model-selector').evaluate(e=>e.nextElementSibling.id),'model-info-toggle');
-          assert.equal(await page.locator('.model-selector-group').evaluate(e=>e.nextElementSibling.id),'fallback-settings-toggle');
-          assert.equal(await page.locator('#fallback-settings-toggle svg').getAttribute('stroke-width'),'1.8');
-          assert.equal(await page.locator('#fallback-settings-toggle').evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
-          assert.equal(await page.locator('.composer-hint').isVisible(),false);
-          assert.equal(await page.locator('.prompt-composer').evaluate(e=>e.firstElementChild.id),'prompt-input');
-          const input=await page.locator('#prompt-input').boundingBox(),picker=await page.locator('.model-picker').boundingBox();
-          assert.ok(input.y+input.height<=picker.y+1,'textarea is not the primary top row');
-          const info=await page.locator('#model-info-toggle').boundingBox();
-          const group=await page.locator('.model-selector-group').boundingBox();
-          assert.ok(info.x>=group.x&&info.x+info.width<=group.x+group.width+1,'info must stay attached to selector');
-          assert.ok(info.y>=group.y&&info.y+info.height<=group.y+group.height+1);
-          const inputField=page.locator('#prompt-input');
-          await inputField.evaluate(e=>e.blur());assert.equal(await inputField.evaluate(e=>getComputedStyle(e).boxShadow),'none');
-          const rest=await inputField.boundingBox();await inputField.focus();
-          assert.ok((await inputField.evaluate(e=>getComputedStyle(e).boxShadow)).includes('1px'));
-          assert.equal(await inputField.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
-          assert.deepEqual(await inputField.boundingBox(),rest,'focus must not resize the textarea');
-          await fits(page);await centeredComposer(page);
-          await page.locator('#model-info-toggle').focus();await page.keyboard.press('Enter');
-          assert.equal(await page.locator('#model-info-toggle').getAttribute('aria-expanded'),'true');
-          assert.equal(await page.locator('#model-description').isVisible(),true);
-          assert.ok((await page.locator('#model-description').textContent()).length>20);
-          await fits(page);
-          await page.keyboard.press('Space');assert.equal(await page.locator('#model-description').isVisible(),false);
-          const options=await page.locator('#model-selector option').evaluateAll(es=>es.map(e=>e.value));
-          const selected=await page.locator('#model-selector option').evaluateAll(es=>[...es].filter(e=>e.value.startsWith("gemini-")).sort((a,b)=>b.textContent.length-a.textContent.length)[0].value);await page.locator('#model-selector').selectOption(selected);
-          assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
-          assert.equal(await page.locator('#model-status').isVisible(),true);
-          await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
-          await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('');
-          await page.locator('#fallback-save').click();
-          assert.equal(await page.locator('#model-status').textContent(),'Fallback settings not saved.');
-          assert.equal(await page.locator('#model-status').isVisible(),true);
-          assert.ok((await page.locator('#fallback-status').textContent()).includes('Choose at least one'));
-          const backup=options.find(v=>v!==selected);
-          await page.locator('#fallback-first').selectOption(backup);await page.locator('#fallback-save').click();
-          assert.ok((await page.locator('#fallback-status').textContent()).includes('Settings ready'));
-          await page.locator('#model-availability-check').click();
-          await page.waitForFunction(()=>document.querySelector('#model-availability-results').textContent.includes('quota not checked'));
-          assert.equal(await page.locator('#model-availability-results').isVisible(),true);await fits(page);
-          await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),false);
-          assert.equal(await page.locator('#model-selector').inputValue(),selected);
-          assert.equal(await page.locator('#fallback-first').inputValue(),backup);
-        },{viewport:{width,height:844},reducedMotion:'reduce'});
-      }
+    for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366]) {
+      await scenario(theme+' compact composer and Tools settings '+width,async(page,context)=>{
+        await open(page,context);await page.locator('html').evaluate((n,t)=>n.dataset.theme=t,theme);
+        assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
+        assert.equal(await page.locator('#model-selector').isVisible(),true);await fits(page);
+        await page.locator('#model-info-toggle').click();assert.equal(await page.locator('#model-description').isVisible(),true);
+        await page.locator('#prompt-input').fill('Keep draft through global settings');
+        const height=await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight);
+        await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});
+        await page.getByRole('radio',{name:'Custom',exact:true}).check();await page.locator('#fallback-first').selectOption('');assert(await page.locator('#fallback-save').isDisabled());
+        assert.match(await page.locator('#fallback-status').innerText(),/Backup 1 is required/);
+        await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+        await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft through global settings');
+        assert.equal(await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight),height);await fits(page);
+        await page.reload();assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+        assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');
+      },{viewport:{width,height:844},reducedMotion:'reduce'});
     }
-    await scenario('desktop composer box centers below unchanged toolbar and groups model info',async(page,context)=>{
-      await open(page,context);
-      const toolbar=await page.locator('.chat-toolbar').boundingBox();
-      const greeting=await page.locator('.empty-state h2').boundingBox();
-      const composer=await page.locator('.prompt-composer').boundingBox();
-      await centeredComposer(page);
-      assert.ok(toolbar.y<=32,'toolbar moved from its normal top position');
-      assert.ok(composer.y+composer.height<768,'greeting and composer should remain comfortably visible');
-      const model=await page.locator('#model-selector').boundingBox(),fallback=await page.locator('#fallback-settings-toggle').boundingBox();
-      const group=await page.locator('.model-selector-group').boundingBox();
-      assert.ok(Math.abs(group.y-fallback.y)<3);assert.ok(fallback.x>=group.x+group.width);
-      const info=await page.locator('#model-info-toggle').boundingBox();
-      assert.ok(Math.abs(info.y-model.y)<3,'info must align with model selector');
-      await page.locator('#model-info-toggle').click();await fits(page);
-      await page.locator('#fallback-settings-toggle').click();await fits(page);
-    });
-    await scenario('short viewport keeps toolbar, expanded panels and Send reachable',async(page,context)=>{
-      await open(page,context);
-      const top=await page.locator('.chat-toolbar').boundingBox(),greeting=await page.locator('.empty-state').boundingBox();
-      assert.ok(greeting.y>=top.y+top.height,'greeting overlaps toolbar');
-      await page.locator('#model-info-toggle').click();
-      await page.locator('#fallback-settings-toggle').click();
-      await page.locator('#fallback-mode').selectOption('custom');await fits(page);
-      await page.locator('#prompt-input').fill('Synthetic short-window draft');
-      await page.locator('#send-button').scrollIntoViewIfNeeded();
-      const send=await page.locator('#send-button').boundingBox();
-      const toolbar=await page.locator('.chat-toolbar').boundingBox();
-      assert.ok(send.y>=toolbar.y+toolbar.height&&send.y+send.height<=360,'Send is clipped or hidden under toolbar');
-      assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic short-window draft');
-      await page.locator('#prompt-input').evaluate(e=>{e.setSelectionRange(0,9);});
-      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.selectionEnd-e.selectionStart),9);
-    },{viewport:{width:390,height:360},reducedMotion:'reduce'});
     await scenario('first real fake-backed send preserves compact composer without reload',async(page,context)=>{
       await open(page,context);await page.evaluate(()=>{window.syntheticDocumentMarker='same-document';});
       await page.locator('#model-info-toggle').click();
@@ -196,7 +145,7 @@ async function main() {
       assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
       assert.equal(await page.locator('#model-description').isVisible(),true);
       assert.equal(await page.locator('.composer-hint').isVisible(),false);
-      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
+      assert.equal(await page.locator('#fallback-settings-toggle').count(),0);
       assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
       const id=await page.locator('#conversation-id').inputValue();assert.ok(id);
       await page.reload();assert.equal(await page.locator('#conversation-id').inputValue(),id);
@@ -205,7 +154,7 @@ async function main() {
     for(const mode of ['failed','unknown','network','html']) {
       await scenario('first '+mode+' send keeps draft, busy lock and recovery',async(page,context)=>{
         await open(page,context);let calls=0,release,arrived;
-        const prompt=mode==='network'?'Explain how APIs work in simple terms, using an everyday example.':'Synthetic unsaved first prompt';
+        const prompt=mode==='network'?STARTER_SNIPPETS[0][1]:'Synthetic unsaved first prompt';
         const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
         await page.route(base+'/',async route=>{
           if(route.request().method()!=='POST')return route.continue();
@@ -217,7 +166,7 @@ async function main() {
           return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify(body)});
         });
         try {
-          if(mode==='network')await page.getByRole('button',{name:/^Explain a concept/}).click();
+          if(mode==='network')await page.getByRole('button',{name:/^Explain a topic/}).click();
           else await page.locator('#prompt-input').fill(prompt);
           await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});await started;
           assert.equal(calls,1);assert.equal(await page.locator('#send-button').isDisabled(),true);
@@ -225,7 +174,7 @@ async function main() {
           assert.equal(await page.locator('.empty-state').count(),0);
           assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
           assert.equal(await page.locator('#model-description').isVisible(),false);
-          release();await page.waitForSelector('.error-message');
+          release();await page.waitForSelector('.error-message, .recovery-notice');
           await page.waitForFunction(()=>document.querySelector('#loading').style.display==='none');
           assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           assert.equal(await page.locator('#model-selector').isDisabled(),false);
@@ -233,7 +182,7 @@ async function main() {
             assert.equal(await page.locator('.retry-button').count(),1);
             assert.equal(await page.locator('#send-button').isDisabled(),false);
           } else {
-            assert.equal(await page.locator('.error-message').count(),1);
+            assert.equal(await page.locator('.error-message').count(),0);
             await minimalRecovery(page);
             await page.reload();assert.equal(calls,1);
             assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
@@ -499,7 +448,7 @@ async function main() {
     });
 
     await scenario('known conversation IDs keep their recovery and confirmed first failures retain Retry',async(page,context)=>{
-      await open(page,context);let posts=0,unknown=true;
+      await open(page,context);await page.goto(base+'/?conversation_id=1');let posts=0,unknown=true;
       await page.route(base+'/',route=>{
         if(route.request().method()!=='POST')return route.continue();
         posts++;
@@ -538,39 +487,45 @@ async function main() {
       assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'grid');
       assert.notEqual(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
       assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
-      assert.equal(await page.locator('.fallback-label-compact').isVisible(),true);
+      assert.equal(await page.locator('#fallback-settings-toggle').count(),0);
     });
-    await scenario('four exact starter prompts fill and preserve drafts without sending',async(page,context)=>{
+    await scenario('four smart starter snippets select placeholders and preserve drafts without sending',async(page,context)=>{
       await open(page,context);
       const cards=page.locator('.starter-prompts button'), input=page.locator('#prompt-input');
       const send=page.locator('#send-button');
-      const expected=[
-        ['Explain a concept','Explain how APIs work in simple terms, using an everyday example.'],
-        ['Help with code','Help me debug a Python error. First ask me for the error message and relevant code.'],
-        ['Compare ideas',"Help me compare two approaches. Ask which options I'm considering, then explain the trade-offs."],
-        ['Plan my learning','Help me create a four-week learning plan. First ask which topic I want to study.']
-      ];
+      const expected=STARTER_SNIPPETS;
+      const firstSlots=['[topic]','[write/debug/explain]','[option A]','[duration]'];
+      await input.evaluate(e=>{window.starterInputEvents=0;e.addEventListener('input',()=>window.starterInputEvents++);});
       let posts=0;const native=[];
       page.on('dialog',d=>{native.push(d.type());return d.dismiss();});
       const confirmation=page.getByRole('dialog',{name:'Replace draft?'});
       page.on('request',r=>{if(r.method()==='POST')posts++;});
       assert.equal(await cards.count(),4);
+      assert.deepEqual(await cards.locator('strong').allTextContents(),expected.map(([label])=>label));
+      assert.deepEqual(await cards.locator('.starter-card-copy > span').allTextContents(),['Understand anything, step by step','Write, explain or debug code','Explore differences and trade-offs','Build a practical learning roadmap']);
+      assert.equal(await cards.locator('svg[aria-hidden="true"]').count(),4);
       const model=await page.locator('#model-selector').inputValue();
       const fallback=await page.locator('#fallback-mode').inputValue();
       for (const [i,[label,prompt]] of expected.entries()) {
+        assert.match(prompt,/placeholder/);assert.match(prompt,/If .*missing/);
+        assert.match(prompt,/otherwise|if both are filled/i);
+        assert.equal((prompt.match(/\[[^\]]+\]/g)||[]).length,[1,3,2,2][i]);
         const card=page.getByRole('button',{name:new RegExp('^'+label)});
         assert.equal(await card.getAttribute('type'),'button');
         if(i===0){await card.focus();await page.keyboard.press('Enter');}
         else await card.click();
         assert.equal(await input.inputValue(),prompt);
+        await firstPlaceholder(input,prompt,firstSlots[i]);
         assert.equal(await input.evaluate(e=>e===document.activeElement),true);
         assert.equal(await send.isEnabled(),true);
         assert.equal(await confirmation.isVisible(),false);
       }
-      await page.reload();assert.equal(await input.inputValue(),expected[3][1]);
+      assert.equal(await page.evaluate(()=>window.starterInputEvents),4);
+      await page.reload();assert.equal(await input.inputValue(),'');
       await cards.first().click();assert.equal(await input.inputValue(),expected[0][1]);
-      // Clicking an identical suggestion shouldn't confirm.
-      await cards.first().click();
+      // Clicking an identical suggestion does not duplicate or confirm, and reselects its first slot.
+      await cards.first().click();await firstPlaceholder(input,expected[0][1],firstSlots[0]);
+      assert.equal(await input.inputValue(),expected[0][1]);
       assert.equal(await input.evaluate(e=>e===document.activeElement),true);
       const edited=expected[0][1]+' ';
       await input.fill(edited);
@@ -589,11 +544,13 @@ async function main() {
       await cards.first().click();
       await confirmation.getByRole('button',{name:'Replace'}).click();
       await page.waitForFunction(value=>document.querySelector('#prompt-input').value===value,expected[0][1]);
+      await firstPlaceholder(input,expected[0][1],firstSlots[0]);
       assert.deepEqual(native,[]);
       assert.equal(await page.locator('#model-selector').inputValue(),model);
       assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
       await page.goto(base+'/?conversation_id=1');assert.equal(await cards.count(),0);
-      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),expected[0][1]);
+      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+      await cards.first().click();
       assert.equal(await page.locator('#conversation-id').inputValue(),'');
       assert.equal(await page.locator('.message').count(),0);
       assert.equal(posts,0);
@@ -604,6 +561,161 @@ async function main() {
       assert.equal(await input.inputValue(),'');
       assert.equal(await page.locator('.user-message p').textContent(),expected[0][1]);
       await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+    });
+
+    await scenario('typing replaces the selected slot, preserves remaining fields and protects partially edited snippets',async(page,context)=>{
+      await open(page,context);const cards=page.locator('.starter-prompts button'),input=page.locator('#prompt-input');
+      let posts=0;page.on('request',r=>{if(r.method()==='POST')posts++;});
+      const replacements=['photosynthesis','debug','SQLite','six weeks'];
+      const slots=['[topic]','[write/debug/explain]','[option A]','[duration]'];
+      for(let i=0;i<4;i++){
+        await input.fill('');await cards.nth(i).click();await firstPlaceholder(input,STARTER_SNIPPETS[i][1],slots[i]);
+        await page.keyboard.insertText(replacements[i]);
+        const edited=STARTER_SNIPPETS[i][1].replace(slots[i],replacements[i]);
+        assert.equal(await input.inputValue(),edited);
+        const remaining=edited.match(/\[[^\]]+\]/g)||[];assert.equal(remaining.length,[0,2,1,1][i]);
+        await cards.nth((i+1)%4).click();const confirm=page.getByRole('dialog',{name:'Replace draft?'});
+        await confirm.waitFor();await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+        assert.equal(await input.inputValue(),edited);await page.reload();assert.equal(await input.inputValue(),edited);
+      }
+      assert.equal(posts,0);assert.equal(await page.locator('#conversation-id').inputValue(),'');
+    });
+    await scenario('late replacement confirmation never overwrites a newer draft',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      await input.fill('Earlier draft');await page.locator('.starter-prompts button').first().click();
+      const confirm=page.getByRole('dialog',{name:'Replace draft?'});await confirm.waitFor();
+      const newer='  Newer draft\nkeep every byte.  ';
+      await input.evaluate((e,value)=>{e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));},newer);
+      await confirm.getByRole('button',{name:'Replace',exact:true}).click();await confirm.waitFor({state:'hidden'});
+      assert.equal(await input.inputValue(),newer);await page.reload();assert.equal(await input.inputValue(),newer);
+    });
+    await scenario('unsupported native selection keeps the snippet editable and focused',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      await input.evaluate(e=>{e.setSelectionRange=()=>{throw Error('Synthetic selection unsupported');};});
+      await page.locator('.starter-prompts button').first().click();
+      assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+    });
+    for(const complete of [false,true])await scenario((complete?'filled':'partially unfilled')+' comparison keeps normal keyboard editing and manual Send',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input');
+      let posts=0;page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.getByRole('button',{name:/^Compare options/}).click();
+      await firstPlaceholder(input,STARTER_SNIPPETS[2][1],'[option A]');await page.keyboard.insertText('SQLite');
+      let expected=STARTER_SNIPPETS[2][1].replace('[option A]','SQLite');
+      assert.equal(await input.inputValue(),expected);assert(expected.includes('[option B]'));
+      assert.match(expected,/If one or both options are missing, ask only for them/);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);assert.equal(posts,0);
+      if(complete){
+        await input.evaluate(e=>{const start=e.value.indexOf('[option B]');e.setSelectionRange(start,start+'[option B]'.length);});
+        await page.keyboard.insertText('PostgreSQL');expected=expected.replace('[option B]','PostgreSQL');
+        assert.equal(await input.inputValue(),expected);assert(!expected.match(/\[[^\]]+\]/));
+        assert.match(expected,/if both are filled, compare them immediately without asking their names again/);
+        await input.press('Tab');assert.notEqual(await page.evaluate(()=>document.activeElement.id),'prompt-input');
+        assert.equal(await input.inputValue(),expected);await input.focus();
+        await input.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));
+        await input.press('Shift+Enter');assert.equal(await input.inputValue(),expected+'\n');
+        assert.equal(posts,0);assert.equal(await page.locator('.message').count(),0);
+      }
+      await input.press('Enter');await page.getByText('browser reply',{exact:true}).waitFor();
+      assert.equal(posts,1);assert.equal(await page.locator('.user-message p').textContent(),expected);
+    });
+
+    await scenario('identical authored starter and edit-return-to-template remain durable',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input'),cards=page.locator('.starter-prompts button');
+      await input.fill(STARTER_SNIPPETS[0][1]);await page.reload();
+      assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      await cards.first().click();
+      await page.getByRole('dialog',{name:'Replace draft?'}).getByRole('button',{name:'Replace',exact:true}).click();
+      await input.press('End');await input.press('Space');await input.press('Backspace');
+      await page.reload();assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      await cards.last().click();assert.equal(await page.getByRole('dialog',{name:'Replace draft?'}).isVisible(),true);
+    });
+    await scenario('no-op storage blocks first generation before dispatch',async(page,context)=>{
+      await open(page,context);let posts=0;
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.evaluate(()=>{Storage.prototype.setItem=function(){};});
+      await page.locator('#prompt-input').fill('Keep this unprotected draft');
+      await page.locator('#prompt-form').evaluate(f=>f.requestSubmit());
+      await page.waitForTimeout(250);
+      assert.equal(posts,0);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this unprotected draft');
+      assert.equal(await page.locator('.chat-send-error').isVisible(),true);
+    });
+    await scenario('five second alert disappears once while submitted snippet stays locked and durable',async(page,context)=>{
+      await open(page,context);await page.clock.install({time:new Date('2026-11-18T00:00:00Z')});
+      await page.clock.pauseAt(new Date('2026-11-18T00:00:01Z'));let posts=0;
+      await page.route(base+'/chat/new-request-status?*',r=>r.fulfill({json:{state:'pending'}}));
+      await page.route(base+'/',r=>{
+        if(r.request().method()!=='POST')return r.continue();posts++;return r.abort();
+      });
+      await page.locator('.starter-prompts button').first().click();
+      await page.locator('#prompt-input').press('Enter');await minimalRecovery(page);
+      assert.equal(await page.locator('.recovery-alert').count(),1);
+      await page.clock.fastForward(4900);assert.equal(await page.locator('.recovery-alert').count(),1);
+      await page.clock.fastForward(300);assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')));
+      assert.equal(record.submitted,STARTER_SNIPPETS[0][1]);assert.equal(record.unknown,true);
+      assert.match(record.requestId,/^[0-9a-f-]{36}$/);assert.equal(record.notificationShown,true);
+      await page.reload();await minimalRecovery(page);assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.equal(await page.locator('#prompt-input').inputValue(),STARTER_SNIPPETS[0][1]);
+      assert.equal(posts,1);
+    });
+    for(const newer of [false,true])await scenario('lost first response recovers exact receipt '+(newer?'with newer draft':'without newer draft'),async(page,context)=>{
+      await open(page,context);let posts=0,saved,rid,arrived,release;
+      const started=new Promise(r=>{arrived=r;}),gate=new Promise(r=>{release=r;});
+      await page.route(base+'/chat/new-request-status?*',r=>{
+        assert.equal(new URL(r.request().url()).searchParams.get('request_id'),rid);
+        return r.fulfill({json:saved?{state:'saved',conversation_id:String(saved.conversation_id),prompt_id:String(saved.user_message_id),view:'active'}:{state:'not_found'}});
+      });
+      await page.route(base+'/',async route=>{
+        if(route.request().method()!=='POST')return route.continue();posts++;
+        // Read the protected browser receipt; the Python tests separately exercise the real status endpoint.
+        rid=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')).requestId);
+        const response=await route.fetch();saved=await response.json();assert.equal(saved.outcome,'saved');
+        arrived();await gate;try {await route.abort();} catch (_) {}
+      });
+      try {
+        const input=page.locator('#prompt-input');await input.fill('One durable first request');await input.press('Enter');await started;
+        if(newer)await input.fill('Independent newer draft');
+        await page.reload();release();
+        if(newer){
+          const link=page.getByRole('link',{name:'Open saved conversation',exact:true});await link.waitFor();
+          assert.equal(await input.inputValue(),'Independent newer draft');
+          assert.equal(await page.locator('#conversation-id').inputValue(),'');
+          await page.reload();await link.waitFor();assert.equal(await input.inputValue(),'Independent newer draft');
+          await link.click();
+        }
+        await page.waitForURL(u=>u.searchParams.get('conversation_id')===String(saved.conversation_id));
+        assert.equal(await page.locator('.user-message p').textContent(),'One durable first request');
+        assert.equal(posts,1);
+      } finally {release();}
+    });
+    await scenario('late read-only status cannot override explicit Start fresh',async(page,context)=>{
+      await open(page,context);let entered,release;const started=new Promise(r=>{entered=r;}),gate=new Promise(r=>{release=r;});
+      await page.route(base+'/',r=>r.request().method()==='POST'?r.abort():r.continue());
+      await page.route(base+'/chat/new-request-status?*',async r=>{
+        entered();await gate;try {await r.fulfill({json:{state:'saved',conversation_id:'1',prompt_id:'1',view:'active'}});} catch (_) {}
+      });
+      try {
+        await page.locator('#prompt-input').fill('Abandon only local recovery');await page.locator('#prompt-input').press('Enter');
+        await started;await page.getByRole('button',{name:'Start fresh',exact:true}).click();
+        await Promise.all([page.waitForEvent('load'),page.getByRole('dialog',{name:'Start fresh?'}).getByRole('button',{name:'Start fresh',exact:true}).click()]);
+        release();await page.waitForTimeout(100);
+        assert.equal(await page.locator('#conversation-id').inputValue(),'');assert.equal(await page.locator('#prompt-input').inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice,.recovery-verified').count(),0);
+      } finally {release();}
+    });
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])await scenario(theme+' compact recovery keeps lock at all viewport widths',async(page,context)=>{
+      await open(page,context);const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
+      await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({id:'',text:'Legacy protected draft',submitted:'Legacy protected draft',unknown:true,notificationShown:true})));
+      for(const [width,height] of [[320,640],[390,360],[1366,768],[1648,900]]){
+        await page.setViewportSize({width,height});await page.goto(base+'/new-chat');await minimalRecovery(page);await fits(page);
+        const fresh=page.getByRole('button',{name:'Start fresh',exact:true});await fresh.focus();
+        assert.equal(await fresh.evaluate(e=>e===document.activeElement),true);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+      }
     });
 
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
@@ -625,12 +737,15 @@ async function main() {
           assert.equal(await account.getAttribute('aria-expanded'),'false');
           assert.equal(await dialog.getByRole('button',{name:'Close'}).evaluate(e=>e===document.activeElement),true);
         };
-        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844]]) {
+        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844],[320,844]]) {
           await page.setViewportSize({width,height});
           await page.goto(base+'/new-chat');
           assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
           const cards=page.locator('.starter-prompts button');
           assert.equal(await cards.count(),4);
+          const positions=await cards.evaluateAll(ns=>ns.map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+          if(width>480){assert(Math.abs(positions[0].y-positions[1].y)<=1);assert(positions[2].y>positions[0].y);}
+          else{assert(positions.every(p=>Math.abs(p.x-positions[0].x)<=1));assert(positions[1].y>positions[0].y);}
           const cardBounds=await cards.evaluateAll(es=>es.map(e=>[e.getBoundingClientRect().left,e.getBoundingClientRect().right,e.scrollWidth,e.clientWidth]));
           const composer=await page.locator('#prompt-form').boundingBox();
           for(const [left,right,scrollWidth,clientWidth] of cardBounds) {
@@ -657,7 +772,9 @@ async function main() {
           await confirm.waitFor({state:'hidden'});
           await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
           assert.equal(await input.inputValue(),'Synthetic theme draft');
-          await input.fill('');
+          await input.fill('');await cards.nth(1).click();
+          assert.equal(await input.inputValue(),STARTER_SNIPPETS[1][1]);await firstPlaceholder(input,STARTER_SNIPPETS[1][1],'[write/debug/explain]');
+          await fits(page);await input.fill('');
           if(width<700)await page.locator('#sidebar-toggle').click();
           await openHelp();
           const box=await dialog.boundingBox();

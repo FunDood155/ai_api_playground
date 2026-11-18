@@ -101,21 +101,22 @@
             if (ui.has(message)) {
                 const existing = ui.get(message).button;
                 // Restore only a replaced action container; never reorder a live row.
-                if (existing.parentElement !== actions) actions.append(existing);
+                if (existing.parentElement !== actions) actions.insertBefore(existing,actions.querySelector('.regeneration-controls'));
                 continue;
             }
             const button = document.createElement('button'); button.type = 'button'; button.className = 'read-aloud-button';
-            button.setAttribute('aria-label','Read aloud'); button.title = 'Read aloud with Groq Orpheus (English; limited length and quota)';
+            button.setAttribute('aria-label','Read Aloud'); button.title = 'Read Aloud';
+            button.setAttribute('aria-description','Groq Orpheus speech is English, with limited length and quota.');
             const icon = document.createElementNS('http://www.w3.org/2000/svg','svg');
             icon.setAttribute('width','14');icon.setAttribute('height','14');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
             const path = document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M3 9h4l5-4v14l-5-4H3z M16 8q5 4 0 8 M19 5q8 7 0 14');
             path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');icon.append(path);
-            button.append(icon, document.createTextNode(' Read aloud'));
+            icon.setAttribute('focusable','false');button.append(icon);
             const panel = document.createElement('div'); panel.className = 'read-aloud-panel'; panel.hidden = true;
             const status = document.createElement('span'); status.className = 'read-aloud-status'; status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
             const pause = document.createElement('button'); pause.type = 'button'; pause.textContent = 'Pause'; pause.hidden = true;
             const stopButton = document.createElement('button'); stopButton.type = 'button'; stopButton.textContent = 'Stop'; stopButton.hidden = true;
-            panel.append(status,pause,stopButton); actions.append(button); message.append(panel);
+            panel.append(status,pause,stopButton); actions.insertBefore(button,actions.querySelector('.regeneration-controls')); message.append(panel);
             const view = {button,panel,status,pause,stop:stopButton}; ui.set(message,view);
             button.addEventListener('click',()=>start(message,view));
             stopButton.addEventListener('click',()=>{ if (active?.message === message) stop(); });

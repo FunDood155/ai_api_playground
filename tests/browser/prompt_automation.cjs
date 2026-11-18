@@ -60,7 +60,7 @@ async function main() {
       const response=await page.evaluate(async data=>(await fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).status,
         {quick_prompts:quick,auto_repeat:{prompt,count,retry_once:retry}});
       assert.equal(response,200);await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
-      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
     }
     async function saved(route,extra={}) {
@@ -77,6 +77,22 @@ async function main() {
       });return posts;
     }
     async function statusIs(page,text) { await page.waitForFunction(s=>document.querySelector('#auto-repeat-status').textContent.startsWith(s),text); }
+    await scenario('Auto Repeat close keeps staged edits until an explicit choice',async page=>{
+      await login(page);await config(page,{prompt:'Saved Auto Repeat prompt'});
+      const field=page.locator('#auto-repeat-prompt');
+      await field.fill('Staged Auto Repeat prompt');
+      await page.locator('#tools-close').click();
+      const dialog=page.getByRole('dialog',{name:'Unsaved Auto Repeat settings'});
+      await dialog.getByRole('button',{name:'Keep editing'}).click();
+      assert.equal(await field.inputValue(),'Staged Auto Repeat prompt');
+      await page.locator('#tools-close').click();
+      await dialog.getByRole('button',{name:'Discard changes'}).click();
+      await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+      assert.equal(await field.inputValue(),'Saved Auto Repeat prompt');
+      await page.locator('#tools-toggle').click();
+      await page.locator('#tools-auto-section summary').click();
+      assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),false);
+    });
     await scenario('Quick Prompt CRUD persists five MCQ labels, sends once and preserves draft',async page=>{
       await login(page);await config(page,{quick:[]});
       for(const label of ['A','B','C','D','Next']) {
@@ -94,21 +110,21 @@ async function main() {
       await page.locator('.quick-delete').last().click();await page.waitForFunction(()=>document.querySelectorAll('.quick-send').length===4);
       await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();assert.equal(await page.locator('.quick-send').first().textContent(),'Edited');
     });
-    for(const theme of ['tarvx','light']) for(const width of [1366,320,390]) {
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' Tools layout, overlay focus, ESC/backdrop and independent sidebar at '+width,async page=>{
         await login(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
         assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         const before=await page.locator('.chat-main').boundingBox();await page.locator('#tools-toggle').click();
-        const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);
+        const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);assert.equal(panel.width,Math.min(380,width-20));
         assert.equal(await page.locator('#user-prompt-navigation').isVisible(),false);
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-open-'+width+'.png')});
-        await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+        await page.locator('#tools-auto-section').locator('summary').click();
         await page.locator('#auto-repeat-start').scrollIntoViewIfNeeded();
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-auto-'+width+'.png')});
         await page.locator('#tools-close').click();await page.locator('#tools-toggle').click();
         if(width>=1200) {
-          const after=await page.locator('.chat-main').boundingBox();assert(after.width<before.width);
+          const after=await page.locator('.chat-main').boundingBox();assert(Math.abs(before.width-after.width-panel.width)<1);assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),panel.width);
           await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
           await page.locator('#tools-close').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         } else {
@@ -185,7 +201,7 @@ async function main() {
       await page.locator('#auto-repeat-stop').click();await saved(held);await statusIs(page,'Stopped');assert.equal(await page.locator('#prompt-input').inputValue(),'Editable draft');
     });
     await scenario('New Chat stages, binds only to confirmed saved first chat, then Smart Starts',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-count').fill('1');await page.locator('#auto-repeat-save').click();
       await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
@@ -253,7 +269,7 @@ async function main() {
       cookies=null;
     });
     await scenario('New Chat config save failure after original reply prevents automated sends',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-sidebar details').nth(1).locator('summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section').locator('summary').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-save').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       let held;const posts=await mockPosts(page,async route=>{held=route;});await page.route('**/conversation/987653/tools',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Setup required"}'}));
       await page.locator('#prompt-input').fill('First');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);

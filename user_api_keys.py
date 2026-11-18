@@ -161,8 +161,8 @@ class KeySnapshot:
     def eligible(self):
         return [m for m in AUTO_BACKUP_ORDER if self.usable(model_provider(m))]
 
-    def order(self, primary, mode='auto', backups=None):
-        return resolve_model_attempts(primary, mode, backups, self.eligible)
+    def order(self, primary, mode='auto', backups=None, max_attempts=3):
+        return resolve_model_attempts(primary, mode, backups, self.eligible, max_attempts)
 
     def client(self, provider):
         if not self.usable(provider):

@@ -1,8 +1,9 @@
 """Version reads and the owned HTTP interface for regeneration."""
+import os
 from time import perf_counter
 from uuid import UUID
 
-from flask import jsonify, request, session
+from flask import current_app, g, jsonify, request, session
 from postgrest.exceptions import APIError
 
 from dashboard_metrics import attempts_for, fetch_pages, in_window, usage_for
@@ -10,6 +11,7 @@ from model_fallback import (
     DEFAULT_GEMINI_MODEL, MODEL_CATALOG, model_provider, FALLBACK_MODES, ModelAttemptsFailed, resolve_model_attempts, run_model_fallback, safe_usage_metadata,
 )
 from security_controls import valid_csrf
+from regeneration_lifetime import RegenerationLifetime
 
 EFFECTIVE_MESSAGES = "tarvx_effective_messages"
 REQUESTS = "tarvx_regenerations"
@@ -177,6 +179,10 @@ def request_uuid(value):
 
 
 def install_regeneration_routes(app, database, provider_chat, capture_preferences=None, attempt_resolver=resolve_model_attempts):
+    # Staged rollout: legacy behavior remains the default until operator review.
+    # Enabled + missing/failed contract is fail-closed; never downgrade a claimed v1 operation.
+    lifetime_enabled = os.environ.get("TARVX_REGEN_LIFETIME_ENABLED", "0") == "1"
+
     def rpc(name, **params):
         data = database().rpc("tarvx_regen_" + name, params).execute().data
         if not isinstance(data, dict):
@@ -196,7 +202,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             "duplicate": (409, "This request has already been received. Check status."),
             "changed": (409, "The previous request has changed. Check status before retrying."),
             "unknown": (503, "The outcome is unclear. Check saved status before trying again."),
-            "failed": (502, "Gemini could not generate another response. Your saved answer is unchanged."),
+            "failed": (502, "The selected models could not generate another response. Your saved answer is unchanged."),
             "superseded": (409, "This request was superseded. Check saved status."),
         }
         if state in errors:
@@ -219,7 +225,9 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         except ValueError:
             return jsonify(error="Invalid request ID."), 400
         try:
-            state = rpc("status", uid=uid, cid=conversation_id)
+            state = rpc("lifetime_status" if lifetime_enabled else "status", uid=uid, cid=conversation_id)
+            # Capability is advertised only after the selected database protocol responds.
+            state["lifetime_protocol"] = 1 if lifetime_enabled else 0
             if state["state"] != "ready":
                 return reply(state)
             rows = read_versions(database(), uid, conversation_id)
@@ -296,14 +304,19 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             owned = database().table("conversations").select("model_id, fallback_mode, fallback_models").eq("id", conversation_id).eq("user_id", uid).execute().data
             if not owned:
                 return jsonify(error="Conversation not found."), 404
-            resolve_model_attempts(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
-                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
-            mixed_backups = owned[0].get("fallback_mode") == "custom" and any(
-                model_provider(mid) != "gemini" for mid in (owned[0].get("fallback_models") or []))
-            if model_provider(owned[0].get("model_id")) in {"groq", "openrouter"} or mixed_backups:
-                return jsonify(error="Regeneration and Save & Resend are Gemini-only in this version. Choose Gemini primary and backups first."), 409
-            attempt_resolver(owned[0].get("model_id") or DEFAULT_GEMINI_MODEL,
-                owned[0].get("fallback_mode") or "auto", owned[0].get("fallback_models"))
+            from global_routing import RoutingError
+            service=current_app.extensions['global_routing']
+            route, route_keys, global_order=service.current(uid)
+            if not lifetime_enabled and (any(model_provider(mid) != 'gemini' for mid in global_order)
+                                         or (route['mode'] != 'off' and route['max_attempts'] > 3)):
+                return jsonify(error='Regeneration lifecycle activation is required for this saved route. Verify UI_12A and enable TARVX_REGEN_LIFETIME_ENABLED privately before retrying.'),409
+            if type(data.get('routing_revision')) is not int or data['routing_revision']!=route['revision'] or data.get('credential_revision')!=route_keys.revision:
+                return jsonify(error='Global model or key settings changed. Reload and review before regenerating.'),409
+            if data.get('confirmed_models') != global_order:
+                return jsonify(error='Review the exact saved recipient order before regenerating or resending.'),409
+            if data.get('workspace_grant') or data.get('workspace_expected'):
+                return jsonify(error='One-send Dropbox files cannot be reused by Regenerate or Save & Resend. Select and consent to the file in a new manual send.'),409
+            g.routing_snapshot,g.routing_key_revision=route,route_keys.revision
         except Exception:
             return unavailable()
         try:
@@ -325,6 +338,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             revision = None if data.get("revision_id") is None else request_uuid(data["revision_id"])
         except ValueError:
             return jsonify(error="Invalid revision ID."), 400
+        lifetime = RegenerationLifetime(rpc, uid, conversation_id, aid, rid, route, route_keys.revision) if lifetime_enabled else None
         try:
             if capture_preferences is not None:
                 capture_preferences()
@@ -334,7 +348,11 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 if aid is None:
                     return reply({"state": "missing"})
             params = dict(uid=uid, cid=conversation_id, aid=aid, rid=rid, replace_id=replace)
-            if editing or "revision_id" in data:
+            if lifetime:
+                lifetime.identity['aid'] = aid
+                result = lifetime.claim(params, global_order, edited=edited, revision=revision,
+                                        check_revision=editing or "revision_id" in data)
+            elif editing or "revision_id" in data:
                 result = rpc("exchange_claim", **params, edited=edited,
                              expected_revision=revision, check_revision=True)
             else:
@@ -347,38 +365,46 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         payload = {}
         observed = []
         try:
-            config = database().table("conversations").select("model_id,fallback_mode,fallback_models").eq(
-                "id", conversation_id).eq("user_id", uid).execute().data[0]
             prompt = result.get("prompt")
             if prompt is None:  # Pre-upgrade Feature 6 RPC
                 prompt = database().table("messages").select("content").eq(
                     "id", result["prompt_id"]).eq("conversation_id", conversation_id).execute().data[0]["content"]
-            preferred = config.get("model_id")
-            mode = config.get("fallback_mode")
-            order = attempt_resolver(
-                preferred if preferred in MODEL_CATALOG else DEFAULT_GEMINI_MODEL,
-                mode if mode in FALLBACK_MODES else "auto", config.get("fallback_models"),
-            )
+            order = global_order
             payload["ai_preferred_model_id"] = order[0]
 
             def invoke(model):
-                chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
+                if not lifetime:
+                    chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
                 start = perf_counter()
+                dispatched = False
                 try:
+                    service.verify(uid,route,route_keys.revision)
+                    if lifetime:
+                        lifetime.begin(model)
+                        chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
+                        service.verify(uid,route,route_keys.revision)
+                    dispatched = True
                     response = chat.send_message(prompt)
                 except Exception as error:
                     code = getattr(error, "code", None)
-                    observed.append({"model_id": model, "result": "error" if isinstance(code, int) else "unknown",
-                                     "status_code": code if isinstance(code, int) else None,
-                                     "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    if not lifetime or dispatched:
+                        observed.append({"model_id": model, "result": "error" if isinstance(code, int) else "unknown",
+                                         "status_code": code if isinstance(code, int) else None,
+                                         "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    if lifetime and lifetime.ticket is not None:
+                        lifetime.returned(uncertain=not isinstance(code, int))
                     raise
                 payload["ai_model_id"] = model
                 payload["ai_model_usage"] = safe_usage_metadata(response)
                 version = getattr(response, "model_version", None)
                 payload["ai_model_version"] = str(version) if version is not None else None
+                if lifetime:
+                    observed.append({"model_id": model, "result": "success", "status_code": None,
+                                     "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    lifetime.returned()
                 return response
 
-            response, _, attempts = run_model_fallback(order, invoke)
+            response, _, attempts = run_model_fallback(order, invoke, route['max_attempts'])
             payload.update(content=response.text, ai_model_attempts=attempts)
             outcome = "saved"
         except ModelAttemptsFailed as error:
@@ -390,11 +416,11 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             outcome = "unknown" if observed else "failed"
 
         try:
-            return reply(rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+            return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
         except Exception:
             # Only retry the idempotent database finalization, never the provider.
             try:
-                return reply(rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+                return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
             except Exception:
                 return reply({"state": "unknown"})
 

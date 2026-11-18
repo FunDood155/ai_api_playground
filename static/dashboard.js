@@ -562,3 +562,92 @@ document.querySelectorAll('.dashboard button[data-loading-label]').forEach(funct
 });
 
 document.addEventListener('tarvx-key-settings-changed',()=>{const form=document.querySelector('#profile-preferences form');if(!form)return;form.inert=true;const n=document.createElement('p');n.textContent='Key settings changed. Reload Profile to review current model preferences; existing records are unchanged.';document.getElementById('profile-preferences').append(n);});
+
+/* ADMIN_03: display existing authorized aggregates only. No queries or storage. */
+function renderAdminCharts() {
+    const payload = document.getElementById('admin-chart-data');
+    if (!payload) return;
+    let data;
+    try { data = JSON.parse(payload.textContent); } catch (_) { data = null; }
+    function render(id, raw, series, weekly) {
+        const svg = document.getElementById(id);
+        const readout = document.getElementById(weekly ? 'admin-weekly-readout' : 'admin-daily-readout');
+        if (!svg || !readout) return;
+        svg.textContent='';
+        svg.setAttribute('hidden','');
+        try {
+            const monthly = !weekly && data && data.period === 'monthly';
+            if (!Array.isArray(raw) || raw.length > (weekly ? 8 : monthly ? 600 : 30)) throw Error('Unavailable series');
+            const rows = raw.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+            const seen = new Set();
+            for (const row of rows) {
+                if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || seen.has(row.date) ||
+                    (weekly && !/^\d{4}-\d{2}-\d{2}$/.test(row.end)) ||
+                    series.some(s => !Number.isSafeInteger(row[s.key]) || row[s.key] < 0)) throw Error('Unavailable point');
+                seen.add(row.date);
+            }
+            if (!rows.length) {
+                readout.textContent = 'No recorded activity data for this period. View detailed activity for the available records.';
+                return;
+            }
+            const compact = window.matchMedia('(max-width:700px)').matches;
+            const width = compact ? 320 : 600;
+            const left=42, right=width-20, top=14, bottom=176;
+            const maximum = Math.max(...rows.flatMap(row => series.map(s => row[s.key])));
+            const rough = Math.max(1, maximum / 4);
+            const magnitude = Math.pow(10, Math.floor(Math.log10(rough)));
+            const step = [1,2,5,10].find(n => n * magnitude >= rough) * magnitude;
+            const limit = step * 4;
+            const x = i => rows.length === 1 ? (left+right)/2 : left + (right-left)*i/(rows.length-1);
+            const y = value => bottom - (bottom-top)*value/limit;
+            svg.textContent = '';
+            svg.setAttribute('viewBox','0 0 '+width+' 220');
+            svg.setAttribute('role','group');
+            svg.setAttribute('aria-label',weekly ? 'Weekly distinct active users, Monday–Sunday UTC' : monthly ? 'Monthly prompts and AI responses, UTC' : 'Daily prompts and AI responses, UTC');
+            for (let i=0;i<=4;i++) {
+                const yy=y(i*step);
+                svg.appendChild(svgElement('line',{x1:left,x2:right,y1:yy,y2:yy,class:'admin-chart-gridline'}));
+                const label=svgElement('text',{x:left-9,y:yy+4,'text-anchor':'end',class:'admin-chart-label'});
+                label.textContent=String(i*step); svg.appendChild(label);
+            }
+            const labelCount = Math.min(compact ? 3 : 4,rows.length);
+            for(let i=0;i<labelCount;i++) {
+                const index=Math.round(i*(rows.length-1)/Math.max(1,labelCount-1));
+                const label=svgElement('text',{x:x(index),y:208,'text-anchor':i===0?'start':i===labelCount-1?'end':'middle',class:'admin-chart-label'});
+                label.textContent=monthly ? rows[index].date.slice(0,7) : rows[index].date.slice(5); svg.appendChild(label);
+            }
+            const description = (row,s) => (weekly ? row.date+' – '+row.end : monthly ? row.date.slice(0,7) : row.date)+' UTC: '+row[s.key]+' '+s.label;
+            series.forEach(s => {
+                if (!weekly) {
+                    const line=svgElement('path',{d:rows.map((row,i)=>(i?'L':'M')+x(i)+' '+y(row[s.key])).join(' '),class:'admin-chart-line','data-series':s.key});
+                    svg.appendChild(line);
+                }
+                rows.forEach((row,i) => {
+                    const xx=x(i), yy=y(row[s.key]);
+                    // A square/dashed response series is distinct from round/solid prompts.
+                    const point = weekly ? svgElement('rect',{x:xx-10,y:yy,width:20,height:bottom-yy,class:'admin-chart-bar'}) :
+                        s.key==='responses' ? svgElement('rect',{x:xx-3,y:yy-3,width:6,height:6,class:'admin-chart-dot','data-series':s.key}) :
+                            svgElement('circle',{cx:xx,cy:yy,r:3,class:'admin-chart-dot','data-series':s.key});
+                    svg.appendChild(point);
+                    const hit=svgElement('circle',{cx:xx,cy:yy,r:10,class:'admin-chart-hit',tabindex:0,role:'img',
+                        'aria-label':description(row,s),'data-date':row.date,'data-value':row[s.key],'data-series':s.key});
+                    const title=svgElement('title');title.textContent=description(row,s);hit.appendChild(title);
+                    ['mouseenter','focus','click'].forEach(event => hit.addEventListener(event,()=>{readout.textContent=description(row,s);}));
+                    svg.appendChild(hit);
+                });
+            });
+            svg.removeAttribute('hidden');
+            readout.textContent=maximum===0 ? 'All recorded values are zero for this period. Exact values remain in View detailed activity.' :
+                'Focus or point to a value. Full dates and exact values remain in View detailed activity.';
+        } catch (_) {
+            svg.textContent='';svg.setAttribute('hidden','');
+            readout.textContent='Chart temporarily unavailable. Exact values remain in View detailed activity.';
+        }
+    }
+    render('admin-daily-chart',data && data.daily,[{key:'prompts',label:'prompts'},{key:'responses',label:'AI responses'}],false);
+    render('admin-weekly-chart',data && data.weekly,[{key:'active',label:'distinct active users'}],true);
+}
+renderAdminCharts();
+if (document.getElementById('admin-chart-data')) {
+    window.matchMedia('(max-width:700px)').addEventListener('change',renderAdminCharts);
+}

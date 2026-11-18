@@ -9,6 +9,30 @@ async function control(page,mode){return page.evaluate(async mode=>(await fetch(
 async function open(page,cid=1){await login(page);await control(page,'reset');await control(page,'sidebar_seed');await page.goto(base+'/?conversation_id='+cid);await folder(page).waitFor();}
 async function menu(page){if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();await page.locator('#account-trigger').click();await page.locator('#workspace-launch').click();await page.locator('#workspace-dialog').waitFor();}
 async function expand(page,id=A){const b=folder(page,id).locator('[data-project-toggle]');if(await b.getAttribute('aria-expanded')!=='true')await b.click();}
+await scenario('sidebar stays immediately visible during held overview and preserves final selected project chat',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');let release;const hold=new Promise(resolve=>release=resolve);
+ await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action==='overview')await hold;return route.continue();});
+ const request=page.waitForRequest(r=>r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='overview');
+ await page.goto(base+'/?conversation_id=3',{waitUntil:'domcontentloaded'});await request;
+ assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),false);
+ assert.equal(await page.locator('#sidebar-layout-status').count(),0);
+ assert.equal(await page.locator('.conversation-list').isVisible(),true);
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="3"]').isVisible(),true);
+ assert.equal(await page.locator('#conversation-search').isVisible(),true);assert.equal(await page.locator('.new-chat').isVisible(),true);
+ release();
+ await folder(page).locator('[data-conversation-id="3"] [aria-current="page"]').waitFor();
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="3"]').count(),0);
+});
+await scenario('ordinary conversations stay visible before slow overview failure and recovery remains accessible',async page=>{
+ await login(page);await control(page,'reset');let release;const hold=new Promise(resolve=>release=resolve);
+ await page.route(base+'/workspace/action',async route=>{if(route.request().postDataJSON()?.action!=='overview')return route.continue();await hold;return route.fulfill({status:503,json:{error:'Unavailable'}});});
+ await page.goto(base+'/?conversation_id=1',{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>!document.documentElement.classList.contains('sidebar-layout-pending'));
+ assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').isVisible(),true);
+ release();await page.locator('#sidebar-project-recovery').waitFor();
+ await page.getByRole('link',{name:'Archived conversations',exact:true}).click();await page.waitForURL(/view=archived/);
+ assert.equal(await page.locator('html').evaluate(n=>n.classList.contains('sidebar-layout-pending')),false);
+});
 await scenario('one account-menu launcher closes popup, opens general workspace and returns focus',async page=>{
  await open(page);assert.equal(await page.locator('#workspace-sidebar,#workspace-sidebar-list').count(),0);assert.equal(await page.locator('.workspace-launch').count(),1);assert.equal(await page.locator('#account-menu #workspace-launch').count(),1);assert.equal(await page.locator('[data-workspace-launch-label]').innerText(),'Memory');assert.equal(await page.locator('#account-menu [data-api-keys-open] span[aria-hidden=true]').textContent(),'🔑');await menu(page);assert(await page.locator('#account-menu').isHidden());assert.equal(await page.locator('#account-trigger').getAttribute('aria-expanded'),'false');assert.equal(await page.locator('[data-workspace-view="memory"]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-workspace-view]').count(),2);await page.locator('#workspace-close').click();assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
 });
@@ -27,6 +51,18 @@ await scenario('collapsed tree search reveals titles and role previews; clear re
  await folder(page).locator('.search-match-preview:not([hidden])').click();await page.waitForURL(/jump_message_id=30/);await page.locator('.search-jump-target').waitFor();
  await search.fill('');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'false');await group(page,'projects').click();assert.equal(await folder(page).locator('[data-project-toggle]').getAttribute('aria-expanded'),'false');await search.fill('missing');await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='No matching conversations.'&&!document.querySelector('#search-empty').hidden);assert.equal(await page.locator('.conversation-item:visible').count(),0);
 });
+await scenario('project preview restores sidebar after delayed grouping without changing message highlighting',async page=>{
+ await open(page,3);const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+ assert.equal((await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}})).status(),204);await page.reload();await folder(page).waitFor();
+ const ids=[1,3,4,500,...Array.from({length:60},(_,i)=>100+i),...Array.from({length:60},(_,i)=>300+i)];
+ await page.route(base+'/search-messages?*',async route=>{await page.waitForTimeout(300);await route.fulfill({json:{conversation_ids:ids,matches:[{conversation_id:3,message_id:30,role:'ai',preview:'Nested needle response'}]}});});
+ await page.locator('#conversation-search').fill('needle');await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');
+ const preview=folder(page).locator('[data-conversation-id="3"] .search-match-preview');await preview.scrollIntoViewIfNeeded();
+ const top=await page.locator('.conversation-list').evaluate(n=>n.scrollTop);assert(top>0);
+ await Promise.all([page.waitForNavigation(),preview.click()]);await page.locator('#message-30.search-jump-target mark').waitFor();
+ await page.waitForFunction(top=>{const n=document.querySelector('.conversation-list');return tarvxSidebarProjects.ready()&&document.querySelector('#conversation-search').dataset.searchPending==='false'&&Math.abs(n.scrollTop-Math.min(top,n.scrollHeight-n.clientHeight))<=2;},top);
+ assert.equal(await folder(page).locator('[data-conversation-id="3"] [aria-current="page"]').count(),1);
+});
 await scenario('Open Manage selects exact project; move/unassign updates tree without duplicate overview reads',async page=>{
  await open(page);const h=require('./project_test_helpers.cjs')(page);let reads=0;page.on('request',r=>{if(r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='overview')reads++;});await h.details(B);assert.equal(reads,1);assert.equal(await page.locator('#workspace-title').innerText(),'Beta');await page.locator('#workspace-close').click();await h.move('1',B);await folder(page,B).locator('[data-conversation-id="1"]').waitFor({state:'attached'});assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').count(),0);await h.conversation('1','Remove from Project');await page.getByRole('dialog',{name:'Remove from Project?',exact:true}).getByRole('button',{name:'Remove from Project',exact:true}).click();await page.locator('#sidebar-recent-content [data-conversation-id="1"]').waitFor({state:'attached'});assert.equal(await folder(page,B).locator('[data-conversation-id="1"]').count(),0);
 });
@@ -39,6 +75,26 @@ await scenario('blocked preference storage degrades safely with working controls
 await scenario('failed overview retains ordinary chats and truthful error instead of empty projects',async page=>{
  await login(page);await control(page,'reset');await page.route(base+'/workspace/action',route=>route.request().postDataJSON()?.action==='overview'?route.fulfill({status:503,json:{error:'PRIVATE INTERNAL'}}):route.continue());await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>document.querySelector('#sidebar-project-status').textContent.includes('could not'));assert(!((await page.locator('#sidebar-project-status').innerText()).includes('PRIVATE')));assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').count(),1);await group(page,'pinned').click();await group(page,'recent').click();
 });
+await scenario('overview failure exposes contextual refresh and successful read restores controls without writes',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');
+ let fail=true,writes=0;
+ await page.route(base+'/workspace/action',route=>{
+  const action=route.request().postDataJSON()?.action;if(action!=='overview')writes++;
+  return action==='overview'&&fail?route.fulfill({status:503,json:{error:'Private failure'}}):route.continue();
+ });
+ await page.goto(base+'/?conversation_id=1');await page.locator('#sidebar-project-recovery').waitFor();
+ assert.equal(await page.locator('.sidebar-project-tools #sidebar-project-refresh').count(),0);
+ assert.equal(await page.locator('#sidebar-project-refresh').isEnabled(),true);
+ fail=false;await page.locator('#sidebar-project-refresh').click();await page.locator('#sidebar-project-recovery').waitFor({state:'hidden'});
+ await folder(page).waitFor();assert.equal(await page.locator('#sidebar-project-new').isEnabled(),true);assert.equal(writes,0);
+});
+await scenario('failed initial availability can be explicitly rechecked instead of stranding Projects',async page=>{
+ await login(page);await control(page,'reset');await control(page,'sidebar_seed');let checks=0;
+ await page.route(base+'/workspace/status',route=>++checks===1?route.fulfill({status:503,json:{error:'Unavailable'}}):route.continue());
+ await page.goto(base+'/?conversation_id=1');await page.locator('#sidebar-project-recovery').waitFor();
+ await page.locator('#sidebar-project-refresh').click();await folder(page).waitFor();await page.locator('#sidebar-project-recovery').waitFor({state:'hidden'});
+ assert.equal(checks,2);assert.equal(await page.locator('#sidebar-project-new').isEnabled(),true);
+});
 await scenario('two accounts keep private project names and disclosure preferences isolated',async page=>{
  await open(page);await group(page,'projects').click();async function logout(){await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');}async function signIn(name){await page.locator('[name=username]').fill(name);await page.locator('[name=password]').fill('offline-browser-only');await page.locator('.auth-submit').click();await page.waitForURL(base+'/');await page.locator('[data-sidebar-project]').first().waitFor({state:'attached'});}
  await logout();await signIn('Account 2');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'true');assert.equal(await page.locator('[data-sidebar-project="'+A+'"]').count(),0);assert(!((await page.locator('.conversation-list').innerText()).includes('Alpha')));await logout();await signIn('Account 1');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'false');
@@ -50,8 +106,8 @@ await scenario('slow initial overview coalesces launcher read, then failed refre
  assert.match(await page.locator('#sidebar-project-status').innerText(),/Loading/);await group(page,'recent').click();assert.equal(await group(page,'recent').getAttribute('aria-expanded'),'false');await menu(page);release();await folder(page).waitFor();assert.equal(reads,1);await page.locator('#workspace-close').click();await page.unroute(base+'/workspace/action');
  await page.route(base+'/workspace/action',route=>route.request().postDataJSON()?.action==='overview'?route.fulfill({status:503,json:{error:'PRIVATE FAILURE'}}):route.continue());await menu(page);await page.waitForFunction(()=>document.querySelector('#sidebar-project-status').textContent.includes('could not'));assert.equal(await page.locator('[data-sidebar-project]').count(),2);assert(!((await page.locator('#sidebar-project-status').innerText()).includes('PRIVATE')));
 });
-await scenario('project create rename and empty delete refresh sidebar while preserving existing folders',async page=>{
- await open(page);const h=require('./project_test_helpers.cjs')(page);const id=await h.create('New folder');await h.action(id,'Rename project');await page.locator('#project-org-name').fill('Renamed folder');await page.locator('#project-org-submit').click();await page.locator('#project-org-dialog').waitFor({state:'hidden'});assert.equal(await page.locator('.sidebar-project-name').filter({hasText:'New folder'}).count(),0);await h.action(id,'Delete empty project');await page.getByRole('dialog',{name:'Delete empty project?',exact:true}).getByRole('button',{name:'Delete empty project',exact:true}).click();await page.locator('.sidebar-project-name').filter({hasText:'Renamed folder'}).waitFor({state:'detached'});assert.equal(await page.locator('[data-sidebar-project]').count(),2);
+await scenario('project create rename refreshes folders while inactive deletion preserves them',async page=>{
+ await open(page);const h=require('./project_test_helpers.cjs')(page);const id=await h.create('New folder');await h.action(id,'Rename project');await page.locator('#project-org-name').fill('Renamed folder');await page.locator('#project-org-submit').click();await page.locator('#project-org-dialog').waitFor({state:'hidden'});assert.equal(await page.locator('.sidebar-project-name').filter({hasText:'New folder'}).count(),0);await h.action(id,'Delete Project');await page.waitForFunction(()=>document.querySelector('#project-delete-status').textContent.includes('not activated'));assert.equal(await page.locator('#project-delete-submit').isDisabled(),true);assert.equal(await page.locator('#project-delete-chats').isChecked(),false);await page.locator('#project-delete-cancel').click();assert.equal(await page.locator('.sidebar-project-name').filter({hasText:'Renamed folder'}).count(),1);assert.equal(await page.locator('[data-sidebar-project]').count(),3);
 });
 await scenario('adjacent conversation shortcuts skip duplicate pinned project link',async page=>{
  await open(page,4);assert.equal(await page.locator('.conversation-list [aria-current="page"]').count(),2);await page.keyboard.press('Alt+j');await page.waitForURL(/conversation_id=3/);assert.equal(await page.locator('#conversation-id').inputValue(),'3');
