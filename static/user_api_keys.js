@@ -4,8 +4,14 @@ const dialog=document.getElementById('api-keys-dialog');if(!dialog)return;
 const area=document.getElementById('api-keys-providers'),status=document.getElementById('api-keys-status');
 const names={gemini:'Google Gemini',groq:'GroqCloud',openrouter:'OpenRouter'};
 const errorDialog=document.getElementById('api-key-error-dialog'),errorDismiss=document.getElementById('api-key-error-dismiss');
+const details=dialog.querySelector('.api-keys-details');
 let state=null,busy=false,opener=null,pendingError=null;
-const say=(text,notification=false)=>{status.setAttribute('aria-live',notification?'off':'polite');status.textContent=text;};
+let settingsLoad=null,opening=0,successTimer,progress='';
+function say(text,notification=false){
+ clearTimeout(successTimer);
+ status.setAttribute('aria-live',notification?'off':'polite');
+ status.textContent=text;
+}
 async function api(data){
  if(location.protocol!=='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname))throw Error('HTTPS is required before entering personal keys.');
  const options={cache:'no-store',credentials:'same-origin'};
@@ -47,19 +53,29 @@ errorDialog.addEventListener('close',()=>{
 });
 async function change(data){
  if(busy)return;pendingError=null;busy=true;const authorization=['authorize','reauthorize'].includes(data.action);
- say(authorization?'Checking '+names[data.provider]+' key… Closing will not cancel an upstream request.':'Saving…');
+ progress=authorization?'Checking '+names[data.provider]+' key… Closing will not cancel an upstream request.':'Saving…';
+ say(progress);
  area.querySelectorAll('button,input').forEach(b=>b.disabled=true);
  try{
-  state=await api({...data,revision:state.revision});busy=false;render();
-  const info=state.providers[data.provider];
-  say(authorization?'Authorized using '+info.authorized_model_label+' · Saved and My Key selected.':'Saved. Existing conversations and drafts are unchanged.');changed();
+  state=await api({...data,revision:state.revision});busy=false;
+  if(dialog.open){
+   render();
+   say('Saved successfully.');
+   successTimer=setTimeout(()=>say(''),3500);
+  }
+  changed();
  }catch(error){
-  busy=false;clearSecrets();const feedback=authorization?authorizationFeedback(error):null;
+  clearSecrets();const feedback=authorization?authorizationFeedback(error):null;
   const message=feedback?feedback.inline:(error.notSaved?error.message:'Save outcome could not be confirmed. Reopen My API Keys and review current state before trying again.');
+  progress=message;
   if(feedback){pendingError={feedback,provider:data.provider,action:data.action};presentError();} // Do not wait for a settings refresh to make the error visible.
-  try{const previous=state?.revision;state=await api();render();if(previous!==state.revision)changed();if(error.notSaved&&data.action==='authorize')openEditor(data.provider);}
-  catch(_){area.replaceChildren();}
-  say(message,authorization);
+  try{
+   const previous=state?.revision;
+   state=await api();busy=false;
+   if(dialog.open){render();if(error.notSaved&&data.action==='authorize')openEditor(data.provider);}
+   if(previous!==state.revision)changed();
+  }catch(_){area.replaceChildren();}
+  if(dialog.open)say(message,authorization);
  }finally{busy=false;}
 }
 function render(){
@@ -103,9 +119,28 @@ function render(){
  }
  if(!state.management_ready)say('Personal key management is unavailable until migration, encryption and activation are ready.');
 }
-async function open(e){opener=e.currentTarget;dialog.showModal();presentError();if(busy){render();say('Authorization is still finishing; do not resubmit.');return;}say('Loading…');try{state=await api();render();}catch(_){area.replaceChildren();say('Key settings could not be loaded. No new operation was submitted.');}}
+async function open(e){
+ if(dialog.open)return;
+ const request=++opening;
+ opener=e.currentTarget;details.open=false;area.replaceChildren();dialog.showModal();presentError();
+ if(busy){if(state)render();say(progress,Boolean(pendingError));return;}
+ say('Loading…');
+ settingsLoad ||= api().finally(()=>{settingsLoad=null;});
+ try{
+  const current=await settingsLoad;
+  if(request!==opening||!dialog.open)return;
+  state=current;say('');render();
+ }catch(_){
+  if(request===opening&&dialog.open){area.replaceChildren();say("Couldn't load settings. Try again.");}
+ }
+}
 document.querySelectorAll('[data-api-keys-open]').forEach(b=>b.addEventListener('click',open));
 document.getElementById('api-keys-close').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{if(errorDialog.open)errorDialog.close();clearSecrets();area.replaceChildren();(opener?.getClientRects().length?opener:document.getElementById('account-trigger'))?.focus();});
+dialog.addEventListener('close',()=>{
+ if(dialog.open)return;
+ if(errorDialog.open)errorDialog.close();
+ clearSecrets();area.replaceChildren();say('');
+ (opener?.getClientRects().length?opener:document.getElementById('account-trigger'))?.focus();
+});
 window.tarvxKeySettings={async verify(revision){const current=await api();if(current.revision!==revision){state=current;changed();throw Error('API key settings changed. Review model recipients before sending again.');}}};
 })();
