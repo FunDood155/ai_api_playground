@@ -100,7 +100,7 @@ def model_provider(model_id):
     return MODEL_CATALOG[model_id].get("provider", "gemini")
 
 # Reviewed, stable preference list: compatible free-tier text models only.
-# Excluding the primary automatically gives a deterministic backup sequence.
+# Automatic filters this unchanged ranking to eligible non-Gemini models.
 AUTO_BACKUP_ORDER = (
     "groq:openai/gpt-oss-20b",
     "openrouter:nvidia/nemotron-3.5-lightning:free",
@@ -140,7 +140,7 @@ def normalize_backup_models(primary, raw_models, max_attempts=3):
 
 
 def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3):
-    """Return the explicit primary and up to max_attempts-1 eligible ordered backups."""
+    """Resolve the entire route. Auto chooses its own non-Gemini primary."""
     validate_attempt_limit(max_attempts)
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
         raise ValueError("Unsupported AI model.")
@@ -148,6 +148,13 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
         raise ValueError("Unsupported fallback mode.")
 
     allowed = set(MODEL_CATALOG if eligible is None else eligible)
+    if fallback_mode == "auto":
+        order = [model for model in AUTO_BACKUP_ORDER
+                 if model in allowed and model_provider(model) != "gemini"
+                 and MODEL_CATALOG[model]["free_tier"]][:max_attempts]
+        if not order:
+            raise ValueError("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or save a Custom/Off plan. Automatic never uses Gemini.")
+        return order
     if primary not in allowed:
         raise ValueError("This model is disabled or unavailable. Choose a valid model; saved history is unchanged.")
     if fallback_mode == "off":
@@ -158,13 +165,6 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
             raise ValueError("Review fallback: a saved backup is disabled or unavailable.")
         if not backups:
             raise ValueError("Custom fallback requires at least one backup. Review fallback settings.")
-    else:
-        backups = [
-            model for model in AUTO_BACKUP_ORDER
-            if model in allowed
-            and MODEL_CATALOG[model]["free_tier"]
-            and model != primary
-        ]
     return [primary] + backups[:max_attempts - 1]
 
 

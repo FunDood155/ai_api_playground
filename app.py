@@ -352,11 +352,13 @@ def home():
     preferences = safe_preferences(user_account)
     routing_error = None
     try:
-        routing = global_routing.read(session['user_id'])
+        routing = global_routing.public(session['user_id'])
+        routing_error = routing.get('error')
     except RoutingError as e:
         routing_error = str(e)
         routing = dict(primary=preferences['model'],mode=preferences['mode'],backups=preferences['backups'],max_attempts=3,revision=None)
-    conversation_model, fallback_mode, fallback_models = routing['primary'], routing['mode'], routing['backups'][:]
+    conversation_model = (routing.get('effective_primary') or '') if routing['mode']=='auto' else routing['primary']
+    fallback_mode, fallback_models = routing['mode'], routing['backups'][:]
     conversation_title = None
     view = sidebar_view(request.args)
     if conversation_id is not None:
@@ -395,12 +397,12 @@ def home():
             routing, routing_keys, authoritative_order = global_routing.current(session['user_id'])
             if request.form.get('routing_revision') != str(routing['revision']) or request.form.get('credential_revision') != routing_keys.revision:
                 raise RoutingError('Global model or key settings changed. Reload and review recipients before sending; your draft is unchanged.',409)
-            if request.form.get('model_id',routing['primary']) != routing['primary']:
+            if request.form.get('model_id',authoritative_order[0]) != authoritative_order[0]:
                 raise RoutingError('Conversation model overrides are no longer supported. Reload global settings.',409)
             if request.form.getlist('confirmed_models') != authoritative_order:
                 raise RoutingError('Review the exact current recipient order before sending.',409)
             g.routing_snapshot, g.routing_key_revision = dict(routing), routing_keys.revision
-            conversation_model, fallback_mode, fallback_models = routing['primary'],routing['mode'],routing['backups'][:]
+            conversation_model, fallback_mode, fallback_models = authoritative_order[0],routing['mode'],routing['backups'][:]
         except RoutingError as error:
             return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
         consumed_grant = None
@@ -420,7 +422,7 @@ def home():
         if len(prompt) > 32000:
             return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
 
-        selected_model = routing['primary']
+        selected_model = authoritative_order[0]
         model_order = authoritative_order
         is_new_conversation = conversation_id is None
         if is_new_conversation:

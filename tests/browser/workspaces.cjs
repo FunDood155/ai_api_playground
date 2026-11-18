@@ -38,6 +38,21 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PRIVATE FILE'));
   await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
  });
+ await scenario('Automatic one-send file consent reuses exact server route and staged edits revoke the grant',async page=>{
+  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-max-attempts').selectOption('6');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+  const saved=await page.evaluate(async()=>(await fetch('/models/settings')).json());
+  assert.deepEqual(saved.order,['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
+  assert.equal(await page.locator('#fallback-preview-count').innerText(),'3 available of maximum 6');
+  await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
+  await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
+  const preview=await page.locator('#workspace-recipient-order').innerText();assert(!preview.includes('Gemini'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
+  const request=page.waitForRequest(r=>r.url()===base+'/workspace/grant'&&r.method()==='POST');
+  await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();assert.deepEqual((await request).postDataJSON().order,saved.order);
+  await page.waitForFunction(()=>!document.querySelector('#workspace-consent-dialog').open);assert.match(await page.locator('#workspace-attachment').innerText(),/One manual send/);
+  await page.locator('#model-selector').selectOption('gemini-3.6-flash');await page.waitForFunction(()=>!document.querySelector('#workspace-attachment').textContent);
+  assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.locator('#prompt-input').inputValue(),'One approved file request');
+  assert(!(await control(page)).history.includes('PRIVATE FILE'));
+ });
  await scenario('direct selected response snapshot saves without manual export/reupload',async page=>{
   await open(page);const save=page.getByRole('button',{name:'Save response to…',exact:true}).first();assert.equal((await save.innerText()).trim(),'');assert.equal(await save.getAttribute('title'),'Save response to…');await save.focus();await page.keyboard.press('Enter');await page.locator('#workspace-response-destination').selectOption('common_dropbox');const exact=await page.locator('#workspace-response-content').inputValue();await page.locator('#workspace-response-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-response-status').textContent==='Saved.');const state=await control(page);assert.equal(state.files.length,1);assert.equal(state.memories.length,0);
   const file=await page.request.get(base+'/workspace/file/'+state.files[0].id);assert.equal(await file.text(),exact);

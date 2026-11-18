@@ -48,7 +48,7 @@
 
     function openFallback() {
         if (isRequestInProgress || get('fallback-mode').disabled) return false;
-        return window.tarvxTools?.open('fallback-settings') && focus(get('fallback-mode'));
+        return window.tarvxTools?.open('fallback-settings') && focus(document.querySelector('[name="fallback-mode-choice"]:checked'));
     }
 
     function navigate(action) {

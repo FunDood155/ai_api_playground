@@ -40,7 +40,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     const text=('A multiline prompt\n'+('Readable text and https://example.test/a_very_long_path/ '.repeat(18))).trim();await send(page,text);
     const last=page.locator('.user-message').last();assert.equal(await last.locator(':scope > p').innerText(),text);await promptGeometry(page,last);
     const html=await page.locator('.ai-response').last().innerHTML();await page.reload();await promptGeometry(page,page.locator('.user-message').last());assert.equal(await page.locator('.ai-response').last().innerHTML(),html);
-    await page.keyboard.press('Alt+r');await page.locator('#fallback-mode').waitFor({state:'visible'});assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);await page.keyboard.press('Escape');
+    await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);await page.keyboard.press('Escape');
     await page.locator('#sidebar-toggle').click();if(width<700)await page.locator('#sidebar-close').click();else await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#model-selector').isVisible(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   },{viewport:{width,height:844},hasTouch:width<700,isMobile:width<700});
   await scenario('sticky header covers scrolling text; prompt navigation and highlight remain usable',async page=>{

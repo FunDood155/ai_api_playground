@@ -1,7 +1,10 @@
-# Global Models & Fallback (MODEL_01)
+# Global Models & Fallback (MODEL_01 + MODEL_02)
 
 Tools → **Models & Fallback** contains the account-wide editor. The primary dropdown
-stays in the composer; a confirmed primary change saves through the same global API.
+stays in the composer and reflects the saved effective primary. Selecting a different
+model stages the SAME Tools editor; it never saves or opens a second primary-save
+dialog. In Automatic it stages Custom; select its required Backup 1 or choose Off.
+There is exactly one **Save global settings** action for mode/primary/backups/cap.
 Dashboard → Profile links to this editor. Alt+R opens it and focuses the mode.
 Closing Tools never saves edits. Unsaved, unavailable or stale settings block Send;
 use **Reload saved global settings**, review, then save deliberately. Drafts remain
@@ -10,19 +13,60 @@ in the existing per-chat browser-tab draft store.
 | Mode | Effective sequential recipients |
 | --- | --- |
 | Off | Exactly the eligible primary |
-| Automatic | Primary, then up to 2 or 5 eligible alternatives in the unchanged static priority |
+| Automatic | First 3 or 6 eligible non-Gemini models in the unchanged static priority; item 1 is its primary |
 | Custom | Primary, then 1–2 or 1–5 explicitly ordered, distinct eligible backups |
 
 The selected maximum is **3 or 6 total attempts, including primary**, default 3.
 There is no nine-attempt option. Automatic can have fewer recipients when providers
 are unavailable/disabled. Six attempts can take longer and consume more quota.
-Changing 6 to 3 with excess Custom slots requires clearing them explicitly; they
+Custom starts with Primary + required Backup 1. Add backup reveals one row at a
+time, with keyboard-accessible move/remove controls and no hidden saved values.
+Changing 6 to 3 with excess Custom rows requires removing them explicitly; they
 are never silently truncated. A primary/backup collision requires review. Disabled
 saved models remain stored and sending fails closed instead of substituting another.
 The preview and the single composer Details disclosure identify recipients and key
 sources. Cross-provider/OpenRouter policy warnings remain visible when applicable.
 Review acknowledgements bind the exact order, key revision, routing revision and
 limit. A new cross-provider plan requires explicit review/save or a send confirmation.
+
+### Automatic priority and eligibility
+
+The unchanged nine-model ranking remains the shared catalog/auxiliary priority.
+Ordinary chat Automatic filters out Gemini, then takes up to the selected cap:
+
+1. Groq · GPT-OSS 20B
+2. OpenRouter · Nemotron 3.5 Lightning
+3. Groq · GPT-OSS 120B
+4. Groq · Qwen 3.8 27B
+5. OpenRouter · ERNIE 5.5 Flash Preview
+6. OpenRouter · Particle-1
+
+Three attempts use the first three eligible entries; six use all six when eligible.
+An ineligible entry is skipped BEFORE choosing the effective primary. Fewer eligible
+candidates produce a shorter route. Zero candidates block send with guidance to
+My API Keys or Custom/Off. Gemini never fills a spare Automatic slot. Configuration
+eligibility does not establish live quota or successful provider access.
+
+The stored manual `default_model_id` is dormant in Auto, even if disabled. Loading
+or saving Auto does not rewrite it or historic records; a submitted Auto primary
+change is rejected. Auto → Custom/Off starts with that manual selection; if it is
+unavailable, explicitly choose an eligible primary. Composer changes can instead
+stage a chosen manual model. Nothing persists before the single Save.
+
+The central Python resolver is used by KeySnapshot and GlobalRouting. The existing
+GET returns `order`, `effective_primary` and both server-computed `automatic_orders`
+(3/6). JavaScript consumes those previews, not a separately re-ranked Auto list.
+Workspace file consent uses that same effective order. New ordinary/project chat
+metadata and preferred-model attribution use its first entry; historical rows stay
+unchanged. Changed keys invalidate reviews and require reload; unsaved editor choices
+are retained instead of silently overwritten. Closing Tools keeps edits in the
+current page and blocks sends; navigation warns about unsaved model edits. Reload
+saved settings asks before discarding actual editor changes and keeps message drafts.
+
+Provider details/data-use and availability/reload are collapsed disclosures. The
+visible risk summary still identifies cross-provider/OpenRouter sharing. The one
+Save confirms a new cross-provider plan, binding exact recipients and selected
+sources/revisions. Failed/uncertain saves remain blocked until reviewed.
 
 ## Account authority and concurrency
 
@@ -67,13 +111,18 @@ failures never silently use TARVX's key for that provider.
 
 Regeneration and Save & Resend remain Gemini-only: the **entire effective global
 plan must be Gemini-only**. Use Off with Gemini or Custom with Gemini backups.
-Automatic plans containing Groq/OpenRouter are blocked for those operations; there
+Automatic is always non-Gemini and is unsupported for those operations; there
 is no hidden Gemini substitution. Version selection/cancel/history remain intact.
 Auto Repeat uses the current route and stops/reviews on route/key changes, retaining
 its 15-step cap, locks, draft and unknown-result protections. Auxiliary AI titles,
 Make Good Prompt and Groq speech retain their independent documented policies.
 
 ## Migration and activation
+
+**MODEL_02 requires no new migration or database activation.** It reuses MODEL_01's
+account fields and CAS endpoint. No SQL, permissions, live data, credentials or
+Storage were changed during MODEL_02. The record below belongs to MODEL_01 only;
+it was not executed or reverified against live Supabase in this refinement.
 
 Migration: `migrations/20261117235500_global_fallback.sql`. It adds two NOT NULL
 users columns (defaults 3 and revision 1), exact 3/6 and positive-revision checks,
@@ -115,17 +164,26 @@ WHERE conrelid IN ('public.users'::regclass,'public.tarvx_file_grants'::regclass
 
 ## Offline and local verification
 
-`test_global_routing.py` covers all nine primaries with 3/6/Off, six sequential
+`test_global_routing.py` covers all nine manual primaries with 3/6/Off, all 64
+non-Gemini eligibility subsets, dormant/disabled manual primary, empty Auto, exact
+HTTP effective-primary attribution, Gemini-only regeneration restrictions, six sequential
 outcomes, invalid settings, CAS/ambiguous saves, missing migration, HTTP snapshot
 rejection, in-flight invalidation and isolation. Existing provider, key, workspace,
 regeneration, edit, Dashboard and recovery regressions use synthetic services.
-`tests/browser/mixed_fallback.cjs` covers the Tools editor, five backup slots,
+`tests/browser/mixed_fallback.cjs` covers the compact Tools editor, progressive
+backup rows, reorder/remove, one Save and composer staging,
 3/6/Off, stale tabs, exact recipients, blocked unsafe outcomes, seven themes and
 320/390/1366/1648px layouts. Runtime failures must be reported as NOT RUN.
 
 After pulling the feature branch and confirming schema installation, restart local
 Flask, open Tools, save a plan, switch between chat types and check it persists.
 Use two tabs to verify stale Send/Save blocking and preserved drafts. Test 6→3 review,
-Off, explicit one-send file consent, Gemini-only regeneration, Auto Repeat Stop,
+Off (including Gemini), exact non-Gemini Auto 3/6, explicit one-send file consent,
+Gemini-only Custom/Off regeneration, Auto Repeat Stop,
 Alt+R/Escape and narrow-screen themes. Real provider eligibility/quota, six-attempt
 latency and final visual acceptance require the user's local testing.
+
+MODEL_02 browser checks remain pending local verification when Chromium cannot
+launch. Offline mocks do not prove live provider quota or final visual appearance.
+The pre-existing UI_09 receipt migration/activation is separate and unchanged;
+MODEL_02 does not apply it or change its conservative first-send setup requirement.

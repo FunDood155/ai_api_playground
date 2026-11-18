@@ -70,13 +70,14 @@ async function main() {
       await chord(page,'p');assert.equal(await focusId(page),'model-selector');
       assert.equal(await model.inputValue(),original);
       await blur(page);
-      await chord(page,'r');assert.equal(await focusId(page),'fallback-mode');
-      await page.locator('#fallback-mode').selectOption('auto');
+      await chord(page,'r');assert.equal(await focusId(page),'fallback-mode-off');
+      await page.getByRole('radio',{name:'Automatic',exact:true}).check();
       let saves=0;
       page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/models/settings')saves++;});
       await chord(page,'r');
-      assert.equal(await focusId(page),'fallback-mode');assert.equal(saves,0);
+      assert.equal(await focusId(page),'fallback-mode-auto');assert.equal(saves,0);
       assert.equal(await page.locator('#fallback-mode').inputValue(),'auto');
+      await page.getByRole('radio',{name:'Off',exact:true}).check(); // Retire the deliberately unsaved mode edit before navigation.
       await blur(page);await chord(page,'x');
       assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),true);
       assert.equal(await page.evaluate(()=>document.activeElement.tagName),'SUMMARY');

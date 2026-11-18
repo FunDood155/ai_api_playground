@@ -534,7 +534,7 @@
             displayPrompt(message, pair.shown.prompt);
             ui.edit.hidden = id !== snapshot.answer_id;
             ui.edit.disabled = locked || Boolean(snapshot.active) || geminiOnlyPlanBlocked();
-            ui.edit.title = geminiOnlyPlanBlocked() ? "Save & Resend is Gemini-only; choose Gemini primary and backups." : "Edit sent prompt";
+            ui.edit.title = geminiOnlyPlanBlocked() ? (fallbackModeSelect.value === "auto" ? "Automatic is non-Gemini; Save & Resend needs a saved Gemini-only Custom/Off plan." : "Save & Resend is Gemini-only; choose Gemini primary and backups.") : "Edit sent prompt";
             ui.remove.disabled = locked;
             ui.bar.hidden = exchange.revisions.length < 2;
             ui.count.textContent = "Exchange " + pair.shown.number + " / " + exchange.revisions.length +
@@ -745,7 +745,7 @@
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible;
-            const reason = geminiOnlyPlanBlocked() ? "Regeneration is Gemini-only; save a Gemini-only plan in Tools → Models & Fallback."
+            const reason = geminiOnlyPlanBlocked() ? (fallbackModeSelect.value === "auto" ? "Automatic is non-Gemini; regeneration needs a saved Gemini-only Custom/Off plan in Tools." : "Regeneration is Gemini-only; save a Gemini-only plan in Tools → Models & Fallback.")
                 : window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
                 : busy ? "A response operation is in progress."
                 : needsCheck ? "Check saved status before regenerating."

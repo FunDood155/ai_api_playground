@@ -234,46 +234,67 @@
         <header><h2 id="tools-heading">Tools</h2><button type="button" id="tools-stop-header" hidden>Stop</button><button type="button" id="tools-close" aria-label="Close Tools">×</button></header>
         <p id="tools-settings-status" role="status">Loading settings…</p>
         <button type="button" id="tools-reload" hidden>Reload settings</button>
-                <details id="fallback-settings" class="fallback-settings"><summary>Models &amp; Fallback</summary><p>Global settings for all future conversation sends. Primary: <strong id="global-primary-label"></strong></p>
-                    <p class="fallback-explanation">Custom sends owned conversation context to each selected provider. OpenRouter free endpoints have upstream data-use policies and shared limits. Failed attempts may consume quota. Avoid confidential or personal data.</p>
-                    <label for="fallback-mode">If the preferred model fails</label>
-                    <select id="fallback-mode">
-                        <option value="auto">Automatic backups (default)</option>
-                        <option value="custom">Custom backup order</option>
-                        <option value="off">No fallback</option>
+        <details id="fallback-settings" class="fallback-settings">
+            <summary>Models &amp; Fallback</summary>
+            <p class="tools-hint">One global plan for future sends in all chats.</p>
+            <fieldset class="fallback-mode-segments">
+                <legend>Mode</legend>
+                {% for mode, label in [('auto','Automatic'),('custom','Custom'),('off','Off')] %}
+                <label><input type="radio" id="fallback-mode-{{ mode }}" name="fallback-mode-choice" value="{{ mode }}"><span>{{ label }}</span></label>
+                {% endfor %}
+            </fieldset>
+            <select id="fallback-mode" hidden aria-label="Fallback mode state" tabindex="-1">
+                <option value="auto">Automatic</option><option value="custom">Custom</option><option value="off">Off</option>
+            </select>
+            <div id="fallback-limit-control" class="fallback-limit-control">
+                <label for="fallback-max-attempts">Maximum attempts</label>
+                <select id="fallback-max-attempts"><option value="3">3 total</option><option value="6">6 total</option></select>
+            </div>
+            <p id="fallback-mode-help" class="tools-hint"></p>
+            <div class="fallback-sequence">
+                <div id="fallback-manual-primary" class="fallback-editor-row">
+                    <label for="fallback-primary">Primary</label>
+                    <select id="fallback-primary">
+                        {% if global_routing_state.primary not in selectable_model_labels %}<option value="{{ global_routing_state.primary }}" disabled>Unavailable saved primary — review</option>{% endif %}
+                        {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
                     </select>
-
-                    <label for="fallback-max-attempts">Maximum total model attempts (including primary)</label>
-                    <select id="fallback-max-attempts"><option value="3">3 total attempts</option><option value="6">6 total attempts</option></select>
-                    <div id="custom-fallback-list" hidden>
-                    {% for slot in range(5) %}{% set slot_id = ['fallback-first','fallback-second','fallback-third','fallback-fourth','fallback-fifth'][slot] %}
-                        <label for="{{ slot_id }}">Backup {{ slot + 1 }}{{ ' (optional)' if slot else '' }}</label>
+                </div>
+                <div id="custom-fallback-list" hidden>
+                {% for slot in range(5) %}{% set slot_id = ['fallback-first','fallback-second','fallback-third','fallback-fourth','fallback-fifth'][slot] %}
+                    <div class="fallback-editor-row" data-backup-row="{{ slot }}" {{ 'hidden' if slot else '' }}>
+                        <label for="{{ slot_id }}">Backup {{ slot + 1 }}</label>
                         <select id="{{ slot_id }}" data-fallback-slot>
-                            <option value="">{{ 'Choose a model' if slot == 0 else 'No backup in this slot' }}</option>
+                            <option value="">Choose a model</option>
                             {% if slot < fallback_models|length and fallback_models[slot] not in selectable_model_labels %}<option value="{{ fallback_models[slot] }}" disabled>Unavailable saved backup — review</option>{% endif %}
                             {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
                         </select>
-                    {% endfor %}
+                        <div class="fallback-row-actions">
+                            <button type="button" data-backup-up="{{ slot }}" aria-label="Move Backup {{ slot + 1 }} earlier" title="Move earlier">↑</button>
+                            <button type="button" data-backup-down="{{ slot }}" aria-label="Move Backup {{ slot + 1 }} later" title="Move later">↓</button>
+                            <button type="button" data-backup-remove="{{ slot }}" aria-label="Remove Backup {{ slot + 1 }}">Remove</button>
+                        </div>
                     </div>
-
-                    <p id="fallback-order-preview" class="fallback-order-preview"></p>
-
-                    <p class="fallback-explanation">
-                        The primary is tried first. Custom uses only your ordered backups
-                        for eligible failures. Automatic uses the eligible static priority across providers. The preferred
-                        selection never changes; replies show the model that answered.
-                    </p>
-
-                    <div class="fallback-controls">
-                        <button type="button" id="fallback-save">Save global settings</button>
-                        <button type="button" id="model-availability-check">
-                            Check model availability
-                        </button>
-                    </div>
-
-                    <p>Attempts are sequential; six may take longer and consume more quota. Availability checks do not confirm quota.</p><button type="button" id="global-routing-reload">Reload saved global settings</button><p id="fallback-status" role="status" aria-live="polite"></p>
-                    <div id="model-availability-results" aria-live="polite"></div>
-                </details>
+                {% endfor %}
+                    <button type="button" id="fallback-add-backup">+ Add backup</button>
+                </div>
+            </div>
+            <p class="fallback-effective-label">Effective primary: <strong id="global-primary-label"></strong></p>
+            <p id="fallback-preview-count" class="tools-hint"></p>
+            <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
+            <p id="fallback-risk" class="fallback-risk" hidden></p>
+            <details id="fallback-provider-details">
+                <summary>Provider details &amp; data use</summary>
+                <p id="fallback-provider-summary"></p>
+                <p>Attempts are sequential. Each selected provider receives the prompt and owned chat context; its policies and selected key quotas apply. Failed attempts may consume quota. Six attempts may take longer. OpenRouter routes also follow upstream data-use policies, including NVIDIA logging. Avoid confidential or personal data on those routes. Availability does not confirm quota.</p>
+            </details>
+            <button type="button" id="fallback-save">Save global settings</button>
+            <p id="fallback-status" role="status" aria-live="polite"></p>
+            <details class="fallback-advanced"><summary>Advanced</summary>
+                <button type="button" id="model-availability-check">Check model availability</button>
+                <button type="button" id="global-routing-reload">Reload saved global settings</button>
+                <div id="model-availability-results" aria-live="polite"></div>
+            </details>
+        </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
             <p class="tools-hint">One click sends once. Your composer draft stays untouched.</p>
             <div id="quick-prompt-list"></div>
@@ -765,7 +786,7 @@
                     <div class="model-selector-group">
                         <select id="model-selector" name="model_id"
                                 aria-label="Select AI model">
-                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — choose a model</option>{% endif %}
+                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>{{ 'No eligible Automatic model — review Tools' if not selected_model else 'Unavailable saved model — review Tools' }}</option>{% endif %}
                             {% for model_id, model_name in selectable_model_labels.items() %}
                             <option value="{{ model_id }}"
                                     {% if model_id == selected_model %}selected{% endif %}>
@@ -837,7 +858,7 @@
             <p id="guided-tour-launch-feedback" role="status"></p>
             <ol>
                 <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic uses the eligible static priority across providers.</li>
+                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic chooses its own primary from eligible Groq/OpenRouter models; it never includes Gemini.</li>
                 <li>Open Tools → Models &amp; Fallback to review and save account-wide choices.</li>
                 <li>Enter or edit your message, then send it.</li>
                 <li>Revisit, search, and export your conversations.</li>
@@ -845,7 +866,7 @@
             <h3>Chat and drafts</h3>
             <p>Conversations are associated with your signed-in account. Unsent text is saved separately for each chat in this browser tab (session storage). Drafts do not sync across devices and may not survive closing the tab. Use Send when your message is ready.</p>
             <h3>Models &amp; fallback</h3>
-            <p>Your preferred model is tried first. You can configure compatible backups for eligible errors. What works depends on model and API availability.</p>
+            <p>Automatic chooses up to 3 or 6 eligible non-Gemini models in the reviewed priority order. Custom lets you choose a primary and ordered backups; Off uses one model. The composer stages manual changes in Tools, where one Save global settings commits the complete plan. Availability and quotas still apply.</p>
             <h3>Find and manage chats</h3>
             <p>Sidebar search matches conversation titles and messages. Open a result to see the highlighted match, or use sidebar controls to manage your conversations.</p>
             <h3>Export</h3>

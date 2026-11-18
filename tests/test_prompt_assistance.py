@@ -123,6 +123,19 @@ class PromptAssistanceTests(TestCase):
             self.assertEqual(self.provider.models.generate_content.call_args.kwargs['model'],'gemini-3.5-flash-lite')
         self.unchanged()
 
+    def test_six_entry_chat_plan_still_uses_one_independent_auxiliary_call(self):
+        from model_fallback import AUTO_BACKUP_ORDER
+        from unittest.mock import patch
+        body=self.body();body.update(fallback_mode='custom',backup_models=list(AUTO_BACKUP_ORDER[:5]))
+        with patch.object(self.module.key_service,'app_available',return_value=True),patch.object(self.module.groq_client,'generate',return_value=SimpleNamespace(text='One improved draft')) as outgoing:
+            result=self.post(body)
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json,{'prompt':'One improved draft'})
+        outgoing.assert_called_once()
+        self.assertEqual(outgoing.call_args.kwargs['model_id'],AUTO_BACKUP_ORDER[0])
+        self.provider.models.generate_content.assert_not_called()
+        self.unchanged()
+
     def test_transport_and_empty_output_do_not_repeat_or_leak(self):
         for failure,code in [(TimeoutError('SECRET DRAFT'),503),(SimpleNamespace(text=''),502)]:
             self.provider.models.generate_content.reset_mock()

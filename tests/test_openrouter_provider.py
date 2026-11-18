@@ -92,7 +92,7 @@ class OpenRouterAdapterTests(TestCase):
         self.assertEqual(run_model_fallback(list(OPENROUTER_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(OPENROUTER_API_MODELS)))
         for internal in OPENROUTER_API_MODELS:
             for mode in ['auto','off']:
-                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),[internal]+([m for m in AUTO_BACKUP_ORDER if m!=internal][:2] if mode=="auto" else []))
+                self.assertEqual(resolve_model_attempts(internal,mode,list(OPENROUTER_API_MODELS)),(list(AUTO_BACKUP_ORDER[:3]) if mode=="auto" else [internal]))
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in OPENROUTER_API_MODELS if mid!=internal]),[internal]+[mid for mid in OPENROUTER_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
@@ -134,7 +134,7 @@ class OpenRouterAdapterTests(TestCase):
         self.assertEqual([m for m in MODEL_CATALOG if m.startswith('openrouter:')],list(OPENROUTER_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
         self.assertEqual(len(AUTO_BACKUP_ORDER),9);self.assertEqual(set(AUTO_BACKUP_ORDER),set(MODEL_CATALOG))
-        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),[DEFAULT_MODEL]+([m for m in AUTO_BACKUP_ORDER if m!=DEFAULT_MODEL][:2] if mode=="auto" else []))
+        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,mode,['gemini-3.8-flash']),(list(AUTO_BACKUP_ORDER[:3]) if mode=="auto" else [DEFAULT_MODEL]))
         self.assertEqual(resolve_model_attempts(DEFAULT_MODEL,'custom',['gemini-3.8-flash']),[DEFAULT_MODEL,'gemini-3.8-flash'])
         for primary,backups in [(DEFAULT_GEMINI_MODEL,[DEFAULT_MODEL]),(DEFAULT_MODEL,[DEFAULT_GEMINI_MODEL])]:
             self.assertEqual(normalize_backup_models(primary,backups),backups)

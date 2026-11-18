@@ -109,7 +109,7 @@ def install_workspaces(app,service,database,exporter):
         from global_routing import RoutingError
         try:route,keys,order=current_app.extensions['global_routing'].current(session['user_id'])
         except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
-        preferences=dict(model=route['primary'],mode=route['mode'],backups=route['backups'])
+        preferences=dict(model=order[0],mode=route['mode'],backups=route['backups'])
         result=database().table('conversations').insert(dict(user_id=session['user_id'],title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])).execute()
         cid=result.data[0]['id']
         try:

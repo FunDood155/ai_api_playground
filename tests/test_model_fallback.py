@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from model_fallback import (
-    DEFAULT_GEMINI_MODEL,
+    DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER, model_provider,
     MAX_MODEL_ATTEMPTS,
     ModelAttemptsFailed,
     normalize_backup_models,
@@ -31,7 +31,8 @@ class ModelFallbackTests(unittest.TestCase):
             "gemini-3.5-flash-lite",
         ):
             attempts = resolve_model_attempts(primary)
-            self.assertEqual(attempts[0], primary)
+            self.assertEqual(attempts, list(AUTO_BACKUP_ORDER[:3]))
+            self.assertTrue(all(model_provider(mid) != 'gemini' for mid in attempts))
             self.assertEqual(len(attempts), MAX_MODEL_ATTEMPTS)
             self.assertEqual(len(set(attempts)), len(attempts))
 
@@ -100,7 +101,7 @@ class ModelFallbackTests(unittest.TestCase):
 
     def test_429_triggers_backup(self):
         def send(model):
-            if model == DEFAULT_GEMINI_MODEL:
+            if model == AUTO_BACKUP_ORDER[0]:
                 raise FakeApiError(429)
             return SimpleNamespace(text="OK")
 

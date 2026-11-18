@@ -157,8 +157,13 @@ class SettingsTests(TestCase):
             active={p for i,p in enumerate(('gemini','groq','openrouter')) if mask & (1<<i)}
             eligible=[m for m in expected if model_provider(m) in active]
             for primary in eligible:
-                expected_order=[primary]+[m for m in eligible if m!=primary][:2]
-                self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_order)
+                expected_order=[m for m in eligible if model_provider(m)!='gemini'][:3]
+                if expected_order:
+                    self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_order)
+                    self.assertEqual(self.s.read(1).order(primary,'auto'),list(AUTO_BACKUP_ORDER[:3]))
+                else:
+                    with self.assertRaisesRegex(ValueError,'No eligible Automatic'):
+                        resolve_model_attempts(primary,'auto',eligible=eligible)
                 self.assertEqual(resolve_model_attempts(primary,'off',eligible=eligible),[primary])
         mutate(self.s,'groq','mode',mode='disabled')
         with self.assertRaises(KeySettingsError):self.s.read(1).client('groq')

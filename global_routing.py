@@ -42,7 +42,13 @@ class GlobalRouting:
         c=self.read(uid);keys=self.keys.read(uid)
         try:order=self.order(c,keys);error=None
         except ValueError as e:order=[];error=str(e)
-        return dict(**c,key_revision=keys.revision,order=order,eligible=keys.eligible,
+        automatic_orders = {}
+        for limit in (3, 6):
+            try: automatic_orders[str(limit)] = keys.order(c['primary'], 'auto', [], limit)
+            except ValueError: automatic_orders[str(limit)] = []
+        return dict(**c,key_revision=keys.revision,order=order,
+                    effective_primary=order[0] if order else None, automatic_orders=automatic_orders,
+                    eligible=keys.eligible,
                     sources={p:r['mode'] for p,r in keys.rows.items()},error=error)
     def save(self, uid, body):
         if not isinstance(body,dict) or set(body)!={'primary','mode','backups','max_attempts','revision','key_revision','confirmed_models'}:raise RoutingError('Invalid global settings request.',400)
@@ -51,6 +57,8 @@ class GlobalRouting:
         c={k:body[k] for k in ('primary','mode','backups','max_attempts')}
         try:self.validate(c)
         except ValueError as e:raise RoutingError(str(e),400) from None
+        if c['mode']=='auto' and c['primary']!=old['primary']:
+            raise RoutingError('Automatic chooses its own primary. Stage a Custom/Off plan to change your manual primary.',400)
         keys=self.keys.read(uid)
         if body['key_revision']!=keys.revision:raise RoutingError('Key settings changed. Reload and review recipients.',409)
         try:order=self.order(c,keys)

@@ -109,9 +109,11 @@ not a measured performance ranking:
 8. Gemini 3.6 Flash
 9. Gemini 3.8 Flash
 
-Automatic uses the selected primary plus the highest two eligible alternatives;
-if the primary is in the eligible top three, the other two retain ranking order.
-Off sends only to the primary. Custom uses exactly the explicit one/two backups.
+Automatic chooses its own primary: the first up to 3/6 eligible non-Gemini models
+from the unchanged ranking. Gemini is never added to Automatic, including when
+fewer alternatives are eligible. Zero non-Gemini candidates blocks Automatic.
+Off sends only to the selected manual primary. Custom uses that manual primary
+and 1–2 or 1–5 explicit ordered backups, including Gemini when eligible.
 Unsupported, paid, duplicate or unavailable models are rejected. A disabled saved
 primary or invalid saved Custom chain remains stored and blocks sends until reviewed.
 Loading a page never rewrites history, preferences, models or drafts.
@@ -119,7 +121,7 @@ Loading a page never rewrites history, preferences, models or drafts.
 Each attempt uses the authenticated owner's request-local credential snapshot.
 No text request substitutes an app key after a personal-key failure. Key changes
 stop subsequent attempts; no accepted response or uncertain outcome is replayed.
-All modes retain the three-attempt cap and conservative adapter/HTTP failure policy.
+Chat routing retains a 3/6 total-attempt cap (Off: one) and the conservative adapter/HTTP failure policy.
 
 The composer visibly lists the exact ordered model/provider recipients and TARVX/
 personal sources before sends, including Automatic and Auto Repeat. Custom still
@@ -142,8 +144,8 @@ request timeout, signed tickets, validation, local fallback and conditional save
 Make Good Prompt retains 32,000 UTF-16 input/output units, bounded rewrite instructions,
 8,192 output tokens, a 15s request timeout, draft/stale-response protection and Undo.
 Optional auxiliary operations can consume a personal key's quota. Regeneration and
-Save & Resend retain their Gemini-only restriction; their Automatic backups remain
-eligible Gemini models. Auto Repeat's uncertain/retry safeguards remain conservative.
+Save & Resend retain their Gemini-only restriction; use a Gemini-only Custom/Off
+plan. Automatic is now strictly non-Gemini and cannot be used for those operations. Auto Repeat's uncertain/retry safeguards remain conservative.
 
 ## Audio-only exception
 
@@ -248,3 +250,17 @@ request still never substitutes TARVX's key for that provider. Speech retains it
 existing independent credential/capability policy. Read [global fallback](model-fallback.md)
 for the migration, compatibility limits, safe errors and local acceptance checks;
 older three-attempt/new-chat-only descriptions are superseded by MODEL_01.
+
+## MODEL_02 single-editor refinement
+
+The composer reflects the saved effective primary. Selecting a different model
+stages Primary in the existing Tools editor (Auto stages Custom), without a second
+primary confirmation or independent save. One Save global settings commits the
+whole plan through the existing owner/revision CAS. Custom starts with Primary and
+Backup 1, with progressive Add/move/remove through five backups at six attempts.
+Provider details and availability/reload remain accessible in collapsed sections.
+Changed key sources require fresh route review and invalidate one-send file consent.
+MODEL_02 adds no migration, provider, credential source or audio behavior.
+Auxiliary titles/Make Good Prompt retain their independent one-call ranking (which
+can still choose Gemini); validating a six-entry chat draft does not execute that
+fallback chain. No personal text failure silently changes credential source.

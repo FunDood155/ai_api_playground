@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from model_fallback import (MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
+from model_fallback import (AUTO_BACKUP_ORDER,MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
     normalize_backup_models, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed, ModelUnavailable,
     friendly_model_error, model_provider)
 from groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome
@@ -33,7 +33,7 @@ class MixedPolicyTests(TestCase):
         for primary in MODEL_CATALOG:
             self.assertEqual(resolve_model_attempts(primary,'off'),[primary])
             auto=resolve_model_attempts(primary)
-            self.assertEqual(len(auto),3);self.assertEqual(auto[0],primary);self.assertEqual(len(set(auto)),3)
+            self.assertEqual(len(auto),3);self.assertEqual(auto,list(AUTO_BACKUP_ORDER[:3]));self.assertEqual(len(set(auto)),3)
 
     def test_invalid_plans_fail_closed_before_invoking(self):
         for raw in (None,{},'bad',[],[G],[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):

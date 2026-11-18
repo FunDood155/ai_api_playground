@@ -103,6 +103,7 @@
         hidden($('tools-run-indicator'),!active);
         // Leave the draft editable. Its Send path is separately gated as well.
         if (active) {
+            document.querySelectorAll('#fallback-settings input, #fallback-settings select, #fallback-settings button').forEach(n=>disabled(n,true));
             disabled($('send-button'),true);
             [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts'), $('fallback-save')]
                 .filter(Boolean).forEach(n => { disabled(n,true); });
@@ -202,11 +203,11 @@
         run=null;window.tarvxAutomationActive=false;setStatus(text+' — '+job.completed+' of '+job.config.count+' completed');
         // Restore through existing model/fallback guards, then let their renderers refresh.
         if (!busy().busy) {
-            modelSelector.disabled = modelSaving || fallbackSaving || fallbackDirty;
+            modelSelector.disabled = modelSaving || fallbackSaving;
             [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=false; });
             sendButton.disabled=customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         }
-        changed();schedule();
+        updateFallbackDirty();changed();schedule();
     }
     function stopRun(reason='Stopped') {
         const job=run;if (!job) return;job.stop=true;job.reason=reason;

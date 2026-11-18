@@ -119,9 +119,9 @@ async function main() {
         await page.locator('#model-info-toggle').click();assert.equal(await page.locator('#model-description').isVisible(),true);
         await page.locator('#prompt-input').fill('Keep draft through global settings');
         const height=await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight);
-        await page.keyboard.press('Alt+r');await page.locator('#fallback-mode').waitFor({state:'visible'});
-        await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('');await page.locator('#fallback-save').click();
-        assert.match(await page.locator('#fallback-status').innerText(),/Choose at least one/);
+        await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});
+        await page.getByRole('radio',{name:'Custom',exact:true}).check();await page.locator('#fallback-first').selectOption('');assert(await page.locator('#fallback-save').isDisabled());
+        assert.match(await page.locator('#fallback-status').innerText(),/Backup 1 is required/);
         await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
         await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft through global settings');

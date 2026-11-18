@@ -75,8 +75,13 @@ async function main(options={}) {
       if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
       if(await page.locator('#model-selector').inputValue()===model)return;
       await page.locator('#model-selector').selectOption(model);
-      await page.locator('#tarvx-confirm[open] [data-confirm-accept]').click();
+      assert.equal(await page.getByRole('dialog',{name:'Save global primary model?'}).count(),0);
+      if(await page.locator('#fallback-mode').inputValue()==='auto')await page.getByRole('radio',{name:'Off',exact:true}).check();
+      await page.locator('#fallback-save').click();
+      await page.waitForFunction(()=>!fallbackSaving || document.querySelector('#tarvx-confirm[open]'));
+      const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
       await page.waitForFunction(()=>!modelSaving&&!fallbackSaving&&!fallbackDirty);
+      if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
     }
     async function send(page,text) {await page.locator('#prompt-input').fill(text);await page.locator('#send-button').click();
       await page.waitForFunction(()=>(!routingReviewPending&&!window.tarvxChat.state().busy) || document.querySelector('#tarvx-confirm[open] [data-confirm-accept]')?.textContent==='Use these recipients');
@@ -122,8 +127,8 @@ async function main(options={}) {
       await choose(page,GEMINI);assert.equal(await page.locator('#send-button').isEnabled(),true);await send(page,'Gemini still works');assert.equal(posts,1);
     });
     for(const model of models)await scenario('switching providers preserves Custom backups and requires explicit review '+model,async page=>{
-      await login(page,true);await page.locator('#prompt-input').fill('Unsent draft');await page.evaluate(()=>revealOpenFallbackPanel());await page.locator('#fallback-mode').selectOption('custom');await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-second').selectOption('gemini-3.5-flash-lite');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
-      await choose(page,model);await page.reload();await page.waitForFunction(()=>!modelSaving);assert.equal(await page.evaluate(()=>customReviewRequired()),true);await page.evaluate(()=>revealOpenFallbackPanel());assert.equal(await page.locator('#fallback-mode').isDisabled(),false);await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!customReviewRequired());
+      await login(page,true);await page.locator('#prompt-input').fill('Unsent draft');await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Custom',exact:true}).check();await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-add-backup').click();await page.locator('#fallback-second').selectOption('gemini-3.5-flash-lite');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+      await choose(page,model);await page.reload();await page.waitForFunction(()=>!modelSaving);assert.equal(await page.evaluate(()=>customReviewRequired()),true);await page.evaluate(()=>revealOpenFallbackPanel());assert.equal(await page.locator('#fallback-mode').isDisabled(),false);await page.locator('#fallback-save').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.waitForFunction(()=>!fallbackSaving&&!customReviewRequired());
       await choose(page,GEMINI);assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent draft');
     });
     for(const model of models)await scenario('Groq rewrite available while static suggestions and Undo remain intact '+model,async page=>{
@@ -167,7 +172,7 @@ async function main(options={}) {
     });
     for(const model of models)await scenario('Profile links to global settings shared by new and existing chats '+model,async page=>{
       await login(page,true);await page.goto(base+'/dashboard?tab=profile');assert.equal(await page.locator('#default-model,#default-fallback-mode').count(),0);
-      await page.getByRole('link',{name:'Open global Models & Fallback in chat',exact:true}).click();await page.locator('#fallback-mode').waitFor({state:'visible'});await choose(page,model);
+      await page.getByRole('link',{name:'Open global Models & Fallback in chat',exact:true}).click();await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});await choose(page,model);
       await page.goto(base+'/');assert.equal(await page.locator('#model-selector').inputValue(),model);
       await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#model-selector').inputValue(),model);
     });
