@@ -275,3 +275,14 @@ Local acceptance remains pending: verify the sequence in Chrome with the user's
 already-applied migrations and actual services, including switching conversations,
 a failed status/cancel response, and eventual status reconciliation. Do not merge
 before that review. No live service, user data or migration was touched here.
+
+## UI_12A lifetime gate — migration UNAPPLIED
+
+The opt-in server-only lifetime protocol covers both regeneration and Save & Resend
+without removing their Gemini-only restriction. See `docs/response-regeneration.md`
+for the single unapplied migration, installed-contract findings, explicit unknown/
+overlap-risk recovery exception, prerequisite canceled-edit migration and staged
+activation/rollback plan. No edit/delete/version/cancellation UI or history builder
+is changed. Cancel does not abort a remote HTTP call. A known returned canceled edit
+can finish without publication; unknown/in-flight work remains protected. UI_12 is
+still blocked until separately approved activation, verification and continuation.

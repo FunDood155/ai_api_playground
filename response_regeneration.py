@@ -1,4 +1,5 @@
 """Version reads and the owned HTTP interface for regeneration."""
+import os
 from time import perf_counter
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from model_fallback import (
     DEFAULT_GEMINI_MODEL, MODEL_CATALOG, model_provider, FALLBACK_MODES, ModelAttemptsFailed, resolve_model_attempts, run_model_fallback, safe_usage_metadata,
 )
 from security_controls import valid_csrf
+from regeneration_lifetime import RegenerationLifetime
 
 EFFECTIVE_MESSAGES = "tarvx_effective_messages"
 REQUESTS = "tarvx_regenerations"
@@ -177,6 +179,10 @@ def request_uuid(value):
 
 
 def install_regeneration_routes(app, database, provider_chat, capture_preferences=None, attempt_resolver=resolve_model_attempts):
+    # Staged rollout: legacy behavior remains the default until operator review.
+    # Enabled + missing/failed contract is fail-closed; never downgrade a claimed v1 operation.
+    lifetime_enabled = os.environ.get("TARVX_REGEN_LIFETIME_ENABLED", "0") == "1"
+
     def rpc(name, **params):
         data = database().rpc("tarvx_regen_" + name, params).execute().data
         if not isinstance(data, dict):
@@ -219,7 +225,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         except ValueError:
             return jsonify(error="Invalid request ID."), 400
         try:
-            state = rpc("status", uid=uid, cid=conversation_id)
+            state = rpc("lifetime_status" if lifetime_enabled else "status", uid=uid, cid=conversation_id)
             if state["state"] != "ready":
                 return reply(state)
             rows = read_versions(database(), uid, conversation_id)
@@ -325,6 +331,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             revision = None if data.get("revision_id") is None else request_uuid(data["revision_id"])
         except ValueError:
             return jsonify(error="Invalid revision ID."), 400
+        lifetime = RegenerationLifetime(rpc, uid, conversation_id, aid, rid, route, route_keys.revision) if lifetime_enabled else None
         try:
             if capture_preferences is not None:
                 capture_preferences()
@@ -334,7 +341,11 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 if aid is None:
                     return reply({"state": "missing"})
             params = dict(uid=uid, cid=conversation_id, aid=aid, rid=rid, replace_id=replace)
-            if editing or "revision_id" in data:
+            if lifetime:
+                lifetime.identity['aid'] = aid
+                result = lifetime.claim(params, global_order, edited=edited, revision=revision,
+                                        check_revision=editing or "revision_id" in data)
+            elif editing or "revision_id" in data:
                 result = rpc("exchange_claim", **params, edited=edited,
                              expected_revision=revision, check_revision=True)
             else:
@@ -355,21 +366,35 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             payload["ai_preferred_model_id"] = order[0]
 
             def invoke(model):
-                chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
+                if not lifetime:
+                    chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
                 start = perf_counter()
+                dispatched = False
                 try:
                     service.verify(uid,route,route_keys.revision)
+                    if lifetime:
+                        lifetime.begin(model)
+                        chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
+                        service.verify(uid,route,route_keys.revision)
+                    dispatched = True
                     response = chat.send_message(prompt)
                 except Exception as error:
                     code = getattr(error, "code", None)
-                    observed.append({"model_id": model, "result": "error" if isinstance(code, int) else "unknown",
-                                     "status_code": code if isinstance(code, int) else None,
-                                     "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    if not lifetime or dispatched:
+                        observed.append({"model_id": model, "result": "error" if isinstance(code, int) else "unknown",
+                                         "status_code": code if isinstance(code, int) else None,
+                                         "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    if lifetime and lifetime.ticket is not None:
+                        lifetime.returned(uncertain=not isinstance(code, int))
                     raise
                 payload["ai_model_id"] = model
                 payload["ai_model_usage"] = safe_usage_metadata(response)
                 version = getattr(response, "model_version", None)
                 payload["ai_model_version"] = str(version) if version is not None else None
+                if lifetime:
+                    observed.append({"model_id": model, "result": "success", "status_code": None,
+                                     "elapsed_ms": round((perf_counter() - start) * 1000)})
+                    lifetime.returned()
                 return response
 
             response, _, attempts = run_model_fallback(order, invoke, route['max_attempts'])
@@ -384,11 +409,11 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             outcome = "unknown" if observed else "failed"
 
         try:
-            return reply(rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+            return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
         except Exception:
             # Only retry the idempotent database finalization, never the provider.
             try:
-                return reply(rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+                return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
             except Exception:
                 return reply({"state": "unknown"})
 
