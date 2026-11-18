@@ -2,6 +2,7 @@ import os
 import json
 import csv
 import secrets
+import new_chat_recovery
 from workspace_service import WorkspaceService, WorkspaceError
 from workspace_routes import install_workspaces
 from global_routing import GlobalRouting, RoutingError, install_global_routing
@@ -280,6 +281,22 @@ def sidebar_return_id(excluding=None):
     return None
 
 
+@app.get("/chat/new-request-status")
+def new_chat_request_status():
+    if "user_id" not in session:
+        response = jsonify(state="unknown")
+        response.status_code = 401
+    else:
+        try:
+            rid = new_chat_recovery.receipt_id(request.args.get("request_id"))
+        except (ValueError, TypeError, AttributeError):
+            response = jsonify(state="not_found")
+        else:
+            response = jsonify(new_chat_recovery.status(supabase, session["user_id"], rid))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @app.route("/", methods=["GET", "POST"])
 def home():
     if "user_id" not in session:
@@ -312,6 +329,21 @@ def home():
             }), 400
 
         return "Conversation not found.", 404
+
+    new_request_id = None
+    if request.method == "POST" and "new_chat_request_id" in request.form:
+        try:
+            new_request_id = new_chat_recovery.receipt_id(request.form["new_chat_request_id"])
+            if conversation_id is not None:
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            return jsonify(error="Invalid first-send request identifier.", outcome="rejected", retry_allowed=False), 400
+        try:
+            prior = new_chat_recovery.find_receipt(supabase, session["user_id"], new_request_id)
+        except new_chat_recovery.ReceiptUnavailable as error:
+            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 503
+        if prior is not None:
+            return jsonify(error="This first-send request already exists. Check its saved status; do not resend.", outcome="unknown", retry_allowed=False), 409
 
     # Load profile for chat avatar, personalization and legacy preference display.
     user_account = get_account(supabase, session["user_id"])
@@ -394,14 +426,28 @@ def home():
         if is_new_conversation:
             try:global_routing.verify(session['user_id'], routing, routing_keys.revision)
             except RoutingError as error:return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
-            result = supabase.table('conversations').insert(dict(title=fallback_title(prompt),user_id=session['user_id'],model_id=selected_model,fallback_mode=fallback_mode,fallback_models=fallback_models)).execute()
-            conversation_id = result.data[0]['id']
-            conversation_title = result.data[0]['title']
+            creation = dict(title=fallback_title(prompt), user_id=session['user_id'], model_id=selected_model,
+                            fallback_mode=fallback_mode, fallback_models=fallback_models)
+            if new_request_id:
+                creation['new_chat_request_id'] = new_request_id
+            try:
+                result = supabase.table('conversations').insert(creation).execute()
+                if new_request_id and (not isinstance(result.data, list) or len(result.data) != 1):
+                    raise ValueError()
+                conversation_id = result.data[0]['id']
+                conversation_title = result.data[0]['title']
+            except Exception:
+                if not new_request_id:
+                    raise
+                # Unique conflict, lost acknowledgement or uncertain write: never insert again.
+                return jsonify(error="First-send outcome could not be confirmed. Keep your draft and check saved status.", outcome="unknown", retry_allowed=False), 503
 
         # Recheck after creation/settings changes before accepting an inserted ID.
         try:
             require_owned_conversation(conversation_id, session["user_id"])
         except PermissionError:
+            if new_request_id:
+                return jsonify(error="First-send outcome could not be confirmed.", outcome="unknown", retry_allowed=False), 503
             return jsonify({"error": "Conversation not found."}), 404
 
         try:
@@ -441,7 +487,16 @@ def home():
 
             raise
 
-        message_id = result.data[0]["id"]
+        if new_request_id:
+            try:
+                if not isinstance(result.data, list) or len(result.data) != 1:
+                    raise ValueError()
+                message_id = result.data[0]["id"]
+                new_chat_recovery.bind_prompt(supabase, session["user_id"], conversation_id, new_request_id, message_id)
+            except Exception:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
+        else:
+            message_id = result.data[0]["id"]
         completion_started = False
 
         try:

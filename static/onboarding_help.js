@@ -3,31 +3,27 @@
 
     const input = document.getElementById("prompt-input");
     const starters = document.querySelector(".starter-prompts");
-    const examples = new Set(Array.from(starters?.querySelectorAll("[data-starter-prompt]") || [],
-        card => card.dataset.starterPrompt));
     starters?.addEventListener("click", async event => {
         const card = event.target.closest("button[data-starter-prompt]");
-        if (!card || document.querySelector("dialog[open]")) return;
+        if (!card || document.querySelector("dialog[open]") ||
+            window.tarvxChat?.state().busy || window.tarvxChat?.state().unknown || window.tarvxAutomationActive) return;
 
         const suggestion = card.dataset.starterPrompt;
         const draft = input.value;
-        if (draft !== suggestion) {
-            if (draft && !examples.has(draft)) {
-                const replace = await window.tarvxConfirm({
-                    title: "Replace draft?",
-                    message: "Replace your current draft with this example prompt?",
-                    confirmLabel: "Replace",
-                    invoker: card
-                });
-                if (!card.isConnected || input.value !== draft) return;
-                if (!replace) {
-                    input.focus({ preventScroll: true });
-                    return;
-                }
+        if (draft && !window.tarvxStarterDraft?.isPristine()) {
+            const replace = await window.tarvxConfirm({
+                title: "Replace draft?",
+                message: "Replace your current draft with this example prompt?",
+                confirmLabel: "Replace",
+                invoker: card
+            });
+            if (!card.isConnected || input.value !== draft) return;
+            if (!replace) {
+                input.focus({ preventScroll: true });
+                return;
             }
-            input.value = suggestion;
-            input.dispatchEvent(new Event("input", { bubbles: true }));
         }
+        if (!window.tarvxStarterDraft?.insert(card)) return;
         input.focus({ preventScroll: true });
         const first = suggestion.indexOf("[");
         const last = suggestion.indexOf("]", first);

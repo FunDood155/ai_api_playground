@@ -2787,3 +2787,35 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 .starter-prompts button:disabled { opacity:.55; cursor:not-allowed; }
 @media(max-width:480px) { .starter-prompts { grid-template-columns:minmax(0,1fr); gap:8px; } .starter-prompts button { min-height:66px; padding:10px 12px; } }
 
+
+/* UI_09: presentation only; timers never release the pending/unknown send lock. */
+.new-chat-recovery,.recovery-verified,.chat-send-error {
+    box-sizing:border-box; max-width:100%; min-width:0; margin:10px 0;
+    padding:10px 12px; border:1px solid var(--border); border-radius:10px;
+    background:var(--panel); color:var(--text); font-size:12px; line-height:1.5;
+    overflow-wrap:anywhere;
+}
+.new-chat-recovery .recovery-alert { padding-bottom:8px; border-bottom:1px solid var(--border); margin-bottom:8px; }
+.new-chat-recovery p,.recovery-compact-status { margin:0 0 6px; }
+.new-chat-recovery button,.recovery-verified a,.chat-send-error .retry-button {
+    display:inline-flex; align-items:center; min-height:36px; box-sizing:border-box;
+    padding:6px 10px; margin:4px 4px 0 0; border:1px solid var(--border);
+    border-radius:7px; color:var(--text); background:var(--panel-raised); font:inherit;
+}
+.new-chat-recovery button:focus-visible,.recovery-verified a:focus-visible,.retry-button:focus-visible {
+    outline:2px solid var(--accent); outline-offset:2px;
+}
+.chat-send-error[data-outcome="pending"] { border-inline-start:3px solid var(--accent); }
+.chat-send-error[data-outcome="failed"] { border-inline-start:3px solid var(--error, #c75c64); }
+.chat-send-error[data-outcome="rejected"] { border-inline-start:3px solid var(--muted); }
+#loading { max-width:100%; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+#loading-model-status { color:var(--muted); }
+@media (pointer:coarse) {
+    .new-chat-recovery button,.recovery-verified a,.retry-button { min-height:44px; }
+}
+@media (max-width:480px) {
+    .new-chat-recovery,.recovery-verified,.chat-send-error { padding:8px 10px; }
+}
+@media (prefers-reduced-motion:reduce) {
+    #loading .loading-spinner { animation:none; }
+}

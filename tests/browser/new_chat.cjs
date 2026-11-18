@@ -81,10 +81,10 @@ async function main() {
     async function minimalRecovery(page) {
       const notice=page.locator('.recovery-notice');
       await notice.getByRole('button',{name:'Start fresh',exact:true}).waitFor();
-      assert.equal(await page.locator('.error-message').count(),1);
-      assert.equal(await notice.locator('strong').textContent(),'Message interrupted');
-      assert.equal(await notice.locator('p').first().textContent(),
-        'Your message may have been saved. Check Recent conversations before sending it again.');
+      assert.equal(await notice.count(),1);
+      assert.equal(await page.locator('.error-message').count(),0);
+      assert.match(await notice.locator('.recovery-compact-status').textContent(),/Send is locked/);
+      assert.equal(await notice.getByText(/Check Recent conversations/).count(),0);
       assert.deepEqual(await notice.getByRole('button').allTextContents(),['Start fresh']);
       assert.equal(await notice.locator('details').count(),0);
       for(const name of ['Refresh chat','Try again','Close','Check Recent']) {
@@ -174,7 +174,7 @@ async function main() {
           assert.equal(await page.locator('.empty-state').count(),0);
           assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
           assert.equal(await page.locator('#model-description').isVisible(),false);
-          release();await page.waitForSelector('.error-message');
+          release();await page.waitForSelector('.error-message, .recovery-notice');
           await page.waitForFunction(()=>document.querySelector('#loading').style.display==='none');
           assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           assert.equal(await page.locator('#model-selector').isDisabled(),false);
@@ -182,7 +182,7 @@ async function main() {
             assert.equal(await page.locator('.retry-button').count(),1);
             assert.equal(await page.locator('#send-button').isDisabled(),false);
           } else {
-            assert.equal(await page.locator('.error-message').count(),1);
+            assert.equal(await page.locator('.error-message').count(),0);
             await minimalRecovery(page);
             await page.reload();assert.equal(calls,1);
             assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
@@ -448,7 +448,7 @@ async function main() {
     });
 
     await scenario('known conversation IDs keep their recovery and confirmed first failures retain Retry',async(page,context)=>{
-      await open(page,context);let posts=0,unknown=true;
+      await open(page,context);await page.goto(base+'/?conversation_id=1');let posts=0,unknown=true;
       await page.route(base+'/',route=>{
         if(route.request().method()!=='POST')return route.continue();
         posts++;
@@ -521,7 +521,7 @@ async function main() {
         assert.equal(await confirmation.isVisible(),false);
       }
       assert.equal(await page.evaluate(()=>window.starterInputEvents),4);
-      await page.reload();assert.equal(await input.inputValue(),expected[3][1]);
+      await page.reload();assert.equal(await input.inputValue(),'');
       await cards.first().click();assert.equal(await input.inputValue(),expected[0][1]);
       // Clicking an identical suggestion does not duplicate or confirm, and reselects its first slot.
       await cards.first().click();await firstPlaceholder(input,expected[0][1],firstSlots[0]);
@@ -549,7 +549,8 @@ async function main() {
       assert.equal(await page.locator('#model-selector').inputValue(),model);
       assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
       await page.goto(base+'/?conversation_id=1');assert.equal(await cards.count(),0);
-      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),expected[0][1]);
+      await page.goto(base+'/new-chat');assert.equal(await input.inputValue(),'');
+      await cards.first().click();
       assert.equal(await page.locator('#conversation-id').inputValue(),'');
       assert.equal(await page.locator('.message').count(),0);
       assert.equal(posts,0);
@@ -618,6 +619,103 @@ async function main() {
       }
       await input.press('Enter');await page.getByText('browser reply',{exact:true}).waitFor();
       assert.equal(posts,1);assert.equal(await page.locator('.user-message p').textContent(),expected);
+    });
+
+    await scenario('identical authored starter and edit-return-to-template remain durable',async(page,context)=>{
+      await open(page,context);const input=page.locator('#prompt-input'),cards=page.locator('.starter-prompts button');
+      await input.fill(STARTER_SNIPPETS[0][1]);await page.reload();
+      assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      await cards.first().click();
+      await page.getByRole('dialog',{name:'Replace draft?'}).getByRole('button',{name:'Replace',exact:true}).click();
+      await input.press('End');await input.press('Space');await input.press('Backspace');
+      await page.reload();assert.equal(await input.inputValue(),STARTER_SNIPPETS[0][1]);
+      await cards.last().click();assert.equal(await page.getByRole('dialog',{name:'Replace draft?'}).isVisible(),true);
+    });
+    await scenario('no-op storage blocks first generation before dispatch',async(page,context)=>{
+      await open(page,context);let posts=0;
+      page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+      await page.evaluate(()=>{Storage.prototype.setItem=function(){};});
+      await page.locator('#prompt-input').fill('Keep this unprotected draft');
+      await page.locator('#prompt-form').evaluate(f=>f.requestSubmit());
+      await page.waitForTimeout(250);
+      assert.equal(posts,0);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this unprotected draft');
+      assert.equal(await page.locator('.chat-send-error').isVisible(),true);
+    });
+    await scenario('five second alert disappears once while submitted snippet stays locked and durable',async(page,context)=>{
+      await open(page,context);await page.clock.install({time:new Date('2026-11-18T00:00:00Z')});
+      await page.clock.pauseAt(new Date('2026-11-18T00:00:01Z'));let posts=0;
+      await page.route(base+'/chat/new-request-status?*',r=>r.fulfill({json:{state:'pending'}}));
+      await page.route(base+'/',r=>{
+        if(r.request().method()!=='POST')return r.continue();posts++;return r.abort();
+      });
+      await page.locator('.starter-prompts button').first().click();
+      await page.locator('#prompt-input').press('Enter');await minimalRecovery(page);
+      assert.equal(await page.locator('.recovery-alert').count(),1);
+      await page.clock.fastForward(4900);assert.equal(await page.locator('.recovery-alert').count(),1);
+      await page.clock.fastForward(300);assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')));
+      assert.equal(record.submitted,STARTER_SNIPPETS[0][1]);assert.equal(record.unknown,true);
+      assert.match(record.requestId,/^[0-9a-f-]{36}$/);assert.equal(record.notificationShown,true);
+      await page.reload();await minimalRecovery(page);assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.equal(await page.locator('#prompt-input').inputValue(),STARTER_SNIPPETS[0][1]);
+      assert.equal(posts,1);
+    });
+    for(const newer of [false,true])await scenario('lost first response recovers exact receipt '+(newer?'with newer draft':'without newer draft'),async(page,context)=>{
+      await open(page,context);let posts=0,saved,rid,arrived,release;
+      const started=new Promise(r=>{arrived=r;}),gate=new Promise(r=>{release=r;});
+      await page.route(base+'/chat/new-request-status?*',r=>{
+        assert.equal(new URL(r.request().url()).searchParams.get('request_id'),rid);
+        return r.fulfill({json:saved?{state:'saved',conversation_id:String(saved.conversation_id),prompt_id:String(saved.user_message_id),view:'active'}:{state:'not_found'}});
+      });
+      await page.route(base+'/',async route=>{
+        if(route.request().method()!=='POST')return route.continue();posts++;
+        // Read the protected browser receipt; the Python tests separately exercise the real status endpoint.
+        rid=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')).requestId);
+        const response=await route.fetch();saved=await response.json();assert.equal(saved.outcome,'saved');
+        arrived();await gate;try {await route.abort();} catch (_) {}
+      });
+      try {
+        const input=page.locator('#prompt-input');await input.fill('One durable first request');await input.press('Enter');await started;
+        if(newer)await input.fill('Independent newer draft');
+        await page.reload();release();
+        if(newer){
+          const link=page.getByRole('link',{name:'Open saved conversation',exact:true});await link.waitFor();
+          assert.equal(await input.inputValue(),'Independent newer draft');
+          assert.equal(await page.locator('#conversation-id').inputValue(),'');
+          await page.reload();await link.waitFor();assert.equal(await input.inputValue(),'Independent newer draft');
+          await link.click();
+        }
+        await page.waitForURL(u=>u.searchParams.get('conversation_id')===String(saved.conversation_id));
+        assert.equal(await page.locator('.user-message p').textContent(),'One durable first request');
+        assert.equal(posts,1);
+      } finally {release();}
+    });
+    await scenario('late read-only status cannot override explicit Start fresh',async(page,context)=>{
+      await open(page,context);let entered,release;const started=new Promise(r=>{entered=r;}),gate=new Promise(r=>{release=r;});
+      await page.route(base+'/',r=>r.request().method()==='POST'?r.abort():r.continue());
+      await page.route(base+'/chat/new-request-status?*',async r=>{
+        entered();await gate;try {await r.fulfill({json:{state:'saved',conversation_id:'1',prompt_id:'1',view:'active'}});} catch (_) {}
+      });
+      try {
+        await page.locator('#prompt-input').fill('Abandon only local recovery');await page.locator('#prompt-input').press('Enter');
+        await started;await page.getByRole('button',{name:'Start fresh',exact:true}).click();
+        await Promise.all([page.waitForEvent('load'),page.getByRole('dialog',{name:'Start fresh?'}).getByRole('button',{name:'Start fresh',exact:true}).click()]);
+        release();await page.waitForTimeout(100);
+        assert.equal(await page.locator('#conversation-id').inputValue(),'');assert.equal(await page.locator('#prompt-input').inputValue(),'');
+        assert.equal(await page.locator('.recovery-notice,.recovery-verified').count(),0);
+      } finally {release();}
+    });
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])await scenario(theme+' compact recovery keeps lock at all viewport widths',async(page,context)=>{
+      await open(page,context);const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
+      await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({id:'',text:'Legacy protected draft',submitted:'Legacy protected draft',unknown:true,notificationShown:true})));
+      for(const [width,height] of [[320,640],[390,360],[1366,768],[1648,900]]){
+        await page.setViewportSize({width,height});await page.goto(base+'/new-chat');await minimalRecovery(page);await fits(page);
+        const fresh=page.getByRole('button',{name:'Start fresh',exact:true});await fresh.focus();
+        assert.equal(await fresh.evaluate(e=>e===document.activeElement),true);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+      }
     });
 
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {

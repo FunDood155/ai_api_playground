@@ -2332,10 +2332,45 @@ if (
     let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
+    let pristineStarter = false;
+    let insertingStarter = false;
+    let newReceiptId = "";
+    let receiptNoticeShown = false;
+    let recoveryEdited = false;
+    let recoveryInitialText = "";
+    let recoverySource = "manual";
+    let verifiedRecovery = null;
+    let receiptEpoch = 0;
+    let receiptTimer;
+    let receiptController;
+    const validReceipt = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+    window.tarvxStarterDraft = Object.freeze({
+        isPristine: () => pristineStarter,
+        insert: card => {
+            if (!(card instanceof HTMLButtonElement) || !card.isConnected || card.disabled ||
+                !card.matches(".starter-prompts button[data-starter-prompt]") ||
+                isRequestInProgress || outcomeUnknown || window.tarvxAutomationActive ||
+                document.querySelector("dialog[open]")) return false;
+            insertingStarter = true;
+            pristineStarter = true;
+            try {
+                promptInput.value = card.dataset.starterPrompt;
+                promptInput.dispatchEvent(new Event("input", {bubbles:true}));
+            } finally { insertingStarter = false; }
+            return true;
+        }
+    });
 
     // A cached, departed New Chat must not rewrite a slot abandoned in a
     // later document. On browser Back, restore from current tab storage.
-    window.addEventListener("pagehide", () => { leftNewChat = !conversationIdInput.value; });
+    window.addEventListener("pagehide", () => {
+        leftNewChat = !conversationIdInput.value;
+        stopReceiptChecks();
+    });
+    document.addEventListener("visibilitychange", () => {
+        stopReceiptChecks();
+        if (!document.hidden && !loggingOut && !leftNewChat) startReceiptChecks();
+    });
     window.addEventListener("pageshow", event => {
         if (event.persisted && leftNewChat) location.reload();
     });
@@ -2348,14 +2383,15 @@ if (
     function retireLegacyDraft(id) {
         if (legacyDraftId !== id) return;
         sessionStorage.removeItem(legacyDraftKey);
+        if (sessionStorage.getItem(legacyDraftKey) !== null) throw new Error("Storage removal failed");
         legacyDraftId = undefined;
     }
 
     function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
         if (loggingOut || leftNewChat) return false;
         const id = conversationIdInput.value;
-        const text = promptInput.value;
-        const hasDraft = Boolean(text || unknown);
+        const text = pristineStarter && !unknown ? "" : promptInput.value;
+        const hasDraft = Boolean(text || unknown || verifiedRecovery);
         let stored = false;
         try {
             if (firstSendSaved && storedDraftId !== id) {
@@ -2366,14 +2402,26 @@ if (
             }
             // For unconfirmed sends, keep the original until the move succeeds.
             if (hasDraft) {
-                sessionStorage.setItem(draftKey(id), JSON.stringify({
+                const record = JSON.stringify({
                     id, text, submitted: unknown ? submittedDraft : "", unknown,
-                    refreshToken: unknown ? recoveryRefreshToken : ""
-                }));
+                    refreshToken: unknown ? recoveryRefreshToken : "",
+                    requestId: unknown && !id ? newReceiptId : "",
+                    notificationShown: receiptNoticeShown,
+                    editedAfterSubmit: recoveryEdited,
+                    initialText: recoveryInitialText,
+                    source: recoverySource,
+                    verified: verifiedRecovery
+                });
+                sessionStorage.setItem(draftKey(id), record);
+                if (sessionStorage.getItem(draftKey(id)) !== record) throw new Error("Storage write failed");
             } else {
                 sessionStorage.removeItem(draftKey(id));
+                if (sessionStorage.getItem(draftKey(id)) !== null) throw new Error("Storage removal failed");
             }
-            if (storedDraftId !== id) sessionStorage.removeItem(draftKey(storedDraftId));
+            if (storedDraftId !== id) {
+                sessionStorage.removeItem(draftKey(storedDraftId));
+                if (sessionStorage.getItem(draftKey(storedDraftId)) !== null) throw new Error("Storage removal failed");
+            }
             retireLegacyDraft(storedDraftId);
             storedDraftId = id;
             stored = true;
@@ -2381,7 +2429,7 @@ if (
 
         // Use one native warning for links, shortcuts, reload and browser history.
         window.removeEventListener("beforeunload", warnBeforeLosingDraft);
-        if (!stored && hasDraft) window.addEventListener("beforeunload", warnBeforeLosingDraft);
+        if (!stored && (hasDraft || promptInput.value)) window.addEventListener("beforeunload", warnBeforeLosingDraft);
         return stored;
     }
 
@@ -2394,7 +2442,11 @@ if (
             legacyDraftId = legacyId;
             try {
                 const key = draftKey(legacyId);
-                if (sessionStorage.getItem(key) === null) sessionStorage.setItem(key, JSON.stringify(legacy));
+                if (sessionStorage.getItem(key) === null) {
+                    const record = JSON.stringify(legacy);
+                    sessionStorage.setItem(key, record);
+                    if (sessionStorage.getItem(key) !== record) throw new Error("Storage write failed");
+                }
                 retireLegacyDraft(legacyId);
             } catch (_) { /* Retain the old record if storage cannot migrate it. */ }
         }
@@ -2424,7 +2476,25 @@ if (
             : readyToReview
             ? "If your message isn't in the chat, you can try sending it again."
             : "We're not sure if your message went through. Refresh the chat to check before trying again.";
-        notice.append(heading, description);
+        if (newChatRecovery) {
+            notice.className = "new-chat-recovery recovery-notice";
+            const alert = document.createElement("div");
+            alert.className = "recovery-alert";
+            description.textContent = "Checking whether your response was saved. Your draft is preserved.";
+            if (!receiptNoticeShown) {
+                alert.append(heading, description);
+                notice.append(alert);
+                receiptNoticeShown = true;
+                rememberDraft(true);
+                setTimeout(() => alert.remove(), 5000);
+            }
+            const compact = document.createElement("p");
+            compact.className = "recovery-compact-status";
+            compact.textContent = newReceiptId
+                ? "Checking saved response… Send is locked; your draft is kept."
+                : "Outcome not confirmed; draft kept. Send is locked. This older request has no saved receipt.";
+            notice.append(compact);
+        } else notice.append(heading, description);
         let recoveryActionPending = false;
         const fresh = document.createElement("button");
         fresh.type = "button";
@@ -2469,8 +2539,11 @@ if (
                 freshStatus.hidden = false;
                 return;
             }
+            stopReceiptChecks();
             outcomeUnknown = false;
             submittedDraft = "";
+            newReceiptId = "";
+            verifiedRecovery = null;
             recoveryRefreshToken = "";
             promptInput.value = "";
             draftRevision++;
@@ -2575,23 +2648,161 @@ if (
         notice.append(fresh, freshStatus);
         chat.appendChild(notice);
         updateFresh();
+        if (newChatRecovery && !isRequestInProgress) startReceiptChecks();
+    }
+
+    function stopReceiptChecks() {
+        receiptEpoch++;
+        clearTimeout(receiptTimer);
+        receiptController?.abort();
+        receiptController = null;
+    }
+    function matchingReceipt(rid) {
+        if (loggingOut || leftNewChat || conversationIdInput.value || !outcomeUnknown || newReceiptId !== rid) return false;
+        try {
+            const record = JSON.parse(sessionStorage.getItem(draftKey("")));
+            return record?.unknown === true && record.requestId === rid && String(record.id) === "";
+        } catch (_) { return false; }
+    }
+    function savedDestination(data) {
+        const validId = value => typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+        if (!data || !["saved", "failed"].includes(data.state) ||
+            !validId(data.conversation_id) || !validId(data.prompt_id) || !["active", "archived"].includes(data.view)) return null;
+        const url = new URL("/", location.origin);
+        url.searchParams.set("conversation_id", data.conversation_id);
+        url.searchParams.set("jump_message_id", data.prompt_id);
+        if (data.view === "archived") url.searchParams.set("view", "archived");
+        return url;
+    }
+    function showVerifiedLink(data) {
+        const url = savedDestination(data);
+        if (!url) return;
+        let status = chat.querySelector(".recovery-verified");
+        if (!status) {
+            status = document.createElement("p");
+            status.className = "recovery-verified";
+            status.setAttribute("role", "status");
+            chat.append(status);
+        }
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.textContent = data.state === "saved" ? "Open saved conversation" : "Open failed prompt";
+        status.replaceChildren(document.createTextNode(data.state === "saved" ? "Response saved. Your newer draft is kept. " : "Failure confirmed. Review the saved prompt before Retry. "), link);
+    }
+    function resolveReceipt(data, rid) {
+        const url = savedDestination(data);
+        if (!url || !matchingReceipt(rid)) return;
+        if (data.state === "failed") {
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Failure confirmed. Send is locked here; open the failed prompt to review Retry.";
+            showVerifiedLink(data); // Never automatically retry or unlock a failed first request.
+            return;
+        }
+        try {
+            const destination = sessionStorage.getItem(draftKey(data.conversation_id));
+            if (!recoveryEdited && recoverySource === "manual" && promptInput.value === recoveryInitialText &&
+                destination === null && !document.querySelector("dialog[open]")) {
+                const prior = sessionStorage.getItem(draftKey(""));
+                sessionStorage.removeItem(draftKey(""));
+                if (sessionStorage.getItem(draftKey("")) !== null) throw new Error();
+                stopReceiptChecks();
+                leftNewChat = true;
+                window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+                try { location.replace(url.href); }
+                catch (_) { leftNewChat = false; sessionStorage.setItem(draftKey(""), prior); throw new Error(); }
+                return;
+            }
+        } catch (_) {
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Response saved, but browser recovery could not be safely cleared. Send remains locked; open the saved conversation.";
+            window.addEventListener("beforeunload", warnBeforeLosingDraft);
+            showVerifiedLink(data);
+            return;
+        }
+        const oldSubmitted = submittedDraft;
+        verifiedRecovery = data;
+        outcomeUnknown = false;
+        submittedDraft = "";
+        newReceiptId = "";
+        if (!rememberDraft(false)) {
+            // A no-op/denied rewrite must not unlock a recovery that will reappear on reload.
+            outcomeUnknown = true;
+            submittedDraft = oldSubmitted;
+            newReceiptId = rid;
+            verifiedRecovery = null;
+            rememberDraft(true);
+            stopReceiptChecks();
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "Response saved, but browser recovery could not be safely cleared. Send remains locked; open the saved conversation.";
+            showVerifiedLink(data);
+            return;
+        }
+        stopReceiptChecks();
+        chat.querySelectorAll(".recovery-notice").forEach(item => item.remove());
+        showVerifiedLink(data);
+        promptInput.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    function startReceiptChecks() {
+        stopReceiptChecks();
+        if (document.hidden || isRequestInProgress || !validReceipt(newReceiptId) || !matchingReceipt(newReceiptId)) return;
+        const epoch = receiptEpoch, rid = newReceiptId;
+        const delays = [0, 1500, 2500, 4000, 6000, 8000, 8000];
+        let attempt = 0;
+        async function check() {
+            if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+            const controller = new AbortController();
+            receiptController = controller;
+            const timeout = setTimeout(() => controller.abort(), 4000);
+            try {
+                const response = await fetch("/chat/new-request-status?request_id=" + encodeURIComponent(rid), {
+                    cache:"no-store", redirect:"error", signal:controller.signal
+                });
+                if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) throw new Error();
+                const data = await response.json();
+                if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+                if (savedDestination(data)) { resolveReceipt(data, rid); return; }
+            } catch (_) { /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
+            finally { clearTimeout(timeout); if (receiptController === controller) receiptController = null; }
+            if (epoch !== receiptEpoch || !matchingReceipt(rid) || document.hidden) return;
+            attempt++;
+            if (attempt < delays.length) receiptTimer = setTimeout(check, delays[attempt]);
+            else {
+                const compact = chat.querySelector(".recovery-compact-status");
+                if (compact) compact.textContent = "Outcome not confirmed; draft kept. Send is locked. Automatic checks paused; return to this tab to check again.";
+            }
+        }
+        void check();
     }
     const restoredDraft = readDraft(conversationIdInput.value);
     if (restoredDraft) {
         promptInput.value = typeof restoredDraft.text === "string" ? restoredDraft.text : "";
         submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
         recoveryRefreshToken = typeof restoredDraft.refreshToken === "string" ? restoredDraft.refreshToken : "";
+        newReceiptId = !conversationIdInput.value && validReceipt(restoredDraft.requestId) ? restoredDraft.requestId : "";
+        receiptNoticeShown = restoredDraft.notificationShown === true;
+        recoveryEdited = restoredDraft.editedAfterSubmit === true;
+        recoveryInitialText = typeof restoredDraft.initialText === "string" ? restoredDraft.initialText : promptInput.value;
+        recoverySource = restoredDraft.source === "manual" ? "manual" : "external";
+        verifiedRecovery = savedDestination(restoredDraft.verified) ? restoredDraft.verified : null;
         if (restoredDraft.unknown) showRecovery(Boolean(recoveryRefreshToken) &&
             form.dataset.recoveryCheck === recoveryRefreshToken);
         else rememberDraft(false);
+        if (verifiedRecovery && !restoredDraft.unknown) showVerifiedLink(verifiedRecovery);
         updatePromptInput();
     }
     promptInput.addEventListener("input", () => {
+        if (!insertingStarter) {
+            pristineStarter = false;
+            if (isRequestInProgress || outcomeUnknown) recoveryEdited = true;
+        }
         draftRevision++;
         rememberDraft();
     });
     document.querySelector('form[action="/logout"]')?.addEventListener("submit", () => {
         loggingOut = true;
+        stopReceiptChecks();
         window.removeEventListener("beforeunload", warnBeforeLosingDraft);
         try {
             sessionStorage.removeItem(legacyDraftKey);
@@ -2634,6 +2845,15 @@ if (
         return true;
         } catch(error) {markRoutingStale();fallbackStatus.textContent='Could not verify global model settings. Reload and review; your draft is unchanged.';return false;}
         finally { routingReviewPending = false; }
+    }
+    function preparationError(message) {
+        chat.querySelectorAll(".chat-send-error").forEach(item => item.remove());
+        const notice = document.createElement("p");
+        notice.className = "error-message chat-send-error";
+        notice.dataset.outcome = "rejected";
+        notice.setAttribute("role", "status");
+        notice.textContent = message;
+        chat.append(notice);
     }
     async function submitChat(override = null, source = "manual") {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
@@ -2681,7 +2901,32 @@ if (
         const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
         recoveryRefreshToken = "";
-        rememberDraft(true); // An interruption from this point has an unknown outcome.
+        pristineStarter = false;
+        recoveryEdited = false;
+        recoveryInitialText = promptInput.value;
+        recoverySource = source;
+        verifiedRecovery = null;
+        receiptNoticeShown = false;
+        newReceiptId = "";
+        if (!startedConversationId) {
+            try {
+                newReceiptId = crypto.randomUUID();
+                if (!validReceipt(newReceiptId)) throw new Error();
+            } catch (_) {
+                activeChatRequest = null;
+                submittedDraft = "";
+                preparationError("Secure request tracking is unavailable. Keep your draft and use a secure browser context.");
+                return {outcome:"blocked"};
+            }
+        }
+        if (!rememberDraft(true) && !startedConversationId) {
+            newReceiptId = "";
+            submittedDraft = "";
+            activeChatRequest = null;
+            rememberDraft(false);
+            preparationError("Your browser could not protect this first-send draft. Copy it and enable tab storage before sending.");
+            return {outcome:"blocked"};
+        }
         isRequestInProgress = true;
         document.dispatchEvent(new Event("tarvx-chat-request-state"));
         sendButton.disabled = true;
@@ -2741,6 +2986,7 @@ if (
             const requestBody = new FormData(form);
             requestBody.set("model_id", modelSelector.value);
             requestBody.set("prompt", prompt);
+            if (!startedConversationId) requestBody.set("new_chat_request_id", newReceiptId);
             requestBody.set("send_source", source);
             requestBody.set("credential_revision", keySettingsRevision);
             requestBody.set("routing_revision",String(routingState.revision));
@@ -2765,7 +3011,7 @@ if (
             }
             if (data.outcome === "unknown" || (!response.ok && response.status >= 500 && !data.retry_allowed && data.outcome !== "rejected")) {
                 // Bind a server-confirmed new conversation before preserving its draft.
-                if (!conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
+                if (!newReceiptId && !conversationIdInput.value && /^[1-9]\d*$/.test(String(data.conversation_id))) {
                     conversationIdInput.value = String(data.conversation_id);
                     history.replaceState(null, "", "/?conversation_id=" + encodeURIComponent(data.conversation_id));
                 }
@@ -2836,6 +3082,7 @@ if (
                     autoRetrySafe:data.outcome === "failed" && data.auto_retry_safe === true && data.retry_allowed === true &&
                         String(data.conversation_id) === conversationIdInput.value && Boolean(data.user_message_id)};
                 submittedDraft = "";
+                newReceiptId = "";
                 rememberDraft(false);
                 if (data.error_code === "models_exhausted") {
                     const tried = (data.attempted_models || []).map(modelName);
@@ -2844,7 +3091,9 @@ if (
                         ". All failed.";
                 }
                 const errorMessage = document.createElement("div");
-                errorMessage.className = "error-message";
+                errorMessage.className = "error-message chat-send-error";
+                errorMessage.dataset.outcome = data.error_code === "request_in_progress" ? "pending" : verifiedResult.outcome;
+                errorMessage.setAttribute("role", "status");
                 errorMessage.textContent =
                     data.error || "Something went wrong. Please try again.";
 
@@ -2957,6 +3206,7 @@ if (
             // Clear the input after a successful response
             if (source === "manual" && draftRevision === submittedRevision) promptInput.value = "";
             submittedDraft = "";
+            newReceiptId = "";
             rememberDraft(false, true);
             updatePromptInput();
 
@@ -2972,6 +3222,7 @@ if (
 
         } finally {
             isRequestInProgress = false;
+            if (outcomeUnknown && newReceiptId) startReceiptChecks();
             if (leftNewChat) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
