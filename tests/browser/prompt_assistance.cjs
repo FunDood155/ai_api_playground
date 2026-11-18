@@ -72,6 +72,37 @@ async function main() {
         await route.fulfill({json:{prompt:'LATE REWRITE MUST NOT REPLACE A NEWER DRAFT'}}).catch(()=>{});});
       return {release,started,count:()=>count};
     }
+    for(const saved of [false,true])await scenario('Improve Prompt and shared Undo stay compact in '+(saved?'saved chat':'New Chat'),async page=>{
+      await login(page,saved);await draft(page,'  Keep this exact draft  ');
+      assert.match(await improve(page).textContent(),/Improve Prompt/);
+      assert.equal(await undo(page).isVisible(),false);
+      const requests=writes(page);
+      await toggle(page).click();
+      await page.getByRole('menuitem',{name:'Include examples',exact:true}).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await status(page).textContent(),'Suggestion added.');
+      await page.waitForFunction(()=>document.getElementById('prompt-assistance-status').textContent==='');
+      assert.deepEqual(requests,[]);
+      const selectors=['#model-selector','#improve-prompt','#prompt-suggestions-toggle','#prompt-assistance-undo','#send-button'];
+      const row=await page.locator('.composer-control-row').boundingBox();
+      const boxes=await Promise.all(selectors.map(selector=>page.locator(selector).boundingBox()));
+      const centers=boxes.map(box=>box.y+box.height/2);
+      assert(Math.max(...centers)-Math.min(...centers)<=5,'controls must share a desktop row');
+      for(let i=1;i<boxes.length;i++)assert(boxes[i].x>=boxes[i-1].x+boxes[i-1].width);
+      assert(boxes[1].x-(boxes[0].x+boxes[0].width)<48,'model and Improve Prompt should be adjacent');
+      assert(Math.abs(row.x+row.width-boxes[4].x-boxes[4].width)<=2,'Send should reach the right edge');
+      for(const width of [768,390,320]){
+        await page.setViewportSize({width,height:844});
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+        for(const selector of selectors){
+          const box=await page.locator(selector).boundingBox();
+          assert(box&&box.x>=0&&box.x+box.width<=width+1,selector);
+        }
+      }
+      await undo(page).click();
+      assert.equal(await editor(page).inputValue(),'  Keep this exact draft  ');
+      assert.equal(await undo(page).isVisible(),false);
+    });
     await scenario('New Chat rewrite immediately replaces only draft and Undo restores exact text through reload',async(page)=>{
       await login(page);
       if(process.env.PROMPT_SCREENSHOT_DIR) {
@@ -165,7 +196,7 @@ async function main() {
         await page.evaluate(()=>new Promise(requestAnimationFrame));assert.equal(count,1);
       });
     }
-    await scenario('timeout keeps draft and warns that client cancellation cannot reclaim Gemini quota',async(page,context)=>{
+    await scenario('timeout keeps draft and warns that client cancellation may still use the selected provider’s quota',async(page,context)=>{
       await context.addInitScript(()=>{const original=window.setTimeout;window.setTimeout=(fn,delay,...args)=>original(fn,delay===50000?50:delay,...args);});
       await login(page);await draft(page,'Timeout draft');
       await toggle(page).click();await page.locator('[data-suggestion="0"]').click();const latest=await editor(page).inputValue();
@@ -350,13 +381,12 @@ async function main() {
           columns:css.gridTemplateColumns.split(' ').length,
           descriptionHidden:getComputedStyle(document.querySelector('#model-description')).display==='none',
           infoVisible:getComputedStyle(document.querySelector('#model-info-toggle')).display!=='none',
-          compactFallback:getComputedStyle(document.querySelector('.fallback-label-compact')).display!=='none',
           hintHidden:getComputedStyle(document.querySelector('.composer-hint')).display==='none'};
       });
     }
     async function compactKeyboard(page) {
-      await editor(page).focus();
-      for(const id of ['improve-prompt','prompt-suggestions-toggle','voice-start','voice-settings-toggle','model-selector','model-info-toggle','fallback-settings-toggle','send-button']) {
+      await page.locator('#model-selector').focus();
+      for(const id of ['model-info-toggle','improve-prompt','prompt-suggestions-toggle','send-button']) {
         await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);
       }
     }
@@ -365,7 +395,7 @@ async function main() {
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
         await draft(page,'Comparable draft');const empty=await compactState(page);
         assert.deepEqual(empty,{display:'grid',radius:'18px',padding:width<=360?'12px':'14px',gap:width<=360?'10px 8px':'12px 10px',
-          inputFirst:true,inputFont:'15px',inputMin:'72px',columns:width>=1000?3:2,descriptionHidden:true,infoVisible:true,compactFallback:true,hintHidden:true});
+          inputFirst:true,inputFont:'15px',inputMin:'72px',columns:width>=1000?3:2,descriptionHidden:true,infoVisible:true,hintHidden:true});
         assert.equal(await page.locator('.chat-main').evaluate(node=>getComputedStyle(node).display),'grid');
         await compactKeyboard(page);
         if(process.env.PROMPT_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'refine-new-'+theme+'-'+width+'.png')});
@@ -378,8 +408,8 @@ async function main() {
         if(process.env.PROMPT_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'refine-saved-'+theme+'-'+width+'.png')});
         await page.locator('#model-info-toggle').click();assert.equal(await page.locator('#model-description').isVisible(),true);
         await page.locator('#model-info-toggle').click();assert.equal(await page.locator('#model-description').isVisible(),false);
-        await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),true);
-        await page.locator('#fallback-settings-toggle').click();assert.equal(await page.locator('#fallback-settings').isVisible(),false);
+        await page.locator('#route-details > summary').click();assert.equal(await page.locator('#provider-note').isVisible(),true);
+        await page.locator('#route-details > summary').click();assert.equal(await page.locator('#provider-note').isVisible(),false);
         await toggle(page).click();const box=await page.locator('#prompt-suggestions-menu').boundingBox();
         assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0,'suggestions clipped');await page.keyboard.press('Escape');
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);

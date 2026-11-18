@@ -60,9 +60,11 @@ Quick sends are disabled during a request, blocked recovery or Auto Repeat.
 ## Auto Repeat safety
 
 There is one separate saved prompt/count/retry preference per conversation.
-Start snapshots it; settings cannot change during a run. The quota notice appears
-before Start: each repetition can use Gemini quota, with additional calls from
-existing model fallback and an optional safe retry. No price or quota is assumed.
+Start snapshots it and settings cannot change during a run. The quota notice
+appears before Start. Each repetition may use provider quota and multiple model
+attempts under the saved route. **How Auto Repeat works** expands the execution,
+quota, retry and Stop disclosures. Progress shows confirmed saves against the
+configured run count.
 
 Idle Start sends step 1. Smart Start instead waits for the specific in-flight
 **manual** request's verified completion, never Gemini prose, a DOM mutation or

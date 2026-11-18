@@ -27,13 +27,40 @@
             <span id="personalization-status"></span>
             <button class="personalization-text-action" id="personalization-reload" type="button" hidden>Reload Profile</button>
         </div>
-        <fieldset class="personalization-tone" disabled>
-            <label for="response-tone">AI response tone</label>
+        <fieldset class="personalization-tone" {% if not personalization_ready %}disabled{% endif %}>
+            <label id="response-tone-label" for="response-tone">AI response tone</label>
             <select id="response-tone">
                 {% for code, info in tones.items() %}
                 <option value="{{ code }}" {% if personalization.tone == code %}selected{% endif %}>{{ info[0] }}</option>
                 {% endfor %}
             </select>
+            {% set tone_option_descriptions = {
+                'balanced': 'Default style; no additional tone instruction.',
+                'friendly': 'Warmer, more conversational responses.',
+                'professional': 'More formal, organized communication.',
+                'concise': 'Generally shorter, more direct responses.'
+            } %}
+            <div id="response-tone-picker" hidden>
+                <button id="response-tone-trigger" type="button" role="combobox"
+                        aria-labelledby="response-tone-label response-tone-value"
+                        aria-haspopup="listbox" aria-controls="response-tone-options" aria-expanded="false">
+                    <span id="response-tone-value"></span>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+                        <path d="m3 4.5 3 3 3-3"/>
+                    </svg>
+                </button>
+                <ul id="response-tone-options" role="listbox" aria-labelledby="response-tone-label" hidden>
+                    {% for code, info in tones.items() %}
+                    <li id="response-tone-option-{{ code }}" role="option" data-tone="{{ code }}"
+                        aria-selected="{{ 'true' if personalization.tone == code else 'false' }}"
+                        aria-labelledby="tone-name-{{ code }}" aria-describedby="tone-detail-{{ code }}">
+                        <strong id="tone-name-{{ code }}">{{ info[0] }}</strong>
+                        <span id="tone-detail-{{ code }}">{{ tone_option_descriptions[code] }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            <noscript><p class="footer-note">Enable JavaScript to save a tone change.</p></noscript>
             <p id="tone-description"></p>
         </fieldset>
         <details class="personalization-preview">

@@ -304,22 +304,34 @@
             </details>
         </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
-            <p class="tools-hint">One click sends once. Your composer draft stays untouched.</p>
+            <p class="tools-hint">Up to 5 prompts per conversation. Each sends once without changing your draft.</p>
             <div id="quick-prompt-list"></div>
             <button type="button" id="quick-prompt-add">Add Quick Prompt</button>
         </details>
-        <details id="tools-auto-section"><summary>Auto Repeat</summary>
-            <p class="tools-hint">Browser only. Refreshing or leaving the page stops the run. Switching side panels does not. Sleep or network loss can interrupt it.</p>
-            <label for="auto-repeat-prompt">Dedicated prompt</label>
-            <textarea id="auto-repeat-prompt" maxlength="32000" rows="3" placeholder="Next"></textarea>
+        <details id="tools-auto-section">
+            <summary>Auto Repeat <span class="auto-repeat-limit">Up to 15 repeats</span></summary>
+            <label for="auto-repeat-prompt">Repeat prompt</label>
+            <textarea id="auto-repeat-prompt" maxlength="32000" rows="2" placeholder="Next"></textarea>
             <label for="auto-repeat-count">Repetitions (1–15)</label>
             <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
-            <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30 seconds (safe transient failures only)</label>
-            <button type="button" id="auto-repeat-save">Save Auto Repeat</button>
-            <p class="tools-hint">Each repetition uses the selected provider’s quota. Up to 15 steps; Gemini may use backups and an enabled safe retry. Explicit Custom backups apply within each repetition. Non-Gemini and mixed-provider errors stop the run without retrying the chain.</p>
-            <button type="button" id="auto-repeat-start" disabled>Start</button>
-            <button type="button" id="auto-repeat-stop" disabled>Stop</button>
-            <p id="auto-repeat-status" role="status" aria-live="polite">Stopped — 0 completed</p>
+            <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30s (safe failures only)</label>
+            <p class="tools-hint auto-repeat-quota" id="auto-repeat-quota">Runs in this tab. Each repeat may consume API quota.</p>
+            <div class="auto-repeat-actions">
+                <button type="button" id="auto-repeat-save">Save settings</button>
+                <button type="button" id="auto-repeat-start" aria-describedby="auto-repeat-quota" disabled>Start</button>
+                <button type="button" id="auto-repeat-stop" disabled>Stop</button>
+            </div>
+            <p id="auto-repeat-status" role="status" aria-live="polite" aria-atomic="true">Stopped · 0/1 completed</p>
+            <details id="auto-repeat-help">
+                <summary>How Auto Repeat works</summary>
+                <ul>
+                    <li>Auto Repeat runs in this browser tab. Refreshing or leaving the page stops the run. Sleep or network interruptions can interrupt it. Closing or switching Tools panels keeps it running.</li>
+                    <li>A run supports up to 15 repeats and uses its saved Repeat prompt. Your composer draft stays as it is.</li>
+                    <li>Each repeat may consume provider quota and use multiple model attempts according to your saved routing settings.</li>
+                    <li>The optional retry waits 30 seconds and applies only to failures confirmed safe to retry. An unknown result or a failure that cannot be safely retried stops the run.</li>
+                    <li>Stop prevents further repeats. A request already sent to a provider may still finish and be saved.</li>
+                </ul>
+            </details>
         </details>
             <details
                 class="export-menu"
@@ -781,10 +793,13 @@
 
                 <p id="model-description" class="model-description"></p>
                 <details id="route-details" class="route-details">
-                    <summary><span id="route-summary">Model recipients</span><span class="route-details-label">Details <span aria-hidden="true">⌄</span></span></summary>
+                    <summary>
+                        <span id="route-summary">Model recipients</span>
+                        <span class="route-details-label">Details <span aria-hidden="true">⌄</span></span>
+                        <span id="route-risk" class="route-risk" role="status" hidden></span>
+                    </summary>
                     <p id="provider-note" class="model-feedback" role="status" hidden></p>
                 </details>
-                <p id="route-risk" class="route-risk" role="status" hidden><span id="route-risk-text"></span></p>
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
 
@@ -824,16 +839,15 @@
 
                 </div>
                 <div class="prompt-assistance" aria-label="Prompt assistance">
-                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
-                        <span aria-hidden="true">✧</span> Make Good Prompt
+                    <button type="button" id="improve-prompt" disabled title="Improves your draft using the highest-priority eligible model and its configured key. This can use the selected provider's quota.">
+                        <span aria-hidden="true">✧</span> Improve Prompt
                     </button>
                     <div class="prompt-suggestions">
                         <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
-                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
+                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">▾</span></button>
                         <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
                     </div>
-                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
-                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
+                    <button type="button" id="prompt-assistance-undo" hidden>Undo</button>
                 </div>
                 <div class="composer-actions">
 
@@ -846,6 +860,7 @@
                     </button>
 
                 </div>
+                <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
                 <div id="composer-model-gate" hidden>
                     <span id="composer-model-gate-reason" role="status"></span>
                     <button type="button" id="composer-model-gate-review">Review settings</button>

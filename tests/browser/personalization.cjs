@@ -124,7 +124,90 @@ async function main() {
       await login(page);await save(page,{action:'greetings',greetings});await save(page,{action:'tone',tone});
       await page.goto(base+'/dashboard?tab=profile');
     }
+    async function pickTone(page, value) {
+      await page.locator('#response-tone-trigger').click();
+      await page.locator('#response-tone-option-'+value).click();
+    }
     const rows = page => page.locator('.personalization-message').allTextContents();
+    await scenario('Descriptive tone list uses keyboard exploration without saving and one save on selection',async page=>{
+      await profile(page,['Keep this welcome message']);
+      const trigger=page.getByRole('combobox',{name:'AI response tone Balanced',exact:true});
+      const listbox=page.getByRole('listbox',{name:'AI response tone'});
+      const requests=[];
+      page.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith('/dashboard/personalization'))requests.push(request.postDataJSON());});
+      await trigger.focus();
+      await page.keyboard.press('ArrowDown');
+      const options=listbox.getByRole('option');
+      assert.deepEqual((await options.allTextContents()).map(text=>text.replace(/\s+/g,' ').trim()),[
+        'Balanced Default style; no additional tone instruction.',
+        'Friendly Warmer, more conversational responses.',
+        'Professional More formal, organized communication.',
+        'Concise Generally shorter, more direct responses.'
+      ]);
+      assert.equal(await listbox.getByRole('option',{name:'Balanced',exact:true}).getAttribute('aria-selected'),'true');
+      await page.keyboard.press('End');await page.keyboard.press('Escape');
+      assert.equal(await listbox.isVisible(),false);
+      assert.equal(requests.length,0);
+      await trigger.click();await page.locator('#greeting-editor').click();
+      assert.equal(await listbox.isVisible(),false);
+      await trigger.click();await listbox.getByRole('option',{name:'Balanced',exact:true}).click();
+      assert.equal(await listbox.isVisible(),false);
+      assert.equal(requests.length,0);
+      await trigger.focus();await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+      await saved(page);
+      assert.deepEqual(requests,[{action:'tone',tone:'friendly'}]);
+      await page.reload();
+      assert.deepEqual(await rows(page),['Keep this welcome message']);
+      assert.equal(await page.locator('#response-tone-value').textContent(),'Friendly');
+      assert.equal(await page.locator('.personalization-preview').getAttribute('open'),null);
+    });
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']){
+      await scenario('Tone picker fits desktop and mobile in '+theme,async page=>{
+        await profile(page);
+        await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+        const trigger=page.locator('#response-tone-trigger');
+        const list=page.locator('#response-tone-options');
+        for(const width of [1366,390,320]){
+          await page.setViewportSize({width,height:520});
+          await trigger.click();
+          const box=await list.boundingBox(),button=await trigger.boundingBox();
+          assert(box&&button&&Math.abs(button.width-box.width)<=1&&box.x>=0&&box.x+box.width<=width+1);
+          assert(box.y>=0&&box.y+box.height<=520);
+          await page.keyboard.press('Escape');
+        }
+      });
+    }
+    await scenario('Native tone selector remains available without enhancement',async page=>{
+      await profile(page,['Original'],'friendly');
+      await page.route('**/static/personalization.js*',route=>route.abort());
+      await page.reload();
+      const native=page.locator('#response-tone');
+      assert.equal(await native.isVisible(),true);
+      assert.equal(await native.isEnabled(),true);
+      assert.equal(await native.inputValue(),'friendly');
+      assert.equal(await page.locator('#response-tone-picker').isVisible(),false);
+    });
+    await scenario('Tone selection works with touch',async page=>{
+      await profile(page);
+      await page.locator('#response-tone-trigger').tap();
+      await page.getByRole('option',{name:'Professional',exact:true}).tap();
+      await saved(page);
+      assert.equal(await page.locator('#response-tone-value').textContent(),'Professional');
+    },{viewport:{width:390,height:844},hasTouch:true});
+    await scenario('Uncertain tone save restores the displayed confirmed tone and locks the picker',async page=>{
+      await profile(page,['Original'],'friendly');
+      let posts=0;
+      await page.route(base+'/dashboard/personalization',route=>{
+        posts++;
+        return route.fulfill({status:503,json:{error:'Synthetic unavailable save'}});
+      });
+      await pickTone(page,'concise');
+      await page.getByRole('button',{name:'Reload Profile'}).waitFor();
+      assert.equal(await page.locator('#response-tone-value').textContent(),'Friendly');
+      assert.equal(await page.locator('#response-tone-trigger').isDisabled(),true);
+      assert.deepEqual(await rows(page),['Original']);
+      assert.equal(posts,1);
+    });
     await scenario('compact rows, inset Add and tone changes save immediately and survive reload',async(page)=>{
       await profile(page);
       assert.equal(await page.locator('#personalization-status').textContent(),'');
@@ -134,7 +217,7 @@ async function main() {
         assert.equal(await page.getByRole('button',{name,exact:true}).count(),0);
       await page.locator('#greeting-editor').fill('First');await page.locator('#greeting-apply').click();await saved(page);
       assert.deepEqual(await rows(page),['First']);assert.equal(await page.locator('#greeting-editor').inputValue(),'');
-      await page.locator('#response-tone').selectOption('friendly');await saved(page);
+      await pickTone(page,'friendly');await saved(page);
       await page.reload();assert.deepEqual(await rows(page),['First']);assert.equal(await page.locator('#response-tone').inputValue(),'friendly');
       const box=await page.locator('.personalization-input').boundingBox(),add=await page.locator('#greeting-apply').boundingBox();
       assert.ok(add.x>=box.x&&add.x+add.width<=box.x+box.width&&add.y>=box.y&&add.y+add.height<=box.y+box.height);
@@ -169,6 +252,7 @@ async function main() {
       await page.locator('#personalization-restore').click();await page.locator('[data-confirm-accept]').click();await saved(page);
       assert.deepEqual(requests,[{action:'restore_defaults'}]);
       assert.deepEqual(await rows(page),[]);assert.equal(await page.locator('#response-tone').inputValue(),'balanced');
+      assert.equal(await page.locator('#response-tone-value').textContent(),'Balanced');
       assert.equal(await page.locator('#greeting-editor').inputValue(),'Unsaved editor text');
       await page.locator('#greeting-editor').fill('');await page.reload();assert.deepEqual(await rows(page),[]);
     });
@@ -254,7 +338,7 @@ async function main() {
       await profile(page,['Original'],'friendly');
       await page.locator('#greeting-editor').fill('Keep me');
       await page.route(base+'/dashboard/personalization',route=>route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({error:'Please log in again.'})}));
-      await page.locator('#response-tone').selectOption('concise');
+      await pickTone(page,'concise');
       await page.locator('#personalization-status[data-kind="error"]').waitFor();
       assert.equal(await page.locator('#response-tone').inputValue(),'friendly');
       assert.equal(await page.locator('#greeting-editor').inputValue(),'Keep me');

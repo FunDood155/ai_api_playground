@@ -21,9 +21,13 @@
     function hidden(node,value) { if (node.hidden !== Boolean(value)) node.hidden = Boolean(value); }
     function busy() { return window.tarvxChat.state(); }
     function changed() { document.dispatchEvent(new Event('tarvx-chat-updated')); }
-    function setStatus(text) {
-        $('auto-repeat-status').textContent = text;
-        $('tools-run-summary').textContent = text;
+    let hasRunStatus = false;
+    function setStatus(label, job = run) {
+        if (job) hasRunStatus = true;
+        const text = label + ' · ' + (job?.completed ?? 0) + '/' + (job?.config.count ?? settings.auto_repeat.count) + ' completed';
+        for (const id of ['auto-repeat-status', 'tools-run-summary']) {
+            if ($(id).textContent !== text) $(id).textContent = text;
+        }
     }
     function chatInert(value) {
         [...document.querySelector('.chat-main').children].filter(n => !n.matches('.chat-toolbar, dialog')).forEach(n => { n.inert=value; });
@@ -179,6 +183,7 @@
     function schedule() { if (!queued && !departed) { queued = true;requestAnimationFrame(sync); } }
     function fillAuto() {
         prompt.value = settings.auto_repeat.prompt;count.value = settings.auto_repeat.count;retry.checked = settings.auto_repeat.retry_once;dirty = false;
+        if (!hasRunStatus) setStatus('Stopped');
     }
     function button(text, className, action, label) {
         const b = document.createElement('button');b.type = 'button';b.textContent = text;b.className = className;
@@ -186,7 +191,7 @@
     }
     function renderQuick() {
         list.replaceChildren();
-        if (!settings.quick_prompts.length) { const p = document.createElement('p');p.className='tools-hint';p.textContent='No Quick Prompts yet (up to five).';list.append(p); }
+        if (!settings.quick_prompts.length) { const p = document.createElement('p');p.className='tools-hint';p.textContent='No Quick Prompts yet.';list.append(p); }
         settings.quick_prompts.forEach((entry,index) => {
             const row = document.createElement('div');row.className = 'quick-prompt-row';
             row.append(button(entry.label,'quick-send',async () => {
@@ -279,7 +284,7 @@
     saveAuto.addEventListener('click', saveAutoSettings);
     function finish(job, text) {
         if (run !== job) return;
-        run=null;window.tarvxAutomationActive=false;setStatus(text+' — '+job.completed+' of '+job.config.count+' completed');
+        run=null;window.tarvxAutomationActive=false;setStatus(text,job);
         // Restore through existing model/fallback guards, then let their renderers refresh.
         if (!busy().busy) {
             modelSelector.disabled = modelSaving || fallbackSaving;
@@ -325,7 +330,7 @@
                         if (!allowed || window.tarvxTourActive || document.querySelector('dialog[open]')) {
                             job.reason='Error — conversation or send state changed';job.stop=true;break;
                         }
-                        job.inFlight=true;setStatus('Running — '+job.completed+' of '+job.config.count+' completed');schedule();
+                        job.inFlight=true;setStatus('Running');schedule();
                         result=await window.tarvxChat.submit(job.config.prompt,'auto');job.inFlight=false;
                         if (job.stop || departed) {
                             if (result?.outcome==='saved') job.completed++;
@@ -333,7 +338,7 @@
                         }
                         if (result?.outcome==='saved' && result.conversationId===job.cid) break;
                         if (attempt===0 && result?.outcome==='failed' && result.autoRetrySafe===true && job.config.retry_once && models.retryEligible()) {
-                            setStatus('Retrying in 30s — '+job.completed+' of '+job.config.count+' completed');
+                            setStatus('Retrying in 30s');
                             await new Promise(resolve => {
                                 const timer=setTimeout(() => { job.wake=null;resolve(); },30000);
                                 job.wake=() => { clearTimeout(timer);job.wake=null;resolve(); };
@@ -344,6 +349,7 @@
                     if (job.stop || departed) break;
                     if (result?.outcome!=='saved') { job.reason='Error — completion could not be confirmed';break; }
                     job.completed++;
+                    if (job.completed < job.config.count) setStatus('Running');
                 }
             });
         } catch (_) { job.reason='Error — run interrupted; review chat before continuing'; }
@@ -355,7 +361,7 @@
         run={config:clone(settings.auto_repeat),completed:0,cid:boundId,stop:false,inFlight:false,driving:false,
             waiting:state.busy ? state.request.requestId : null};
         window.tarvxAutomationActive=true;
-        if (run.waiting!==null) setStatus('Armed / Waiting for current AI response — 0 completed');else void drive(run);
+        if (run.waiting!==null) setStatus('Armed / Waiting for current AI response');else void drive(run);
         changed();schedule();
     });
     document.addEventListener('tarvx-chat-request-complete', async event => {

@@ -373,7 +373,21 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 #personalization-status[data-kind="success"] { color: var(--accent); }
 #profile-personalization .personalization-tone { padding-top: 20px; border-top: 1px solid var(--border); }
 .personalization-tone label { display: block; font-size: 14px; font-weight: 600; }
-#profile-personalization #response-tone { width: 100%; min-width: 0; margin-top: 10px; padding: 10px 7px; border: 1px solid transparent; border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; }
+#profile-personalization :is(#response-tone, #response-tone-trigger) { width: 100%; min-width: 0; margin-top: 10px; padding: 10px 7px; border: 1px solid transparent; border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; }
+#profile-personalization #response-tone-picker { position: relative; margin-top: 10px; }
+#profile-personalization #response-tone-trigger { display: flex; margin-top: 0; align-items: center; justify-content: space-between; gap: 8px; text-align: start; cursor: pointer; }
+#profile-personalization #response-tone-trigger:disabled { cursor: not-allowed; }
+#profile-personalization #response-tone-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+#response-tone-trigger svg { flex: none; }
+#response-tone-options { position: absolute; z-index: 3; inset: calc(100% + 4px) 0 auto; box-sizing: border-box; max-height: min(17rem, var(--tone-options-height, 45dvh)); overflow: auto; overscroll-behavior: contain; margin: 0; padding: 3px 6px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); color: var(--text); box-shadow: 0 8px 24px var(--shadow); }
+#response-tone-picker.opens-above #response-tone-options { inset: auto 0 calc(100% + 4px); }
+#response-tone-options [role="option"] { position: relative; padding: 8px 8px 8px 27px; cursor: pointer; font-size: 13px; line-height: 1.35; }
+#response-tone-options [role="option"] + [role="option"] { border-top: 1px solid var(--border); }
+#response-tone-options [role="option"] span { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+#response-tone-options [aria-selected="true"]::before { content: "✓"; position: absolute; inset-inline-start: 9px; color: var(--accent); }
+#response-tone-options [role="option"]:hover, #response-tone-options .is-active { border-radius: 4px; background: var(--accent-soft); }
+#response-tone-options .is-active { outline: 1px solid var(--accent); outline-offset: -1px; }
+#response-tone-picker[hidden], #response-tone-options[hidden], #response-tone[hidden] { display: none; }
 #profile-personalization #response-tone:focus-visible { outline-offset: 0; }
 #tone-description { margin: 8px 7px 14px; font-size: 12px; color: var(--muted); }
 .personalization-preview { margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
