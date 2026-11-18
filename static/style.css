@@ -2242,23 +2242,37 @@ body.sidebar-collapsed .conversation-menu {
     position: fixed;
     z-index: 30;
     transform: translateX(-50%);
+    box-sizing: border-box;
     width: 44px;
     height: 44px;
     margin: 0;
     padding: 0;
     display: grid;
     place-items: center;
-    border: 1px solid var(--border);
+    border: 0;
     border-radius: 50%;
-    background: var(--panel-raised);
+    background: transparent;
     color: var(--text);
-    box-shadow: 0 2px 8px var(--shadow);
-    font-size: 22px;
+    box-shadow: none;
+    font-size: 18px;
     line-height: 1;
     cursor: pointer;
 }
+/* 36px visual circle inside the unchanged 44px positioning/hit target. */
+.jump-to-latest::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--panel-raised);
+    box-shadow: 0 1px 4px var(--shadow);
+    pointer-events: none;
+}
+.jump-to-latest > span { position: relative; z-index: 1; }
 .jump-to-latest[hidden] { display: none; }
-.jump-to-latest:hover { background: var(--hover); }
+.jump-to-latest:hover::before { background: var(--hover); }
 html[data-theme] .jump-to-latest:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 3px;
