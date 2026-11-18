@@ -11,6 +11,54 @@
     const scrollKey = "tarvx-sidebar-action-scroll-" + chatPageConfig.userId;
     const scrollLifetime = 20000;
     let nextScroll = null;
+    const searchInput = document.getElementById("conversation-search");
+    let searchPosition = null;
+
+    function searchContext() {
+        return {query: searchInput.value.trim().toLowerCase(), role: searchInput.dataset.searchRole || "all"};
+    }
+    function sameSearch(a, b = searchContext()) { return a.query === b.query && a.role === b.role; }
+    function destinationKey(url) {
+        const params = new URLSearchParams(url.search);
+        params.sort();
+        return url.pathname + "?" + params.toString();
+    }
+    function finishSearchScroll() {
+        if (!searchPosition) return;
+        clearTimeout(searchPosition.deadline);
+        searchPosition.listeners.abort();
+        searchPosition = null;
+    }
+    function keepSearchScroll(saved, navigation = false) {
+        finishSearchScroll();
+        if (saved.query.length < 2 || saved.top <= 0) return;
+        const listeners = new AbortController();
+        searchPosition = {...saved, navigation, listeners};
+        // Bound delayed restoration. A late result must never reclaim manual scrolling.
+        searchPosition.deadline = setTimeout(finishSearchScroll, 11000);
+        for (const type of ["pointerdown", "wheel", "keydown", "touchstart", "pagehide"]) {
+            window.addEventListener(type, finishSearchScroll, {signal:listeners.signal, capture:true, passive:true});
+        }
+    }
+    function applySearchScroll() {
+        if (!searchPosition) return;
+        if (!sameSearch(searchPosition)) { finishSearchScroll(); return; }
+        const pending = searchInput.dataset.searchPending === "true" ||
+            Boolean(window.tarvxSidebarProjects && !window.tarvxSidebarProjects.ready());
+        // Navigation waits for final results/grouping, not the cached interim pass.
+        if (!searchPosition.navigation || !pending) {
+            list.scrollTop = Math.min(searchPosition.top, Math.max(0, list.scrollHeight - list.clientHeight));
+        }
+        if (!pending) finishSearchScroll();
+    }
+    document.addEventListener("sidebar-search-rendering", () => {
+        const context = searchContext();
+        if (searchPosition && !sameSearch(searchPosition, context)) finishSearchScroll();
+        if (!searchPosition) keepSearchScroll({...context, top:list.scrollTop});
+    });
+    document.addEventListener("sidebar-search-rendered", applySearchScroll);
+    document.addEventListener("sidebar-search-settled", applySearchScroll);
+    document.addEventListener("sidebar-projects-settled", applySearchScroll);
 
     function restoreActionScroll() {
         let saved;
@@ -24,10 +72,19 @@
         const age = Date.now() - saved?.at;
         const navigation = performance.getEntriesByType("navigation")[0]?.type;
         if (navigation === "reload" || navigation === "back_forward") return;
-        if (location.pathname !== "/" || params.has("jump_message_id") ||
+        if (location.pathname !== "/" || (saved?.kind !== "search" && params.has("jump_message_id")) ||
             saved?.archived !== archived || saved?.selected !== (params.get("conversation_id") || "") ||
             !Number.isFinite(saved?.top) || saved.top <= 0 ||
             !Number.isFinite(age) || age < 0 || age > scrollLifetime) return;
+
+        if (saved.kind === "search") {
+            if (saved.user !== String(chatPageConfig.userId) || !sameSearch(saved) ||
+                saved.destination !== destinationKey(new URL(location.href)) || !document.referrer ||
+                saved.source !== destinationKey(new URL(document.referrer))) return;
+            keepSearchScroll(saved, true);
+            applySearchScroll();
+            return;
+        }
 
         const apply = () => {
             list.scrollTop = Math.min(saved.top, Math.max(0, list.scrollHeight - list.clientHeight));
@@ -66,6 +123,7 @@
     }
     window.addEventListener("pagehide", () => {
         if (!nextScroll || Date.now() - nextScroll.at > scrollLifetime) return;
+        if (nextScroll.kind === "search" && !sameSearch(nextScroll)) { nextScroll = null; return; }
         try { sessionStorage.setItem(scrollKey, JSON.stringify(nextScroll)); } catch (_) {}
         nextScroll = null;
     });
@@ -93,15 +151,30 @@
     }
 
     document.addEventListener("click", event => {
-        const link = event.target.closest(".conversation-row > a");
+        const link = event.target.closest(".conversation-row > a, a.search-match-preview");
         if (link && list.contains(link) && !event.defaultPrevented && event.button === 0 &&
             !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !link.target) {
             const url = new URL(link.href, location.href);
             const id = url.pathname.match(/^\/conversation\/([1-9]\d*)$/)?.[1] ||
                 (url.pathname === "/" ? url.searchParams.get("conversation_id") : null);
-            if (url.origin === location.origin && id && !url.searchParams.has("jump_message_id") &&
+            if (url.origin === location.origin && id &&
                 (url.pathname.startsWith("/conversation/") || (url.searchParams.get("view") === "archived") === archived)) {
-                nextScroll = {top: list.scrollTop, archived, selected: id, at: Date.now()};
+                const context = searchContext();
+                if (context.query.length >= 2) {
+                    // Title routes redirect to the owned conversation's canonical sidebar view.
+                    const destination = new URL(url);
+                    if (destination.pathname.startsWith("/conversation/")) {
+                        destination.pathname = "/";
+                        destination.search = "";
+                        destination.searchParams.set("conversation_id", id);
+                        if (archived) destination.searchParams.set("view", "archived");
+                    }
+                    nextScroll = {kind:"search", user:String(chatPageConfig.userId), ...context,
+                        top:list.scrollTop, archived, selected:id, at:Date.now(),
+                        source:destinationKey(new URL(location.href)), destination:destinationKey(destination)};
+                } else if (!url.searchParams.has("jump_message_id")) {
+                    nextScroll = {top: list.scrollTop, archived, selected: id, at: Date.now()};
+                }
             }
         }
         if (isRequestInProgress && event.target.closest(".archive-navigation")) {

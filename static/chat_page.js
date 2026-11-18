@@ -968,6 +968,8 @@ if (
     }
 
     updateSearchRoleButtons();
+    conversationSearch.dataset.searchRole = searchRole;
+    conversationSearch.dataset.searchPending = "false";
 
     // Change filter without changing the search keyword.
     searchRoleButtons.forEach(function (button) {
@@ -1037,6 +1039,7 @@ if (
         searching = false,
         failed = false
     ) {
+        document.dispatchEvent(new Event("sidebar-search-rendering"));
         const items = document.querySelectorAll(
             ".conversation-list .conversation-item"
         );
@@ -1152,6 +1155,7 @@ if (
         });
 
         window.tarvxSidebarProjects?.search(query);
+        document.dispatchEvent(new Event("sidebar-search-rendered"));
         if (!query || matchCount > 0) {
             searchEmpty.hidden = true;
             return;
@@ -1212,6 +1216,10 @@ if (
             // Remove any cache stored by the older implementation.
             storeSidebarSearch(searchResultsKey);
         }
+
+        // Publish only UI state for the one-shot sidebar scroll bridge.
+        conversationSearch.dataset.searchRole = searchRole;
+        conversationSearch.dataset.searchPending = String(query.length >= 2);
 
         // Cancel the previous scheduled search
         clearTimeout(searchTimer);
@@ -1341,6 +1349,7 @@ if (
                 );
             } finally {
                 if (currentVersion === searchVersion) {
+                    conversationSearch.dataset.searchPending = "false";
                     document.dispatchEvent(new Event("sidebar-search-settled"));
                 }
             }

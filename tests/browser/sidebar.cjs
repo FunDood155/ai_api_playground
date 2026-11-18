@@ -173,7 +173,7 @@ async function main() {
           assert.equal(styles.width,'thin');
         }
         const search=page.locator('#conversation-search');
-        assert.ok((await search.boundingBox()).height<=36,'search not compact');
+        assert.ok((await search.boundingBox()).height>=40&&(await search.boundingBox()).height<=44,'search matches navigation row height');
         assert.ok(parseFloat(await search.evaluate(e=>getComputedStyle(e).paddingLeft))>=30);
         assert.equal(await page.locator('.sidebar-search-icon').getAttribute('stroke'),'currentColor');
         await search.focus();assert.notEqual(await search.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
@@ -325,6 +325,67 @@ async function main() {
       });
       assert.equal(response.status(),302);
     });
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320]) {
+      await scenario(theme+' quiet search rest/hover/focus/clear '+width,async(page,context)=>{
+        await open(page,context);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+        if(width<700)await page.locator('#sidebar-toggle').click();
+        const search=page.locator('#conversation-search');await page.mouse.move(width-1,800);
+        const idle=await search.evaluate(n=>{const s=getComputedStyle(n);return {bg:s.backgroundColor,border:s.borderTopColor,box:n.getBoundingClientRect().toJSON()};});
+        assert.equal(idle.bg,'rgba(0, 0, 0, 0)');assert.equal(idle.border,'rgba(0, 0, 0, 0)');
+        assert.equal(await search.getAttribute('type'),'search');assert.equal(await search.getAttribute('aria-label'),'Search conversations');
+        await aligned(page);await search.hover();assert.notEqual(await search.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);
+        await search.focus();assert.equal(await search.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');
+        assert.deepEqual(await search.boundingBox(),{x:idle.box.x,y:idle.box.y,width:idle.box.width,height:idle.box.height});
+        await search.fill('saved');await page.locator('[data-search-role="all"]').waitFor();
+        await search.press('Escape');assert.equal(await search.inputValue(),'');assert.equal(await page.locator('.search-role-filters').isVisible(),false);
+        await search.fill('saved');await search.evaluate(n=>{n.value='';n.dispatchEvent(new Event('search'));});
+        assert.equal(await page.locator('.search-role-filters').isVisible(),false);await noOverflow(page);
+      },{viewport:{width,height:844},hasTouch:width<700});
+    }
+    let longSidebarSeeded=false;
+    async function seedLongSidebar(page){
+      if(longSidebarSeeded)return;
+      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      assert.equal((await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}})).status(),204);longSidebarSeeded=true;
+    }
+    await scenario('search preview/title navigation keeps one-shot scroll through delayed uncached results and exact message jumps',async(page,context)=>{
+      await open(page,context);await seedLongSidebar(page);await page.goto(base+'/?conversation_id=500');
+      const ids=[1,500,...Array.from({length:60},(_,i)=>100+i),...Array.from({length:60},(_,i)=>300+i)];let delay=false;
+      await page.route(base+'/search-messages?*',async route=>{
+        const u=new URL(route.request().url()),sender=u.searchParams.get('role')==='user'?'user':'ai';
+        if(delay)await page.waitForTimeout(450);
+        await route.fulfill({json:{conversation_ids:ids,matches:[{conversation_id:1,message_id:sender==='user'?1:2,role:sender,preview:'Synthetic saved '+(sender==='user'?'prompt':'reply')}]}});
+      });
+      const search=page.locator('#conversation-search'),list=page.locator('.conversation-list');await search.fill('saved');
+      await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');
+      for(const role of ['all','user','ai']){
+        if(role!=='all'){await page.locator('[data-search-role="'+role+'"]').click();await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');}
+        const preview=page.locator('[data-conversation-id="1"] .search-match-preview');await preview.scrollIntoViewIfNeeded();
+        const before=await list.evaluate(n=>n.scrollTop);assert(before>200);
+        // Missing cache on the destination exercises final-result, not interim-DOM, restoration.
+        await page.evaluate(()=>window.addEventListener('pagehide',()=>{for(const key of Object.keys(sessionStorage))if(key.startsWith('ai-playground-results-'))sessionStorage.removeItem(key);},{once:true}));
+        delay=true;await Promise.all([page.waitForNavigation(),preview.click()]);
+        const url=new URL(page.url());assert.equal(url.searchParams.get('conversation_id'),'1');assert.equal(url.searchParams.get('jump_message_id'),role==='user'?'1':'2');assert.equal(url.searchParams.get('jump_query'),'saved');
+        await page.locator('.search-jump-target mark').first().waitFor();
+        await page.waitForFunction(top=>{const n=document.querySelector('.conversation-list');return document.querySelector('#conversation-search').dataset.searchPending==='false'&&Math.abs(n.scrollTop-Math.min(top,n.scrollHeight-n.clientHeight))<=2;},before);
+        assert.equal(await page.locator('[data-search-role="'+role+'"]').getAttribute('aria-pressed'),'true');
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('tarvx-sidebar-action-scroll-1')),null);
+      }
+      const title=page.locator('[data-conversation-id="140"] .conversation-row>a');await title.scrollIntoViewIfNeeded();const top=await list.evaluate(n=>n.scrollTop);assert(top>200);
+      await Promise.all([page.waitForNavigation(),title.click()]);await page.waitForFunction(top=>Math.abs(document.querySelector('.conversation-list').scrollTop-top)<=2,top);
+      assert.equal(new URL(page.url()).searchParams.get('conversation_id'),'140');assert.equal(new URL(page.url()).searchParams.has('jump_message_id'),false);
+      await page.reload();await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');assert.equal(await list.evaluate(n=>n.scrollTop),0);
+      await search.fill('');assert.equal(await page.evaluate(()=>sessionStorage.getItem('tarvx-sidebar-action-scroll-1')),null);
+      await page.goto(base+'/new-chat');assert.equal(await list.evaluate(n=>n.scrollTop),0);
+    });
+    await scenario('archived search title results preserve their own offset and do not leak into regular navigation',async(page,context)=>{
+      await open(page,context);await seedLongSidebar(page);await page.goto(base+'/?view=archived');
+      await page.route(base+'/search-messages?*',route=>route.fulfill({json:{conversation_ids:Array.from({length:60},(_,i)=>200+i),matches:[]}}));
+      await page.locator('#conversation-search').fill('scroll');await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');
+      const link=page.locator('[data-conversation-id="240"] .conversation-row>a');await link.scrollIntoViewIfNeeded();const top=await page.locator('.conversation-list').evaluate(n=>n.scrollTop);assert(top>200);
+      await Promise.all([page.waitForNavigation(),link.click()]);await page.waitForFunction(top=>Math.abs(document.querySelector('.conversation-list').scrollTop-top)<=2,top);
+      assert.equal(new URL(page.url()).searchParams.get('view'),'archived');await page.locator('.archive-navigation').click();await page.waitForLoadState('domcontentloaded');assert.equal(await page.locator('.conversation-list').evaluate(n=>n.scrollTop),0);
+    });
     await scenario('sidebar search, restoration, jump, rename/delete and logout',async(page,context)=>{
       await open(page,context);
       const roles=[];
@@ -351,19 +412,18 @@ async function main() {
       assert.equal(await page.locator('.conversation-item:visible').count(),0);
       await search.fill('error');await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='Message search unavailable.');
       await search.fill('');await page.waitForFunction(()=>!document.querySelector('.conversation-item').hidden);
-      await page.locator('.conversation-row').first().hover();
-      await openActions(page,page.locator('.conversation-row').first());
+      await page.locator('[data-conversation-id="1"] .conversation-row').hover();
+      await openActions(page,page.locator('[data-conversation-id="1"] .conversation-row'));
       await popup(page).getByRole('button',{name:'Rename'}).click();const form=page.locator('#rename-form-1');assert.equal(await form.isVisible(),true);
       await form.locator('[name=title]').fill(longTitle);await form.getByRole('button',{name:'Save',exact:true}).click();await page.waitForLoadState('domcontentloaded');
-      assert.equal((await page.locator('.conversation-row > a').first().textContent()).trim(),longTitle);
-      await page.locator('.conversation-row').first().hover();
-      await checkDelete(page,page.locator('.conversation-row').first(),'1','1');
+      assert.equal((await page.locator('[data-conversation-id="1"] .conversation-row > a').textContent()).trim(),longTitle);
+      await page.locator('[data-conversation-id="1"] .conversation-row').hover();
+      await checkDelete(page,page.locator('[data-conversation-id="1"] .conversation-row'),'1','1');
       await page.locator('#account-trigger').click();await page.locator('.logout-option').click();await page.waitForURL(base+'/login');
     });
     await scenario('long sidebars retain a one-shot, view-specific offset through state redirects',async(page,context)=>{
       await open(page,context);
-      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
-      assert.equal((await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}})).status(),204);
+      await seedLongSidebar(page);
       const list=page.locator('.conversation-list');
       const row=page.locator('[data-conversation-id="500"] .conversation-row');
       async function action(name,restore=true) {

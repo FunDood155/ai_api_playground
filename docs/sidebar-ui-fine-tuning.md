@@ -54,3 +54,32 @@ conversation actions, account menu and protected drafts.
 Run the relevant existing Python/sidebar browser regressions locally before
 accepting the change. The prior success-popup work remains intact and its pending
 browser verification is not resolved by this change.
+
+
+## UI_11 — conversation search presentation and one-shot scroll
+
+Search now uses a quiet transparent field, theme hover fill and an inset accent
+focus ring, aligned with New Chat/Archived icons and text. The native search
+input/clear control, All/You/AI filters, preview cards and search API are unchanged.
+
+The existing account-scoped, 20-second sidebar action-scroll bridge also accepts
+same-tab search preview and title clicks. Search snapshots are explicitly marked
+and bind the normalized query, role, view, account and exact destination, with a
+matching source referrer. They are written only on page departure and consumed
+once. Reload, Back/Forward, unrelated destinations and mismatched search contexts
+cannot replay a snapshot. Modified/new-tab clicks are not intercepted.
+
+Search publishes layout-only rendering/settled signals; no request or matching
+logic changes. Navigation restores after current results and project grouping
+settle, clamped to the available list. An 11-second deadline abandons a slow
+restoration. Wheel/touch/pointer/key input cancels it. Live result rebuilds retain
+the current sidebar offset where possible; clearing/changing the search context
+retires the old target. No page scroll, focus, composer or message-jump changes
+are made, and no list-loading mask is added. Storage denial falls back to normal
+navigation; background request failure still shows the existing search message.
+
+Focused browser cases cover seven themes and 1648/1366/390/320px, delayed uncached
+preview/title navigation, exact keyword jumps, sender roles, archives and project
+grouping. Native clear-button behavior, canceled draft navigation, slow/failing
+results, storage denial and manual scrolling require local verification when the
+browser runtime cannot launch. No database/backend/migration changes are included.

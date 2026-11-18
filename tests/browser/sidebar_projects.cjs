@@ -51,6 +51,18 @@ await scenario('collapsed tree search reveals titles and role previews; clear re
  await folder(page).locator('.search-match-preview:not([hidden])').click();await page.waitForURL(/jump_message_id=30/);await page.locator('.search-jump-target').waitFor();
  await search.fill('');assert.equal(await group(page,'projects').getAttribute('aria-expanded'),'false');await group(page,'projects').click();assert.equal(await folder(page).locator('[data-project-toggle]').getAttribute('aria-expanded'),'false');await search.fill('missing');await page.waitForFunction(()=>document.querySelector('#search-empty').textContent==='No matching conversations.'&&!document.querySelector('#search-empty').hidden);assert.equal(await page.locator('.conversation-item:visible').count(),0);
 });
+await scenario('project preview restores sidebar after delayed grouping without changing message highlighting',async page=>{
+ await open(page,3);const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+ assert.equal((await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}})).status(),204);await page.reload();await folder(page).waitFor();
+ const ids=[1,3,4,500,...Array.from({length:60},(_,i)=>100+i),...Array.from({length:60},(_,i)=>300+i)];
+ await page.route(base+'/search-messages?*',async route=>{await page.waitForTimeout(300);await route.fulfill({json:{conversation_ids:ids,matches:[{conversation_id:3,message_id:30,role:'ai',preview:'Nested needle response'}]}});});
+ await page.locator('#conversation-search').fill('needle');await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');
+ const preview=folder(page).locator('[data-conversation-id="3"] .search-match-preview');await preview.scrollIntoViewIfNeeded();
+ const top=await page.locator('.conversation-list').evaluate(n=>n.scrollTop);assert(top>0);
+ await Promise.all([page.waitForNavigation(),preview.click()]);await page.locator('#message-30.search-jump-target mark').waitFor();
+ await page.waitForFunction(top=>{const n=document.querySelector('.conversation-list');return tarvxSidebarProjects.ready()&&document.querySelector('#conversation-search').dataset.searchPending==='false'&&Math.abs(n.scrollTop-Math.min(top,n.scrollHeight-n.clientHeight))<=2;},top);
+ assert.equal(await folder(page).locator('[data-conversation-id="3"] [aria-current="page"]').count(),1);
+});
 await scenario('Open Manage selects exact project; move/unassign updates tree without duplicate overview reads',async page=>{
  await open(page);const h=require('./project_test_helpers.cjs')(page);let reads=0;page.on('request',r=>{if(r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='overview')reads++;});await h.details(B);assert.equal(reads,1);assert.equal(await page.locator('#workspace-title').innerText(),'Beta');await page.locator('#workspace-close').click();await h.move('1',B);await folder(page,B).locator('[data-conversation-id="1"]').waitFor({state:'attached'});assert.equal(await page.locator('#sidebar-recent-content [data-conversation-id="1"]').count(),0);await h.conversation('1','Remove from Project');await page.getByRole('dialog',{name:'Remove from Project?',exact:true}).getByRole('button',{name:'Remove from Project',exact:true}).click();await page.locator('#sidebar-recent-content [data-conversation-id="1"]').waitFor({state:'attached'});assert.equal(await folder(page,B).locator('[data-conversation-id="1"]').count(),0);
 });
