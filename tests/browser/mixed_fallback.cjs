@@ -10,6 +10,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   async function open(page){await login(page);await control(page,{reset:true});await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>!window.tarvxChat.state().blocked);}
   async function tools(page){await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor();}
   async function save(page){
+    if(await page.locator('#fallback-save').getAttribute('data-state')==='saved')return;
     await page.locator('#fallback-save').click();
     await page.waitForFunction(()=>!fallbackSaving || document.querySelector('#tarvx-confirm[open]'));
     const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
@@ -42,8 +43,8 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#fallback-primary:visible,[data-fallback-slot]:visible').count(),2);
     assert(await page.locator('#fallback-save').isDisabled());
     await page.locator('#fallback-first').selectOption(Q);await page.locator('#fallback-add-backup').click();await page.locator('#fallback-second').selectOption(O);
-    await page.locator('[data-backup-up="1"]').click();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,Q]);
-    await page.locator('[data-backup-remove="0"]').click();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q]);
+    await page.locator('[data-backup-handle="1"]').focus();await page.keyboard.press('Alt+ArrowUp');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,Q]);
+    await page.locator('[data-backup-remove="0"]','[data-backup-handle="0"]').click();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q]);
     assert(await page.locator('#fallback-first option[value="'+G+'"]').isDisabled());
     await save(page);await configure(page,AUTO,6);await page.locator('#prompt-input').fill('Protected draft');await tools(page);
     await page.locator('#fallback-max-attempts').selectOption('3');assert(await page.locator('#fallback-save').isDisabled());
@@ -84,11 +85,75 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.route(base+'/',async r=>{if(r.request().method()!=='POST')return r.continue();posts++;arrived();await gate;return r.abort();});
     try {
       await page.locator('#prompt-input').fill('Protected pending draft');await page.locator('#prompt-input').press('Enter');await started;
-      for(const selector of ['#fallback-primary','#fallback-add-backup','[name="fallback-mode-choice"]','#fallback-first','[data-backup-remove="0"]'])assert.equal(await page.locator(selector).first().isDisabled(),true,selector);
+      for(const selector of ['#fallback-primary','#fallback-add-backup','[name="fallback-mode-choice"]','#fallback-first','[data-backup-remove="0"]','[data-backup-handle="0"]'])assert.equal(await page.locator(selector).first().isDisabled(),true,selector);
       release();await page.waitForFunction(()=>!isRequestInProgress&&outcomeUnknown);
       assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(posts,1);
       assert.equal(await page.locator('#prompt-input').inputValue(),'Protected pending draft');
     } finally {release();}
+  });
+  async function pointerMoveBackup(page,from,to,type='mouse',hold=true){
+    const handle=page.locator('[data-backup-handle="'+from+'"]');await handle.scrollIntoViewIfNeeded();
+    const start=await handle.boundingBox();const target=await page.locator('[data-backup-row="'+to+'"]').boundingBox();
+    if(type==='mouse'){
+      await page.mouse.move(start.x+start.width/2,start.y+start.height/2);await page.mouse.down();
+      await page.mouse.move(start.x+start.width/2,target.y+target.height/2,{steps:8});await page.mouse.up();
+    }else{
+      await handle.evaluate((node,args)=>{window.touchDragX=args.x;window.touchDragY=args.y;node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'touch',pointerId:78,isPrimary:true,button:0,clientX:args.x,clientY:args.y}));},{x:start.x+start.width/2,y:start.y+start.height/2});
+      if(hold)await page.waitForTimeout(260);
+      await handle.evaluate((node,y)=>{
+        const params={bubbles:true,cancelable:true,pointerType:'touch',pointerId:78,isPrimary:true,button:0,clientX:window.touchDragX,clientY:y};
+        node.dispatchEvent(new PointerEvent('pointermove',params));node.dispatchEvent(new PointerEvent('pointerup',params));
+      },target.y+target.height/2);
+    }
+  }
+  for(const touch of [false,true])await scenario((touch?'touch-handle':'desktop-handle')+' reorders staged values in both directions, never saves on drop',async page=>{
+    await open(page);await configure(page,[G,Q,O,'gemini-3.8-flash'],6);await tools(page);
+    const initial=[Q,O,'gemini-3.8-flash'];let posts=0;
+    page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/models/settings')posts++;});
+    assert.equal(await page.locator('[data-backup-up],[data-backup-down]').count(),0);
+    assert.equal(await page.locator('#fallback-save').innerText(),'Saved globally');assert(await page.locator('#fallback-save').isDisabled());
+    await pointerMoveBackup(page,0,2,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,'gemini-3.8-flash',Q]);
+    assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');assert.equal(await page.locator('#fallback-save').innerText(),'Save global settings');assert.equal(posts,0);
+    await pointerMoveBackup(page,2,0,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);assert.equal(posts,0);
+    if(touch){await pointerMoveBackup(page,0,2,'touch',false);assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);}
+    // A drag beginning on the native selector is not a reorder gesture.
+    const select=page.locator('#fallback-first');
+    await select.dispatchEvent('pointerdown',{pointerId:90,pointerType:'mouse',button:0,clientX:50,clientY:60});
+    await select.dispatchEvent('pointermove',{pointerId:90,pointerType:'mouse',button:0,clientX:50,clientY:180});
+    await select.dispatchEvent('pointerup',{pointerId:90,pointerType:'mouse',button:0,clientX:50,clientY:180});
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);
+    await tools(page);await page.locator('[data-backup-handle="2"]').focus();await page.keyboard.press('Alt+ArrowUp');
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);assert.equal(posts,0);
+    await save(page);assert.equal(posts,1);assert.equal(await page.locator('#fallback-save').innerText(),'Saved globally');
+    await page.reload();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);
+  },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
+  await scenario('cancelled and stale drag never mutates values; failed save is never Saved globally',async page=>{
+    await open(page);await configure(page,[G,Q,O]);await tools(page);
+    const before=await page.evaluate(()=>displayedBackups());const handle=page.locator('[data-backup-handle="0"]');
+    await handle.dispatchEvent('pointerdown',{pointerId:51,pointerType:'mouse',button:0,clientX:50,clientY:60});await handle.dispatchEvent('pointercancel',{pointerId:51});
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),before);
+    await handle.focus();await page.keyboard.press('Alt+ArrowDown');assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');
+    await page.route(base+'/models/settings',route=>route.request().method()==='POST'?route.fulfill({status:503,json:{error:'Synthetic unconfirmed save'}}):route.continue());
+    await page.locator('#fallback-save').click();const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});await confirm.click();
+    await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save').innerText(),'Saved globally');assert(await page.locator('#send-button').isDisabled());
+  });
+  await scenario('reorder and removal preserve an unavailable saved selection instead of silently dropping it',async page=>{
+    await open(page);await configure(page,[G,Q,O]);await tools(page);
+    const unavailable='gemini-3.5-flash-lite';
+    await page.evaluate(id=>{
+      const position=automaticBackupOrder.indexOf(id);if(position>=0)automaticBackupOrder.splice(position,1);
+      fallbackSecond.value=id;
+      [...fallbackFirst.options].filter(option=>option.value===id).forEach(option=>option.remove());
+      editorChanged();
+    },unavailable);
+    await page.locator('[data-backup-handle="1"]').focus();await page.keyboard.press('Alt+ArrowUp');
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable,Q]);assert(await page.locator('#fallback-first option:checked').isDisabled());assert(await page.locator('#fallback-save').isDisabled());
+    await page.keyboard.press('Alt+ArrowDown');await page.locator('[data-backup-remove="0"]').click();
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable]);assert(await page.locator('#fallback-save').isDisabled());
+  });
+  await scenario('unreviewed clean Custom still requests review instead of claiming Saved globally',async(page,context)=>{
+    await open(page);await configure(page,[G,Q]);const another=await context.newPage();await another.goto(base+'/?conversation_id=1');await tools(another);
+    assert.equal(await another.locator('#fallback-save').getAttribute('data-state'),'review');assert.equal(await another.locator('#fallback-save').innerText(),'Review & save settings');await another.close();
   });
   await scenario('stale tab cannot send/save; reload keeps message draft',async(page,context)=>{
     await open(page);await page.locator('#prompt-input').fill('Keep across stale reload');const other=await context.newPage();await other.goto(base+'/');await choose(other,Q);
@@ -107,13 +172,24 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.getByRole('link',{name:/Models & Fallback/}).click();await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor();assert.equal(await page.locator('#model-selector').inputValue(),Q);
     const rejected=await page.evaluate(async()=>{const r=await fetch('/conversation/1/model',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({model_id:'gemini-3.8-flash'})});return r.status;});assert.equal(rejected,409);
   });
+  await scenario('policy warning is accurate for single-provider and upstream-only plans',async page=>{
+    await open(page);await configure(page,[G],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
+    await configure(page,[O],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk-summary').innerText(),'OpenRouter upstream policies');assert(!(await page.locator('#fallback-risk-summary').innerText()).includes('Cross-provider'));
+    await page.locator('#fallback-policy-open').click();assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
+    await configure(page,[Q,'groq:openai/gpt-oss-120b']);await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
+  });
   for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
-    await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.keyboard.press('Alt+r');
+    await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+    const launcher=page.getByRole('button',{name:'Tools',exact:true});assert.equal(await launcher.innerText(),'');assert.equal(await launcher.getAttribute('title'),'Tools');assert.equal(await launcher.locator('svg').count(),1);
+    await page.keyboard.press('Alt+r');
+    const headers=await page.locator('#tools-sidebar > details > summary').evaluateAll(nodes=>nodes.map(node=>{const s=getComputedStyle(node),b=node.getBoundingClientRect(),a=getComputedStyle(node,'::before');return {x:b.x,padding:s.paddingLeft,height:b.height,font:s.fontSize,arrow:a.width};}));
+    assert.equal(headers.length,5);assert(headers.every(h=>Math.abs(h.x-headers[0].x)<1&&h.padding===headers[0].padding&&h.height===headers[0].height&&h.font===headers[0].font&&h.arrow===headers[0].arrow));
     assert.equal(await page.getByRole('radio',{name:'Automatic',exact:true}).evaluate(n=>n===document.activeElement),true);
     assert.equal(await page.locator('#fallback-order-preview li').count(),6);assert.equal(await page.locator('#fallback-primary').isVisible(),false);
     assert.equal(await page.locator('#fallback-save').count(),1);assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),false);
     assert.equal(await page.locator('#model-availability-check').isVisible(),false);
-    await page.locator('#fallback-provider-details > summary').click();assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
+    assert.match(await page.locator('#fallback-risk-summary').innerText(),/Cross-provider sharing/);
+    await page.locator('#fallback-policy-open').click();assert.equal(await page.locator('#fallback-policy-open').getAttribute('aria-expanded'),'true');assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const box=await page.locator('#tools-sidebar').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
     await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);

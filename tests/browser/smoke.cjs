@@ -70,7 +70,7 @@ async function main() {
     const submit = async page => {
       await page.locator('#prompt-input').fill('Synthetic unsaved draft');
       await page.locator('#prompt-form').evaluate(f => {f.requestSubmit();f.requestSubmit();});
-      await page.waitForSelector('.error-message');
+      await page.waitForSelector('.error-message,.recovery-notice');
       await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
     };
     await scenario('saved normal chat persists on reload',async page => {
@@ -82,15 +82,15 @@ async function main() {
     });
     async function refreshChat(page) {
       await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
-      await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Check your message');
+      await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Outcome not confirmed');
     }
     async function stepOne(page) {
       assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).isVisible(),false,
         'existing conversation recovery must not be disposable New Chat recovery');
       assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
-      assert.equal(await page.locator('.error-message').count(),1,'one failure should render one notice');
+      assert.equal(await page.locator('.recovery-notice').count(),1,'one interruption should render one notice');
       assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
-      assert.equal(await page.getByRole('button',{name:'Close',exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Close notice',exact:true}).count(),1);
       assert.equal(await page.locator('#send-button').isDisabled(),true);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
     }
@@ -110,7 +110,7 @@ async function main() {
       await input.fill('Independent New Chat draft');
       await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
       assert.equal(await input.inputValue(),'Newer legacy draft');
-      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
       assert.equal(await page.locator('.recovery-notice pre').textContent(),'Earlier legacy submission');
       assert.equal(await page.locator('#send-button').isDisabled(),true);
       assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-recovery-1')),null);
@@ -121,7 +121,7 @@ async function main() {
       await stepOne(page);
       assert.equal(await input.inputValue(),'Newer legacy draft');
       await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
-      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
       assert.equal(posts,0);
     });
     for (const mode of ['unknown','failed','conflict','network','html']) {
@@ -157,8 +157,9 @@ async function main() {
           assert.equal(calls,2);assert.equal(await retry.isDisabled(),true);
           await stepOne(page);
           await refreshChat(page);assert.equal(calls,2);
-          await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,2);
-          assert.equal(await page.locator('#send-button').isDisabled(),false);
+          await page.getByRole('button',{name:'Close notice',exact:true}).click();assert.equal(calls,2);
+          assert.equal(await page.locator('#send-button').isDisabled(),true);
+          assert.equal(await page.locator('.existing-recovery-lock').isVisible(),true);
           assert.deepEqual(native,[]);
           return;
         }
@@ -197,45 +198,24 @@ async function main() {
         assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
         assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
         assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
-        assert.equal(await page.locator('.error-message').count(),1);
-        assert.equal(await page.locator('#send-button').isDisabled(),true);
-        assert.equal(await page.getByRole('button',{name:'Refresh chat',exact:true}).count(),0);
-        await page.reload();assert.equal(calls,1,'reload must not replay');
-        assert.equal(await page.locator('.recovery-notice strong').textContent(),'Check your message');
-        await page.getByRole('button',{name:'Try again',exact:true}).click();
-        await replacement.getByRole('button',{name:'Cancel'}).click();
         assert.equal(await page.locator('.recovery-notice').count(),1);
-        assert.equal(calls,1,'declining draft replacement must not send');
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
+        await page.reload();assert.equal(calls,1,'reload must not replay');
+        assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
+        await page.getByRole('button',{name:'Close notice',exact:true}).click();assert.equal(calls,1);
+        assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),false);
+        assert.equal(await page.locator('.existing-recovery-lock').isVisible(),true);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
         assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
-        await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,1);
-        assert.equal(await page.locator('.recovery-notice').count(),0);
-        assert.equal(await page.locator('#send-button').isDisabled(),false);
-        await page.reload();assert.equal(calls,1);
-        assert.equal(await page.locator('.recovery-notice').count(),0);
-        assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
-
-        // Explicit Try again sends only the original text, once even on double click.
-        await submit(page);assert.equal(calls,2);await stepOne(page);
-        await page.locator('#prompt-input').fill('Another newer draft');
-        await refreshChat(page);assert.equal(calls,2);
-        await page.getByRole('button',{name:'Try again',exact:true}).evaluate(button => {button.click();button.click();});
-        assert.equal(await page.locator('dialog[open]').count(),1);
-        await replacement.getByRole('button',{name:'Replace'}).click();
-        await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Connection interrupted');
-        await page.waitForFunction(() => document.querySelector('#loading').style.display==='none');
-        assert.equal(calls,3,'explicit retry must send once');
+        const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));
+        assert.equal(record.unknown,true);assert.equal(record.submitted,'Synthetic unsaved draft');assert.equal(record.noticeCollapsed,true);
+        await page.reload();assert.equal(calls,1);assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),false);
+        await page.getByRole('button',{name:'Show recovery details',exact:true}).click();
+        assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),true);
+        await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});
+        assert.equal(calls,1,'closing or refreshing without exact identity must never permit an uncertain replay');
         assert.deepEqual(native,[]);
-        assert.ok(bodies[2].includes('Synthetic unsaved draft'));
-        assert.ok(!bodies[2].includes('Another newer draft'));
-        await stepOne(page);
-        await page.reload();assert.equal(calls,3);
-        await stepOne(page); // The failed retry invalidated the previous refresh token.
-        await refreshChat(page);assert.equal(calls,3);
-        await page.locator('#prompt-input').fill('');
-        await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(calls,3);
-        assert.equal(await page.locator('.recovery-notice').count(),0);
-        assert.equal(await page.locator('#send-button').isDisabled(),true,'empty composer stays disabled');
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth+1));
       });
     }
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes',viewport:390}));

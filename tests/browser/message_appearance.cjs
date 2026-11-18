@@ -34,6 +34,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320])await scenario(theme+' borderless prompts, icons and header '+width,async page=>{
     await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await promptGeometry(page,page.locator('#message-1'));await icons(page.locator('#message-2'),width<700);
+    assert.equal(await page.locator('#tools-toggle').getAttribute('aria-label'),'Tools');assert.equal(await page.locator('#tools-toggle').getAttribute('title'),'Tools');assert.equal(await page.locator('#tools-toggle').innerText(),'');
     const header=await page.locator('.chat-toolbar').evaluate(n=>{const s=getComputedStyle(n),before=getComputedStyle(n,'::before');return {bg:s.backgroundColor,cover:parseFloat(before.height),position:s.position,top:s.top,boxes:[n.querySelector('#sidebar-toggle'),n.querySelector('.tarvx-brand'),n.querySelector('#tools-toggle')].map(x=>{const r=x.getBoundingClientRect();return {x:r.x,y:r.y,h:r.height,right:r.right};})};});
     assert(!header.bg.startsWith('rgba'));assert.equal(header.position,'sticky');assert.equal(header.top,'0px');assert.equal(header.cover,width<700?14:30);
     assert(header.boxes.every(b=>Math.abs(b.y+b.h/2-header.boxes[0].y-header.boxes[0].h/2)<2));assert(header.boxes.every(b=>b.x>=0&&b.right<=width+1));

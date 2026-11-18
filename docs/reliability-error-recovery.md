@@ -323,3 +323,64 @@ storage, ownership isolation, archived destinations, global 3/6/Off, Dropbox con
 Retry/regeneration/Auto Repeat and seven themes at 320/390/1366/1648 widths. Offline
 mocks do not prove live PostgreSQL constraints, Supabase acknowledgement behavior,
 real provider persistence or browser acceptance.
+
+## MODEL_03 — existing-conversation review correction (PARTIAL)
+
+This section supersedes the older existing-chat Refresh → Check your message →
+Try again/Close behavior. A fresh authenticated history GET is proof of a current
+owned page, **not proof of which exchange belongs to an interrupted request**.
+The warning now says Outcome not confirmed after refresh, offers no unqualified
+Try again, and explains that the response may already have been saved. Closing the
+notice only collapses the explanation: a compact accessible unknown-status remains,
+with Send/Retry/Auto Repeat protection, the submitted text and any newer draft.
+The collapse choice persists per existing-conversation recovery record. Known,
+acknowledged saved failures retain their separate backend-authorized Retry flow.
+
+History refresh remains explicitly user-triggered, read-only, owner/page-token
+checked, abortable and bounded to eight seconds. Missing/foreign/tampered pages,
+timeouts and login walls do not establish delivery. Late GET or generation
+acknowledgements after logout/departure/conversation change cannot overwrite the
+newer local record or navigate back. A cached departed existing recovery document
+reloads current tab storage instead of restoring its stale in-memory state.
+There is no automatic generation retry, provider cancellation, content matching,
+time/title/DOM matching or new existing-chat polling endpoint.
+
+### Why complete automatic recovery is not implemented
+
+Source inspection confirmed that normal existing-chat POSTs do not carry a durable
+client request ID. Their pending `messages.id` is generated after dispatch, and the
+unknown-outcome response does not provide an original prompt ID to this client.
+If the successful acknowledgement is completely lost, the browser has no reliable
+binding to that ID. `chatRequestSerial` is in-memory only; a conversation ID or
+fresh-page echo token cannot identify one request among its messages. A successful
+response does contain a prompt ID, but the current client already handles that as
+saved; it does not solve the completely lost acknowledgement case.
+
+The MODEL_03 handoff reports existing `messages.id/status/reply_to_message_id` and
+first-New-Chat receipt columns. Those first-send receipts must not be reused for
+an unrelated existing-chat attempt. This task did not inspect live user data or
+reverify database installation. No schema change, SQL file or endpoint was added.
+Consequently, the reported stale-recovery symptom is **not fully fixed**: safe
+wording/guarding is implemented, but an unidentified existing request remains locked
+in that tab even when a saved exchange is visible. Do not claim automatic dismissal.
+
+### Separate proposal requiring approval — no migration prepared or executed
+
+A future additive contract could add a nullable, validated client request UUID to
+normal user prompts with an appropriate conversation-scoped unique constraint.
+The browser would persist the unpredictable UUID and both drafts before dispatch;
+the server would atomically bind it on the original pending prompt insert and
+reject replays before provider execution. An authenticated no-store GET could then
+verify the exact owned prompt status and exactly one linked completed nonempty AI
+reply, with bounded foreground checks and stale-callback protection. Pending,
+missing, ambiguous or failed checks must not replay a provider request. Any
+schema/RPC/permission implications need separate design review and authorization;
+this paragraph authorizes none of them and is not executable migration SQL.
+
+First-New-Chat UI_09 receipts, their five-second presentation-only alert, automatic
+saved lookup, protected draft provenance and Start fresh remain a separate flow.
+Offline backend regressions do not prove native browser behavior or live provider/
+Supabase behavior. Local checks should include a real saved existing exchange with
+a lost browser acknowledgement, newer drafts, rejected/failed/pending outcomes,
+close/reload retaining the lock, foreign/malformed history, and late responses after
+navigation/logout, alongside the unchanged New Chat receipt scenarios.

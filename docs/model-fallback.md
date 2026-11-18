@@ -187,3 +187,36 @@ MODEL_02 browser checks remain pending local verification when Chromium cannot
 launch. Offline mocks do not prove live provider quota or final visual appearance.
 The pre-existing UI_09 receipt migration/activation is separate and unchanged;
 MODEL_02 does not apply it or change its conservative first-send setup requirement.
+
+## MODEL_03 Tools polish
+
+The existing Tools launcher is now a sliders-horizontal SVG with the same Tools
+label/tooltip, toggle ID and drawer controls. The five top-level native disclosures
+share aligned chevrons, header baselines, padding and dividers. Routing itself is
+unchanged: Automatic still uses only its eligible non-Gemini 3/6 order; Custom and
+Off retain their MODEL_02 behavior and explicit global CAS save.
+
+The concise Tools warning identifies cross-provider sharing and OpenRouter where
+relevant. **View data policies** opens/focuses the existing provider disclosure;
+full ordered recipients, selected key sources, quota and upstream/NVIDIA guidance
+remain available. Composer warnings and recipient confirmation remain intact.
+
+Custom backups use dedicated grip handles, never the primary or the native select.
+Mouse/pen movement beyond eight pixels stages a drop; touch requires a 220ms hold
+before dragging. An early touch swipe on the handle pans the drawer instead of
+reordering; the rest of the drawer retains native scrolling. Edge scrolling and a
+visible before/after drop indicator support longer lists. Alt+ArrowUp/ArrowDown on
+a focused handle moves the same staged values and announces the new position.
+Cancel, capture loss, departure, hidden drawer, changed settings/keys or active
+operations invalidate a gesture. Reordering does not POST settings; explicit Save
+is still required, and Remove/Add/3-to-6 limits keep their existing validation.
+
+Save stays visible in place. A valid modified plan uses the theme accent and **Save
+global settings**. A confirmed clean plan without outstanding review reads **Saved
+globally**, subdued and disabled. Review, invalid, locked, saving, stale and
+unconfirmed/error states have distinct labels; review is never presented as saved.
+A failed/uncertain settings response cannot confirm success or unblock sending.
+
+Native pointer/touch, visual geometry, seven themes and real local acceptance must
+still be checked when the browser runtime cannot launch. No dependencies,
+migrations, provider changes or live database operations belong to MODEL_03.

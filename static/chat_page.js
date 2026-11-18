@@ -1963,6 +1963,7 @@ if (
     let savedBackups = chatPageConfig.fallbackModels;
     let fallbackSaving = false;
     let fallbackDirty = false;
+    let fallbackSaveError = "";
     let keySettingsRevision = chatPageConfig.keySettingsRevision;
 
     function modelName(modelId) { return modelCatalog[modelId]?.label || modelId || "Choose a model"; }
@@ -2030,8 +2031,12 @@ if (
         routeRiskText.textContent = warning;
         routeRisk.hidden = !warning;
         const risk = document.getElementById("fallback-risk");
-        risk.textContent = warning;
-        risk.hidden = !warning;
+        const policy = document.getElementById("fallback-policy-open");
+        document.getElementById("fallback-risk-summary").textContent = crossProvider
+            ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
+            : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
+        policy.hidden = !crossProvider && !upstream;
+        risk.hidden = !invalid && !crossProvider && !upstream;
         const details = (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
             order.map((id, index) => (index + 1) + ". " + modelName(id) + " (" + sourceName(id) + ")").join("; ") +
             ". " + (crossProvider ? "Cross-provider sends share owned chat context. " : "") + "Each recipient receives the prompt and owned chat context. Selected key quotas and provider policies apply." +
@@ -2041,15 +2046,28 @@ if (
         document.getElementById("fallback-provider-summary").textContent = details;
         const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
         [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
-        fallbackPanel.querySelectorAll("[data-backup-up], [data-backup-down], [data-backup-remove]").forEach(button => {
-            const index = Number(button.dataset.backupUp ?? button.dataset.backupDown ?? button.dataset.backupRemove);
-            button.disabled = busy || (button.hasAttribute("data-backup-up") && index === 0) || (button.hasAttribute("data-backup-down") && index === backupCount - 1);
+        fallbackPanel.querySelectorAll("[data-backup-handle], [data-backup-remove]").forEach(button => {
+            button.disabled = busy || routingStale || (button.hasAttribute("data-backup-handle") && backupCount < 2);
         });
+        if (backupDrag && (busy || routingStale)) cancelBackupDrag();
         fallbackAdd.disabled = busy || backupCount >= Number(fallbackLimit.value) - 1 || displayedBackups().some(id => !id);
         let invalidConfig = false;
         try { currentFallbackConfig(); } catch (_) { invalidConfig = true; }
-        fallbackSaveButton.disabled = busy || routingStale || invalidConfig;
+        renderFallbackSave(busy, invalidConfig);
         document.dispatchEvent(new Event("tarvx-provider-changed"));
+    }
+    function fallbackReviewOutstanding() {
+        const order = effectiveOrder();
+        return customReviewRequired() || (new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1 && !reviewedOrders.includes(planSignature()));
+    }
+    function renderFallbackSave(busy, invalid) {
+        const review = fallbackReviewOutstanding();
+        const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : review ? "review" : "saved";
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Review & save settings", dirty:"Save global settings", saved:"Saved globally"};
+        fallbackSaveButton.dataset.state = state;
+        fallbackSaveButton.textContent = labels[state];
+        fallbackSaveButton.disabled = !["dirty", "review"].includes(state);
+        fallbackSaveButton.setAttribute("aria-busy", String(state === "saving"));
     }
     function showModelDescription() {
         const info = modelCatalog[modelSelector.value];
@@ -2100,7 +2118,8 @@ if (
         setFallbackControls();
         fallbackStatus.textContent = routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
             : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "Saved globally.");
-        if (!fallbackDirty && customReviewRequired()) fallbackStatus.textContent = "Review recipients and Save global settings before sending.";
+        if (!fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review recipients and Save global settings before sending.";
+        if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError + " Reload saved settings if the save was not confirmed.";
         providerControls();
         sendButton.disabled = customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         modelSelector.disabled = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
@@ -2116,6 +2135,8 @@ if (
         updateFallbackDirty();
     }
     function editorChanged() {
+        cancelBackupDrag();
+        if (!routingStale) fallbackSaveError = "";
         updateFallbackDirty();
         document.dispatchEvent(new Event("tarvx-routing-editor-changed"));
     }
@@ -2202,6 +2223,7 @@ if (
 
     async function saveFallbackSettings() {
         if (isRequestInProgress || modelSaving || fallbackSaving || window.tarvxAutomationActive) return false;
+        fallbackSaveError = "";
         fallbackSaving = true;
         sendButton.disabled = true;
         modelSelector.disabled = true;
@@ -2232,7 +2254,7 @@ if (
             try { localStorage.setItem("tarvx-routing-revision:" + chatPageConfig.userId, String(data.revision)); } catch (_) {}
             document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
             return true;
-        } catch (error) { saveError = error.message; if (dispatched) routingStale = true; return false; }
+        } catch (error) { saveError = fallbackSaveError = error.message; if (dispatched) routingStale = true; return false; }
         finally { fallbackSaving = false; updateFallbackDirty(); if (saveError) fallbackStatus.textContent = saveError + " Reload saved settings if the save was not confirmed."; }
     }
     fallbackModes.forEach(input => input.addEventListener("change", () => {
@@ -2244,16 +2266,143 @@ if (
         if (fallbackAdd.disabled || backupCount >= 5) return;
         backupCount++; editorChanged(); fallbackSelectors[backupCount - 1].focus();
     });
-    fallbackPanel.querySelectorAll("[data-backup-up], [data-backup-down], [data-backup-remove]").forEach(button => button.addEventListener("click", () => {
+    fallbackPanel.querySelectorAll("[data-backup-remove]").forEach(button => button.addEventListener("click", () => {
         if (button.disabled) return;
-        const values = displayedBackups();
-        const index = Number(button.dataset.backupUp ?? button.dataset.backupDown ?? button.dataset.backupRemove);
-        if (button.hasAttribute("data-backup-remove")) values.splice(index, 1);
-        else { const other = index + (button.hasAttribute("data-backup-up") ? -1 : 1); [values[index], values[other]] = [values[other], values[index]]; }
-        backupCount = Math.max(1, values.length);
-        fallbackSelectors.forEach((select, slot) => { select.value = values[slot] || ""; });
+        cancelBackupDrag();
+        const values = displayedBackups(), index = Number(button.dataset.backupRemove);
+        values.splice(index, 1); backupCount = Math.max(1, values.length);
+        assignBackupValues(values);
         editorChanged(); fallbackSelectors[Math.min(index, backupCount - 1)].focus();
     }));
+    // One staged-values operation for pointer, touch and keyboard; never saves.
+    let backupDrag = null;
+    const reorderStatus = document.getElementById("fallback-reorder-status");
+    const dragHandles = [...fallbackPanel.querySelectorAll("[data-backup-handle]")];
+    function backupMutationLocked() {
+        return document.hidden || !fallbackPanel.open || isRequestInProgress || modelSaving || fallbackSaving || routingStale ||
+            Boolean(window.tarvxAutomationActive) || fallbackModeSelect.value !== "custom" ||
+            Boolean(document.querySelector("dialog[open]")) || Boolean(fallbackPanel.closest("[hidden]"));
+    }
+    function backupSnapshot() {
+        return JSON.stringify([displayedBackups(), fallbackPrimary.value, fallbackLimit.value, fallbackModeSelect.value, routingState?.revision, keySettingsRevision]);
+    }
+    function assignBackupValues(values) {
+        fallbackSelectors.forEach((select, index) => {
+            const value = values[index] || "";
+            // An unavailable saved ID may originally exist only in its old slot.
+            // Preserve it visibly when moving/removing earlier rows; never reset it silently.
+            [...select.options].filter(option => option.value && !automaticBackupOrder.includes(option.value) && option.value !== value).forEach(option => option.remove());
+            if (value && ![...select.options].some(option => option.value === value)) {
+                const option = new Option(modelName(value) + " — unavailable; review", value);
+                option.disabled = true; select.add(option);
+            }
+            select.value = value;
+        });
+    }
+    function moveBackup(from, to) {
+        if (backupMutationLocked() || from === to || from < 0 || to < 0 || from >= backupCount || to >= backupCount) return;
+        const values = displayedBackups();
+        const model = values.splice(from, 1)[0]; values.splice(to, 0, model);
+        assignBackupValues(values);
+        editorChanged();
+        dragHandles[to].focus({preventScroll:true});
+        reorderStatus.textContent = "Backup " + (from + 1) + " moved to Backup " + (to + 1) + ". Unsaved; Save global settings to keep this order.";
+    }
+    function cancelBackupDrag() {
+        const drag = backupDrag;
+        if (!drag) return;
+        backupDrag = null;
+        clearTimeout(drag.armTimer); cancelAnimationFrame(drag.frame);
+        fallbackPanel.querySelectorAll("[data-backup-row]").forEach(row => row.classList.remove("drag-ready", "is-dragging", "drop-before", "drop-after"));
+        try { if (drag.handle.hasPointerCapture(drag.id)) drag.handle.releasePointerCapture(drag.id); } catch (_) {}
+        if (drag.active || (drag.touch && drag.armed)) reorderStatus.textContent = "Order unchanged; no settings were saved.";
+    }
+    function dragTarget(drag) {
+        let to = drag.from, distance = Infinity;
+        fallbackSelectors.slice(0, backupCount).forEach((select, index) => {
+            const row = select.closest("[data-backup-row]"), bounds = row.getBoundingClientRect();
+            const next = Math.abs(drag.y - (bounds.top + bounds.bottom) / 2);
+            if (next < distance) { distance = next; to = index; }
+            row.classList.remove("drop-before", "drop-after");
+        });
+        if (to !== drag.from) fallbackSelectors[to].closest("[data-backup-row]").classList.add(to < drag.from ? "drop-before" : "drop-after");
+        if (to !== drag.to) reorderStatus.textContent = "Release at Backup " + (to + 1) + ". Changes remain unsaved.";
+        drag.to = to;
+    }
+    function dragScroll(drag) {
+        if (backupDrag !== drag || !drag.active) return;
+        if (document.hidden || backupMutationLocked() || backupSnapshot() !== drag.snapshot) { cancelBackupDrag(); return; }
+        const panel = document.getElementById("tools-sidebar"), bounds = panel.getBoundingClientRect();
+        const amount = drag.y < bounds.top + 28 ? -8 : drag.y > bounds.bottom - 28 ? 8 : 0;
+        if (amount) { panel.scrollTop += amount; dragTarget(drag); }
+        drag.frame = requestAnimationFrame(() => dragScroll(drag));
+    }
+    dragHandles.forEach(handle => {
+        handle.addEventListener("keydown", event => {
+            if (event.key === "Escape") { cancelBackupDrag(); return; }
+            if (!event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault(); event.stopPropagation();
+            if (handle.disabled) return;
+            const from = Number(handle.dataset.backupHandle);
+            moveBackup(from, from + (event.key === "ArrowUp" ? -1 : 1));
+        });
+        handle.addEventListener("contextmenu", event => event.preventDefault());
+        handle.addEventListener("pointerdown", event => {
+            if (handle.disabled || event.button !== 0 || event.isPrimary === false || backupMutationLocked()) return;
+            cancelBackupDrag();
+            const from = Number(handle.dataset.backupHandle);
+            const drag = backupDrag = {id:event.pointerId, handle, from, to:from, x:event.clientX, y:event.clientY,
+                startX:event.clientX, startY:event.clientY, lastY:event.clientY, snapshot:backupSnapshot(),
+                touch:event.pointerType === "touch", armed:event.pointerType !== "touch", active:false, scrolling:false};
+            // Only this small handle suppresses native touch panning. An early move
+            // pans the drawer instead; holding first explicitly arms a touch drag.
+            if (drag.touch) drag.armTimer = setTimeout(() => {
+                if (backupDrag !== drag || drag.scrolling || backupMutationLocked()) return;
+                drag.armed = true; handle.closest("[data-backup-row]").classList.add("drag-ready");
+                reorderStatus.textContent = "Ready to reorder. Move, then release at a backup position.";
+            }, 220);
+            try { handle.setPointerCapture(event.pointerId); } catch (_) { /* Synthetic events have no native capture. */ }
+        });
+        handle.addEventListener("pointermove", event => {
+            const drag = backupDrag;
+            if (!drag || drag.id !== event.pointerId) return;
+            if (backupMutationLocked() || drag.snapshot !== backupSnapshot()) { cancelBackupDrag(); return; }
+            const delta = event.clientY - drag.lastY;
+            drag.x = event.clientX; drag.y = event.clientY; drag.lastY = event.clientY;
+            const moved = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 8;
+            if (drag.touch && moved && !drag.armed) { drag.scrolling = true; clearTimeout(drag.armTimer); }
+            if (drag.scrolling) { document.getElementById("tools-sidebar").scrollTop -= delta; event.preventDefault(); return; }
+            if (!drag.armed || !moved) return;
+            event.preventDefault();
+            if (!drag.active) { drag.active = true; handle.closest("[data-backup-row]").classList.add("is-dragging"); dragScroll(drag); }
+            dragTarget(drag);
+        }, {passive:false});
+        handle.addEventListener("pointerup", event => {
+            const drag = backupDrag;
+            if (!drag || drag.id !== event.pointerId) return;
+            const bounds = document.getElementById("tools-sidebar").getBoundingClientRect();
+            const commit = drag.active && !document.hidden && !backupMutationLocked() && drag.snapshot === backupSnapshot() &&
+                event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+            if (commit) { drag.y = event.clientY; dragTarget(drag); }
+            const from = drag.from, to = drag.to;
+            cancelBackupDrag();
+            if (commit) moveBackup(from, to);
+        });
+        ["pointercancel", "lostpointercapture"].forEach(type => handle.addEventListener(type, cancelBackupDrag));
+    });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) cancelBackupDrag(); });
+    window.addEventListener("blur", cancelBackupDrag);
+    window.addEventListener("pagehide", cancelBackupDrag);
+    new MutationObserver(() => { if (backupDrag && (fallbackPanel.closest("[hidden]") || !fallbackPanel.open)) cancelBackupDrag(); })
+        .observe(document.getElementById("tools-sidebar"), {attributes:true, subtree:true, attributeFilter:["hidden", "open"]});
+    const providerDetails = document.getElementById("fallback-provider-details");
+    const policyOpener = document.getElementById("fallback-policy-open");
+    providerDetails.addEventListener("toggle", () => policyOpener.setAttribute("aria-expanded", String(providerDetails.open)));
+    policyOpener.addEventListener("click", () => {
+        providerDetails.open = true;
+        providerDetails.querySelector("summary").focus({preventScroll:true});
+        providerDetails.scrollIntoView({block:"nearest", behavior:"auto"});
+    });
     fallbackSaveButton.addEventListener("click", saveFallbackSettings);
     document.getElementById("global-routing-reload").addEventListener("click", async () => {
         if (isRequestInProgress || fallbackSaving || window.tarvxAutomationActive) return;
@@ -2397,6 +2546,9 @@ if (
     let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
+    let existingNoticeCollapsed = false;
+    let existingRecoveryController = null;
+    let recoveryPageDeparted = false;
     let pristineStarter = false;
     let insertingStarter = false;
     let newReceiptId = "";
@@ -2430,14 +2582,21 @@ if (
     // later document. On browser Back, restore from current tab storage.
     window.addEventListener("pagehide", () => {
         leftNewChat = !conversationIdInput.value;
+        recoveryPageDeparted = true;
+        existingRecoveryController?.abort();
         stopReceiptChecks();
     });
     document.addEventListener("visibilitychange", () => {
         stopReceiptChecks();
+        if (document.hidden) existingRecoveryController?.abort();
         if (!document.hidden && !loggingOut && !leftNewChat) startReceiptChecks();
     });
     window.addEventListener("pageshow", event => {
         if (event.persisted && leftNewChat) location.reload();
+        else if (event.persisted && recoveryPageDeparted && conversationIdInput.value) {
+            if (outcomeUnknown || Boolean(submittedDraft)) { location.reload(); return; }
+            recoveryPageDeparted = false;
+        }
     });
 
     function warnBeforeLosingDraft(event) {
@@ -2453,7 +2612,7 @@ if (
     }
 
     function rememberDraft(unknown = outcomeUnknown || isRequestInProgress, firstSendSaved = false) {
-        if (loggingOut || leftNewChat) return false;
+        if (loggingOut || leftNewChat || (conversationIdInput.value && recoveryPageDeparted)) return false;
         const id = conversationIdInput.value;
         const text = pristineStarter && !unknown ? "" : promptInput.value;
         const hasDraft = Boolean(text || unknown || verifiedRecovery);
@@ -2475,7 +2634,8 @@ if (
                     editedAfterSubmit: recoveryEdited,
                     initialText: recoveryInitialText,
                     source: recoverySource,
-                    verified: verifiedRecovery
+                    verified: verifiedRecovery,
+                    ...(unknown && id ? {noticeCollapsed:existingNoticeCollapsed} : {})
                 });
                 sessionStorage.setItem(draftKey(id), record);
                 if (sessionStorage.getItem(draftKey(id)) !== record) throw new Error("Storage write failed");
@@ -2526,6 +2686,7 @@ if (
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
         rememberDraft(true);
+        existingRecoveryController?.abort();
         chat.querySelectorAll(".recovery-notice").forEach(notice => notice.remove());
         const notice = document.createElement("div");
         notice.className = "error-message recovery-notice";
@@ -2533,14 +2694,14 @@ if (
         const newChatRecovery = !conversationIdInput.value;
         const heading = document.createElement("strong");
         heading.textContent = newChatRecovery ? "Message interrupted" :
-            readyToReview ? "Check your message" : "Connection interrupted";
+            readyToReview ? "Outcome not confirmed" : "Connection interrupted";
         const description = document.createElement("p");
         description.style.margin = ".35rem 0";
         description.textContent = newChatRecovery
             ? "Your message may have been saved. Check Recent conversations before sending it again."
             : readyToReview
-            ? "If your message isn't in the chat, you can try sending it again."
-            : "We're not sure if your message went through. Refresh the chat to check before trying again.";
+            ? "History refreshed. This page cannot identify the interrupted request reliably. It may already be saved; this notice is not proof of failure."
+            : "We could not confirm this request. Refresh to review saved history; refreshing does not prove it failed.";
         if (newChatRecovery) {
             notice.className = "new-chat-recovery recovery-notice";
             const alert = document.createElement("div");
@@ -2559,7 +2720,19 @@ if (
                 ? "Checking saved response… Send is locked; your draft is kept."
                 : "Outcome not confirmed; draft kept. Send is locked. This older request has no saved receipt.";
             notice.append(compact);
-        } else notice.append(heading, description);
+        } else {
+            notice.className = "existing-chat-recovery recovery-notice";
+            const explanation = document.createElement("div"); explanation.className = "existing-recovery-explanation";
+            explanation.hidden = existingNoticeCollapsed;
+            explanation.append(heading, description);
+            const guidance = document.createElement("p");
+            guidance.textContent = "Do not resend solely because a warning remains. Closing hides this explanation only; it does not confirm failure or unlock sending.";
+            explanation.append(guidance);
+            const lock = document.createElement("p"); lock.className = "existing-recovery-lock";
+            lock.textContent = "Outcome not confirmed · Send and Retry locked. Your draft is kept.";
+            notice.classList.toggle("is-compact", existingNoticeCollapsed);
+            notice.append(explanation, lock);
+        }
         let recoveryActionPending = false;
         const fresh = document.createElement("button");
         fresh.type = "button";
@@ -2617,72 +2790,55 @@ if (
             // Replace this recovery page, with no resend or server mutation.
             location.replace("/new-chat");
         };
-        if (!newChatRecovery && readyToReview) {
-            const hint = document.createElement("p");
-            hint.style.margin = ".35rem 0";
-            hint.textContent = "If you can see it already, choose Close.";
-            notice.append(hint);
-        }
         if (!newChatRecovery && submittedDraft) {
             const details = document.createElement("details");
             const label = document.createElement("summary"); label.textContent = "Your message";
             const text = document.createElement("pre"); text.textContent = submittedDraft;
             details.append(label, text); notice.append(details);
         }
-        function dismiss() {
-            outcomeUnknown = false;
-            submittedDraft = "";
-            recoveryRefreshToken = "";
-            rememberDraft(false);
-            notice.remove();
-            chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = !canRetry(); });
-            promptInput.dispatchEvent(new Event("input", {bubbles:true}));
-        }
-        if (!newChatRecovery && readyToReview) {
-            const retry = document.createElement("button");
-            retry.type = "button"; retry.textContent = "Try again";
-            retry.disabled = !submittedDraft.trim();
-            retry.onclick = async () => {
-                if (!outcomeUnknown || !canRetry() || document.querySelector("dialog[open]")) return;
-                const original = submittedDraft;
-                if (!original.trim()) return;
-                const draft = promptInput.value;
-                if (draft && draft !== original) {
-                    if (!await confirmRetryReplacement(retry)) return;
-                    if (!retry.isConnected || !outcomeUnknown || !canRetry() ||
-                        submittedDraft !== original || promptInput.value !== draft) return;
-                }
-                dismiss();
-                promptInput.value = original;
-                promptInput.dispatchEvent(new Event("input", {bubbles:true}));
-                form.requestSubmit();
-            };
+        if (!newChatRecovery) {
             const close = document.createElement("button");
-            close.type = "button"; close.textContent = "Close";
-            close.onclick = () => { if (outcomeUnknown) dismiss(); };
-            notice.append(retry, close);
-        } else if (!newChatRecovery) {
+            close.type = "button";
+            const labelClose = () => { close.textContent = existingNoticeCollapsed ? "Show recovery details" : "Close notice"; };
+            labelClose();
+            close.onclick = () => {
+                if (!outcomeUnknown || loggingOut || recoveryPageDeparted || !notice.isConnected) return;
+                existingNoticeCollapsed = !existingNoticeCollapsed;
+                notice.querySelector(".existing-recovery-explanation").hidden = existingNoticeCollapsed;
+                notice.classList.toggle("is-compact", existingNoticeCollapsed);
+                labelClose();
+                if (!rememberDraft(true)) {
+                    notice.querySelector(".existing-recovery-lock").textContent = "Outcome not confirmed · Send and Retry locked. Browser storage is unavailable; copy your draft before reloading.";
+                }
+            };
+            notice.append(close);
             const refresh = document.createElement("button");
             refresh.type = "button"; refresh.textContent = "Refresh chat";
             const status = document.createElement("p");
             status.style.margin = ".35rem 0 0";
             status.hidden = true;
             refresh.onclick = async () => {
-                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || leftNewChat) return;
+                if (refresh.disabled || !outcomeUnknown || recoveryActionPending || loggingOut || recoveryPageDeparted || document.hidden) return;
                 recoveryActionPending = true;
                 updateFresh();
                 refresh.disabled = true; status.hidden = true;
+                const originalId = conversationIdInput.value, originalSubmission = submittedDraft;
+                const current = () => !loggingOut && !recoveryPageDeparted && !document.hidden && notice.isConnected && outcomeUnknown &&
+                    conversationIdInput.value === originalId && submittedDraft === originalSubmission;
+                const controller = new AbortController();
+                existingRecoveryController?.abort(); existingRecoveryController = controller;
+                const deadline = setTimeout(() => controller.abort(), 8000);
                 try {
                     const token = crypto.randomUUID();
                     const url = new URL(location.href);
                     url.searchParams.set("_chat_recovery", token);
                     if (conversationIdInput.value) url.searchParams.set("conversation_id", conversationIdInput.value);
                     // A fresh GET must return this account/chat, not a login page or gateway error.
-                    const response = await fetch(url.href, {cache:"no-store", redirect:"error"});
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
+                    const response = await fetch(url.href, {cache:"no-store", redirect:"error", signal:controller.signal});
+                    if (!current()) return;
                     if (!response.ok || !(response.headers.get("content-type") || "").includes("text/html")) throw new Error();
                     const page = new DOMParser().parseFromString(await response.text(), "text/html");
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
+                    if (!current()) return;
                     const refreshed = page.querySelector("#prompt-form");
                     if (!refreshed || refreshed.dataset.recoveryCheck !== token ||
                         refreshed.dataset.recoveryUser !== form.dataset.recoveryUser ||
@@ -2694,15 +2850,17 @@ if (
                         status.hidden = false;
                         return;
                     }
-                    // Unique URL + server-echoed token prevents an offline/cached page promoting Step 1.
+                    // This proves only a fresh owned history page, never saved/failed delivery.
                     location.assign(url.href);
                 } catch (_) {
-                    if (leftNewChat || !notice.isConnected || !outcomeUnknown) return;
+                    if (!current()) return;
                     recoveryRefreshToken = "";
                     rememberDraft(true);
                     status.textContent = "Couldn't refresh the chat. Check your connection and try again.";
                     status.hidden = false;
                 } finally {
+                    clearTimeout(deadline);
+                    if (existingRecoveryController === controller) existingRecoveryController = null;
                     recoveryActionPending = false;
                     refresh.disabled = false;
                     updateFresh();
@@ -2844,6 +3002,7 @@ if (
     if (restoredDraft) {
         promptInput.value = typeof restoredDraft.text === "string" ? restoredDraft.text : "";
         submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
+        existingNoticeCollapsed = Boolean(conversationIdInput.value) && restoredDraft.noticeCollapsed === true;
         recoveryRefreshToken = typeof restoredDraft.refreshToken === "string" ? restoredDraft.refreshToken : "";
         newReceiptId = !conversationIdInput.value && validReceipt(restoredDraft.requestId) ? restoredDraft.requestId : "";
         receiptNoticeShown = restoredDraft.notificationShown === true;
@@ -2867,6 +3026,8 @@ if (
     });
     document.querySelector('form[action="/logout"]')?.addEventListener("submit", () => {
         loggingOut = true;
+        recoveryPageDeparted = true;
+        existingRecoveryController?.abort();
         window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
         stopReceiptChecks();
         window.removeEventListener("beforeunload", warnBeforeLosingDraft);
@@ -2961,11 +3122,14 @@ if (
         preserveExternalDraft = source !== "manual";
         const requestId = ++chatRequestSerial;
         const startedConversationId = conversationIdInput.value;
+        const requestPageCurrent = () => !leftNewChat && (!startedConversationId ||
+            (!loggingOut && !recoveryPageDeparted && conversationIdInput.value === startedConversationId));
         let verifiedResult = {outcome:"unknown"};
         activeChatRequest = {requestId, source, startedConversationId};
         const submittedRevision = draftRevision;
         const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
+        existingNoticeCollapsed = false;
         recoveryRefreshToken = "";
         pristineStarter = false;
         recoveryEdited = false;
@@ -3069,7 +3233,7 @@ if (
             });
 
             const data = await response.json();
-            if (leftNewChat) return verifiedResult;
+            if (!requestPageCurrent()) return verifiedResult;
             if (!data || typeof data !== "object" || (response.ok &&
                 (data.outcome !== "saved" || typeof data.ai_message !== "string" ||
                     !/^[1-9]\d*$/.test(String(data.conversation_id)) ||
@@ -3283,14 +3447,14 @@ if (
             verifiedResult = {outcome:"saved", conversationId:String(data.conversation_id)};
 
         } catch (error) {
-            if (leftNewChat) return verifiedResult;
+            if (!requestPageCurrent()) return verifiedResult;
             showRecovery();
             scrollToLatest();
 
         } finally {
             isRequestInProgress = false;
             if (outcomeUnknown && newReceiptId) startReceiptChecks();
-            if (leftNewChat) return verifiedResult;
+            if (!requestPageCurrent()) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
             [fallbackModeSelect, ...fallbackSelectors, fallbackLimit, fallbackSaveButton]
