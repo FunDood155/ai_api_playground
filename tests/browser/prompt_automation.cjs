@@ -77,6 +77,22 @@ async function main() {
       });return posts;
     }
     async function statusIs(page,text) { await page.waitForFunction(s=>document.querySelector('#auto-repeat-status').textContent.startsWith(s),text); }
+    await scenario('Auto Repeat close keeps staged edits until an explicit choice',async page=>{
+      await login(page);await config(page,{prompt:'Saved Auto Repeat prompt'});
+      const field=page.locator('#auto-repeat-prompt');
+      await field.fill('Staged Auto Repeat prompt');
+      await page.locator('#tools-close').click();
+      const dialog=page.getByRole('dialog',{name:'Unsaved Auto Repeat settings'});
+      await dialog.getByRole('button',{name:'Keep editing'}).click();
+      assert.equal(await field.inputValue(),'Staged Auto Repeat prompt');
+      await page.locator('#tools-close').click();
+      await dialog.getByRole('button',{name:'Discard changes'}).click();
+      await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+      assert.equal(await field.inputValue(),'Saved Auto Repeat prompt');
+      await page.locator('#tools-toggle').click();
+      await page.locator('#tools-auto-section summary').click();
+      assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),false);
+    });
     await scenario('Quick Prompt CRUD persists five MCQ labels, sends once and preserves draft',async page=>{
       await login(page);await config(page,{quick:[]});
       for(const label of ['A','B','C','D','Next']) {

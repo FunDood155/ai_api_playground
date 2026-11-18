@@ -29,6 +29,69 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     }
     await save(page);if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
   }
+  await scenario('Tools close choices preserve drafts, discard locally and distinguish recipient review',async page=>{
+    await open(page);await configure(page,[G,Q]);await page.locator('#prompt-input').fill('Tools draft');
+    await page.evaluate(()=>sessionStorage.removeItem('tarvx-custom-fallback:'+chatPageConfig.userId));
+    await page.reload();await tools(page);
+    await page.locator('#tools-close').click();
+    const review=page.getByRole('dialog',{name:'Review model recipients',exact:true});
+    await review.getByRole('button',{name:'Close anyway',exact:true}).click();
+    await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+    const composer=page.locator('#composer-model-gate');
+    assert.match(await composer.innerText(),/Review model recipients before sending/);
+    let posts=0;page.on('request',request=>{if(request.method()==='POST')posts++;});
+    await page.locator('#prompt-input').press('Enter');assert.equal(posts,0);
+    await composer.getByRole('button',{name:'Review settings'}).click();
+    await mode(page,'off');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog',{name:'Unsaved model settings'}).getByRole('button',{name:'Discard changes'}).click();
+    await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Tools draft');
+    assert.equal(posts,0);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+  });
+  await scenario('Save on close requires consent and a confirmed global save',async page=>{
+    await open(page);await page.locator('#prompt-input').fill('Keep through save failure');await tools(page);
+    await mode(page,'custom');await page.locator('#fallback-first').selectOption(Q);
+    let posts=0;
+    await page.route('**/models/settings',route=>{
+      if(route.request().method()!=='POST')return route.continue();
+      posts++;
+      return route.fulfill({status:503,json:{error:'Synthetic save unavailable'}});
+    });
+    const warning=page.getByRole('dialog',{name:'Unsaved model settings'});
+    const consent=page.getByRole('dialog',{name:'Review model recipients',exact:true});
+    await page.locator('#tools-close').click();
+    await warning.getByRole('button',{name:'Save changes'}).click();
+    await consent.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(posts,0);
+    await page.locator('#tools-close').click();
+    await warning.getByRole('button',{name:'Save changes'}).click();
+    await consent.getByRole('button',{name:'Save these recipients'}).click();
+    await page.getByText(/Synthetic save unavailable/).waitFor();
+    assert.equal(posts,1);
+    assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
+    assert.equal(await page.locator('#fallback-first').inputValue(),Q);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep through save failure');
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+  });
+  await scenario('Auto Repeat retry eligibility follows the verified saved provider plan',async page=>{
+    await page.route('**/conversation/1/tools',route=>route.fulfill({json:{
+      settings:{quick_prompts:[],auto_repeat:{prompt:'Next',count:1,retry_once:false}}
+    }}));
+    await open(page);
+    for(const [order,limit,target,eligible] of [
+      [[G],3,'off',true], [[Q],6,'off',false], [[O],3,'off',false],
+      [[G,Q],3,'custom',false], [[],3,'auto',false], [[],6,'auto',false]
+    ]){
+      await configure(page,order,limit,target);
+      await page.locator('#tools-toggle').click();
+      await page.locator('#tools-auto-section summary').click();
+      await page.waitForFunction(expected=>document.getElementById('auto-repeat-retry').disabled===expected,!eligible);
+      await page.locator('#tools-close').click();
+    }
+  });
   for(const edit of [false,true])for(const cap of [3,6])await scenario('UI_12 '+(edit?'Save & Resend':'Regenerate')+' Automatic '+cap+' uses exact saved route',async page=>{
     await open(page);await configure(page,[],cap,'auto');
     await control(page,{failures:Object.fromEntries(AUTO.slice(0,cap-1).map(id=>[id,429]))});
@@ -92,7 +155,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.getByRole('dialog',{name:'Save global primary model?'}).count(),0);
     assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-primary').inputValue(),G);
     assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.equal(posts.length,0);assert(await page.locator('#send-button').isDisabled());
-    await page.locator('#tools-close').click();assert.equal(posts.length,0);await tools(page);
+    await page.locator('#tools-close').click();
+    await page.getByRole('dialog',{name:'Unsaved model settings'}).getByRole('button',{name:'Keep editing'}).click();
+    assert.equal(posts.length,0);await tools(page);
     await page.locator('#fallback-first').selectOption(Q);await save(page);assert.equal(posts.length,1);
     assert.deepEqual(posts[0].confirmed_models,[G,Q]);assert.equal(posts[0].primary,G);assert.equal(posts[0].mode,'custom');
     assert.equal(await page.locator('#model-selector').inputValue(),G);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft');

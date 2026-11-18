@@ -2122,6 +2122,24 @@ if (
             (mode !== "auto" && fallbackPrimary.value !== routingState?.primary) ||
             (mode === "custom" && JSON.stringify(displayedBackups()) !== JSON.stringify(savedBackups));
     }
+    function modelSettingsBlockReason() {
+        if (fallbackSaving || modelSaving) return "Saving model settings…";
+        if (routingStale) return "Model settings could not be verified. Reload saved settings before sending.";
+        if (editorHasChanges()) return "Save or discard model changes before sending.";
+        if (providerUnavailable() || fallbackDirty) return "The saved route is unavailable. Review models and API keys.";
+        if (customReviewRequired()) return "Review model recipients before sending.";
+        return "";
+    }
+
+    const composerModelGate = document.getElementById("composer-model-gate");
+    const composerModelReason = document.getElementById("composer-model-gate-reason");
+    document.getElementById("composer-model-gate-review").addEventListener("click", revealOpenFallbackPanel);
+    function updateModelBlockFeedback() {
+        const reason = modelSettingsBlockReason();
+        if (composerModelReason.textContent !== reason) composerModelReason.textContent = reason;
+        composerModelGate.hidden = !reason;
+    }
+
     function updateFallbackDirty() {
         const mode = fallbackModeSelect.value;
         let error = null;
@@ -2137,6 +2155,7 @@ if (
         providerControls();
         sendButton.disabled = customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
         modelSelector.disabled = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
+        updateModelBlockFeedback();
     }
     function applySavedFallback(mode, backups) {
         savedFallbackMode = mode;
@@ -2243,6 +2262,7 @@ if (
         modelSelector.disabled = true;
         providerControls();
         fallbackStatus.textContent = "Saving global settings…";
+        updateModelBlockFeedback();
         let saveError = null, dispatched = false;
         try {
             if (routingStale) throw Error("Reload saved global settings before saving.");
@@ -2271,6 +2291,72 @@ if (
         } catch (error) { saveError = fallbackSaveError = error.message; if (dispatched) routingStale = true; return false; }
         finally { fallbackSaving = false; updateFallbackDirty(); if (saveError) fallbackStatus.textContent = saveError + " Reload saved settings if the save was not confirmed."; }
     }
+    async function discardModelChanges() {
+        if (fallbackSaving || modelSaving || !editorHasChanges()) return false;
+        fallbackSaving = true;
+        updateFallbackDirty();
+        try {
+            if (routingStale || fallbackSaveError) {
+                const response = await fetch("/models/settings", {
+                    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000)
+                });
+                const saved = await response.json();
+                if (!response.ok || !Number.isSafeInteger(saved.revision) || saved.revision < routingState?.revision ||
+                    saved.key_revision !== keySettingsRevision || !["off", "auto", "custom"].includes(saved.mode) ||
+                    ![3, 6].includes(saved.max_attempts) || !modelCatalog[saved.primary] ||
+                    !Array.isArray(saved.backups) || !Array.isArray(saved.order) ||
+                    saved.backups.some(id => !modelCatalog[id]) || saved.order.some(id => !modelCatalog[id]) ||
+                    !saved.automatic_orders || typeof saved.automatic_orders !== "object") {
+                    throw Error("Saved settings could not be verified.");
+                }
+                const order = saved.mode === "auto" ? saved.automatic_orders[saved.max_attempts] :
+                    [saved.primary, ...(saved.mode === "custom" ? saved.backups : [])];
+                if (!Array.isArray(order) || JSON.stringify(order) !== JSON.stringify(saved.order) ||
+                    new Set(order).size !== order.length) throw Error("Saved order could not be verified.");
+                reviewedOrders = [];
+                routingState = chatPageConfig.globalRouting = saved;
+                savedLimit = saved.max_attempts;
+                chatPageConfig.fallbackMode = saved.mode;
+                chatPageConfig.fallbackModels = saved.backups;
+                chatPageConfig.globalRoutingError = null;
+                routingStale = false;
+            }
+            fallbackSaveError = "";
+            fallbackLimit.value = String(savedLimit);
+            // The saved route can include a model that is no longer eligible.
+            [fallbackPrimary, ...fallbackSelectors].forEach((select, index) => {
+                const id = index === 0 ? routingState.primary : routingState.backups[index - 1];
+                if (id && ![...select.options].some(option => option.value === id)) {
+                    const option = new Option("Unavailable saved model — review", id);
+                    option.disabled = true;
+                    select.add(option);
+                }
+            });
+            applySavedFallback(routingState.mode, routingState.backups);
+            return true;
+        } catch (_) {
+            fallbackSaveError = "Saved model settings could not be verified.";
+            routingStale = true;
+            return false;
+        } finally {
+            fallbackSaving = false;
+            updateFallbackDirty();
+        }
+    }
+
+    window.tarvxToolsModels = Object.freeze({
+        state: () => ({
+            dirty: editorHasChanges(),
+            review: !fallbackDirty && !providerUnavailable() && customReviewRequired(),
+            saving: fallbackSaving || modelSaving
+        }),
+        save: saveFallbackSettings,
+        discard: discardModelChanges,
+        retryEligible: () => !modelSettingsBlockReason() && Array.isArray(routingState?.order) &&
+            routingState.order.length > 0 && routingState.order.every(id =>
+                automaticBackupOrder.includes(id) && modelCatalog[id] && (modelCatalog[id].provider || "gemini") === "gemini")
+    });
+
     fallbackModes.forEach(input => input.addEventListener("change", () => {
         if (!input.checked) return;
         fallbackModeSelect.value = input.value; editorChanged();
@@ -3208,21 +3294,18 @@ if (
     async function submitChat(override = null, source = "manual") {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
-        if (providerUnavailable() || outcomeUnknown || conversationSendBlocked()) return;
-        if (routingReviewPending || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) return {outcome:'blocked'};
+        if (outcomeUnknown || conversationSendBlocked()) return;
+        if (modelSettingsBlockReason()) {
+            updateModelBlockFeedback();
+            return {outcome:"blocked"};
+        }
+        if (routingReviewPending || isRequestInProgress) return {outcome:"blocked"};
         const automationRevision=window.tarvxAutomationRevision||0;
         if (!await reviewRouting(source)) return {outcome:'blocked'};
         if(source==='auto' && automationRevision!==(window.tarvxAutomationRevision||0))return {outcome:'blocked'};
-        if (isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty) {
-            if (fallbackDirty) {
-                fallbackStatus.textContent =
-                    "Save your fallback settings before sending.";
-            }
-            return;
-        }
-
-        if (customReviewRequired()) {
-            setFallbackPanelOpen(true); fallbackStatus.textContent = "Review the displayed Custom order and Save fallback settings before sending."; revealOpenFallbackPanel(); return {outcome:"blocked"};
+        if (isRequestInProgress || outcomeUnknown || conversationSendBlocked() || modelSettingsBlockReason()) {
+            updateModelBlockFeedback();
+            return {outcome:"blocked"};
         }
         let newChatFallback = null;
         if (!conversationIdInput.value) {

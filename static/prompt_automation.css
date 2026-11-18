@@ -1,7 +1,7 @@
 /* Tools is independent of the left sidebar and never relocates composer controls. */
 .tarvx-chat-page { --tools-drawer-width:380px; }
 .tools-launcher { position:fixed; right:12px; top:68px; z-index:1002; display:flex; align-items:flex-end; flex-direction:column; gap:5px; max-width:190px; }
-.tools-launcher button, #tools-sidebar button, #tools-prompt-editor button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:7px 10px; cursor:pointer; font-size:12px; }
+.tools-launcher button, #tools-sidebar button, #tools-prompt-editor button, #tools-close-review button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:7px 10px; cursor:pointer; font-size:12px; }
 #tools-run-indicator { padding:6px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; font-size:11px; }
 #tools-run-indicator[hidden], #tools-sidebar[hidden], #tools-backdrop[hidden] { display:none; }
 #tools-sidebar { position:fixed; inset:0 0 0 auto; box-sizing:border-box; width:var(--tools-drawer-width); max-width:calc(100vw - 20px); height:100dvh; padding:16px; overflow-y:auto; background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:1004; box-shadow:-4px 0 18px var(--shadow); }
@@ -17,11 +17,11 @@
 #quick-prompt-list { display:grid; gap:6px; margin:10px 0; }
 .quick-prompt-row { display:flex; gap:4px; min-width:0; }
 .quick-prompt-row .quick-send { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
-#tools-sidebar button:disabled, #tools-prompt-editor button:disabled { opacity:.45; cursor:default; }
+#tools-sidebar button:disabled, #tools-prompt-editor button:disabled, #tools-close-review button:disabled { opacity:.45; cursor:default; }
 #auto-repeat-status { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
 #tools-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:1003; }
-#tools-prompt-editor { max-width:min(380px, calc(100vw - 40px)); width:100%; box-sizing:border-box; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:18px; }
-#tools-prompt-editor::backdrop { background:rgba(0,0,0,.55); }
+#tools-prompt-editor, #tools-close-review { max-width:min(380px, calc(100vw - 40px)); width:100%; box-sizing:border-box; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:18px; }
+#tools-prompt-editor::backdrop, #tools-close-review::backdrop { background:rgba(0,0,0,.55); }
 #tools-prompt-editor textarea { resize:vertical; max-height:40dvh; }
 #tools-editor-error { color:var(--muted); font-size:12px; }
 @media(min-width:1200px) { body.tools-open .chat-main { margin-right:var(--tools-drawer-width); } body.tools-open .tools-launcher { right:calc(var(--tools-drawer-width) + 12px); } }
@@ -151,3 +151,8 @@
     #tools-sidebar #fallback-settings .fallback-drag-handle { grid-row:1 / 3; width:44px; min-width:44px; }
     #tools-sidebar .fallback-row-actions [data-backup-remove] { width:44px; height:44px; }
 }
+
+.tools-close-actions { display:flex; flex-wrap:wrap; gap:6px; }
+#composer-model-gate:not([hidden]) { flex:1 0 100%; min-width:0; color:var(--muted); font-size:11px; }
+#composer-model-gate-review { padding:0; border:0; background:none; color:inherit; text-decoration:underline; cursor:pointer; font:inherit; }
+#composer-model-gate-review:focus-visible, #tools-close-review button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }

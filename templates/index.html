@@ -425,6 +425,17 @@
     </p>
 </details>
     </aside>
+    <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
+        <form method="dialog">
+            <h2 id="tools-close-heading"></h2>
+            <p id="tools-close-detail"></p>
+            <div class="tools-close-actions">
+                <button value="save" id="tools-close-save">Save changes</button>
+                <button value="discard" id="tools-close-discard">Discard changes</button>
+                <button value="keep" autofocus>Keep editing</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="tools-prompt-editor" aria-labelledby="tools-editor-heading">
         <form id="tools-editor-form">
             <h2 id="tools-editor-heading">Quick Prompt</h2>
@@ -834,6 +845,10 @@
                         ↑ Send
                     </button>
 
+                </div>
+                <div id="composer-model-gate" hidden>
+                    <span id="composer-model-gate-reason" role="status"></span>
+                    <button type="button" id="composer-model-gate-review">Review settings</button>
                 </div>
                 </div>
 
