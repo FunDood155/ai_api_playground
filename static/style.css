@@ -1635,7 +1635,7 @@ body.sidebar-collapsed .conversation-menu {
 
 .sidebar-search {
     padding: 0 8px;
-    margin-top: 8px;
+    margin-top: 3px;
     flex-shrink: 0;
 }
 
