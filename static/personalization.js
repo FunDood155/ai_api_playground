@@ -21,6 +21,7 @@
     let timer;
     let requestController;
     let departed = false;
+    let tonePicker;
     const samples = {
         balanced: "An API lets applications communicate by exchanging requests and responses.",
         friendly: "Think of an API as a helpful messenger. It carries your app's request and brings back a response.",
@@ -34,6 +35,7 @@
         section.querySelectorAll("fieldset").forEach(node => { node.disabled = !ready || busy || confirming; });
         section.querySelectorAll("fieldset button").forEach(node => { node.disabled = locked(); });
         tone.disabled = locked();
+        tonePicker?.update();
         restore.disabled = locked();
         // An uncertain draft stays selectable for copying, with further writes blocked.
         editor.disabled = !ready || busy || confirming;
@@ -52,6 +54,7 @@
         document.getElementById("welcome-preview").textContent = editor.value.trim() || editing || greetings[0] || config.defaultWelcome;
         document.getElementById("tone-preview").textContent = samples[tone.value];
         document.getElementById("tone-description").textContent = descriptions[tone.value];
+        tonePicker?.update();
     }
     function choose(value, clear = false) {
         editing = value;
@@ -181,9 +184,17 @@
         if (event.key === "Escape" && editing !== null && !locked()) { event.preventDefault(); choose(null, true); }
     });
     cancel.addEventListener("click", () => { if (!locked()) { choose(null, true);editor.focus(); } });
-    tone.addEventListener("change", () => {
+    tone.addEventListener("change", async () => {
         if (locked()) { tone.value = savedTone;return; }
-        preview();save({action:"tone", tone:tone.value});
+        if (tone.value === savedTone) return;
+        const trigger = tonePicker?.trigger || tone;
+        const hadFocus = document.activeElement === trigger;
+        preview();
+        await save({action:"tone", tone:tone.value});
+        if (hadFocus && !departed && document.activeElement === document.body) {
+            if (uncertain) reload.focus({preventScroll:true});
+            else if (!locked()) trigger.focus({preventScroll:true});
+        }
     });
     restore.addEventListener("click", async () => {
         if (!await confirm({title:"Restore personalization defaults?", message:"Remove all custom welcome messages and set AI response tone to Balanced?", confirmLabel:"Restore defaults", danger:true, invoker:restore})) return;
@@ -196,5 +207,102 @@
     });
     window.addEventListener("pagehide", () => { departed = true;requestController?.abort();clearTimeout(timer); });
     window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+    function enhanceToneSelect() {
+        const picker = document.getElementById("response-tone-picker");
+        const trigger = document.getElementById("response-tone-trigger");
+        const label = document.getElementById("response-tone-label");
+        const value = document.getElementById("response-tone-value");
+        const choices = document.getElementById("response-tone-options");
+        const options = [...(choices?.querySelectorAll("[role=option]") || [])];
+        if (!picker || !trigger || !label || !value || !options.length ||
+            options.length !== tone.options.length ||
+            options.some((option, index) => option.dataset.tone !== tone.options[index].value)) return;
+
+        let active = -1;
+        function close() {
+            choices.hidden = true;
+            trigger.setAttribute("aria-expanded", "false");
+            trigger.removeAttribute("aria-activedescendant");
+            options[active]?.classList.remove("is-active");
+            active = -1;
+        }
+        function fitOptions() {
+            if (choices.hidden) return;
+            const bounds = trigger.getBoundingClientRect();
+            const above = Math.max(0, bounds.top - 10);
+            const below = Math.max(0, window.innerHeight - bounds.bottom - 10);
+            const showAbove = below < choices.scrollHeight && above > below;
+            picker.classList.toggle("opens-above", showAbove);
+            choices.style.setProperty("--tone-options-height", (showAbove ? above : below) + "px");
+        }
+        function highlight(index) {
+            options[active]?.classList.remove("is-active");
+            active = Math.max(0, Math.min(index, options.length - 1));
+            const option = options[active];
+            option.classList.add("is-active");
+            trigger.setAttribute("aria-activedescendant", option.id);
+            const listBox = choices.getBoundingClientRect(), box = option.getBoundingClientRect();
+            if (box.top < listBox.top) choices.scrollTop -= listBox.top - box.top;
+            else if (box.bottom > listBox.bottom) choices.scrollTop += box.bottom - listBox.bottom;
+        }
+        function open() {
+            choices.hidden = false;
+            trigger.setAttribute("aria-expanded", "true");
+            fitOptions();
+            highlight(tone.selectedIndex);
+        }
+        function select(option) {
+            if (locked() || choices.hidden) return;
+            close();
+            trigger.focus({preventScroll:true});
+            if (option?.dataset.tone === tone.value || !option) return;
+            tone.value = option.dataset.tone;
+            tone.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+        trigger.addEventListener("click", () => {
+            if (locked()) return;
+            if (choices.hidden) open(); else close();
+        });
+        trigger.addEventListener("keydown", event => {
+            if (locked()) return;
+            if (event.key === "Tab") { close(); return; }
+            if (event.key === "Escape" && !choices.hidden) {
+                event.preventDefault();event.stopPropagation();close();return;
+            }
+            if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                if (choices.hidden) open(); else select(options[active]);
+                return;
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const wasClosed = choices.hidden;
+            if (wasClosed) open();
+            if (event.key === "Home") highlight(0);
+            else if (event.key === "End") highlight(options.length - 1);
+            else if (!wasClosed) highlight(active + (event.key === "ArrowDown" ? 1 : -1));
+        });
+        choices.addEventListener("click", event => {
+            const option = event.target.closest("[role=option]");
+            if (options.includes(option)) select(option);
+        });
+        document.addEventListener("pointerdown", event => { if (!picker.contains(event.target)) close(); });
+        document.addEventListener("focusin", event => { if (!picker.contains(event.target)) close(); });
+        window.addEventListener("resize", fitOptions);
+        window.addEventListener("scroll", fitOptions, {passive:true});
+
+        const update = () => {
+            value.textContent = tone.selectedOptions[0]?.textContent || "";
+            options.forEach(option => option.setAttribute("aria-selected", String(option.dataset.tone === tone.value)));
+            trigger.disabled = locked();
+            if (trigger.disabled) close();
+        };
+        update();
+        label.htmlFor = trigger.id;
+        tone.hidden = true;
+        picker.hidden = false;
+        return {update, trigger};
+    }
     render();choose(null);controls();
+    tonePicker = enhanceToneSelect();
 })();
