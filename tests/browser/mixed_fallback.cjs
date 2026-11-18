@@ -114,7 +114,10 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await open(page);const order=[G,...AUTO.slice(0,5)];await configure(page,order,6);
     assert.equal(await page.locator('#route-summary').innerText(),'6 model recipients');
     assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
-    await page.locator('#route-details > summary').click();assert.match(await page.locator('#provider-note').innerText(),/TARVX Key.*quota/s);
+    const summary=page.locator('#route-details > summary');
+    assert.match(await summary.locator('#route-risk').innerText(),/Cross-provider.*OpenRouter/);
+    await summary.click();
+    assert.match(await page.locator('#provider-note').innerText(),/TARVX Key.*quota.*OpenRouter/s);
     await control(page,{failures:Object.fromEntries(order.slice(0,-1).map(id=>[id,429]))});await send(page,'One six-model prompt');
     assert.deepEqual((await control(page)).calls.map(c=>c.model),order);
     assert.equal(await page.locator('.message.user-message').count(),2);assert.equal(await page.locator('.message.ai-message').count(),2);

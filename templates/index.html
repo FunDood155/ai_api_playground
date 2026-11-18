@@ -781,10 +781,13 @@
 
                 <p id="model-description" class="model-description"></p>
                 <details id="route-details" class="route-details">
-                    <summary><span id="route-summary">Model recipients</span><span class="route-details-label">Details <span aria-hidden="true">⌄</span></span></summary>
+                    <summary>
+                        <span id="route-summary">Model recipients</span>
+                        <span class="route-details-label">Details <span aria-hidden="true">⌄</span></span>
+                        <span id="route-risk" class="route-risk" role="status" hidden></span>
+                    </summary>
                     <p id="provider-note" class="model-feedback" role="status" hidden></p>
                 </details>
-                <p id="route-risk" class="route-risk" role="status" hidden><span id="route-risk-text"></span></p>
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
 
@@ -824,16 +827,15 @@
 
                 </div>
                 <div class="prompt-assistance" aria-label="Prompt assistance">
-                    <button type="button" id="improve-prompt" disabled title="Improve your draft using Gemini quota">
-                        <span aria-hidden="true">✧</span> Make Good Prompt
+                    <button type="button" id="improve-prompt" disabled title="Improves your draft using the highest-priority eligible model and its configured key. This can use the selected provider's quota.">
+                        <span aria-hidden="true">✧</span> Improve Prompt
                     </button>
                     <div class="prompt-suggestions">
                         <button type="button" id="prompt-suggestions-toggle" disabled aria-haspopup="menu"
-                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">⌄</span></button>
+                                aria-controls="prompt-suggestions-menu" aria-expanded="false">Suggestions <span aria-hidden="true">▾</span></button>
                         <div id="prompt-suggestions-menu" role="menu" aria-label="Prompt suggestions" hidden></div>
                     </div>
-                    <button type="button" id="prompt-assistance-undo" hidden>Undo rewrite</button>
-                    <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
+                    <button type="button" id="prompt-assistance-undo" hidden>Undo</button>
                 </div>
                 <div class="composer-actions">
 
@@ -846,6 +848,7 @@
                     </button>
 
                 </div>
+                <span id="prompt-assistance-status" role="status" aria-live="polite"></span>
                 <div id="composer-model-gate" hidden>
                     <span id="composer-model-gate-reason" role="status"></span>
                     <button type="button" id="composer-model-gate-review">Review settings</button>

@@ -1937,7 +1937,6 @@ if (
     const routeDetails = document.getElementById("route-details");
     const routeSummary = document.getElementById("route-summary");
     const routeRisk = document.getElementById("route-risk");
-    const routeRiskText = document.getElementById("route-risk-text");
     routeDetails.addEventListener("toggle", () => scheduleComposerAlignment());
     const modelInfoToggle = document.getElementById("model-info-toggle");
     modelInfoToggle.addEventListener("click", () => {
@@ -2043,15 +2042,15 @@ if (
         const crossProvider = new Set(order.filter(Boolean).map(id => modelCatalog[id]?.provider || "gemini")).size > 1;
         const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
         routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" : invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
-        const warning = [invalid ? "Review the selected route." : "", crossProvider ? "Cross-provider context sharing." : "", upstream ? "OpenRouter data policies apply." : ""].filter(Boolean).join(" ");
-        routeRiskText.textContent = warning;
+        const warning = [invalid ? "Review route" : "", crossProvider ? "Cross-provider" : "", upstream ? "OpenRouter policies" : ""].filter(Boolean).join(" / ");
+        if (routeRisk.textContent !== warning) routeRisk.textContent = warning;
         routeRisk.hidden = !warning;
         const risk = document.getElementById("fallback-risk");
         document.getElementById("fallback-risk-summary").textContent = crossProvider
             ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
             : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
         risk.hidden = !invalid && !crossProvider && !upstream;
-        const details = (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
+        const details = (invalid ? "Review the selected route. " : "") + (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
             order.map((id, index) => (index + 1) + ". " + modelName(id) + " (" + sourceName(id) + ")").join("; ") +
             ". " + (crossProvider ? "Cross-provider sends share owned chat context. " : "") + "Each recipient receives the prompt and owned chat context. Selected key quotas and provider policies apply." +
             (upstream ? " OpenRouter upstream data-use policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");

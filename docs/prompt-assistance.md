@@ -1,9 +1,9 @@
-# Prompt assistance: Make Good Prompt and Suggestions
+# Prompt assistance: Improve Prompt and Suggestions
 
 These composition tools work in New Chat and owned saved conversations. They do
 not send a message, change history, or replace the existing New Chat starter cards.
 
-**Make Good Prompt** uses one highest-priority eligible text model and its selected TARVX/personal credential, consuming that source’s quota. It does not use the chat fallback chain. See [key routing](user-api-keys.md). It replaces an unchanged draft immediately
+**Improve Prompt** uses one highest-priority eligible text model and its selected TARVX/personal credential, which can use that source’s quota. It does not use the chat fallback chain. See [key routing](user-api-keys.md). It replaces an unchanged draft immediately
 when a successful rewrite arrives. A compact **Undo (N)** control restores the
 previous exact draft, including whitespace, and can be pressed repeatedly through
 successive suggestion additions and successful rewrites back to the starting draft.
@@ -33,7 +33,7 @@ dismissal and touch.
 
 The same compact composer is used in empty, populated and newly transitioned chats:
 textarea first, compact controls footer, model information hidden until explicitly
-opened, and restrained status/Undo text. Controls wrap at narrow widths. Only an
+opened, and one shared Undo beside Suggestions. Routine feedback clears shortly after the action. Progress and warnings stay visible. Recipient details include the full policy disclosures, with a compact indicator in the summary when applicable. Controls wrap at narrow widths. Only an
 empty chat uses the page-centering grid; populated timeline position, page width
 and existing scroll/navigation behavior are retained. There is one composer and
 one set of controls, with DOM/keyboard order preserved across the first send.
@@ -70,7 +70,7 @@ Duplicate clicks during a pending rewrite do not create another request.
 The client times out after 50 seconds. Aborting or losing a response **cannot
 promise that the provider stopped or that quota was refunded**. The latest draft stays
 intact, feedback explains uncertainty, and no request is automatically replayed.
-Only an explicit later Make Good Prompt action starts another request. Invalid,
+Only an explicit later Improve Prompt action starts another request. Invalid,
 empty, oversized, unexpected HTML/JSON or quota/error responses do not replace
 the draft. All visible response text uses textarea values or `textContent`.
 

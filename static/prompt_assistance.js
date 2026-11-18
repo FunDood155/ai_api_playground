@@ -32,7 +32,12 @@
         try { currentFallbackConfig(); } catch (error) { return error.message; }
         return '';
     }
-    function say(message) { if (status.textContent !== message) status.textContent = message; }
+    let feedbackTimer;
+    function say(message, brief = false) {
+        clearTimeout(feedbackTimer);
+        if (status.textContent !== message) status.textContent = message;
+        if (brief) feedbackTimer = setTimeout(() => { status.textContent = ''; }, 2500);
+    }
     function closeMenu(focus = false) {
         if (!menu.hidden) menu.hidden = true;
         toggle.setAttribute('aria-expanded', 'false');
@@ -42,7 +47,7 @@
         if (!pending) return;
         const job = pending;pending = null;
         clearTimeout(job.timer);job.controller.abort();
-        say(message + ' Gemini may still consume quota.');
+        say(message + ' The selected provider may still consume quota.');
     }
     function undoEligible() {
         const top = history.at(-1);
@@ -64,8 +69,8 @@
         const rewriteBlocked = disabled;
         if (improve.disabled !== rewriteBlocked) improve.disabled = rewriteBlocked;
         if (toggle.disabled !== disabled) toggle.disabled = disabled;
-        improve.title = 'Uses the highest-priority eligible provider and its selected key quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
-        toggle.title = full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Add a fixed instruction without using Gemini.';
+        improve.title = 'Uses the highest-priority eligible model and its configured key. This can use the selected provider’s quota. ' + (blocked || (full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Replace this draft with a clearer prompt; Undo is available.'));
+        toggle.title = full ? 'Undo history is full. Undo changes or edit the draft to start a fresh chain.' : 'Add a fixed instruction without making an API request.';
         if (disabled) closeMenu();
         undoButton.hidden = history.length === 0;
         undoButton.disabled = Boolean(blocked || pending || !undoEligible());
@@ -104,9 +109,11 @@
     }
     input.addEventListener('input', () => {
         if (applying) return;
-        if (pending) cancel('Draft changed; the rewrite will not replace it.');
+        const interrupted = Boolean(pending);
+        if (interrupted) cancel('Draft changed; the rewrite will not replace it.');
         if (history.length) {
-            clearHistory();say('Draft edited. Earlier Undo history was cleared to protect your newer text.');
+            clearHistory();
+            if (!interrupted) say('Draft edited. Earlier Undo history was cleared to protect your newer text.', true);
         }
         schedule();
     });
@@ -119,12 +126,12 @@
         button.addEventListener('click', () => {
             if (reason() || pending || history.length >= MAX_UNDO_STEPS) return;
             if (input.value.split(/\r?\n/).includes(snippet)) {
-                say('Already included. Use Undo or edit the draft to change it.');return;
+                say('Already included. Use Undo or edit the draft to change it.', true);return;
             }
             const before = input.value;
             const after = before + (before.endsWith('\n') ? '' : '\n') + snippet;
             if (after.length > input.maxLength) { say('That suggestion would exceed 32,000 characters.');return; }
-            replace(before, after, false);say('Suggestion added.');
+            replace(before, after, false);say('Suggestion added.', true);
             // Stay open for additional choices; keep focus in the menu.
             button.focus({preventScroll:true});
         });
@@ -170,7 +177,7 @@
         if (reason() || pending || !undoEligible()) { sync();return; }
         const step = history.pop();
         applyText(step.before);
-        say(history.length ? 'Change undone.' : 'Starting draft restored.');
+        say(history.length ? 'Change undone.' : 'Starting draft restored.', true);
         closeMenu();input.focus({preventScroll:true});sync();
     });
     improve.addEventListener('click', async () => {
@@ -201,9 +208,9 @@
                 say('The draft or chat changed. The rewrite was not applied.');return;
             }
             pending = null;
-            say(replace(job.before, data.prompt) ? 'Prompt improved' : 'Prompt unchanged.');
+            say(replace(job.before, data.prompt) ? 'Prompt improved' : 'Prompt unchanged.', true);
         } catch (_) {
-            if (pending === job) say('Rewrite could not be confirmed. Your draft was kept; Gemini quota may have been used. Retry only when you choose.');
+            if (pending === job) say('Rewrite could not be confirmed. Your draft was kept; The selected provider\'s quota may have been used. Retry only when you choose.');
         } finally {
             clearTimeout(job.timer);
             if (pending === job) pending = null;
