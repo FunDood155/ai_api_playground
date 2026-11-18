@@ -227,7 +227,7 @@ class AutomaticHttp(TestCase):
                 self.assertEqual(self.db.records,before)
             dispatch.assert_not_called()
 
-    def test_automatic_regeneration_and_edit_remain_blocked(self):
+    def test_automatic_regeneration_and_edit_require_lifetime_activation(self):
         from unittest.mock import patch
         self.db.records['users'][0].update(default_fallback_mode='auto')
         self.db.records['conversations']=[dict(id=1,user_id=1,title='Owned',model_id='gemini-3.6-flash')]
@@ -236,7 +236,7 @@ class AutomaticHttp(TestCase):
                 before=deepcopy(self.db.records)
                 result=self.user.post('/conversation/1/'+suffix,json=body,headers={'X-CSRF-Token':'token'})
                 self.assertEqual(result.status_code,409,result.json)
-                self.assertIn('Gemini-only',result.json['error'])
+                self.assertIn('lifecycle activation',result.json['error'])
                 self.assertEqual(self.db.records,before)
 
 class GlobalMigrationReview(TestCase):

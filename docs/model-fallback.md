@@ -109,10 +109,14 @@ One-send Dropbox grants bind owner, conversation/project, file/version, exact pr
 requires fresh explicit file consent; no automatic access is added. Personal text
 failures never silently use TARVX's key for that provider.
 
-Regeneration and Save & Resend remain Gemini-only: the **entire effective global
-plan must be Gemini-only**. Use Off with Gemini or Custom with Gemini backups.
-Automatic is always non-Gemini and is unsupported for those operations; there
-is no hidden Gemini substitution. Version selection/cancel/history remain intact.
+With the separately installed UI_12A lifetime protocol enabled, Regeneration and
+Save & Resend use the same current saved global Automatic/Custom/Off plan and 3/6 cap.
+All providers receive only owned completed history before the target prompt. Exact
+recipient review and route/key revision checks apply. There is no hidden substitution.
+Without lifetime activation, multi-provider or six-attempt regeneration/edit is rejected;
+legacy Gemini-only up-to-three-attempt plans remain supported. Version selection,
+cancel and history stay intact; one-send Dropbox grants are never replayed.
+See [regeneration activation and limitations](response-regeneration.md).
 Auto Repeat uses the current route and stops/reviews on route/key changes, retaining
 its 15-step cap, locks, draft and unknown-result protections. Auxiliary AI titles,
 Make Good Prompt and Groq speech retain their independent documented policies.
@@ -166,7 +170,7 @@ WHERE conrelid IN ('public.users'::regclass,'public.tarvx_file_grants'::regclass
 
 `test_global_routing.py` covers all nine manual primaries with 3/6/Off, all 64
 non-Gemini eligibility subsets, dormant/disabled manual primary, empty Auto, exact
-HTTP effective-primary attribution, Gemini-only regeneration restrictions, six sequential
+HTTP effective-primary attribution, lifetime activation guards and multi-provider regeneration, six sequential
 outcomes, invalid settings, CAS/ambiguous saves, missing migration, HTTP snapshot
 rejection, in-flight invalidation and isolation. Existing provider, key, workspace,
 regeneration, edit, Dashboard and recovery regressions use synthetic services.
@@ -179,7 +183,7 @@ After pulling the feature branch and confirming schema installation, restart loc
 Flask, open Tools, save a plan, switch between chat types and check it persists.
 Use two tabs to verify stale Send/Save blocking and preserved drafts. Test 6→3 review,
 Off (including Gemini), exact non-Gemini Auto 3/6, explicit one-send file consent,
-Gemini-only Custom/Off regeneration, Auto Repeat Stop,
+multi-provider regenerate/edit under the activated lifecycle, Auto Repeat Stop,
 Alt+R/Escape and narrow-screen themes. Real provider eligibility/quota, six-attempt
 latency and final visual acceptance require the user's local testing.
 

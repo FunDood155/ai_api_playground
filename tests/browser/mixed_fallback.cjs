@@ -29,6 +29,24 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     }
     await save(page);if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
   }
+  for(const edit of [false,true])for(const cap of [3,6])await scenario('UI_12 '+(edit?'Save & Resend':'Regenerate')+' Automatic '+cap+' uses exact saved route',async page=>{
+    await open(page);await configure(page,[],cap,'auto');
+    await control(page,{failures:Object.fromEntries(AUTO.slice(0,cap-1).map(id=>[id,429]))});
+    const posts=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/regeneration')&&!r.url().endsWith('/selection'))posts.push(r.postDataJSON());});
+    const reply=page.locator('#message-2'),user=page.locator('#message-1');
+    if(edit){await user.hover();await user.getByRole('button',{name:'Edit sent prompt',exact:true}).click();await user.getByRole('textbox',{name:'Edit sent prompt',exact:true}).fill('Edited using current saved Automatic');await user.getByRole('button',{name:'Save & Resend',exact:true}).click();await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();}
+    else{await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await reply.getByText('2 / 2',{exact:true}).waitFor();}
+    const calls=(await control(page)).calls;assert.deepEqual(calls.map(c=>c.model),AUTO.slice(0,cap));assert.equal(posts.length,1);assert.deepEqual(posts[0].confirmed_models,AUTO.slice(0,cap));
+    assert(calls.every(c=>!c.history.includes('Synthetic saved reply')));assert(calls.every(c=>c.prompt===(edit?'Edited using current saved Automatic':'Synthetic saved prompt')));
+    assert.equal(await page.locator('.message.user-message').count(),1);assert.equal(await page.locator('.message.ai-message').count(),1);
+  });
+  await scenario('UI_12 Custom ordering, Off provider change, and unknown outcome block replay',async page=>{
+    await open(page);await configure(page,[O,G,Q]);await control(page,{failures:{[O]:503,[G]:429}});
+    const reply=page.locator('#message-2');await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await reply.getByText('2 / 2',{exact:true}).waitFor();assert.deepEqual((await control(page)).calls.map(c=>c.model),[O,G,Q]);
+    await configure(page,[Q],6,'off');await control(page,{clear_calls:true,failures:{[Q]:'unknown'}});await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await page.getByText(/The result is unclear/).first().waitFor();
+    assert.equal((await control(page)).calls.length,1);assert.equal(await reply.getByRole('button',{name:'Regenerate Response',exact:true}).getAttribute('aria-disabled'),'true');assert.equal(await page.locator('#send-button').isDisabled(),true);
+    await page.reload();assert.equal((await control(page)).calls.length,1);await reply.getByText('2 / 2',{exact:true}).waitFor();
+  });
   await scenario('one unified Custom list, six exact recipients and one completion',async page=>{
     await open(page);const order=[G,...AUTO.slice(0,5)];await configure(page,order,6);
     assert.equal(await page.locator('#route-summary').innerText(),'6 model recipients');

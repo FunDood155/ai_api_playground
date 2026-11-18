@@ -231,9 +231,7 @@ def create_conversation_chat(conversation_id, user_id, model_id, before_id=None)
     if model_id not in state.eligible:
         raise ModelUnavailable()
     if model_provider(model_id) in {"groq", "openrouter"}:
-        if before_id is not None:
-            raise ValueError("Regeneration is Gemini-only.")
-        history = load_groq_history(supabase, conversation_id, user_id)
+        history = load_groq_history(supabase, conversation_id, user_id, before_id)
         if context: history = history + [{"role":"user", "content":context["text"]}]
         instruction = tone_instruction(g.get("response_tone", "balanced")) if has_request_context() else None
         provider_client = state.client(model_provider(model_id))

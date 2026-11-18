@@ -39,7 +39,8 @@ class QuietHandler(WSGIRequestHandler):
 
 
 def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False):
-    module = load_test_app()
+    protected = (regeneration or exchanges or final_regressions) and (groq or openrouter)
+    module = load_test_app({'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else None)
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
         db = ExchangeDatabase()
@@ -48,6 +49,17 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         db = RegenerationDatabase()
     else:
         db = BrowserDatabase()
+    if protected:
+        from test_regeneration_lifetime import ProtocolModel
+        protocol = ProtocolModel(db)
+        original_rpc = db.rpc
+        def protected_rpc(name, params):
+            if name == 'tarvx_regen_lifetime_status':
+                return original_rpc('tarvx_regen_status', params)
+            if name.startswith('tarvx_regen_lifetime_'):
+                return SimpleNamespace(execute=lambda:SimpleNamespace(data=protocol.call(name.removeprefix('tarvx_regen_'), **params)))
+            return original_rpc(name, params)
+        db.rpc = protected_rpc
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
     if personalization:
         for account in db.records['users']:

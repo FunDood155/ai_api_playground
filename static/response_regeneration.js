@@ -277,7 +277,7 @@
     }
 
     function openEditor(id, draft, focus = true) {
-        if (geminiOnlyPlanBlocked()) return;
+        if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
         if (!pair || id !== snapshot.answer_id || busy || needsCheck || isRequestInProgress) return;
@@ -322,7 +322,7 @@
     }
 
     async function submitEdit(replace) {
-        if (geminiOnlyPlanBlocked()) return;
+        if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const editing = editor;
         const pair = editing && currentExchange(editing.id);
@@ -335,6 +335,10 @@
             editing.input.focus();
             return;
         }
+        if (!await reviewRouting("regeneration") || editor !== editing || editing.input.value.trim() !== prompt ||
+            Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
+            snapshot.answer_id !== editing.id || currentExchange(editing.id)?.selected.id !== editing.revision ||
+            (snapshot.active && !replace)) return;
         editing.request = crypto.randomUUID();
         // Snapshot the complete last confirmed pair before this edit can save.
         editing.confirmedExchange = structuredClone(pair.exchange);
@@ -350,7 +354,7 @@
         if (!active?.edit_prompt) return start(active?.id);
         if (busy || !active.can_retry || !await window.tarvxConfirm({
             title: "Retry unresolved edit?",
-            message: "The earlier Gemini request may still be processing. Retrying may overlap with it and both requests may consume usage or quota.",
+            message: "The earlier provider request may still be processing. Retrying may overlap with it and both requests may consume usage or quota.",
             confirmLabel: "Retry edit"
         })) return;
         if (snapshot?.active?.id !== active.id || busy) return;
@@ -477,8 +481,9 @@
         return actions;
     }
 
-    function displayPrompt(message, version) {
+    function displayPrompt(message, version, revisionId = null) {
         const prompt = message.querySelector(":scope > p");
+        updateCopyRevision(message, version, revisionId);
         if (prompt.textContent !== version.content) {
             prompt.textContent = version.content;
             const params = new URLSearchParams(location.search);
@@ -502,7 +507,7 @@
         const prompt = document.getElementById("message-" + previous.prompt_id);
         const answer = document.getElementById("message-" + pending.id);
         if (selected && prompt && answer) {
-            displayPrompt(prompt, selected.prompt);
+            displayPrompt(prompt, selected.prompt, selected.id);
             display(answer, selected.answers.find(row => row.selected));
         }
     }
@@ -531,10 +536,10 @@
                 ui = {actions, edit, remove, bar, count, prev, next};
                 exchangeControls.set(id, ui);
             }
-            displayPrompt(message, pair.shown.prompt);
+            displayPrompt(message, pair.shown.prompt, pair.shown.id);
             ui.edit.hidden = id !== snapshot.answer_id;
-            ui.edit.disabled = locked || Boolean(snapshot.active) || geminiOnlyPlanBlocked();
-            ui.edit.title = geminiOnlyPlanBlocked() ? (fallbackModeSelect.value === "auto" ? "Automatic is non-Gemini; Save & Resend needs a saved Gemini-only Custom/Off plan." : "Save & Resend is Gemini-only; choose Gemini primary and backups.") : "Edit sent prompt";
+            ui.edit.disabled = locked || Boolean(snapshot.active) || Boolean(regenerationPlanReason(snapshot?.lifetime_protocol));
+            ui.edit.title = regenerationPlanReason(snapshot?.lifetime_protocol) || "Edit sent prompt";
             ui.remove.disabled = locked;
             ui.bar.hidden = exchange.revisions.length < 2;
             ui.count.textContent = "Exchange " + pair.shown.number + " / " + exchange.revisions.length +
@@ -586,7 +591,7 @@
         if (payload !== undefined) {
             headers["Content-Type"] = "application/json";
             options.method = "POST";
-            options.body = JSON.stringify({...payload,routing_revision:chatPageConfig.globalRouting?.revision,credential_revision:chatPageConfig.keySettingsRevision});
+            options.body = JSON.stringify({...payload,routing_revision:chatPageConfig.globalRouting?.revision,credential_revision:chatPageConfig.keySettingsRevision,confirmed_models:[...(chatPageConfig.globalRouting?.order || [])]});
         }
         const response = await fetch(url, options);
         const data = await response.json();
@@ -663,7 +668,16 @@
         if (!banner.hidden) chat.append(banner);
     }
 
+    function updateCopyRevision(message, version, revisionId = null) {
+        const stamp = JSON.stringify([revisionId, version.version_id || null, version.version_created_at || version.created_at || null]);
+        if (message.dataset.copyRevision !== stamp) {
+            if (message.dataset.copyRevision !== undefined) invalidateCopyFeedback(message);
+            message.dataset.copyRevision = stamp;
+        }
+    }
+
     function display(message, version) {
+        updateCopyRevision(message, version, currentExchange(message.id.slice("message-".length))?.shown.id || null);
         const response = message.querySelector(".ai-response");
         if (originalAiMarkdown.get(response) !== version.content) {
             renderAiMarkdown(response, version.content);
@@ -745,15 +759,14 @@
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible;
-            const reason = geminiOnlyPlanBlocked() ? (fallbackModeSelect.value === "auto" ? "Automatic is non-Gemini; regeneration needs a saved Gemini-only Custom/Off plan in Tools." : "Regeneration is Gemini-only; save a Gemini-only plan in Tools → Models & Fallback.")
-                : window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
+            const reason = regenerationPlanReason(snapshot?.lifetime_protocol) || (window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
                 : busy ? "A response operation is in progress."
                 : needsCheck ? "Check saved status before regenerating."
-                : snapshot.active ? "Resolve the current response operation before regenerating." : "";
+                : snapshot.active ? "Resolve the current response operation before regenerating." : "");
             ui.regenerate.title = reason || "Regenerate Response";
             if (reason) ui.regenerate.setAttribute("aria-description", reason);
             else ui.regenerate.removeAttribute("aria-description");
-            ui.regenerate.setAttribute("aria-disabled", String(geminiOnlyPlanBlocked() || window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
+            ui.regenerate.setAttribute("aria-disabled", String(Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) || window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
         }
     }
 
@@ -985,7 +998,7 @@
     }
 
     async function start(replace) {
-        if (geminiOnlyPlanBlocked()) return;
+        if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const id = snapshot?.answer_id;
         if (!id || busy || needsCheck || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
@@ -994,7 +1007,7 @@
             if (active?.id !== replace || !active.can_retry ||
                 !await window.tarvxConfirm({
                     title: "Retry unresolved regeneration?",
-                    message: "The earlier Gemini request may still be processing. Retrying may overlap with it and both requests may consume usage or quota.",
+                    message: "The earlier provider request may still be processing. Retrying may overlap with it and both requests may consume usage or quota.",
                     confirmLabel: "Retry regeneration"
                 })) return;
             if (busy || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving ||
@@ -1002,6 +1015,9 @@
         } else if (snapshot.active) {
             return;
         }
+        if (!await reviewRouting("regeneration") || Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) ||
+            busy || needsCheck || isRequestInProgress || outcomeUnknown || snapshot.answer_id !== id ||
+            (replace ? snapshot.active?.id !== replace || !snapshot.active.can_retry : Boolean(snapshot.active))) return;
         await perform(endpoint(), {answer_id: id, request_id: crypto.randomUUID(),
             ...(currentExchange(id) ? {revision_id: currentExchange(id).selected.id} : {}),
             ...(replace ? {replace, acknowledged: true} : {})});

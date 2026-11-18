@@ -229,7 +229,7 @@ class OpenRouterRoutes(TestCase):
         with patch.object(self.module.openrouter_client,'generate',return_value=self.generated):self.assertEqual(self.send().json['outcome'],'unknown')
         self.module.client.chats.create.assert_not_called()
 
-    def test_rewrite_uses_eligible_provider_while_regeneration_stays_gemini_only(self):
+    def test_rewrite_uses_eligible_provider_while_regeneration_needs_lifetime_activation(self):
         self.db.records['users'][0]['default_model_id']=DEFAULT_MODEL
         with patch.object(self.module.openrouter_client,'generate',return_value=SimpleNamespace(text='Improved draft')) as auxiliary:
             response=self.user.post('/prompt-assistance/rewrite',json=dict(prompt='Rewrite',conversation_id='1',model_id=DEFAULT_MODEL,fallback_mode='off',backup_models=[]),headers={'X-CSRF-Token':'test-token'})
@@ -237,7 +237,7 @@ class OpenRouterRoutes(TestCase):
         self.module.client.models.generate_content.assert_not_called()
         for suffix,payload in [('',{'answer_id':2}),('/edit',{'prompt_id':1,'prompt':'Changed'})]:
             response=self.user.post('/conversation/1/regeneration'+suffix,json={**payload,'request_id':str(uuid4())},headers={'X-CSRF-Token':'test-token'})
-            self.assertEqual(response.status_code,409);self.assertIn('Gemini-only',response.json['error'])
+            self.assertEqual(response.status_code,409);self.assertIn('lifecycle activation',response.json['error'])
         self.assertEqual(self.db.rpc_calls,[])
 
     def test_availability_does_not_send_openrouter_id_to_gemini(self):
@@ -264,9 +264,9 @@ class OpenRouterRoutes(TestCase):
         db.records['conversations']=[dict(id=1,user_id=1,title='Chat',created_at='2026-11-15T00:00:00Z',model_id=DEFAULT_GEMINI_MODEL,fallback_mode='off',fallback_models=[])]
         first=self.post(data=dict(conversation_id='1',prompt='Original',model_id=DEFAULT_GEMINI_MODEL)).json
         prompt_id=int(first['user_message_id']);answer=next(r['id'] for r in db.records['messages'] if r.get('reply_to_message_id')==prompt_id)
-        edited=self.user.post('/conversation/1/regeneration/edit',json=dict(**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},prompt_id=prompt_id,prompt='Edited prompt',request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
+        edited=self.user.post('/conversation/1/regeneration/edit',json=dict(**routing_fields(self.module),prompt_id=prompt_id,prompt='Edited prompt',request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(edited.status_code,200,edited.json)
-        regenerated=self.user.post('/conversation/1/regeneration',json=dict(**{k:v for k,v in routing_fields(self.module).items() if k!='confirmed_models'},answer_id=answer,request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
+        regenerated=self.user.post('/conversation/1/regeneration',json=dict(**routing_fields(self.module),answer_id=answer,request_id=str(uuid4())),headers={'X-CSRF-Token':'test-token'})
         self.assertEqual(regenerated.status_code,200,regenerated.json)
         history=load_groq_history(db,1,1)
         self.assertEqual(history[0],{'role':'user','content':'Edited prompt'});self.assertEqual(history[1]['role'],'assistant')

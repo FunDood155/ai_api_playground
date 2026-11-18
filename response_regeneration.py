@@ -202,7 +202,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             "duplicate": (409, "This request has already been received. Check status."),
             "changed": (409, "The previous request has changed. Check status before retrying."),
             "unknown": (503, "The outcome is unclear. Check saved status before trying again."),
-            "failed": (502, "Gemini could not generate another response. Your saved answer is unchanged."),
+            "failed": (502, "The selected models could not generate another response. Your saved answer is unchanged."),
             "superseded": (409, "This request was superseded. Check saved status."),
         }
         if state in errors:
@@ -226,6 +226,8 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             return jsonify(error="Invalid request ID."), 400
         try:
             state = rpc("lifetime_status" if lifetime_enabled else "status", uid=uid, cid=conversation_id)
+            # Capability is advertised only after the selected database protocol responds.
+            state["lifetime_protocol"] = 1 if lifetime_enabled else 0
             if state["state"] != "ready":
                 return reply(state)
             rows = read_versions(database(), uid, conversation_id)
@@ -305,10 +307,15 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             from global_routing import RoutingError
             service=current_app.extensions['global_routing']
             route, route_keys, global_order=service.current(uid)
-            if any(model_provider(mid)!='gemini' for mid in global_order):
-                return jsonify(error='Regeneration and Save & Resend are Gemini-only. Save a global Off/Custom Gemini-only plan first.'),409
+            if not lifetime_enabled and (any(model_provider(mid) != 'gemini' for mid in global_order)
+                                         or (route['mode'] != 'off' and route['max_attempts'] > 3)):
+                return jsonify(error='Regeneration lifecycle activation is required for this saved route. Verify UI_12A and enable TARVX_REGEN_LIFETIME_ENABLED privately before retrying.'),409
             if type(data.get('routing_revision')) is not int or data['routing_revision']!=route['revision'] or data.get('credential_revision')!=route_keys.revision:
                 return jsonify(error='Global model or key settings changed. Reload and review before regenerating.'),409
+            if data.get('confirmed_models') != global_order:
+                return jsonify(error='Review the exact saved recipient order before regenerating or resending.'),409
+            if data.get('workspace_grant') or data.get('workspace_expected'):
+                return jsonify(error='One-send Dropbox files cannot be reused by Regenerate or Save & Resend. Select and consent to the file in a new manual send.'),409
             g.routing_snapshot,g.routing_key_revision=route,route_keys.revision
         except Exception:
             return unavailable()

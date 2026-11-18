@@ -4,17 +4,21 @@ Run [the additive migration](../migrations/20261109_ai_response_regeneration.sql
 
 Each regeneration has an account-scoped UUID. The account and conversation locks are held only for short database operations. The user-message insert guard uses the conversation lock too. A completed reply can change its effective version only while it is the latest completed turn. The effective choice is then frozen implicitly by the next user insert; old-version arrows are preview-only. Original AI rows remain untouched. The effective read view preserves canonical message IDs and original turn dates, so search jumps and export date/group selection still refer to the same turns.
 
-A timed-out or disconnected regeneration is unresolved. Check status before making another request. After **six minutes** (three 90-second model attempts plus 90 seconds of grace), an unresolved request can be superseded only after a status check and an explicit acknowledgment in that conversation. There is no automatic replay. An earlier provider call can still finish or consume quota. Superseded requests cannot add versions, change selection or release another request's claim. If a late result reports usage, the app records its model metadata without publishing its text. An unresolved chat cannot accept a new send or be deleted until its regeneration is resolved or superseded by a completed attempt.
+A timed-out or disconnected regeneration is unresolved. Check status before making another request. Under the legacy protocol the review window is six minutes; the activated lifetime protocol below protects six-attempt operations for at least 630 seconds. An unresolved request can be superseded only after its server-authoritative review window, a status check and an explicit acknowledgment in that conversation. There is no automatic replay. An earlier provider call can still finish or consume quota. Superseded requests cannot add versions, change selection or release another request's claim. If a late result reports usage, the app records its model metadata without publishing its text. An unresolved chat cannot accept a new send or be deleted until its regeneration is resolved or superseded by a completed attempt.
 
-Clean and Successful Only exports show the effective reply. Complete History labels all saved versions after the single original prompt. Dashboard ordinary turn counts, charts and CSV exclude regenerations; the separate dashboard panel and JSON usage report show recorded regeneration attempts and known tokens. Tokens not returned by Gemini, requests whose metadata could not be written, and deleted conversations are not counted as known usage.
+Clean and Successful Only exports show the effective reply. Complete History labels all saved versions after the single original prompt. Dashboard ordinary turn counts, charts and CSV exclude regenerations; the separate dashboard panel and JSON usage report show recorded regeneration attempts and known tokens. Tokens not returned by a provider, requests whose metadata could not be written, and deleted conversations are not counted as known usage.
 
 Automated tests use a synthetic, lock-protected RPC fixture. They verify application behavior and failure recovery; they do not execute the migration or prove live Supabase/Gemini behavior.
 
-## UI_12A — opt-in operation lifetime protocol (UNAPPLIED)
+## UI_12A — opt-in operation lifetime protocol
 
-**MIGRATION UNAPPLIED. UI_12 STILL BLOCKED until activation and verification are
-separately approved.** Gemini-only regeneration/edit restrictions remain in place.
-Normal Send, New Chat receipts, providers/timeouts, copy UI and version UI are unchanged.
+**Database installation completed under separate explicit approval on 18 November 2026.**
+The canceled-edit prerequisite and lifetime migration were applied to
+`ai api playground` (`ikzlfycnvwqzzmotvxku`), as migration-history versions
+`20261118171941` and `20261118172003`. RLS, restricted RPC execution, invoker/search-path
+settings and rollback-only synthetic lifecycle checks passed. Two-session concurrency
+is **NOT RUN**: the SQL connector serialized the attempted sessions. Real provider and
+local browser acceptance remain separate. This does not activate a local Flask process.
 
 `migrations/20261118091255_regeneration_operation_lifetime_safety.sql` adds one
 server-only, RLS-enabled `tarvx_regen_lifecycle` table and invoker RPCs for contract,
@@ -28,7 +32,7 @@ The new path is **disabled by default**. Only after owner-reviewed installation 
 verification, the operator may privately set `TARVX_REGEN_LIFETIME_ENABLED=1` and
 restart Flask. Enabling it without the contract fails closed before a claim/provider;
 a failed step never downgrades to the legacy protocol. No environment file was edited.
-With the gate off, the existing Gemini-only routes retain their legacy behavior.
+With the gate off, only legacy Gemini-only plans with at most three attempts (or Off) remain available. Multi-provider and six-attempt regeneration/edit fail closed. The status response advertises the responding lifetime protocol; the browser does not infer activation from a migration file.
 
 ### Lifecycle and bounded assumptions
 
@@ -73,11 +77,11 @@ service-role-only RPC execution. The migration pins normalized source fingerprin
 for the three copied legacy bodies and stops on drift/reapplication. It does not
 assume that a repository migration was installed.
 
-**The installed catalog did NOT contain `tarvx_no_canceled_exchange_selection`.**
-The prior `20261111_hide_canceled_edit_revisions.sql` prerequisite therefore needs
-separate review/approval/installation verification before UI_12A activation. UI_12A
-preflight intentionally stops without it; this task does not apply either file.
-No user messages, credentials or operation rows were read during catalog inspection.
+The prerequisite `tarvx_no_canceled_exchange_selection` was initially absent. After
+approval, `20261111_hide_canceled_edit_revisions.sql` was applied first and its CHECK
+constraint and restricted cancel/select RPCs were verified. The lifetime migration's
+installed-source fingerprints matched. No existing messages or secrets were read.
+Synthetic test records were confined to a transaction that was rolled back.
 
 ### Staged installation and verification — operator approval required
 
@@ -92,8 +96,8 @@ No user messages, credentials or operation rows were read during catalog inspect
    functions must be inaccessible to anon/authenticated/PUBLIC and callable only by
    the server role/owner. Verify prior active rows/deadlines unchanged.
 4. Deploy compatible Python with the gate off first. After approval, set the gate
-   privately, restart, verify the contract and Gemini-only regenerate/edit/cancel/
-   status/version flows locally. Mixed-provider routing remains disabled for UI_12.
+   privately, restart, verify the contract and regenerate/edit/cancel/status/version
+   flows locally for all saved routing modes and providers. Do not replay either migration.
 5. Rollback: turn off the gate or restore the prior app without dropping tables,
    functions or data, changing existing deadlines or releasing unresolved claims.
    New protected claims remain blocked to old app mutation/retry entry points.
@@ -133,11 +137,12 @@ RPC model tests do not validate SQL locks, ACLs, parser/runtime or MVCC behavior
 | Legacy rollout | Leave legacy active/unknown row with original deadline | Install transaction; old/new status/claim | No retroactive shortening/unlock; old workers finish legacy rows normally |
 | ACL/identity | Wrong owner/UUID/target/worker/ticket or anon/authenticated | Invoke worker/helper RPC | Missing/denied; no data/permit/selection mutation |
 
-No database-writing tests or migrations were executed for this implementation.
-Offline tests exercise logical races, caps 1/3/6, long calls, uncertainty, cancellation,
-owner/identity and HTTP opt-in/missing-contract behavior. Real PostgreSQL concurrency,
-installed activation, provider duration/cancellation and local acceptance remain
-NOT RUN / NOT VERIFIED. This is authored and offline-tested code, not live deployment.
+The separately authorized activation executed both exact migrations once. A rollback-only
+PostgreSQL test exercised 1/3/6 windows, owner/request/ticket identity, duplicate claims,
+account-slot protection, finalization, unknown recovery, supersession, cancellation and
+late-result fencing. It did not delete existing data. Actual two-session SQL concurrency,
+real provider duration/cancellation and local browser acceptance remain NOT RUN /
+NOT VERIFIED. Offline lock-model tests supplement, but do not replace, those checks.
 
 
 The `postgres_race_cases(uid,cid,aid)` generator in
@@ -148,3 +153,56 @@ seed a completed synthetic owned pair and generate the cases with those IDs. Hol
 A's transaction while starting B, commit A, and assert B is busy; then execute the
 permit/early-replacement/wrong-ticket cases and the additional schedules above.
 Do not substitute live user IDs or run these writing RPCs during catalog verification.
+
+
+## UI_12 — saved global routing and Copy feedback
+
+Regenerate Response and Edit → Save & Resend resolve the **current successfully saved**
+account route, independently of the original responding model. Automatic uses only
+eligible non-Gemini models; Custom follows the saved primary/backups; Off makes one
+attempt. The saved 3/6 cap, exact recipient acknowledgment and route/key revisions are
+checked. Unknown outcomes, refusals and unsafe errors never advance to a backup.
+Each permitted attempt rebuilds owned effective completed history **before the canonical
+target prompt**, using user/model roles for Gemini and user/assistant for Groq/OpenRouter.
+The selected edited prompt (or new edited text) is sent once. Historical attribution,
+versions, exports, dashboard accounting and auxiliary title policy are preserved.
+
+Only scoped Chat/Project Memory is refreshed under the existing workspace checks.
+Regeneration/edit do **not** reattach an earlier one-send Dropbox file, consume a pending
+composer attachment or authorize a new file recipient. Submitted file-grant fields are
+rejected before a claim. A pending composer attachment blocks Regenerate/Save & Resend
+with explicit guidance and remains untouched for its manual Send. When a file is needed
+again, use a new manual send with fresh
+file selection and consent; this release does not offer file attachment inside editing.
+
+User, complete-response and code Copy share one last-success marker. A different
+successful TARVX Copy moves it; a failed copy does not erase another successful marker.
+Clipboard writes are serialized. A removed/changed response, prompt or revision invalidates
+stale feedback, including asynchronous writes whose source changed while pending.
+Code Copy is icon-only with native `Copy code` tooltip, accessible label and touch target.
+This indicates the last in-app copy only; external clipboard changes are not monitored.
+
+Local activation: privately set `TARVX_REGEN_LIFETIME_ENABLED=1`, restart Flask, verify
+status reports `lifetime_protocol: 1`, then test Automatic 3/6, mixed Custom, each provider
+in Off, edit/cancel/recovery, selected versions and persistent Copy. No environment file
+was read or edited by Work. No new migration is part of UI_12.
+
+
+### UI_12 verification in Work
+
+- `python tools/run_tests.py`: **603 passed**, network denied, synthetic provider/database
+  services only. This includes global routing, API keys, exchange/history, lifetime,
+  workspace, Read Aloud, exports, dashboard, authentication and recovery regressions.
+- `node tests/browser/copy_feedback.cjs`: production Copy controller passes against a DOM
+  double (persistence, fidelity, failures, serialized writes, version/content/removal races).
+  This is a controller test, not a real browser or system clipboard test.
+- `node --check` for the changed JavaScript and browser suites and Python compilation pass.
+- Playwright `mixed_fallback.cjs`, `regeneration.cjs`, `exchanges.cjs`,
+  `message_appearance.cjs`, `read_aloud.cjs`, `workspaces.cjs`: **NOT RUN** because
+  the installed Chromium cannot launch in this runtime. Seven-theme, desktop/mobile,
+  keyboard and touch verification remains local acceptance work.
+- Both live migration installations and catalog checks passed. Synthetic PostgreSQL
+  lifecycle/cancel/supersession checks passed and rolled back. Real simultaneous
+  two-session races remain **NOT RUN** because the connector serialized the probes.
+- Real provider requests and local Flask activation were not performed. No new
+  migration, dependency, environment change or existing-user data cleanup was introduced.

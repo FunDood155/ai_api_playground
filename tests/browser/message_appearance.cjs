@@ -95,13 +95,48 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     await page.waitForFunction(()=>document.querySelector('.copy-message-button[data-copy-state=success]'));assert.deepEqual(await page.evaluate(()=>window.ui08Clipboard),[source]);assert.match(await message.locator('.copy-message-feedback').innerText(),/Copied/);
     await message.getByRole('button',{name:'Save response to…',exact:true}).focus();await page.keyboard.press('Enter');await page.locator('#workspace-response-dialog').waitFor({state:'visible'});assert.equal(await page.locator('#workspace-response-content').inputValue(),source);await page.keyboard.press('Escape');
   });
+  await scenario('UI_12 pending one-send Dropbox attachment is not silently omitted or consumed',async page=>{
+    await open(page);await page.evaluate(()=>document.querySelector('#workspace-attachment').textContent='One manual send: selected.txt');
+    let posts=0;page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration'))posts++;});
+    await page.locator('#message-2').hover();await page.getByRole('button',{name:'Regenerate Response',exact:true}).click();
+    await page.locator('#tools-sidebar').waitFor({state:'visible'});assert.match(await page.locator('#fallback-status').innerText(),/reserved for a new manual Send/);
+    assert.equal(posts,0);assert.match(await page.locator('#workspace-attachment').innerText(),/selected.txt/);
+  });
+  await scenario('UI_12 Copy is persistent, shared, exact and safe across failures and changed content',async page=>{
+    await open(page);
+    await page.evaluate(()=>{
+      renderAiMarkdown(document.querySelector('#message-2 .ai-response'),'Canonical **Markdown**\n\n```js\nconst exact = 1;\n```');
+      window.copyWrites=[];window.failCopy=false;
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copyWrites.push(text);if(window.failCopy)throw Error('Synthetic failure');}}});
+    });
+    const reply=page.locator('#message-2'),user=page.locator('#message-1');
+    const ai=reply.locator('.copy-message-button'),prompt=user.locator('.copy-message-button'),code=reply.locator('.copy-code-button');
+    await reply.hover();await ai.click();await page.waitForTimeout(1800);
+    assert.equal(await ai.getAttribute('data-copy-state'),'success');
+    assert.equal(await code.getAttribute('title'),'Copy code');assert.equal(await code.innerText(),'');
+    await code.click();assert.equal(await ai.getAttribute('data-copy-state'),null);assert.equal(await code.getAttribute('data-copy-state'),'success');
+    assert.deepEqual(await page.evaluate(()=>window.copyWrites),['Canonical **Markdown**\n\n```js\nconst exact = 1;\n```','const exact = 1;\n']);
+    await page.evaluate(()=>window.failCopy=true);await user.hover();await prompt.click();
+    assert.equal(await prompt.getAttribute('data-copy-state'),'failed');assert.equal(await code.getAttribute('data-copy-state'),'success');
+    await page.evaluate(()=>window.failCopy=false);await prompt.click();
+    assert.equal(await code.getAttribute('data-copy-state'),null);assert.equal(await prompt.getAttribute('data-copy-state'),'success');
+    await reply.hover();await ai.click();
+    await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await reply.getByText('2 / 2',{exact:true}).waitFor();
+    assert.equal(await ai.getAttribute('data-copy-state'),null);
+    // No overlapping write and no stale success when its source changes while permission is pending.
+    await page.evaluate(()=>{window.pendingCopies=0;navigator.clipboard.writeText=()=>{window.pendingCopies++;return new Promise(resolve=>window.finishCopy=resolve);};});
+    await ai.click();await user.hover();await prompt.click();assert.equal(await page.evaluate(()=>window.pendingCopies),1);
+    await page.evaluate(()=>{renderAiMarkdown(document.querySelector('#message-2 .ai-response'),'Changed while copying');window.finishCopy();});
+    await page.waitForFunction(()=>!document.querySelector('[aria-busy=true].copy-message-button'));
+    assert.equal(await ai.getAttribute('data-copy-state'),null);
+  });
   await scenario('edited prompts retain the same borderless group and user actions',async page=>{
     await open(page);const user=page.locator('#message-1');await user.hover();await user.getByRole('button',{name:'Edit sent prompt',exact:true}).click();
     await user.getByRole('textbox',{name:'Edit sent prompt',exact:true}).fill('Edited borderless prompt\nwith a second line');await user.getByRole('button',{name:'Save & Resend',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#message-1 > p').textContent==='Edited borderless prompt\nwith a second line');await user.locator('.exchange-editor').waitFor({state:'hidden'});await promptGeometry(page,user);
     assert.equal(await user.getByRole('button',{name:'Copy user message',exact:true}).count(),1);assert.equal(await user.getByRole('button',{name:'Delete sent prompt',exact:true}).count(),1);
   });
-  await scenario('versions stay textual below the icon quartet; disabled reason stays accessible',async page=>{
+  await scenario('versions stay textual below the icon quartet; saved Groq route can regenerate',async page=>{
     await open(page);const message=page.locator('#message-2');await message.hover();await message.getByRole('button',{name:'Regenerate Response',exact:true}).click();await message.getByText('2 / 2',{exact:true}).waitFor();
     const row=await message.locator('.regeneration-controls').boundingBox(),icon=await message.locator('.regenerate-response-button').boundingBox();assert(row.y>=icon.y+icon.height);assert.equal(await message.getByRole('button',{name:'Previous response version'}).count(),1);
     await page.locator('#model-selector').selectOption('groq:openai/gpt-oss-20b');
@@ -109,6 +144,6 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     await page.waitForFunction(()=>!fallbackSaving||document.querySelector('#tarvx-confirm[open]'));
     const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
     await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);await page.locator('#tools-close').click();
-    const b=message.getByRole('button',{name:'Regenerate Response',exact:true});await page.waitForFunction(()=>document.querySelector('.regenerate-response-button').getAttribute('aria-disabled')==='true');assert.match(await b.getAttribute('title'),/Gemini-only/);assert.match(await b.getAttribute('aria-description'),/Gemini-only/);
+    const b=message.getByRole('button',{name:'Regenerate Response',exact:true});await page.waitForFunction(()=>document.querySelector('.regenerate-response-button').getAttribute('aria-disabled')==='false');assert.equal(await b.getAttribute('title'),'Regenerate Response');await b.click();await message.getByText('3 / 3',{exact:true}).waitFor();assert.match(await message.locator('.ai-model-line').innerText(),/Groq/);
   });
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

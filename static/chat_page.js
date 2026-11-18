@@ -1500,6 +1500,10 @@ if (
     // Markdown rendering
     // -------------------------
 
+    const MESSAGE_COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>';
+    const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    const MESSAGE_COPY_ERROR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></svg>';
+
     const originalAiMarkdown = new WeakMap();
 
     function renderAiMarkdown(container, markdown) {
@@ -1546,8 +1550,9 @@ if (
             const copyButton = document.createElement("button");
             copyButton.type = "button";
             copyButton.className = "copy-code-button";
-            copyButton.textContent = "Copy code";
-            copyButton.setAttribute("aria-label", "Copy code to clipboard");
+            copyButton.innerHTML = MESSAGE_COPY_ICON;
+            copyButton.title = "Copy code";
+            copyButton.setAttribute("aria-label", "Copy code");
 
             header.append(languageLabel, copyButton);
 
@@ -1798,9 +1803,6 @@ if (
     [chat, form, document.querySelector(".chat-main")].forEach(element => latestResizeObserver.observe(element));
     scheduleLatestButton();
 
-    const MESSAGE_COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>';
-    const MESSAGE_CHECK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-
     function ensureMessageCopyButton(message) {
         const isAi = message.classList.contains("ai-message");
         let actions = message;
@@ -1839,88 +1841,86 @@ if (
     chat.querySelectorAll(".message.user-message, .message.ai-message")
         .forEach(ensureMessageCopyButton);
 
-    chat.addEventListener("click", async function (event) {
-        const button = event.target.closest(".copy-message-button");
-        if (!button || button.getAttribute("aria-disabled") === "true") return;
+    // One last successful in-app Copy, shared by messages and code. Never poll the clipboard.
+    let copiedControl = null;
+    let clipboardBusy = false;
+    const copyFailures = new Map();
+    function copyLabel(button) {
+        return button.matches(".copy-code-button") ? "Copy code" :
+            button.closest(".ai-message") ? "Copy AI response" : "Copy user message";
+    }
+    function copySource(button) {
+        if (button.matches(".copy-code-button")) return button.closest(".code-block")?.querySelector("pre code")?.textContent;
         const message = button.closest(".message");
-        const label = message.classList.contains("ai-message")
-            ? "Copy AI response" : "Copy user message";
-        // Prevent overlapping clipboard writes and keep keyboard focus.
+        return message?.classList.contains("ai-message")
+            ? originalAiMarkdown.get(message.querySelector(".ai-response"))
+            : message?.querySelector(":scope > p")?.textContent;
+    }
+    function copyStamp(button) {
+        return JSON.stringify([button.closest(".message")?.dataset.copyRevision || "", copySource(button)]);
+    }
+    function copyFeedback(button, state = "") {
+        const label = copyLabel(button);
+        const text = state === "success" ? "Copied!" : state === "failed" ? "Copy failed" : "";
+        const icon = button.querySelector(".copy-message-icon");
+        if (icon) icon.innerHTML = state === "success" ? MESSAGE_CHECK_ICON : MESSAGE_COPY_ICON;
+        else button.innerHTML = state === "success" ? MESSAGE_CHECK_ICON : state === "failed" ? MESSAGE_COPY_ERROR_ICON : MESSAGE_COPY_ICON;
+        const status = button.querySelector(".copy-message-feedback");
+        if (status) status.textContent = text;
+        button.title = text || label;
+        button.setAttribute("aria-label", text ? label + ": " + text : label);
+        if (state) button.dataset.copyState = state;
+        else delete button.dataset.copyState;
+    }
+    function invalidateCopyFeedback(message) {
+        if (copiedControl && message.contains(copiedControl.button)) {
+            copyFeedback(copiedControl.button);
+            copiedControl = null;
+        }
+        for (const [button, timer] of copyFailures) if (message.contains(button)) {
+            clearTimeout(timer); copyFailures.delete(button); copyFeedback(button);
+        }
+    }
+    new MutationObserver(() => {
+        if (copiedControl && (!copiedControl.button.isConnected || copyStamp(copiedControl.button) !== copiedControl.stamp)) {
+            copyFeedback(copiedControl.button); copiedControl = null;
+        }
+    }).observe(chat, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:["data-copy-revision"]});
+    chat.addEventListener("click", async event => {
+        const button = event.target.closest(".copy-message-button, .copy-code-button");
+        if (!button || button.disabled || button.getAttribute("aria-disabled") === "true" || clipboardBusy) return;
+        const source = copySource(button), stamp = copyStamp(button);
+        if (typeof source !== "string") return;
+        clipboardBusy = true;
+        clearTimeout(copyFailures.get(button)); copyFailures.delete(button);
         button.setAttribute("aria-disabled", "true");
         button.setAttribute("aria-busy", "true");
-        let feedback = "Copy failed";
-        try {
-            let source;
-            if (message.classList.contains("ai-message")) {
-                const response = message.querySelector(".ai-response");
-                if (!response || !originalAiMarkdown.has(response)) throw new Error("Missing message source");
-                source = originalAiMarkdown.get(response);
-            } else {
-                const prompt = message.querySelector(":scope > p");
-                if (!prompt) throw new Error("Missing message source");
-                source = prompt.textContent;
-            }
-            await navigator.clipboard.writeText(source);
-            feedback = "Copied!";
-        } catch (error) {
-            // No rendered-text fallback, telemetry, or private content in logs.
+        let success = false;
+        try { await navigator.clipboard.writeText(source); success = true; }
+        catch (_) { /* No raw errors or message contents in logs. */ }
+        finally {
+            clipboardBusy = false;
+            button.removeAttribute("aria-disabled"); button.removeAttribute("aria-busy");
         }
-        button.removeAttribute("aria-busy");
-        const icon = button.querySelector(".copy-message-icon");
-        const status = button.querySelector(".copy-message-feedback");
-        icon.innerHTML = feedback === "Copied!" ? MESSAGE_CHECK_ICON : MESSAGE_COPY_ICON;
-        status.textContent = feedback;
-        button.dataset.copyState = feedback === "Copied!" ? "success" : "failed";
-        button.setAttribute("aria-label", label + ": " + feedback);
-        button.title = feedback;
-        setTimeout(function () {
-            icon.innerHTML = MESSAGE_COPY_ICON;
-            status.textContent = "";
-            delete button.dataset.copyState;
-            button.setAttribute("aria-label", label);
-            button.title = label;
-            button.removeAttribute("aria-disabled");
-        }, 1600);
+        // Even a detached/changed destination copied successfully: the previous marker
+        // can no longer describe the last successful TARVX Copy.
+        if (success && copiedControl) {
+            copyFeedback(copiedControl.button); copiedControl = null;
+        }
+        // A response/revision may have changed while clipboard permission was pending.
+        if (!button.isConnected || copyStamp(button) !== stamp) return;
+        if (success) {
+            copiedControl = {button, stamp};
+            copyFeedback(button, "success");
+        } else {
+            if (copiedControl?.button === button) copiedControl = null;
+            copyFeedback(button, "failed");
+            copyFailures.set(button, setTimeout(() => {
+                copyFailures.delete(button);
+                if (button.dataset.copyState === "failed") copyFeedback(button);
+            }, 1600));
+        }
     });
-
-    // -------------------------
-    // Copy code to clipboard
-    // -------------------------
-
-    chat.addEventListener("click", async function (event) {
-
-        const copyButton = event.target.closest(".copy-code-button");
-
-        if (!copyButton || copyButton.disabled) {
-            return;
-        }
-
-        const codeBlock = copyButton.closest(".code-block");
-        const code = codeBlock?.querySelector("pre code");
-
-        if (!code) {
-            return;
-        }
-
-        const originalText = copyButton.textContent;
-        copyButton.disabled = true;
-
-        try {
-            await navigator.clipboard.writeText(code.textContent);
-
-            copyButton.textContent = "Copied!";
-
-        } catch (error) {
-            console.error("Copy failed:", error);
-
-            copyButton.textContent = "Copy failed";
-        }
-
-        setTimeout(function () {
-            copyButton.textContent = originalText;
-            copyButton.disabled = false;
-        }, 1600);
-    });    
 
     let isRequestInProgress = false;
     let outcomeUnknown = false;
@@ -1991,8 +1991,15 @@ if (
         const order = effectiveOrder();
         return routingStale || !order.length || order.some(id => !automaticBackupOrder.includes(id));
     }
-    function geminiOnlyPlanBlocked() {
-        return fallbackDirty || routingStale || fallbackModeSelect.value === "auto" || !effectiveOrder().length || effectiveOrder().some(isNonGeminiModel);
+    function regenerationPlanReason(lifetimeProtocol) {
+        if (fallbackDirty || fallbackSaving || modelSaving) return "Save and review global settings before regenerating or resending.";
+        if (providerUnavailable()) return "Reload and review eligible global recipients in Tools.";
+        if (customReviewRequired()) return "Review and save these recipients in Tools before regenerating or resending.";
+        if (lifetimeProtocol !== 1 && (effectiveOrder().some(isNonGeminiModel) ||
+            (fallbackModeSelect.value !== "off" && Number(fallbackLimit.value) > 3))) {
+            return "Regeneration lifecycle activation is required for this saved route. Verify UI_12A on the server.";
+        }
+        return "";
     }
     const reviewStorageKey = "tarvx-custom-fallback:" + chatPageConfig.userId;
     let reviewedOrders = [];
@@ -3051,6 +3058,11 @@ if (
     async function reviewRouting(source) {
         routingReviewPending = true;
         try {
+        if (source === "regeneration" && document.getElementById("workspace-attachment")?.textContent.trim()) {
+            fallbackStatus.textContent = "This Dropbox attachment is reserved for a new manual Send. Remove it before regenerating or editing. Earlier one-send files are not reattached; select and consent again in a new manual send when needed.";
+            setFallbackPanelOpen(true);
+            return false;
+        }
         try { if(chatPageConfig.keySettingsInstalled)await window.tarvxKeySettings?.verify(keySettingsRevision); }
         catch(error) { fallbackStatus.textContent=error.message;setFallbackPanelOpen(true);return false; }
         const routeCheck=await fetch("/models/settings",{cache:"no-store"});
