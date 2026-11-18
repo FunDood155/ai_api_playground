@@ -329,12 +329,16 @@ real provider persistence or browser acceptance.
 This section supersedes the older existing-chat Refresh → Check your message →
 Try again/Close behavior. A fresh authenticated history GET is proof of a current
 owned page, **not proof of which exchange belongs to an interrupted request**.
-The warning now says Outcome not confirmed after refresh, offers no unqualified
-Try again, and explains that the response may already have been saved. Closing the
-notice only collapses the explanation: a compact accessible unknown-status remains,
-with Send/Retry/Auto Repeat protection, the submitted text and any newer draft.
-The collapse choice persists per existing-conversation recovery record. Known,
-acknowledged saved failures retain their separate backend-authorized Retry flow.
+The short Connection interrupted notice offers Close notice and Refresh chat.
+Close removes the whole warning. A verified refresh saves the same visual dismissal
+before navigation, so ordinary reloads keep it dismissed in that tab. A small composer
+status explains the Send/Retry lock. Dismissal is stored with the unresolved
+account-and-conversation record and both draft snapshots. It cannot resolve the
+request or enable Send, Retry or Auto Repeat. A new interrupted submission starts
+with a fresh notice. If browser storage is unavailable, Close still hides the
+notice in the current document, but dismissal may not survive reload. Refresh
+stays on the current page if it cannot save the unresolved state and dismissal.
+Known, acknowledged failures retain their backend-authorized Retry flow.
 
 History refresh remains explicitly user-triggered, read-only, owner/page-token
 checked, abortable and bounded to eight seconds. Missing/foreign/tampered pages,

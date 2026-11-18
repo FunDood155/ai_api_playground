@@ -81,8 +81,9 @@ async function main() {
       await page.reload();assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
     });
     async function refreshChat(page) {
-      await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
-      await page.waitForFunction(() => document.querySelector('.recovery-notice strong')?.textContent==='Outcome not confirmed');
+      await Promise.all([page.waitForEvent('load'),page.getByRole('button',{name:'Refresh chat',exact:true}).click()]);
+      await page.locator('.existing-recovery-status').waitFor();
+      assert.equal(await page.locator('.existing-chat-recovery').count(),0);
     }
     async function stepOne(page) {
       assert.equal(await page.getByRole('button',{name:'Start fresh',exact:true}).isVisible(),false,
@@ -101,7 +102,7 @@ async function main() {
       const token='d8570c6b-539f-4996-ad85-2fe1fd9b8175';
       await page.evaluate(token=>{
         sessionStorage.setItem('chat-recovery-1',JSON.stringify({
-          id:'1',text:'Newer legacy draft',submitted:'Earlier legacy submission',unknown:true,refreshToken:token
+          id:'1',text:'Newer legacy draft',submitted:'Earlier legacy submission',unknown:true,refreshToken:token,noticeCollapsed:true
         }));
       },token);
       await page.reload();
@@ -110,8 +111,8 @@ async function main() {
       await input.fill('Independent New Chat draft');
       await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
       assert.equal(await input.inputValue(),'Newer legacy draft');
-      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
-      assert.equal(await page.locator('.recovery-notice pre').textContent(),'Earlier legacy submission');
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
+      assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')).submitted),'Earlier legacy submission');
       assert.equal(await page.locator('#send-button').isDisabled(),true);
       assert.equal(await page.evaluate(()=>sessionStorage.getItem('chat-recovery-1')),null);
       await page.goto(base+'/new-chat');
@@ -121,7 +122,7 @@ async function main() {
       await stepOne(page);
       assert.equal(await input.inputValue(),'Newer legacy draft');
       await page.goto(base+'/?conversation_id=1&_chat_recovery='+token);
-      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
+      assert.equal(await page.locator('.recovery-notice strong').textContent(),'Connection interrupted');
       assert.equal(posts,0);
     });
     for (const mode of ['unknown','failed','conflict','network','html']) {
@@ -157,17 +158,14 @@ async function main() {
           assert.equal(calls,2);assert.equal(await retry.isDisabled(),true);
           await stepOne(page);
           await refreshChat(page);assert.equal(calls,2);
-          await page.getByRole('button',{name:'Close notice',exact:true}).click();assert.equal(calls,2);
           assert.equal(await page.locator('#send-button').isDisabled(),true);
-          assert.equal(await page.locator('.existing-recovery-lock').isVisible(),true);
+          assert.equal(await page.locator('.existing-recovery-status').isVisible(),true);
           assert.deepEqual(native,[]);
           return;
         }
         assert.equal(await page.locator('.retry-button').count(),0);
         if (mode==='conflict') return;
         await stepOne(page);
-        assert.equal(await page.locator('.recovery-notice summary').textContent(),'Your message');
-        assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
         await page.locator('#prompt-input').fill('A newer unsent draft');
         assert.equal(await page.locator('#send-button').isDisabled(),true,'editing must retain unknown lock');
         await page.locator('#prompt-form').evaluate(f => f.requestSubmit());assert.equal(calls,1);
@@ -197,22 +195,17 @@ async function main() {
         await refreshChat(page);assert.equal(calls,1,'refresh must not send');
         assert.ok((await page.locator('.ai-message').last().textContent()).includes('browser reply'));
         assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
-        assert.equal(await page.locator('.recovery-notice pre').textContent(),'Synthetic unsaved draft');
-        assert.equal(await page.locator('.recovery-notice').count(),1);
+        assert.equal(await page.locator('.recovery-notice').count(),0);
         assert.equal(await page.locator('#send-button').isDisabled(),true);
         assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
         await page.reload();assert.equal(calls,1,'reload must not replay');
-        assert.equal(await page.locator('.recovery-notice strong').textContent(),'Outcome not confirmed');
-        await page.getByRole('button',{name:'Close notice',exact:true}).click();assert.equal(calls,1);
-        assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),false);
-        assert.equal(await page.locator('.existing-recovery-lock').isVisible(),true);
+        assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+        assert.equal(await page.locator('.existing-recovery-status').isVisible(),true);
         assert.equal(await page.locator('#send-button').isDisabled(),true);
         assert.equal(await page.locator('#prompt-input').inputValue(),'A newer unsent draft');
         const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));
-        assert.equal(record.unknown,true);assert.equal(record.submitted,'Synthetic unsaved draft');assert.equal(record.noticeCollapsed,true);
-        await page.reload();assert.equal(calls,1);assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),false);
-        await page.getByRole('button',{name:'Show recovery details',exact:true}).click();
-        assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),true);
+        assert.equal(record.unknown,true);assert.equal(record.submitted,'Synthetic unsaved draft');assert.equal(record.noticeDismissed,true);
+        await page.reload();assert.equal(calls,1);assert.equal(await page.locator('.existing-chat-recovery').count(),0);
         await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});
         assert.equal(calls,1,'closing or refreshing without exact identity must never permit an uncertain replay');
         assert.deepEqual(native,[]);

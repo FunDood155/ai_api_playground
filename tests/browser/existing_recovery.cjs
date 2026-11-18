@@ -5,7 +5,7 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
   async function open(page){await login(page,true);}
   async function seed(page){
     await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:1',JSON.stringify({id:'1',text:'Independent newer draft',submitted:'Original uncertain request',unknown:true})));
-    await page.reload();await page.locator('.existing-recovery-lock').waitFor();
+    await page.reload();await page.locator('.existing-chat-recovery').waitFor();
   }
   await scenario('existing saved reply with lost acknowledgment remains honest and cannot duplicate without request identity',async(page,context)=>{
     await open(page);let arrived,release,saved,posts=0;
@@ -20,17 +20,51 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
       await page.locator('#prompt-input').fill('Distinct newer unsent draft');
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));});
-      release();await page.locator('.existing-recovery-lock').waitFor();await page.waitForFunction(()=>!isRequestInProgress);
-      await page.getByRole('button',{name:'Refresh chat',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.recovery-notice strong')?.textContent==='Outcome not confirmed');
+      release();await page.locator('.existing-chat-recovery').waitFor();await page.waitForFunction(()=>!isRequestInProgress);
+      assert.equal(await page.locator('.existing-chat-recovery').count(),1);
+      await Promise.all([page.waitForEvent('load'),page.getByRole('button',{name:'Refresh chat',exact:true}).click()]);
       // Canonical saved IDs are known to the fake backend/test, NOT acknowledged to this client.
       assert.equal(await page.locator('#message-'+saved.user_message_id+' > p').textContent(),original);
       assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
       assert.equal(await page.locator('#prompt-input').inputValue(),'Distinct newer unsent draft');
-      await page.getByRole('button',{name:'Close notice',exact:true}).click();assert.equal(await page.locator('.existing-recovery-explanation').isVisible(),false);
-      assert.equal(await page.locator('.existing-recovery-lock').isVisible(),true);assert.equal(await page.locator('#send-button').isDisabled(),true);
-      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));assert.equal(record.unknown,true);assert.equal(record.submitted,original);
-      await page.reload();assert.equal(await page.locator('#prompt-input').inputValue(),'Distinct newer unsent draft');
+      assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+      assert.equal(await page.locator('.existing-recovery-status[role="status"]').isVisible(),true);
+      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));assert.equal(record.unknown,true);assert.equal(record.submitted,original);assert.equal(record.noticeDismissed,true);
+      for(let reload=0;reload<2;reload++){
+        await page.reload();
+        assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'Distinct newer unsent draft');
+      }
       await page.locator('#prompt-form').evaluate(f=>{f.requestSubmit();f.requestSubmit();});assert.equal(posts,1);
+    } finally {release();}
+  });
+  await scenario('reload during send and Close preserve the draft and lock across repeated reloads',async page=>{
+    await open(page);
+    let arrive,release,posts=0;
+    const started=new Promise(resolve=>{arrive=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+    await page.route(base+'/',async route=>{
+      if(route.request().method()!=='POST')return route.continue();
+      posts++;arrive();await gate;try{await route.abort();}catch(_){}
+    });
+    try {
+      await page.locator('#prompt-input').fill('Original interrupted request');
+      await page.locator('#prompt-input').press('Enter');await started;
+      await page.reload();
+      await page.getByRole('button',{name:'Close notice',exact:true}).click();
+      assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+      assert.equal(await page.locator('.existing-recovery-status[role="status"]').isVisible(),true);
+      await page.locator('#prompt-input').fill('Newer draft after closing');
+      for(let reload=0;reload<2;reload++){
+        await page.reload();
+        assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.locator('#prompt-input').inputValue(),'Newer draft after closing');
+      }
+      const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));
+      assert.equal(record.unknown,true);assert.equal(record.submitted,'Original interrupted request');
+      await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
+      assert.equal(posts,1);
     } finally {release();}
   });
   await scenario('departed existing send ignores a late acknowledgment and restores the newer protected draft',async page=>{
@@ -52,15 +86,48 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
       assert.equal(await page.locator('#prompt-input').inputValue(),'Newer document draft');assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(posts,1);
     } finally {release();}
   });
-  for(const invalid of ['foreign','conversation','missing'])await scenario(invalid+' history response cannot verify delivery or unlock',async page=>{
+  for(const invalid of ['foreign','conversation','missing','token','timeout','non-html'])await scenario(invalid+' history response cannot verify delivery or unlock',async page=>{
     await open(page);await seed(page);let posts=0;page.on('request',r=>{if(r.method()==='POST')posts++;});
     await page.route('**/*_chat_recovery*',route=>{
-      const token=new URL(route.request().url()).searchParams.get('_chat_recovery');
+      if(invalid==='timeout')return route.abort('timedout');
+      if(invalid==='non-html')return route.fulfill({status:200,json:{ok:true}});
+      const token=invalid==='token'?'wrong-token':new URL(route.request().url()).searchParams.get('_chat_recovery');
       const body=invalid==='missing'?'<form id="prompt-form"></form>':'<form id="prompt-form" data-recovery-check="'+token+'" data-recovery-user="'+(invalid==='foreign'?'2':'1')+'"></form><input id="conversation-id" value="'+(invalid==='conversation'?'2':'1')+'">';
       return route.fulfill({status:200,contentType:'text/html',body});
     });
     await page.getByRole('button',{name:'Refresh chat',exact:true}).click();await page.getByText("Couldn't refresh the chat. Check your connection and try again.",{exact:true}).waitFor();
     assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.locator('#prompt-input').inputValue(),'Independent newer draft');assert.equal(posts,0);
+    await page.getByRole('button',{name:'Close notice',exact:true}).click();
+    assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+  });
+  await scenario('failed storage keeps Refresh on the current page and permits visual Close only',async page=>{
+    await open(page);await seed(page);
+    const url=page.url();
+    await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new Error('Storage denied');};});
+    await page.getByRole('button',{name:'Refresh chat',exact:true}).click();
+    await page.getByText(/browser couldn't keep your message for refresh/).waitFor();
+    assert.equal(page.url(),url);
+    await page.getByRole('button',{name:'Close notice',exact:true}).click();
+    assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    assert.match(await page.locator('.existing-recovery-status').textContent(),/storage is unavailable/);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Independent newer draft');
+  });
+  await scenario('other account and conversation records do not control this notice',async page=>{
+    await open(page);
+    await page.evaluate(()=>{
+      for(const [key,id] of [['chat-draft-v1:2:1','1'],['chat-draft-v1:1:2','2']]){
+        sessionStorage.setItem(key,JSON.stringify({id,text:'Unrelated draft',unknown:true,noticeDismissed:true}));
+      }
+    });
+    await seed(page);
+    await page.getByRole('button',{name:'Close notice',exact:true}).click();
+    const other=await page.evaluate(()=>['chat-draft-v1:2:1','chat-draft-v1:1:2'].map(key=>JSON.parse(sessionStorage.getItem(key))));
+    assert.deepEqual(other,[
+      {id:'1',text:'Unrelated draft',unknown:true,noticeDismissed:true},
+      {id:'2',text:'Unrelated draft',unknown:true,noticeDismissed:true}
+    ]);
   });
   for(const depart of ['navigate','logout'])await scenario('late read-only refresh after '+depart+' never restores stale chat',async page=>{
     await open(page);await seed(page);let arrived,release;const started=new Promise(r=>{arrived=r;}),gate=new Promise(r=>{release=r;});

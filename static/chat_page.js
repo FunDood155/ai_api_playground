@@ -2546,13 +2546,12 @@ if (
     const legacyDraftKey = "chat-recovery-" + chatPageConfig.userId;
     const draftKey = id => draftPrefix + (id || "new");
     let submittedDraft = "";
-    let recoveryRefreshToken = "";
     let draftRevision = 0;
     let loggingOut = false;
     let leftNewChat = false;
     let storedDraftId = conversationIdInput.value;
     let legacyDraftId;
-    let existingNoticeCollapsed = false;
+    let existingNoticeDismissed = false;
     let existingRecoveryController = null;
     let recoveryPageDeparted = false;
     let pristineStarter = false;
@@ -2634,14 +2633,13 @@ if (
             if (hasDraft) {
                 const record = JSON.stringify({
                     id, text, submitted: unknown ? submittedDraft : "", unknown,
-                    refreshToken: unknown ? recoveryRefreshToken : "",
                     requestId: unknown && !id ? newReceiptId : "",
                     notificationShown: receiptNoticeShown,
                     editedAfterSubmit: recoveryEdited,
                     initialText: recoveryInitialText,
                     source: recoverySource,
                     verified: verifiedRecovery,
-                    ...(unknown && id ? {noticeCollapsed:existingNoticeCollapsed} : {})
+                    ...(unknown && id ? {noticeDismissed:existingNoticeDismissed} : {})
                 });
                 sessionStorage.setItem(draftKey(id), record);
                 if (sessionStorage.getItem(draftKey(id)) !== record) throw new Error("Storage write failed");
@@ -2687,27 +2685,35 @@ if (
         } catch (_) {}
         return legacyId === id ? legacy : null;
     }
-    function showRecovery(readyToReview = false) {
+    function showExistingRecoveryStatus(storageFailed = false) {
+        const hint = form.querySelector(".composer-hint");
+        hint.classList.add("existing-recovery-status");
+        hint.setAttribute("role", "status");
+        hint.textContent = storageFailed
+            ? "Sending paused. Browser storage is unavailable; copy your draft before reloading."
+            : "Previous message status unconfirmed; sending paused.";
+    }
+
+    function showRecovery() {
         outcomeUnknown = true;
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
-        rememberDraft(true);
+        const stored = rememberDraft(true);
         existingRecoveryController?.abort();
         chat.querySelectorAll(".recovery-notice").forEach(notice => notice.remove());
+        const newChatRecovery = !conversationIdInput.value;
+        if (!newChatRecovery && existingNoticeDismissed) {
+            showExistingRecoveryStatus(!stored);
+            return;
+        }
         const notice = document.createElement("div");
         notice.className = "error-message recovery-notice";
         notice.setAttribute("role", "status");
-        const newChatRecovery = !conversationIdInput.value;
         const heading = document.createElement("strong");
-        heading.textContent = newChatRecovery ? "Message interrupted" :
-            readyToReview ? "Outcome not confirmed" : "Connection interrupted";
+        heading.textContent = newChatRecovery ? "Message interrupted" : "Connection interrupted";
         const description = document.createElement("p");
         description.style.margin = ".35rem 0";
-        description.textContent = newChatRecovery
-            ? "Your message may have been saved. Check Recent conversations before sending it again."
-            : readyToReview
-            ? "History refreshed. This page cannot identify the interrupted request reliably. It may already be saved; this notice is not proof of failure."
-            : "We could not confirm this request. Refresh to review saved history; refreshing does not prove it failed.";
+        description.textContent = "We couldn't confirm whether your last message was sent. It may already be saved. Refresh the chat to review it.";
         if (newChatRecovery) {
             notice.className = "new-chat-recovery recovery-notice";
             const alert = document.createElement("div");
@@ -2728,16 +2734,7 @@ if (
             notice.append(compact);
         } else {
             notice.className = "existing-chat-recovery recovery-notice";
-            const explanation = document.createElement("div"); explanation.className = "existing-recovery-explanation";
-            explanation.hidden = existingNoticeCollapsed;
-            explanation.append(heading, description);
-            const guidance = document.createElement("p");
-            guidance.textContent = "Do not resend solely because a warning remains. Closing hides this explanation only; it does not confirm failure or unlock sending.";
-            explanation.append(guidance);
-            const lock = document.createElement("p"); lock.className = "existing-recovery-lock";
-            lock.textContent = "Outcome not confirmed · Send and Retry locked. Your draft is kept.";
-            notice.classList.toggle("is-compact", existingNoticeCollapsed);
-            notice.append(explanation, lock);
+            notice.append(heading, description);
         }
         let recoveryActionPending = false;
         const fresh = document.createElement("button");
@@ -2788,7 +2785,6 @@ if (
             submittedDraft = "";
             newReceiptId = "";
             verifiedRecovery = null;
-            recoveryRefreshToken = "";
             promptInput.value = "";
             draftRevision++;
             window.removeEventListener("beforeunload", warnBeforeLosingDraft);
@@ -2796,26 +2792,17 @@ if (
             // Replace this recovery page, with no resend or server mutation.
             location.replace("/new-chat");
         };
-        if (!newChatRecovery && submittedDraft) {
-            const details = document.createElement("details");
-            const label = document.createElement("summary"); label.textContent = "Your message";
-            const text = document.createElement("pre"); text.textContent = submittedDraft;
-            details.append(label, text); notice.append(details);
-        }
         if (!newChatRecovery) {
             const close = document.createElement("button");
             close.type = "button";
-            const labelClose = () => { close.textContent = existingNoticeCollapsed ? "Show recovery details" : "Close notice"; };
-            labelClose();
+            close.textContent = "Close notice";
             close.onclick = () => {
                 if (!outcomeUnknown || loggingOut || recoveryPageDeparted || !notice.isConnected) return;
-                existingNoticeCollapsed = !existingNoticeCollapsed;
-                notice.querySelector(".existing-recovery-explanation").hidden = existingNoticeCollapsed;
-                notice.classList.toggle("is-compact", existingNoticeCollapsed);
-                labelClose();
-                if (!rememberDraft(true)) {
-                    notice.querySelector(".existing-recovery-lock").textContent = "Outcome not confirmed · Send and Retry locked. Browser storage is unavailable; copy your draft before reloading.";
-                }
+                existingNoticeDismissed = true;
+                showExistingRecoveryStatus(!rememberDraft(true));
+                existingRecoveryController?.abort();
+                notice.remove();
+                promptInput.focus();
             };
             notice.append(close);
             const refresh = document.createElement("button");
@@ -2849,9 +2836,10 @@ if (
                     if (!refreshed || refreshed.dataset.recoveryCheck !== token ||
                         refreshed.dataset.recoveryUser !== form.dataset.recoveryUser ||
                         page.querySelector("#conversation-id")?.value !== conversationIdInput.value) throw new Error();
-                    recoveryRefreshToken = token;
+                    existingNoticeDismissed = true;
                     if (!rememberDraft(true)) {
-                        recoveryRefreshToken = "";
+                        existingNoticeDismissed = false;
+                        rememberDraft(true);
                         status.textContent = "Your browser couldn't keep your message for refresh. Copy it before reloading.";
                         status.hidden = false;
                         return;
@@ -2860,7 +2848,7 @@ if (
                     location.assign(url.href);
                 } catch (_) {
                     if (!current()) return;
-                    recoveryRefreshToken = "";
+                    existingNoticeDismissed = false;
                     rememberDraft(true);
                     status.textContent = "Couldn't refresh the chat. Check your connection and try again.";
                     status.hidden = false;
@@ -3008,16 +2996,14 @@ if (
     if (restoredDraft) {
         promptInput.value = typeof restoredDraft.text === "string" ? restoredDraft.text : "";
         submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
-        existingNoticeCollapsed = Boolean(conversationIdInput.value) && restoredDraft.noticeCollapsed === true;
-        recoveryRefreshToken = typeof restoredDraft.refreshToken === "string" ? restoredDraft.refreshToken : "";
+        existingNoticeDismissed = Boolean(conversationIdInput.value) && restoredDraft.noticeDismissed === true;
         newReceiptId = !conversationIdInput.value && validReceipt(restoredDraft.requestId) ? restoredDraft.requestId : "";
         receiptNoticeShown = restoredDraft.notificationShown === true;
         recoveryEdited = restoredDraft.editedAfterSubmit === true;
         recoveryInitialText = typeof restoredDraft.initialText === "string" ? restoredDraft.initialText : promptInput.value;
         recoverySource = restoredDraft.source === "manual" ? "manual" : "external";
         verifiedRecovery = savedDestination(restoredDraft.verified) ? restoredDraft.verified : null;
-        if (restoredDraft.unknown) showRecovery(Boolean(recoveryRefreshToken) &&
-            form.dataset.recoveryCheck === recoveryRefreshToken);
+        if (restoredDraft.unknown) showRecovery();
         else rememberDraft(false);
         if (verifiedRecovery && !restoredDraft.unknown) showVerifiedLink(verifiedRecovery);
         updatePromptInput();
@@ -3140,8 +3126,7 @@ if (
         const submittedRevision = draftRevision;
         const fromEmptyArchive = archivedSidebar && !conversationIdInput.value;
         submittedDraft = prompt;
-        existingNoticeCollapsed = false;
-        recoveryRefreshToken = "";
+        existingNoticeDismissed = false;
         pristineStarter = false;
         recoveryEdited = false;
         recoveryInitialText = promptInput.value;
