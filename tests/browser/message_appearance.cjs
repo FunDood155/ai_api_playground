@@ -37,6 +37,13 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     assert.equal(await page.locator('#tools-toggle').getAttribute('aria-label'),'Tools');assert.equal(await page.locator('#tools-toggle').getAttribute('title'),'Tools');assert.equal(await page.locator('#tools-toggle').innerText(),'');
     const header=await page.locator('.chat-toolbar').evaluate(n=>{const s=getComputedStyle(n),before=getComputedStyle(n,'::before');return {bg:s.backgroundColor,cover:parseFloat(before.height),position:s.position,top:s.top,boxes:[n.querySelector('#sidebar-toggle'),n.querySelector('.tarvx-brand'),n.querySelector('#tools-toggle')].map(x=>{const r=x.getBoundingClientRect();return {x:r.x,y:r.y,h:r.height,right:r.right};})};});
     assert(!header.bg.startsWith('rgba'));assert.equal(header.position,'sticky');assert.equal(header.top,'0px');assert.equal(header.cover,width<700?14:30);
+    const surfaces=await page.locator('.chat-toolbar').evaluate(n=>[getComputedStyle(document.body),getComputedStyle(n),getComputedStyle(n,'::before')].map(s=>({image:s.backgroundImage,position:s.backgroundPosition,size:s.backgroundSize,attachment:s.backgroundAttachment,color:s.backgroundColor})));
+    if(theme==='tarvx'){
+      assert.match(surfaces[0].image,/tarvx-landscape/);assert.match(surfaces[0].image,/linear-gradient/);
+      assert(surfaces.every(s=>!s.color.startsWith('rgba')));
+      for(const key of ['image','position','size','attachment'])assert(surfaces.every(s=>s[key]===surfaces[0][key]),key);
+      assert(surfaces[0].attachment.split(',').every(s=>s.trim()==='fixed'));
+    }else assert(surfaces.slice(1).every(s=>s.image==='none'&&!s.color.startsWith('rgba')));
     assert(header.boxes.every(b=>Math.abs(b.y+b.h/2-header.boxes[0].y-header.boxes[0].h/2)<2));assert(header.boxes.every(b=>b.x>=0&&b.right<=width+1));
     const text=('A multiline prompt\n'+('Readable text and https://example.test/a_very_long_path/ '.repeat(18))).trim();await send(page,text);
     const last=page.locator('.user-message').last();assert.equal(await last.locator(':scope > p').innerText(),text);await promptGeometry(page,last);
@@ -44,6 +51,35 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);await page.keyboard.press('Escape');
     await page.locator('#sidebar-toggle').click();if(width<700)await page.locator('#sidebar-close').click();else await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#model-selector').isVisible(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   },{viewport:{width,height:844},hasTouch:width<700,isMobile:width<700});
+  await scenario('wallpaper mask is opaque over long text, tables and code with both drawers and resizing',async page=>{
+    await open(page);await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+    await page.locator('.ai-response').first().evaluate(n=>{
+      for(let i=0;i<18;i++){
+        const p=document.createElement('p');p.textContent='Synthetic scrolling context '.repeat(35);n.append(p);
+        const table=document.createElement('table');table.innerHTML='<tbody><tr><td>Table behind header</td><td>Must stay masked</td></tr></tbody>';n.append(table);
+        const pre=document.createElement('pre'),code=document.createElement('code');code.textContent='const safeMask = true;\n'.repeat(16);pre.append(code);n.append(pre);
+      }
+    });
+    await page.evaluate(()=>document.fonts.ready);await page.mouse.move(1,840);
+    for(const width of [1648,1366,390,320]){
+      await page.setViewportSize({width,height:844});
+      for(const toolsOpen of [false,true]){
+        if(toolsOpen)await page.locator('#tools-toggle').click();
+        for(const ratio of [0,.5,1]){
+          await page.evaluate(r=>scrollTo({top:(document.documentElement.scrollHeight-innerHeight)*r,behavior:'instant'}),ratio);
+          const clip=await page.locator('.chat-toolbar').evaluate(n=>{const r=n.getBoundingClientRect(),cover=parseFloat(getComputedStyle(n,'::before').height),y=Math.max(0,r.y-cover);return {x:r.x,y,width:r.width,height:r.bottom-y};});
+          // Hiding underlying content without moving it must not change a single header pixel.
+          const visible=await page.screenshot({clip,animations:'disabled'});
+          const previous=await page.locator('.chat').evaluate(n=>{const old=n.style.visibility;n.style.visibility='hidden';return old;});
+          const masked=await page.screenshot({clip,animations:'disabled'});
+          await page.locator('.chat').evaluate((n,v)=>n.style.visibility=v,previous);
+          assert(visible.equals(masked),'scrolling content must never paint through toolbar/top cover');
+        }
+        if(toolsOpen)await page.locator('#tools-close').click();
+      }
+      await page.locator('#sidebar-toggle').click();if(width<700)await page.locator('#sidebar-close').click();else await page.locator('#sidebar-toggle').click();
+    }
+  },{viewport:{width:1648,height:844}});
   await scenario('sticky header covers scrolling text; prompt navigation and highlight remain usable',async page=>{
     await open(page);await send(page,'Another prompt for navigation');
     await page.locator('.ai-response').first().evaluate(n=>{const p=document.createElement('p');p.textContent='Long synthetic response for scrolling. '.repeat(450);n.append(p);});
@@ -68,7 +104,11 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await scenario('versions stay textual below the icon quartet; disabled reason stays accessible',async page=>{
     await open(page);const message=page.locator('#message-2');await message.hover();await message.getByRole('button',{name:'Regenerate Response',exact:true}).click();await message.getByText('2 / 2',{exact:true}).waitFor();
     const row=await message.locator('.regeneration-controls').boundingBox(),icon=await message.locator('.regenerate-response-button').boundingBox();assert(row.y>=icon.y+icon.height);assert.equal(await message.getByRole('button',{name:'Previous response version'}).count(),1);
-    await page.locator('#model-selector').selectOption('groq:openai/gpt-oss-20b');await page.locator('#tarvx-confirm[open] [data-confirm-accept]').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+    await page.locator('#model-selector').selectOption('groq:openai/gpt-oss-20b');
+    await page.getByRole('radio',{name:'Off',exact:true}).check();await page.locator('#fallback-save').click();
+    await page.waitForFunction(()=>!fallbackSaving||document.querySelector('#tarvx-confirm[open]'));
+    const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
+    await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);await page.locator('#tools-close').click();
     const b=message.getByRole('button',{name:'Regenerate Response',exact:true});await page.waitForFunction(()=>document.querySelector('.regenerate-response-button').getAttribute('aria-disabled')==='true');assert.match(await b.getAttribute('title'),/Gemini-only/);assert.match(await b.getAttribute('aria-description'),/Gemini-only/);
   });
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

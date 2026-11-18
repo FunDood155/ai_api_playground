@@ -175,13 +175,20 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   await scenario('policy warning is accurate for single-provider and upstream-only plans',async page=>{
     await open(page);await configure(page,[G],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
     await configure(page,[O],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk-summary').innerText(),'OpenRouter upstream policies');assert(!(await page.locator('#fallback-risk-summary').innerText()).includes('Cross-provider'));
-    await page.locator('#fallback-policy-open').click();assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
+    await page.locator('#fallback-provider-details > summary').click();assert.equal(await page.locator('#fallback-policy-open').count(),0);assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
     await configure(page,[Q,'groq:openai/gpt-oss-120b']);await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
   });
   for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
     await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     const launcher=page.getByRole('button',{name:'Tools',exact:true});assert.equal(await launcher.innerText(),'');assert.equal(await launcher.getAttribute('title'),'Tools');assert.equal(await launcher.locator('svg').count(),1);
+    await page.mouse.move(1,840);
+    const idle=await launcher.evaluate(n=>{const s=getComputedStyle(n);return {bg:s.backgroundColor,border:s.borderWidth,width:n.offsetWidth,height:n.offsetHeight};});
+    assert.equal(idle.bg,'rgba(0, 0, 0, 0)');assert.equal(idle.border,'0px');assert(idle.width>=40&&idle.height>=40);
+    if(width>=700){await launcher.hover();assert.notEqual(await launcher.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);}
+    await launcher.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
+    assert.equal(await launcher.evaluate(n=>n===document.activeElement&&parseFloat(getComputedStyle(n).outlineWidth)>=2),true);
     await page.keyboard.press('Alt+r');
+    assert.notEqual(await launcher.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);
     const headers=await page.locator('#tools-sidebar > details > summary').evaluateAll(nodes=>nodes.map(node=>{const s=getComputedStyle(node),b=node.getBoundingClientRect(),a=getComputedStyle(node,'::before');return {x:b.x,padding:s.paddingLeft,height:b.height,font:s.fontSize,arrow:a.width};}));
     assert.equal(headers.length,5);assert(headers.every(h=>Math.abs(h.x-headers[0].x)<1&&h.padding===headers[0].padding&&h.height===headers[0].height&&h.font===headers[0].font&&h.arrow===headers[0].arrow));
     assert.equal(await page.getByRole('radio',{name:'Automatic',exact:true}).evaluate(n=>n===document.activeElement),true);
@@ -189,9 +196,31 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#fallback-save').count(),1);assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),false);
     assert.equal(await page.locator('#model-availability-check').isVisible(),false);
     assert.match(await page.locator('#fallback-risk-summary').innerText(),/Cross-provider sharing/);
-    await page.locator('#fallback-policy-open').click();assert.equal(await page.locator('#fallback-policy-open').getAttribute('aria-expanded'),'true');assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
+    assert.equal(await page.locator('#fallback-policy-open').count(),0);
+    await page.locator('#fallback-provider-details > summary').focus();await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),true);
+    const policy=await page.locator('#fallback-provider-details').innerText();
+    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','upstream','NVIDIA logging','Avoid confidential','Six attempts','Availability does not confirm quota'])assert(policy.includes(text),text);
+    assert.equal((policy.match(/NVIDIA logging/g)||[]).length,1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const box=await page.locator('#tools-sidebar').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
+    assert.equal(box.width,Math.min(380,width-20));
+    if(width>=1200)assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),box.width);
+    await page.locator('#fallback-provider-details > summary').click();
+    await mode(page,'custom');await page.locator('#fallback-primary').selectOption(G);
+    await page.locator('#fallback-max-attempts').selectOption('6');
+    for(let i=0;i<5;i++){
+      if(i)await page.locator('#fallback-add-backup').click();
+      const row=page.locator('[data-backup-row="'+i+'"]');await row.locator('select').selectOption(AUTO[i]);
+      const remove=row.locator('[data-backup-remove]');assert.equal(await remove.innerText(),'');
+      assert.equal(await remove.getAttribute('title'),'Remove Backup '+(i+1));assert.equal(await remove.getAttribute('aria-label'),'Remove Backup '+(i+1));assert.equal(await remove.locator('svg[aria-hidden=true]').count(),1);
+      await row.scrollIntoViewIfNeeded();
+      const bounds=await row.evaluate(n=>[n,n.querySelector('[data-backup-handle]'),n.querySelector('label'),n.querySelector('select'),n.querySelector('[data-backup-remove]')].map(x=>x.getBoundingClientRect().toJSON()));
+      assert(bounds.slice(1).every(b=>b.x>=bounds[0].x&&b.right<=bounds[0].right+1));
+      if(width>=1200){assert(bounds.slice(1).every(b=>Math.abs(b.y+b.height/2-bounds[1].y-bounds[1].height/2)<2));assert(bounds[3].width>=140);}
+      else {assert(bounds[3].y>=bounds[2].bottom);assert(bounds[4].width>=44&&bounds[4].height>=44);}
+    }
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
   },{viewport:{width,height:844}});
 }}).then(code=>{process.exitCode=code;}).catch(e=>{console.error(e);process.exitCode=1;});

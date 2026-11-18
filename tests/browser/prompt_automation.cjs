@@ -94,12 +94,12 @@ async function main() {
       await page.locator('.quick-delete').last().click();await page.waitForFunction(()=>document.querySelectorAll('.quick-send').length===4);
       await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();assert.equal(await page.locator('.quick-send').first().textContent(),'Edited');
     });
-    for(const theme of ['tarvx','light']) for(const width of [1366,320,390]) {
+    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' Tools layout, overlay focus, ESC/backdrop and independent sidebar at '+width,async page=>{
         await login(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
         assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         const before=await page.locator('.chat-main').boundingBox();await page.locator('#tools-toggle').click();
-        const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);
+        const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);assert.equal(panel.width,Math.min(380,width-20));
         assert.equal(await page.locator('#user-prompt-navigation').isVisible(),false);
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-open-'+width+'.png')});
         await page.locator('#tools-auto-section').locator('summary').click();
@@ -108,7 +108,7 @@ async function main() {
         if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-auto-'+width+'.png')});
         await page.locator('#tools-close').click();await page.locator('#tools-toggle').click();
         if(width>=1200) {
-          const after=await page.locator('.chat-main').boundingBox();assert(after.width<before.width);
+          const after=await page.locator('.chat-main').boundingBox();assert(Math.abs(before.width-after.width-panel.width)<1);assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),panel.width);
           await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
           await page.locator('#tools-close').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         } else {

@@ -2821,7 +2821,8 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 }
 
 /* MODEL_03: icon-only Tools; header position and drawer behavior are unchanged. */
-.chat-toolbar #tools-toggle { display:grid; place-items:center; width:40px; min-width:40px; height:40px; padding:8px; }
+.chat-toolbar #tools-toggle { display:grid; place-items:center; width:40px; min-width:40px; height:40px; padding:8px; background:transparent; border:0; border-radius:8px; color:var(--text); }
+.chat-toolbar #tools-toggle:hover { background:var(--hover); }
 .chat-toolbar #tools-toggle svg { display:block; flex:none; }
 .chat-toolbar #tools-toggle[aria-expanded="true"] { background:var(--accent-soft); color:var(--accent); }
 .existing-chat-recovery { box-sizing:border-box; max-width:100%; margin:10px 0; padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--panel); color:var(--text); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }

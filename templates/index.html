@@ -275,7 +275,9 @@
                             {% for mid, label in selectable_model_labels.items() %}<option value="{{ mid }}">{{ label }}</option>{% endfor %}
                         </select>
                         <div class="fallback-row-actions">
-                            <button type="button" data-backup-remove="{{ slot }}" aria-label="Remove Backup {{ slot + 1 }}">Remove</button>
+                            <button type="button" data-backup-remove="{{ slot }}" aria-label="Remove Backup {{ slot + 1 }}" title="Remove Backup {{ slot + 1 }}">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/></svg>
+                            </button>
                         </div>
                     </div>
                 {% endfor %}
@@ -287,11 +289,11 @@
             <p class="fallback-effective-label">Effective primary: <strong id="global-primary-label"></strong></p>
             <p id="fallback-preview-count" class="tools-hint"></p>
             <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
-            <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span><button type="button" id="fallback-policy-open" aria-controls="fallback-provider-details" aria-expanded="false">View data policies</button></p>
+            <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
             <details id="fallback-provider-details">
                 <summary>Provider details &amp; data use</summary>
                 <p id="fallback-provider-summary"></p>
-                <p>Attempts are sequential. Each selected provider receives the prompt and owned chat context; its policies and selected key quotas apply. Failed attempts may consume quota. Six attempts may take longer. OpenRouter routes also follow upstream data-use policies, including NVIDIA logging. Avoid confidential or personal data on those routes. Availability does not confirm quota.</p>
+                <p>Attempts are sequential. Failed attempts may consume quota. Six attempts may take longer. Availability does not confirm quota.</p>
             </details>
             <button type="button" id="fallback-save">Save global settings</button>
             <p id="fallback-status" role="status" aria-live="polite"></p>

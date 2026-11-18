@@ -1,9 +1,10 @@
 /* Tools is independent of the left sidebar and never relocates composer controls. */
+.tarvx-chat-page { --tools-drawer-width:380px; }
 .tools-launcher { position:fixed; right:12px; top:68px; z-index:1002; display:flex; align-items:flex-end; flex-direction:column; gap:5px; max-width:190px; }
 .tools-launcher button, #tools-sidebar button, #tools-prompt-editor button { background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:7px 10px; cursor:pointer; font-size:12px; }
 #tools-run-indicator { padding:6px; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; font-size:11px; }
 #tools-run-indicator[hidden], #tools-sidebar[hidden], #tools-backdrop[hidden] { display:none; }
-#tools-sidebar { position:fixed; inset:0 0 0 auto; box-sizing:border-box; width:300px; max-width:calc(100vw - 20px); height:100dvh; padding:16px; overflow-y:auto; background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:1004; box-shadow:-4px 0 18px var(--shadow); }
+#tools-sidebar { position:fixed; inset:0 0 0 auto; box-sizing:border-box; width:var(--tools-drawer-width); max-width:calc(100vw - 20px); height:100dvh; padding:16px; overflow-y:auto; background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:1004; box-shadow:-4px 0 18px var(--shadow); }
 #tools-sidebar header { position:sticky; top:-16px; padding:8px 0; background:var(--panel); z-index:1; display:flex; justify-content:space-between; align-items:center; }
 #tools-sidebar h2 { font-size:18px; margin:0; }
 #tools-sidebar details { border-top:1px solid var(--border); padding:12px 0; }
@@ -23,7 +24,7 @@
 #tools-prompt-editor::backdrop { background:rgba(0,0,0,.55); }
 #tools-prompt-editor textarea { resize:vertical; max-height:40dvh; }
 #tools-editor-error { color:var(--muted); font-size:12px; }
-@media(min-width:1200px) { body.tools-open .chat-main { margin-right:300px; } body.tools-open .tools-launcher { right:312px; } }
+@media(min-width:1200px) { body.tools-open .chat-main { margin-right:var(--tools-drawer-width); } body.tools-open .tools-launcher { right:calc(var(--tools-drawer-width) + 12px); } }
 @media(max-width:700px) { .tools-launcher { top:62px; right:10px; } #tools-sidebar button { min-height:36px; } }
 @media(prefers-reduced-motion:reduce) { #tools-sidebar { transition:none; } }
 /* Header utility consolidation: four independent, initially closed sections. */
@@ -114,14 +115,16 @@
 #tools-sidebar > :is(#fallback-settings,#tools-quick-section,#tools-auto-section,#export-menu,#keyboard-shortcuts-guide)[open] > summary::before { transform:rotate(45deg); }
 #tools-sidebar #fallback-settings .fallback-risk { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 6px; border:0; padding:0; margin:8px 0; color:var(--muted); font-size:11px; }
 #tools-sidebar #fallback-settings .fallback-risk[hidden] { display:none; }
-#tools-sidebar #fallback-policy-open { padding:2px 0; margin:0; min-height:28px; border:0; border-radius:3px; background:transparent; color:var(--accent); text-decoration:underline; font:inherit; }
 #tools-sidebar #custom-fallback-list { gap:5px; }
-#tools-sidebar [data-backup-row] { display:grid; grid-template-columns:32px minmax(0,1fr) auto; align-items:center; gap:3px 6px; padding:6px; position:relative; }
+#tools-sidebar [data-backup-row] { display:grid; grid-template-columns:32px auto minmax(0,1fr) 32px; align-items:center; gap:3px 6px; padding:6px; position:relative; }
 #tools-sidebar [data-backup-row][hidden] { display:none; }
-#tools-sidebar [data-backup-row] > label { grid-column:2; grid-row:1; margin:0; }
-#tools-sidebar [data-backup-row] > select { grid-column:2 / 4; grid-row:2; }
-#tools-sidebar [data-backup-row] .fallback-row-actions { grid-column:3; grid-row:1; margin:0; }
-#tools-sidebar #fallback-settings .fallback-drag-handle { grid-column:1; grid-row:1 / 3; width:32px; min-width:32px; min-height:44px; display:grid; place-items:center; padding:0; color:var(--muted); border:0; background:transparent; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+#tools-sidebar [data-backup-row] > label { grid-column:2; grid-row:1; margin:0; white-space:nowrap; }
+#tools-sidebar [data-backup-row] > select { grid-column:3; grid-row:1; text-overflow:ellipsis; }
+#tools-sidebar [data-backup-row] .fallback-row-actions { grid-column:4; grid-row:1; margin:0; }
+#tools-sidebar .fallback-row-actions [data-backup-remove] { display:grid; place-items:center; box-sizing:border-box; width:32px; height:32px; padding:0; background:transparent; border:0; color:var(--muted); }
+#tools-sidebar .fallback-row-actions [data-backup-remove]:hover { background:var(--hover); color:var(--text); }
+#tools-sidebar .fallback-row-actions [data-backup-remove] svg { display:block; pointer-events:none; }
+#tools-sidebar #fallback-settings .fallback-drag-handle { grid-column:1; grid-row:1; width:32px; min-width:32px; min-height:44px; display:grid; place-items:center; padding:0; color:var(--muted); border:0; background:transparent; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 #tools-sidebar .fallback-drag-handle svg { pointer-events:none; }
 #tools-sidebar [data-backup-row].drag-ready { outline:1px dashed var(--accent); }
 #tools-sidebar [data-backup-row].is-dragging { border-color:var(--accent); background:var(--accent-soft); }
@@ -135,7 +138,16 @@
 #tools-sidebar #fallback-save[data-state="saved"] { background:transparent; color:var(--muted); opacity:1; }
 #tools-sidebar #fallback-save[data-state="error"] { border-style:dashed; }
 @media (pointer:coarse) {
-    #tools-sidebar [data-backup-row] { grid-template-columns:44px minmax(0,1fr) auto; }
+    #tools-sidebar [data-backup-row] { grid-template-columns:44px auto minmax(0,1fr) 44px; }
+    #tools-sidebar .fallback-row-actions [data-backup-remove] { width:44px; height:44px; }
     #tools-sidebar #fallback-settings .fallback-drag-handle { width:44px; min-width:44px; }
-    #tools-sidebar #fallback-policy-open { min-height:36px; }
+}
+
+/* Narrow overlay: preserve a usable full-width native select and touch targets. */
+@media (max-width:700px) {
+    #tools-sidebar [data-backup-row] { grid-template-columns:44px minmax(0,1fr) 44px; }
+    #tools-sidebar [data-backup-row] > select { grid-column:2 / 4; grid-row:2; }
+    #tools-sidebar [data-backup-row] .fallback-row-actions { grid-column:3; }
+    #tools-sidebar #fallback-settings .fallback-drag-handle { grid-row:1 / 3; width:44px; min-width:44px; }
+    #tools-sidebar .fallback-row-actions [data-backup-remove] { width:44px; height:44px; }
 }

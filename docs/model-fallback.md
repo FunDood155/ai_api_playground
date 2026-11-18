@@ -197,7 +197,7 @@ unchanged: Automatic still uses only its eligible non-Gemini 3/6 order; Custom a
 Off retain their MODEL_02 behavior and explicit global CAS save.
 
 The concise Tools warning identifies cross-provider sharing and OpenRouter where
-relevant. **View data policies** opens/focuses the existing provider disclosure;
+relevant. The native **Provider details & data use** disclosure contains the details;
 full ordered recipients, selected key sources, quota and upstream/NVIDIA guidance
 remain available. Composer warnings and recipient confirmation remain intact.
 
@@ -220,3 +220,36 @@ A failed/uncertain settings response cannot confirm success or unblock sending.
 Native pointer/touch, visual geometry, seven themes and real local acceptance must
 still be checked when the browser runtime cannot launch. No dependencies,
 migrations, provider changes or live database operations belong to MODEL_03.
+
+
+## MODEL_04 visual refinement
+
+Tools retains its sliders icon, tooltip, focus ring and drawer behavior, with a
+transparent borderless resting state, theme hover fill and highlighted open state.
+The desktop drawer and its chat-area reserve share `--tools-drawer-width:380px`;
+narrow overlays clamp to the viewport minus 20px. The existing 1200px modal
+breakpoint, focus trap, backdrop, Escape and shortcut behavior are unchanged.
+
+Desktop Custom backups place grip, label, native model dropdown and a titled,
+accessible trash button on one row. Below 700px the dropdown moves to a second
+row with 44px grip/remove targets. The complete option labels remain in the
+native dropdown. Drag, long-press, edge scrolling, Alt+Arrow reorder, staged
+values and explicit global Save are unchanged. There is no extra policy link:
+the concise warning remains adjacent to the native provider disclosure, which
+retains ordered recipients, key sources, context sharing, quota and upstream/NVIDIA
+information. The composer disclosure and recipient consent are unchanged.
+
+In Stealth, the chat page, sticky toolbar and top-cover mask paint the same
+viewport-fixed gradient, landscape and opaque base color. This keeps image scale
+and alignment consistent during scroll/resize and blocks text, tables and code
+behind the header. The other six themes retain their solid toolbar surfaces.
+No backend, database, recovery, routing or persistence changes are included.
+
+Focused browser checks cover seven themes at 1648/1366/390/320px, width/reserve,
+rest/hover/open/focus states, inline/stacked cards, native disclosure, retained
+reorder/Save behavior and pixel comparison with underlying scrolling content
+hidden. If Chromium cannot launch, these checks and screenshots are NOT RUN;
+local verification must include landscape seams at browser zoom levels, desktop
+sidebars together, mobile touch/long-press, code/table masking, other Tools
+sections, consent and global Save. Mocked/offline checks do not establish real
+provider integration or final visual acceptance.

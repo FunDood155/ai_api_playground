@@ -2031,11 +2031,9 @@ if (
         routeRiskText.textContent = warning;
         routeRisk.hidden = !warning;
         const risk = document.getElementById("fallback-risk");
-        const policy = document.getElementById("fallback-policy-open");
         document.getElementById("fallback-risk-summary").textContent = crossProvider
             ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
             : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
-        policy.hidden = !crossProvider && !upstream;
         risk.hidden = !invalid && !crossProvider && !upstream;
         const details = (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
             order.map((id, index) => (index + 1) + ". " + modelName(id) + " (" + sourceName(id) + ")").join("; ") +
@@ -2395,14 +2393,6 @@ if (
     window.addEventListener("pagehide", cancelBackupDrag);
     new MutationObserver(() => { if (backupDrag && (fallbackPanel.closest("[hidden]") || !fallbackPanel.open)) cancelBackupDrag(); })
         .observe(document.getElementById("tools-sidebar"), {attributes:true, subtree:true, attributeFilter:["hidden", "open"]});
-    const providerDetails = document.getElementById("fallback-provider-details");
-    const policyOpener = document.getElementById("fallback-policy-open");
-    providerDetails.addEventListener("toggle", () => policyOpener.setAttribute("aria-expanded", String(providerDetails.open)));
-    policyOpener.addEventListener("click", () => {
-        providerDetails.open = true;
-        providerDetails.querySelector("summary").focus({preventScroll:true});
-        providerDetails.scrollIntoView({block:"nearest", behavior:"auto"});
-    });
     fallbackSaveButton.addEventListener("click", saveFallbackSettings);
     document.getElementById("global-routing-reload").addEventListener("click", async () => {
         if (isRequestInProgress || fallbackSaving || window.tarvxAutomationActive) return;
