@@ -3,6 +3,14 @@
 const assert=require('node:assert/strict');
 require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
   async function open(page){await login(page,true);}
+  async function checkHint(page){
+    const hint=page.locator('.existing-recovery-status[role="status"]');
+    assert.equal(await hint.isVisible(),true);
+    assert.equal(await hint.textContent(),'Previous send unconfirmed. Refresh to review, or start a new chat.');
+    const link=hint.getByRole('link',{name:'start a new chat',exact:true});
+    assert.equal(await link.getAttribute('href'),'/new-chat');
+    return link;
+  }
   async function seed(page){
     await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:1',JSON.stringify({id:'1',text:'Independent newer draft',submitted:'Original uncertain request',unknown:true})));
     await page.reload();await page.locator('.existing-chat-recovery').waitFor();
@@ -28,7 +36,7 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
       assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),0);
       assert.equal(await page.locator('#prompt-input').inputValue(),'Distinct newer unsent draft');
       assert.equal(await page.locator('.existing-chat-recovery').count(),0);
-      assert.equal(await page.locator('.existing-recovery-status[role="status"]').isVisible(),true);
+      await checkHint(page);
       const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));assert.equal(record.unknown,true);assert.equal(record.submitted,original);assert.equal(record.noticeDismissed,true);
       for(let reload=0;reload<2;reload++){
         await page.reload();
@@ -53,7 +61,7 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
       await page.reload();
       await page.getByRole('button',{name:'Close notice',exact:true}).click();
       assert.equal(await page.locator('.existing-chat-recovery').count(),0);
-      assert.equal(await page.locator('.existing-recovery-status[role="status"]').isVisible(),true);
+      await checkHint(page);
       await page.locator('#prompt-input').fill('Newer draft after closing');
       for(let reload=0;reload<2;reload++){
         await page.reload();
@@ -64,6 +72,24 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
       const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:1')));
       assert.equal(record.unknown,true);assert.equal(record.submitted,'Original interrupted request');
       await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
+      assert.equal(posts,1);
+      const originalUrl=page.url();
+      const link=await checkHint(page);
+      for(const width of [1280,390,320]){
+        await page.setViewportSize({width,height:800});
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+        await checkHint(page);
+      }
+      await link.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      assert.equal(await link.evaluate(anchor=>anchor===document.activeElement),true);
+      await Promise.all([page.waitForURL(base+'/'),page.keyboard.press('Enter')]);
+      assert.equal(await page.locator('#conversation-id').inputValue(),'');
+      await page.goto(originalUrl);
+      await checkHint(page);
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Newer draft after closing');
       assert.equal(posts,1);
     } finally {release();}
   });
@@ -111,7 +137,9 @@ require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
     await page.getByRole('button',{name:'Close notice',exact:true}).click();
     assert.equal(await page.locator('.existing-chat-recovery').count(),0);
     assert.equal(await page.locator('#send-button').isDisabled(),true);
-    assert.match(await page.locator('.existing-recovery-status').textContent(),/storage is unavailable/);
+    const hint=page.locator('.existing-recovery-status');
+    assert.equal(await hint.textContent(),'Sending paused. Browser storage is unavailable; copy your draft before reloading.');
+    assert.equal(await hint.getByRole('link').count(),0);
     assert.equal(await page.locator('#prompt-input').inputValue(),'Independent newer draft');
   });
   await scenario('other account and conversation records do not control this notice',async page=>{

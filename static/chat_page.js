@@ -2689,9 +2689,14 @@ if (
         const hint = form.querySelector(".composer-hint");
         hint.classList.add("existing-recovery-status");
         hint.setAttribute("role", "status");
-        hint.textContent = storageFailed
-            ? "Sending paused. Browser storage is unavailable; copy your draft before reloading."
-            : "Previous message status unconfirmed; sending paused.";
+        if (storageFailed) {
+            hint.textContent = "Sending paused. Browser storage is unavailable; copy your draft before reloading.";
+            return;
+        }
+        const link = document.createElement("a");
+        link.href = "/new-chat";
+        link.textContent = "start a new chat";
+        hint.replaceChildren("Previous send unconfirmed. Refresh to review, or ", link, ".");
     }
 
     function showRecovery() {
