@@ -40,9 +40,9 @@ async function open(v='memory',project=null){
  if(window.tarvxTourActive||document.querySelector('dialog[open]'))return;
  returnFocus=document.activeElement;window.tarvxTools?.close(false);
  if(document.body.classList.contains('sidebar-open'))$('sidebar-close')?.click();
- view=project?'projects':(v==='files'?'files':'memory');selectedProject=project;hideEditors();['projects','memory','files'].forEach(id=>$('workspace-'+id).hidden=true);$('workspace-title').textContent=project?'Project details':'Memory';dialog.dataset.projectId=project||'';dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
+ view=project?'projects':(v==='files'?'files':'memory');selectedProject=project;hideEditors();['projects','memory','files'].forEach(id=>$('workspace-'+id).hidden=true);$('workspace-title').textContent=project?'Project details':'Memory';$('workspace-project-label').hidden=!project;dialog.dataset.projectId=project||'';dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
  $('workspace-run-slot').append($('tools-run-indicator'));layout();$('workspace-close').focus({preventScroll:true});
- if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Your memory is scoped. Dropbox files stay private unless granted once.');await loadOverview();if(project){if(!overview.projects.some(p=>p.id===project))throw Object.assign(Error('Project unavailable. Refresh and choose an owned project.'),{status:404});selectedProject=project;}await render();
+ if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Loading workspace…');await loadOverview();if(project){if(!overview.projects.some(p=>p.id===project))throw Object.assign(Error('Project unavailable. Refresh and choose an owned project.'),{status:404});selectedProject=project;}await render();say('');
 }
 window.addEventListener('resize',layout);
 new MutationObserver(()=>{if(!dialog.hidden&&(window.tarvxTourActive||document.querySelector('dialog[open]')))closePanel(false);}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
@@ -61,7 +61,6 @@ async function loadOverview(){
  const result=await api('/workspace/action',{action:'overview',...(context?{cid:context}:{})},false,controller.signal);
  if(context!==cid()){overviewPending=null;return loadOverview();}
  overview=result;
- $('workspace-effective').textContent='AI memory: '+(cid()?'this chat + '+(overview.projects.find(p=>p.id===overview.project_id)?.name||'no project'):'no saved conversation selected')+'. Files are never automatic.';
  window.tarvxSidebarProjects?.update(overview);window.tarvxProjectOrganization?.update(overview);if(!uncertain)window.tarvxProjectOrganization?.recovered();
  }catch(error){window.tarvxSidebarProjects?.notice('Projects could not be refreshed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Projects could not be refreshed. Existing chats remain available.');throw error;}
  })();
@@ -73,10 +72,15 @@ function editMemory(scope,entry=null){
  $('workspace-memory-heading').textContent=scope.project_id?'Project memory entry':'Current chat memory entry';$('workspace-memory-title').value=entry?.title||'';$('workspace-memory-content').value=entry?.content||'';$('workspace-memory-editor').hidden=false;$('workspace-memory-title').focus();
 }
 function editUpload(project){uploadPlan=project;const target=project?$('workspace-project-file-list').parentElement:$('workspace-files');target.append($('workspace-upload-editor'));$('workspace-upload-heading').textContent=project?'Upload to selected Project Dropbox':'Upload to Common Dropbox';$('workspace-upload-editor').hidden=false;$('workspace-upload').focus();}
+function hasMemorySource(value){
+ if(typeof value==='string')return value.trim().length>0;
+ if(value&&typeof value==='object')return Object.values(value).some(hasMemorySource);
+ return value!==null&&value!==undefined;
+}
 async function memories(target,scope){
  target.replaceChildren();if(!scope.cid&&!scope.project_id){empty(target,'Open or start a saved conversation to manage its private chat memory.');return;}
  const data=await action({action:'memories',...scope});if(!data.entries.length)empty(target,'No memories yet. Add only the context you want AI to use in this scope.');
- data.entries.forEach(m=>{const box=item(m.title,m.content);const details=document.createElement('small');details.textContent='Source: '+JSON.stringify(m.source||{});box.append(details,btn('Edit',()=>editMemory(scope,m)),btn('Delete',async()=>{if(!confirm('Delete this scoped memory entry?'))return;await action({action:'memory_delete',...scope,id:m.id});await render();say('Memory deleted.');}));target.append(box);});
+ data.entries.forEach(m=>{const box=item(m.title,m.content);if(hasMemorySource(m.source)){const details=document.createElement('small');details.textContent='Source: '+JSON.stringify(m.source);box.append(details);}box.append(btn('Edit',()=>editMemory(scope,m)),btn('Delete',async()=>{if(!confirm('Delete this scoped memory entry?'))return;await action({action:'memory_delete',...scope,id:m.id});await render();say('Memory deleted.');}));target.append(box);});
 }
 let openFileMenu=null;
 function closeFileMenu(focus=false){if(!openFileMenu)return;const current=openFileMenu;openFileMenu=null;current.panel.hidden=true;current.button.setAttribute('aria-expanded','false');if((focus||current.panel.contains(document.activeElement))&&current.button.isConnected)current.button.focus({preventScroll:true});}
@@ -135,8 +139,6 @@ async function render(){
  $('workspace-chat-memory-add').disabled=!cid();
  const project=overview.projects.find(p=>p.id===pid());
  $('workspace-title').textContent=view==='projects'?(project?.name||'Project unavailable'):'Memory';
- dialog.querySelector('.workspace-eyebrow').textContent=view==='projects'?'PROJECT DETAILS':'YOUR MEMORY';
- $('workspace-effective').hidden=view==='projects';
  if(view==='projects'){
  $('workspace-project-empty').hidden=!!project;$('workspace-project-content').hidden=!project;
  if(!project)return;
