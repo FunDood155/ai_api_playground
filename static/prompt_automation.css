@@ -177,3 +177,7 @@
 #auto-repeat-source { margin:6px 0; }
 #tools-prompt-scope { width:100%; background:var(--input-bg, var(--panel-raised)); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px; }
 #auto-repeat-scope button:focus-visible, #tools-prompt-scope:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+#tools-sidebar .shortcut-section { border-top:1px solid var(--border); padding-top:10px; margin:12px 0 4px; font-size:11px; text-transform:uppercase; color:var(--muted); }
+#tools-sidebar .keyboard-shortcuts-list { margin:0; }
+#tools-sidebar .keyboard-shortcuts-list > div { display:grid; grid-template-columns:minmax(0,1fr) auto; margin:0; padding:4px 0; border:0; }

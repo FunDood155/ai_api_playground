@@ -203,7 +203,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 elif mode=='missing':fake_speech.configured=False
                 elif mode=='delay':speech_release.clear();speech_waiting.clear()
                 elif mode=='medium':db.records['messages'][1]['content']='A spoken sentence. '*22
-                elif mode=='long':db.records['messages'][1]['content']='x'*1201
+                elif mode=='long':db.records['messages'][1]['content']='x'*3001
                 elif mode=='mixed':db.records['messages'][1]['content']='Hello வணக்கம்'
             return jsonify(calls=len(speech_calls),waiting=speech_waiting.is_set(),chunks=speech_calls)
 

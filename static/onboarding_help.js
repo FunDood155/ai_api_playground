@@ -56,12 +56,14 @@
         button.addEventListener("click", () => showSection(button));
     }
 
-    launcher.addEventListener("click", () => {
+    function openHelp(resetSection = false) {
         if (document.querySelector("dialog[open]")) return;
         closeAccountMenu();
-        showSection(sections[0]);
+        if (resetSection) showSection(sections[0]);
         dialog.showModal();
-    });
+    }
+    window.tarvxHelp = {open: openHelp};
+    launcher.addEventListener("click", () => openHelp(true));
 
     dialog.addEventListener("close", () => {
         const target = sidebar.inert ? document.getElementById("sidebar-toggle") : account;

@@ -429,28 +429,38 @@
                 </div>
             </details>
 <details id="keyboard-shortcuts-guide"><summary id="keyboard-shortcuts-launcher">Keyboard Shortcuts</summary>
-    <p id="keyboard-shortcuts-description">
-        Hold <kbd>Alt</kbd> and press the listed key. Shortcuts also work while typing.
-        Browser shortcuts or keyboard layouts may take priority.
-    </p>
+    <p id="keyboard-shortcuts-description">Hold Alt and press the listed key.</p>
+    <h3 class="shortcut-section">Chat &amp; Navigation</h3>
     <dl class="keyboard-shortcuts-list">
         <div><dt>New chat</dt><dd><kbd>Alt</kbd> + <kbd>N</kbd></dd></div>
         <div><dt>Conversation search</dt><dd><kbd>Alt</kbd> + <kbd>A</kbd></dd></div>
         <div><dt>Focus composer</dt><dd><kbd>Alt</kbd> + <kbd>M</kbd></dd></div>
         <div><dt>Toggle sidebar</dt><dd><kbd>Alt</kbd> + <kbd>Q</kbd></dd></div>
         <div><dt>Jump to latest</dt><dd><kbd>Alt</kbd> + <kbd>L</kbd></dd></div>
-        <div><dt>Open this guide</dt><dd><kbd>Alt</kbd> + <kbd>/</kbd> or Tools → Keyboard Shortcuts</dd></div>
-        <div><dt>Conversation export</dt><dd><kbd>Alt</kbd> + <kbd>X</kbd></dd></div>
-        <div><dt>Model selection</dt><dd><kbd>Alt</kbd> + <kbd>P</kbd></dd></div>
-        <div><dt>Fallback settings</dt><dd><kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
-        <div><dt>Dashboard</dt><dd><kbd>Alt</kbd> + <kbd>U</kbd></dd></div>
-        <div><dt>Next / previous conversation</dt><dd><kbd>Alt</kbd> + <kbd>J</kbd> / <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
-        <div><dt>Close Tools</dt><dd><kbd>Esc</kbd></dd></div>
+        <div><dt>Next conversation</dt><dd><kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
+        <div><dt>Previous conversation</dt><dd><kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
     </dl>
-    <p class="keyboard-shortcuts-existing">
-        <strong>Already available in the composer</strong><br>
-        <kbd>Enter</kbd> sends · <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line
-    </p>
+    <h3 class="shortcut-section">Tools &amp; Productivity</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Toggle Tools</dt><dd><kbd>Alt</kbd> + <kbd>T</kbd></dd></div>
+        <div><dt>Memory &amp; Projects</dt><dd><kbd>Alt</kbd> + <kbd>G</kbd></dd></div>
+        <div><dt>Settings</dt><dd><kbd>Alt</kbd> + <kbd>S</kbd></dd></div>
+        <div><dt>Help &amp; About</dt><dd><kbd>Alt</kbd> + <kbd>H</kbd></dd></div>
+        <div><dt>Open this guide</dt><dd><kbd>Alt</kbd> + <kbd>/</kbd></dd></div>
+        <div><dt>Export Conversation</dt><dd><kbd>Alt</kbd> + <kbd>X</kbd></dd></div>
+        <div><dt>Model Selection</dt><dd><kbd>Alt</kbd> + <kbd>P</kbd></dd></div>
+        <div><dt>Models &amp; Fallback settings</dt><dd><kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
+    </dl>
+    <h3 class="shortcut-section">Account &amp; Dashboard</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Dashboard</dt><dd><kbd>Alt</kbd> + <kbd>U</kbd></dd></div>
+    </dl>
+    <h3 class="shortcut-section">General Controls</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Close Tools</dt><dd><kbd>Esc</kbd></dd></div>
+        <div><dt>Send</dt><dd><kbd>Enter</kbd></dd></div>
+        <div><dt>Add a new line</dt><dd><kbd>Shift</kbd> + <kbd>Enter</kbd></dd></div>
+    </dl>
 </details>
     </aside>
     <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
@@ -808,7 +818,7 @@
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
                         </button>
                     </div>
-                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
+                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0:00 / 1:00</output>
                     <span id="voice-status" class="voice-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
                 </section>
 
