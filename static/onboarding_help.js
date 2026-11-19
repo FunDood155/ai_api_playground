@@ -49,7 +49,7 @@
             button.setAttribute("aria-pressed", String(selected));
             document.getElementById(button.getAttribute("aria-controls")).hidden = !selected;
         }
-        content.scrollTop = 0;
+        content.scrollTo({ top: 0, behavior: "instant" });
     }
 
     for (const button of sections) {
@@ -59,8 +59,8 @@
     launcher.addEventListener("click", () => {
         if (document.querySelector("dialog[open]")) return;
         closeAccountMenu();
-        showSection(sections[0]);
         dialog.showModal();
+        showSection(sections[0]);
     });
 
     dialog.addEventListener("close", () => {

@@ -2539,12 +2539,13 @@ html[data-theme] .jump-to-latest:focus-visible {
 .help-about-sections { padding-top: 0; border-bottom: 1px solid var(--border); }
 .help-about-dialog button { padding: 6px 11px; }
 .help-about-dialog button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.help-about-content { overflow: auto; overscroll-behavior: contain; padding: 14px 16px 18px; line-height: 1.55; }
+.help-about-content { overflow: auto; overflow-anchor: none; overscroll-behavior: contain; padding: 14px 16px 18px; line-height: 1.55; }
 .help-about-content:focus-visible { outline-offset: -2px; }
 .help-about-content h3 { margin: 14px 0 3px; font-size: 14px; }
 .help-about-content h3:first-child { margin-top: 0; }
-.help-about-content :is(p, ol) { margin: 0; color: var(--muted); }
-.help-about-content ol { padding-inline-start: 22px; }
+.help-about-content p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.help-topic { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
+.help-about-content .about-lead { margin-top: 8px; color: var(--text); font-weight: 600; }
 .help-about-content p + p { margin-top: 10px; }
 .help-about-content a { color: var(--text); text-decoration: underline; }
 #about-title { display: flex; align-items: center; gap: 8px; }
