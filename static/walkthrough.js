@@ -10,10 +10,25 @@
     const actions = document.getElementById("walkthrough-actions");
     const errorText = document.getElementById("walkthrough-error");
     const feedback = document.getElementById("walkthrough-feedback");
-    const sidebar = document.getElementById("conversation-sidebar");
-    const toggle = document.getElementById("sidebar-toggle");
-    const scrollList = document.querySelector(".conversation-list");
-    const steps = (window.tarvxTourSteps || []).filter(step => step && step.title && step.text && step.target);
+    const counter = document.getElementById("walkthrough-counter");
+    const meter = document.getElementById("walkthrough-meter");
+    const preview = document.getElementById("walkthrough-preview");
+    const copy = card.querySelector(".walkthrough-copy");
+    const demo = document.getElementById("walkthrough-demo");
+    const toolsHost = document.getElementById("walkthrough-tools");
+    const sectionIds = {
+        models: "fallback-settings",
+        quick: "tools-quick-section",
+        repeat: "tools-auto-section",
+        exports: "export-menu",
+        shortcuts: "keyboard-shortcuts-guide"
+    };
+    const controls = new Set();
+    const restore = [];
+    const summaryActions = new Map();
+    let cancelDemo;
+    const steps = window.tarvxTourSteps || [];
+    meter.replaceChildren(...steps.map(() => document.createElement("li")));
     const launch = document.getElementById("guided-tour-launcher");
     const parameters = new URLSearchParams(location.search);
     const manual = parameters.get("tour") === "1";
@@ -24,7 +39,6 @@
     let mode = null;
     let previousMode = null;
     let index = 0;
-    let original = null;
     let invoker = null;
     let working = false;
     let warning = "";
@@ -33,193 +47,206 @@
     let controller = null;
     let departed = false;
 
-    const search = document.getElementById("conversation-search");
-    const composer = document.getElementById("prompt-input");
-    const model = document.getElementById("model-selector");
-    const fallback = document.getElementById("fallback-settings");
-    const fallbackToggle = document.getElementById("tools-toggle");
-    const account = document.getElementById("account-trigger");
-    const menu = document.getElementById("account-menu");
-    const accessState = new Map();
-    let stepState = null;
-    let stepIndex = -1;
-    let adjustingLayout = false;
-    const interactionTargets = {
-        scroll: () => [scrollList],
-        "new-chat": () => [document.querySelector(".new-chat")],
-        search: () => [search],
-        composer: () => [composer, document.getElementById("send-button")],
-        model: () => [model],
-        tools: () => [fallbackToggle],
-        fallback: () => [fallbackToggle, ...fallback.querySelectorAll("select")],
-        account: () => [account]
-    };
-    function interaction() { return steps[index]?.interaction; }
-    function targets() { return (interactionTargets[interaction()]?.() || []).filter(Boolean); }
-    function readRegions() {
-        if (interaction() === "scroll" || interaction() === "search") return [scrollList];
-        if (interaction() === "fallback" && fallback.open) return [fallback];
-        if (interaction() === "account" && !menu.hidden) return [menu];
-        return [];
+    function block(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
     }
-    function rememberAccess(node) {
-        if (!accessState.has(node)) accessState.set(node, {
-            inert: node.inert, tabindex: node.getAttribute("tabindex"), disabled: node.getAttribute("aria-disabled"),
-            label: node.getAttribute("aria-label"), role: node.getAttribute("role")
-        });
+
+    function permitted(target) {
+        const control = target instanceof Element && target.closest("button, input, select, summary, option");
+        return controls.has(control?.closest("select") || control);
     }
-    function restoreAttribute(node, name, value) {
-        if (value === null) node.removeAttribute(name);
-        else node.setAttribute(name, value);
-    }
-    function clearAccess() {
-        for (const [node, saved] of accessState) {
-            node.inert = saved.inert;
-            restoreAttribute(node, "tabindex", saved.tabindex);
-            restoreAttribute(node, "aria-disabled", saved.disabled);
-            restoreAttribute(node, "aria-label", saved.label);
-            restoreAttribute(node, "role", saved.role);
-        }
-        accessState.clear();
-    }
-    function updateAccess() {
-        clearAccess();
-        if (mode !== "step") return;
-        const active = targets();
-        const regions = readRegions();
-        const keep = [dialog, ...active, ...regions];
-        function protect(node) {
-            if (node === dialog || active.includes(node)) {
-                if (node === scrollList) {
-                    rememberAccess(node);node.tabIndex = 0;
-                    node.setAttribute("role", "region");node.setAttribute("aria-label", "Conversation list — tour preview");
-                }
-                if (node !== scrollList) return;
-            }
-            if (regions.includes(node)) {
-                for (const control of node.querySelectorAll('a, button, input, select, textarea, [tabindex]')) {
-                    if (active.includes(control)) continue;
-                    rememberAccess(control);control.tabIndex = -1;control.setAttribute("aria-disabled", "true");
-                }
+
+    // The app stays outside a native modal. Even the live drawer's business
+    // controls are inert. Use object identity for the remaining exact controls.
+    const interactions = ["click", "change", "input", "pointerdown", "pointerup", "mousedown", "mouseup"];
+    for (const name of interactions) {
+        window.addEventListener(name, event => {
+            if (!mode) return;
+            if (name === "click" && summaryActions.has(event.target.closest?.("summary"))) {
+                block(event);
+                if (!working) summaryActions.get(event.target.closest("summary"))();
                 return;
             }
-            if (keep.some(target => node.contains(target))) {
-                Array.from(node.children).forEach(protect);
-            } else {
-                rememberAccess(node);node.inert = true;
-            }
-        }
-        Array.from(document.body.children).forEach(protect);
-    }
-    function cleanStep() {
-        clearAccess();
-        if (!stepState) return;
-        if (stepState.kind === "search") {
-            scrollList.classList.remove("tour-search-results");
-            search.value = stepState.query;
-            searchRole = stepState.role;
-            updateSearchRoleButtons();
-            updateConversationSearch(true);
-            scrollList.scrollTop = stepState.scroll;
-        }
-        if (stepState.kind === "model") model.value = stepState.model;
-        if (stepState.kind === "fallback") {
-            fallback.querySelectorAll("select").forEach((select, number) => { select.value = stepState.values[number]; });
-            setFallbackControls();
-            setFallbackPanelOpen(stepState.open);
-            if(!stepState.open)window.tarvxTools?.close(false);
-            fallback.classList.remove("tour-inspection-panel");
-            scheduleComposerAlignment();
-        }
-        if (stepState.kind === "account") {
-            menu.hidden = stepState.hidden;
-            account.setAttribute("aria-expanded", String(!stepState.hidden));
-        }
-        stepState = null;stepIndex = -1;
-    }
-    function prepareStep() {
-        if (stepIndex !== index) {
-            cleanStep();
-            stepIndex = index;
-            stepState = {kind: interaction()};
-            if (interaction() === "search") {
-                Object.assign(stepState, {query:search.value, role:searchRole, scroll:scrollList.scrollTop});
-                scrollList.classList.add("tour-search-results");
-            }
-            if (interaction() === "model") stepState.model = model.value;
-            if (interaction() === "fallback") {
-                Object.assign(stepState, {values:Array.from(fallback.querySelectorAll("select"), select => select.value), open:fallback.open});
-                fallback.classList.add("tour-inspection-panel");
-            }
-            if (interaction() === "account") stepState.hidden = menu.hidden;
-        }
-    }
-    function block(event) { event.preventDefault();event.stopImmediatePropagation(); }
-    function onTarget(node) { return targets().some(target => target === node || target.contains(node)); }
-    function visible(node) {
-        return node.getClientRects().length && !node.closest('[hidden], [inert]') && !node.matches(':disabled');
-    }
-    function focusTargets() {
-        return [...targets(), ...actions.querySelectorAll("button")].filter(visible);
-    }
-    function guardClick(event) {
-        if (!mode || adjustingLayout || card.contains(event.target)) return;
-        if (mode !== "step" || working || !onTarget(event.target)) { block(event);return; }
-        const kind = interaction();
-        if(kind === "tools"){block(event);errorText.textContent="Models & Fallback is in Tools. Close this preview to review and save global settings.";}
-        if (kind === "scroll") { block(event);scrollList.focus({preventScroll:true}); }
-        if (kind === "new-chat" || (kind === "composer" && event.target.closest("#send-button"))) {
-            block(event);errorText.textContent = warning || "Tour preview only. Your draft is kept and chat actions resume when you leave the tour.";
-        }
-        if (kind === "fallback" && fallbackToggle.contains(event.target)) {
-            block(event);setFallbackPanelOpen(!fallback.open);schedulePosition();
-        }
-        if (kind === "account") schedulePosition();
-    }
-    window.addEventListener("click", guardClick, true);
-    window.addEventListener("submit", event => { if (mode) block(event); }, true);
-    for (const name of ["pointerdown", "pointerup", "mousedown", "mouseup"]) {
-        window.addEventListener(name, event => {
-            if (!mode || adjustingLayout || card.contains(event.target)) return;
-            if (mode !== "step" || working || !onTarget(event.target)) block(event);
+            const scrolling = /^(pointer|mouse)/.test(name) &&
+                (event.target === copy || event.target === toolsHost.firstElementChild);
+            if (working || (!scrolling && !permitted(event.target))) block(event);
         }, true);
+    }
+    for (const name of ["submit", "reset", "auxclick", "contextmenu", "dragstart", "dragover", "drop"]) {
+        window.addEventListener(name, event => { if (mode) block(event); }, true);
     }
     for (const name of ["wheel", "touchstart", "touchmove"]) {
         window.addEventListener(name, event => {
-            if (!mode || card.contains(event.target)) return;
-            const scrollable = mode === "step" && [...targets(), ...readRegions()].some(node => node.contains(event.target));
-            if (!scrollable || working) block(event);
+            if (mode && !copy.contains(event.target) && !toolsHost.contains(event.target) && !permitted(event.target)) block(event);
         }, {capture:true, passive:false});
     }
-    for (const name of ["auxclick", "dragstart", "contextmenu"]) {
-        window.addEventListener(name, event => {
-            if (mode && !card.contains(event.target) && !event.target.matches("input, textarea")) block(event);
-        }, true);
-    }
-    for (const name of ["input", "change"]) {
-        window.addEventListener(name, event => {
-            if (!mode || adjustingLayout || card.contains(event.target)) return;
-            if (mode !== "step" || working || !onTarget(event.target)) { block(event);return; }
-            if (interaction() === "model" || interaction() === "fallback") {
-                block(event);
-                if (interaction() === "fallback") setFallbackControls();
-                schedulePosition();
-            }
-        }, true);
+    for (const name of [...interactions, "keydown", "keyup", "wheel", "touchstart", "touchmove"]) {
+        dialog.addEventListener(name, event => event.stopPropagation());
     }
     window.addEventListener("focusin", event => {
-        if (mode === "step" && !adjustingLayout && !card.contains(event.target) && !targets().includes(event.target)) {
-            event.stopImmediatePropagation();card.focus({preventScroll:true});
-        } else if (mode === "step") schedulePosition();
+        if (mode && dialog.open && event.target !== card && event.target !== copy &&
+            event.target !== toolsHost.firstElementChild && !permitted(event.target)) {
+            event.stopImmediatePropagation();
+            card.focus({preventScroll:true});
+        }
     }, true);
-    const changes = new MutationObserver(schedulePosition);
-    changes.observe(document.querySelector(".container"), {childList:true, subtree:true});
+
+    function register(root) {
+        root.querySelectorAll("button, input, select").forEach(node => controls.add(node));
+    }
+    function clearStep() {
+        while (restore.length) restore.pop()();
+        demo.replaceChildren();
+        cancelDemo = undefined;
+        controls.clear();
+        summaryActions.clear();
+        dialog.classList.remove("has-tools");
+    }
+    function reveal(stage) {
+        if (!stage?.reveal) return;
+        const sidebar = document.getElementById("conversation-sidebar");
+        if (!sidebar) return;
+        const menu = document.getElementById("account-menu");
+        const scroll = sidebar.querySelector(".conversation-list");
+        const saved = {sidebar:sidebar.scrollTop, list:scroll?.scrollTop, menu:menu?.hidden};
+        sidebar.classList.add("walkthrough-reveal-sidebar");
+        if (stage.reveal === "account" && menu) menu.hidden = false;
+        restore.push(() => {
+            sidebar.classList.remove("walkthrough-reveal-sidebar");
+            if (menu) menu.hidden = saved.menu;
+            sidebar.scrollTop = saved.sidebar;
+            if (scroll) scroll.scrollTop = saved.list;
+        });
+    }
+
+    function previewTools(stage) {
+        if (window.tarvxTools?.canPreview?.() === false) return false;
+        const drawer = document.getElementById("tools-sidebar");
+        const sections = Object.entries(sectionIds).map(([kind,id]) => {
+            const node = document.getElementById(id);
+            return {kind, node, summary: node?.querySelector(":scope > summary")};
+        });
+        if (!drawer || sections.some(({node,summary}) => node?.parentElement !== drawer || !summary)) return false;
+
+        const position = document.createComment("Tools drawer position");
+        drawer.before(position);
+        const saved = {hidden:drawer.hidden, scroll:drawer.scrollTop, tabindex:drawer.getAttribute("tabindex")};
+        const sectionState = sections.map(({node}) => [node, node.open, node.hidden]);
+        const inert = new Map();
+        const preventInteraction = node => { inert.set(node,node.inert); node.inert = true; };
+        for (const child of drawer.children) {
+            const section = sections.find(section => section.node === child);
+            if (section) {
+                for (const part of child.children) if (part !== section.summary) preventInteraction(part);
+            } else preventInteraction(child);
+        }
+        toolsHost.append(drawer);
+        toolsHost.hidden = drawer.hidden = false;
+        drawer.tabIndex = 0;
+        dialog.classList.add("has-tools");
+        const panel = document.createElement("div");
+        panel.className = "walkthrough-tool-demo";
+        const allowed = stage.tools === "all" ? sections : sections.filter(s => s.kind === stage.tools);
+        function inspect(section, open) {
+            for (const item of sections) {
+                item.node.open = item === section && open;
+                item.node.classList.remove("walkthrough-show-models");
+            }
+            if (!open) { panel.remove(); return; }
+            panel.querySelectorAll("button, input, select").forEach(node => controls.delete(node));
+            panel.replaceChildren();
+            section.node.append(panel);
+            const note = document.createElement("p");
+            note.className = "walkthrough-tool-note";
+            note.textContent = "Preview — no changes saved";
+            panel.append(note);
+            window.tarvxWalkthroughPreview[section.kind]?.(panel);
+            if (section.kind === "models") {
+                const inspect = document.createElement("button");
+                inspect.type = "button";
+                inspect.textContent = "Show read-only model controls";
+                inspect.setAttribute("aria-expanded","false");
+                inspect.addEventListener("click", () => {
+                    const show = section.node.classList.toggle("walkthrough-show-models");
+                    inspect.setAttribute("aria-expanded", String(show));
+                    inspect.textContent = show ? "Hide read-only model controls" : "Show read-only model controls";
+                });
+                panel.append(inspect);
+            }
+            register(panel);
+        }
+        sections.forEach(section => {
+            section.node.hidden = !allowed.includes(section);
+            if (!section.node.hidden) {
+                controls.add(section.summary);
+                summaryActions.set(section.summary, () => inspect(section,!section.node.open));
+            }
+        });
+        inspect(allowed[0], true);
+        drawer.scrollTop = 0;
+        restore.push(() => {
+            panel.remove();
+            for (const [node,open,hidden] of sectionState) {
+                node.open = open; node.hidden = hidden;
+                node.classList.remove("walkthrough-show-models");
+            }
+            for (const [node,state] of inert) node.inert = state;
+            position.replaceWith(drawer);
+            drawer.hidden = saved.hidden;
+            drawer.scrollTop = saved.scroll;
+            if (saved.tabindex === null) drawer.removeAttribute("tabindex");
+            else drawer.setAttribute("tabindex", saved.tabindex);
+            toolsHost.hidden = true;
+        });
+        return true;
+    }
+
+    function renderDemo(stage) {
+        reveal(stage);
+        const reply = stage?.demo === "responses" && document.querySelector(stage.target);
+        if (reply) {
+            reply.classList.add("walkthrough-response-anchor");
+            restore.push(() => reply.classList.remove("walkthrough-response-anchor"));
+        }
+        const tools = stage?.tools && previewTools(stage);
+        const builder = window.tarvxWalkthroughPreview[stage?.demo];
+        const showCardDemo = builder && (!tools || stage.demo === "navigation");
+        preview.hidden = !(showCardDemo || (stage?.demo === "tools" && !tools));
+        if (showCardDemo) {
+            cancelDemo = builder(demo);
+            register(demo);
+        } else if (stage?.demo === "tools" && !tools) {
+            for (const [kind,label] of Object.entries({
+                models:"Models & Fallback", quick:"Quick Prompts", repeat:"Auto Repeat",
+                exports:"Export Conversation", shortcuts:"Keyboard Shortcuts"
+            })) {
+                const toggle = document.createElement("button");
+                toggle.type = "button";
+                toggle.textContent = label;
+                toggle.addEventListener("click", () => {
+                    body.querySelectorAll("button, input, select").forEach(node => controls.delete(node));
+                    body.replaceChildren();
+                    if (kind === "shortcuts") body.textContent = "Alt + / opens the guide. Alt + M focuses the composer.";
+                    else window.tarvxWalkthroughPreview[kind](body);
+                    register(body);
+                });
+                demo.append(toggle);
+            }
+            const body = document.createElement("div");
+            demo.append(body);
+            register(demo);
+        }
+    }
     const sizes = new ResizeObserver(schedulePosition);
-    [card, sidebar, scrollList, document.querySelector(".chat-main")].forEach(node => sizes.observe(node));
-    sidebar.addEventListener("transitionend", schedulePosition);
+    sizes.observe(card);
+    sizes.observe(document.querySelector(".container"));
 
     function busyChat() {
-        return isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
+        return window.tarvxAutomationActive || document.querySelector(
+                ".voice-input[data-phase]:not([data-phase=idle]):not([data-phase=preview]), #workspace-dialog:not([hidden])"
+            ) ||
+            isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || window.tarvxToolsModels?.state().dirty ||
             Boolean(document.querySelector('.exchange-editor, .recovery-notice, .regeneration-status:not([hidden])')) ||
             window.tarvxConversationSendGuard?.blocked(conversationIdInput.value);
     }
@@ -240,7 +267,7 @@
                 ...(action ? {body: JSON.stringify({action})} : {})
             });
             const data = await response.json();
-            if (!response.ok) {
+            if (!response.ok || typeof data?.ready !== "boolean" || ![null, "pending", "started", "skipped", "completed"].includes(data.status)) {
                 const error = Error("Tour progress could not be confirmed.");
                 error.status = response.status;
                 throw error;
@@ -272,49 +299,21 @@
             actions.querySelectorAll("button").forEach(button => { button.disabled = false; });
         }
     }
-    function rememberLayout() {
-        original = {
-            open: document.body.classList.contains("sidebar-open"),
-            collapsed: document.body.classList.contains("sidebar-collapsed"),
-            scroll: scrollList?.scrollTop || 0,
-            menuHidden: menu.hidden,
-            x: window.scrollX, y: window.scrollY
-        };
-    }
-    function showSidebar(wanted) {
-        const mobile = matchMedia("(max-width: 700px)").matches;
-        const open = mobile ? document.body.classList.contains("sidebar-open") : !document.body.classList.contains("sidebar-collapsed");
-        const desired = wanted || (!mobile && !original.collapsed);
-        if (open !== desired) {
-            adjustingLayout = true;
-            try { toggle.click(); } finally { adjustingLayout = false; }
-        }
-    }
     function stop() {
+        clearStep();
         mode = null;
-        cleanStep();
         window.tarvxTourActive = false;
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         if (dialog.open) dialog.close();
         spotlight.hidden = true;
-        if (original) {
-            document.body.classList.toggle("sidebar-open", original.open);
-            document.body.classList.toggle("sidebar-collapsed", original.collapsed);
-            updateSidebarState();
-            menu.hidden = original.menuHidden;
-            account.setAttribute("aria-expanded", String(!original.menuHidden));
-            if (scrollList) scrollList.scrollTop = original.scroll;
-            window.scrollTo(original.x, original.y);
-        }
-        if (!departed) {
+        if (!departed && !document.hidden) {
             const visible = invoker?.isConnected && invoker.getClientRects().length &&
-                invoker.matches('button, a[href], input, select, textarea, [tabindex]') &&
+                invoker.matches('button, a[href], input, select, textarea, summary, [tabindex]') &&
                 !invoker.matches(':disabled') && !invoker.closest('dialog:not([open]), [inert]');
             (visible ? invoker : document.getElementById("prompt-input")).focus({preventScroll: true});
             notify(warning);
         }
-        original = null;
     }
     function button(label, action, primary = false) {
         const node = document.createElement("button");
@@ -323,90 +322,59 @@
         if (primary) node.dataset.primary = "";
         node.addEventListener("click", () => { if (!working) action(); });
         actions.append(node);
+        controls.add(node);
         return node;
     }
-    function center() {
-        const width = visualViewport?.width || innerWidth;
-        const height = visualViewport?.height || innerHeight;
-        card.style.left = Math.max(12, (width - card.offsetWidth) / 2) + "px";
-        card.style.top = Math.max(12, (height - card.offsetHeight) / 2) + "px";
-    }
     function position() {
-        if (!mode) return;
-        card.style.maxHeight = "";
-        if (mode !== "step") { center(); return; }
-        clearAccess();
-        showSidebar(!!steps[index].sidebar);
-        updateAccess();
-        const target = document.querySelector(steps[index].target);
-        const visible = target && target.getClientRects().length && !target.closest('[hidden], [inert]') &&
-            getComputedStyle(target).visibility !== "hidden";
-        if (!visible) {
-            spotlight.hidden = true;
-            dialog.style.background = "rgb(0 0 0 / .65)";
-            text.textContent = steps[index].text + " This control isn't visible in the current layout.";
-            center();
-            return;
+        if (!dialog.open) return;
+        const width = document.documentElement.clientWidth;
+        const height = innerHeight;
+        const stage = mode === "step" ? steps[index] : null;
+        const target = stage?.target ? document.querySelector(stage.target) : null;
+        const rect = target && target.getClientRects().length && !target.closest("[hidden]") &&
+            getComputedStyle(target).visibility === "visible" ? target.getBoundingClientRect() : null;
+        const clamp = (value, max) => Math.max(12, Math.min(max - 12, value));
+        const cardWidth = card.offsetWidth;
+        let point = null;
+        if (rect && rect.left >= 0 && rect.top >= 0 && rect.right <= width && rect.bottom <= height) {
+            // Require space around the entire control. If the viewport cannot fit
+            // both, use the same centered preview we use for missing controls.
+            const h = card.offsetHeight;
+            const x = clamp(rect.left, width - cardWidth);
+            const y = clamp((rect.top + rect.bottom - h) / 2, height - h);
+            const gap = 14;
+            if (rect.top - gap - h >= 12) point = [x, rect.top - gap - h];
+            else if (rect.bottom + gap + h <= height - 12) point = [x, rect.bottom + gap];
+            else if (rect.right + gap + cardWidth <= width - 12) point = [rect.right + gap, y];
+            else if (rect.left - gap - cardWidth >= 12) point = [rect.left - gap - cardWidth, y];
         }
-        dialog.style.background = "";
-        text.textContent = steps[index].text;
-        let rect = target.getBoundingClientRect();
-        if (interaction() === "search") {
-            // Reveal only the visible result content, including async previews or
-            // empty-state feedback. The list keeps its own clipped scrolling area.
-            const listBox = scrollList.getBoundingClientRect();
-            let bottom = listBox.top;
-            for (const result of scrollList.querySelectorAll(".conversation-item, #search-empty, .conversation-list-note")) {
-                if (result.closest("[hidden]") || !result.getClientRects().length) continue;
-                const box = result.getBoundingClientRect();
-                if (box.bottom > listBox.top && box.top < listBox.bottom) bottom = Math.max(bottom, Math.min(box.bottom, listBox.bottom));
-            }
-            if (bottom > listBox.top) rect = {
-                left:Math.min(rect.left, listBox.left), right:Math.max(rect.right, listBox.right),
-                top:rect.top, bottom:Math.max(rect.bottom, bottom)
-            };
+        if (dialog.classList.contains("has-tools")) {
+            const drawer = toolsHost.firstElementChild.getBoundingClientRect();
+            if (width < 830 || height < 400) point = null;
+            else if (rect && stage.demo !== "tools" && rect.right < drawer.left && rect.top >= 0 && rect.bottom <= height) {
+                point = [12, 12];
+                const h = card.offsetHeight;
+                if (rect.top >= h + 26) point[1] = rect.top - h - 14;
+                else if (rect.bottom + h + 26 <= height) point[1] = rect.bottom + 14;
+                else point = null;
+            } else point = null;
         }
-        const exposedPanel = interaction() === "account" && !menu.hidden ? menu
-            : interaction() === "fallback" && fallback.open ? fallback : null;
-        if (exposedPanel) {
-            const box = exposedPanel.getBoundingClientRect();
-            rect = {left:Math.min(rect.left, box.left), right:Math.max(rect.right, box.right),
-                top:Math.min(rect.top, box.top), bottom:Math.max(rect.bottom, box.bottom)};
+        spotlight.hidden = !point;
+        dialog.classList.toggle("has-spotlight", Boolean(point));
+        if (point) {
+            Object.assign(spotlight.style, {
+                left: Math.max(0, rect.left - 4) + "px",
+                top: Math.max(0, rect.top - 4) + "px",
+                width: Math.min(width - rect.left, rect.width + 8) + "px",
+                height: Math.min(height - rect.top, rect.height + 8) + "px"
+            });
         }
-        const width = visualViewport?.width || innerWidth;
-        const height = visualViewport?.height || innerHeight;
-        const left = Math.max(2, rect.left - 4);
-        const top = Math.max(2, rect.top - 4);
-        spotlight.hidden = false;
-        Object.assign(spotlight.style, {left: left + "px", top: top + "px",
-            width: Math.max(0, Math.min(width - left - 2, rect.right - left + 4)) + "px",
-            height: Math.max(0, Math.min(height - top - 2, rect.bottom - top + 4)) + "px"});
-        let anchor = rect;
-        if (interaction() === "composer") anchor = composer.getBoundingClientRect();
-        if (interaction() === "fallback" && fallback.open) {
-            const field = targets().includes(document.activeElement) && document.activeElement.matches("select")
-                ? document.activeElement : fallback.querySelector("select");
-            anchor = field.getBoundingClientRect();
-        }
-        if (interaction() === "account" && height < 480) anchor = account.getBoundingClientRect();
-        const beside = rect.right + 12 + card.offsetWidth <= width - 12;
-        const available = Math.max(anchor.top - 24, height - anchor.bottom - 24);
-        if (!beside && available >= 120 && available < card.offsetHeight) card.style.maxHeight = available + "px";
-        if (!beside && available < 120 && interaction() === "composer" && !stepState.adjustedForSpace) {
-            stepState.adjustedForSpace = true;
-            composer.scrollIntoView({block:"start", behavior:"instant"});schedulePosition();return;
-        }
-        const below = anchor.bottom + 12;
-        const above = anchor.top - card.offsetHeight - 12;
-        const cardLeft = beside ? rect.right + 12 : anchor.left;
-        let cardTop = (anchor.top + anchor.bottom - card.offsetHeight) / 2;
-        if (!beside) {
-            cardTop = below + card.offsetHeight <= height - 12 ? below
-                : above >= 12 ? above : (height - card.offsetHeight) / 2;
-        }
-        if (interaction() === "scroll" && height < 480) cardTop = 12;
-        card.style.left = Math.max(12, Math.min(width - card.offsetWidth - 12, cardLeft)) + "px";
-        card.style.top = Math.max(12, Math.min(height - card.offsetHeight - 12, cardTop)) + "px";
+        const availableWidth = dialog.classList.contains("has-tools") && width >= 830 && height >= 400
+            ? toolsHost.firstElementChild.getBoundingClientRect().left : width;
+        const [left, top] = point || [clamp((availableWidth - cardWidth) / 2, availableWidth - cardWidth),
+            clamp((height - card.offsetHeight) / 2, height - card.offsetHeight)];
+        card.style.left = left + "px";
+        card.style.top = top + "px";
     }
     function schedulePosition() {
         if (!mode || frame !== null) return;
@@ -421,69 +389,63 @@
     async function begin() {
         if (working) return;
         await save("start");
-        if (departed) return;
+        if (departed || !mode) return;
         mode = "step";
         index = 0;
         render();
     }
     function render() {
-        clearAccess();
-        if (mode === "step") prepareStep();
-        // Native modality is reserved for invitation/confirmation. Active steps
-        // protect other branches with inert and a step-specific input policy.
-        if (dialog.open && (mode === "step") === dialog.matches(":modal")) dialog.close();
-        if (!dialog.open) {
-            if (mode === "step") dialog.show();
-            else dialog.showModal();
-        }
+        clearStep();
         dialog.dataset.mode = mode;
-        dialog.setAttribute("aria-modal", String(mode !== "step"));
-        dialog.style.background = "";
-        spotlight.hidden = true;
+        if (!dialog.open) dialog.showModal();
         actions.replaceChildren();
         errorText.textContent = warning;
-        progress.textContent = mode === "step" ? "Step " + (index + 1) + " of " + steps.length : "";
-        if (mode === "invite") {
-            title.textContent = "Welcome to TARVX";
-            text.textContent = "Would you like a guided tour of TARVX's features?";
-            button("Start Tour", begin, true);
-            button("Skip", confirmSkip);
-        } else if (mode === "confirm") {
-            title.textContent = "Skip the guided tour?";
-            text.textContent = "Proceed with Skip stops the automatic walkthrough for this account. You can reopen it any time from Help & About or Profile.";
-            button("Cancel", () => { mode = previousMode; render(); actions.lastElementChild.focus(); }, true);
-            button("Proceed with Skip", async () => { await save("skip"); stop(); });
-        } else {
-            title.textContent = steps[index].title;
-            text.textContent = steps[index].text;
+        const stage = mode === "step" ? steps[index] : null;
+        document.getElementById("walkthrough-brand").textContent = mode === "invite" ? "Welcome to TARVX" : "Discover TARVX";
+        counter.hidden = meter.hidden = !stage;
+        renderDemo(stage);
+        progress.textContent = stage ? "Step " + (index + 1) + " of " + steps.length : "";
+        if (stage) {
+            const padded = number => String(number).padStart(2, "0");
+            counter.textContent = padded(index + 1) + " / " + padded(steps.length);
+            Array.from(meter.children).forEach((segment, step) => { segment.dataset.reached = String(step <= index); });
+            title.textContent = stage.title;
+            text.textContent = stage.text;
             if (index > 0) button("Back", () => { index--; render(); });
             button(index === steps.length - 1 ? "Done" : "Next", async () => {
-                if (index === steps.length - 1) { await save("complete"); stop(); }
+                if (index === steps.length - 1) { if (!warning) await save("complete"); stop(); }
                 else { index++; render(); }
             }, true);
-            button("Skip", confirmSkip);
-            showSidebar(!!steps[index].sidebar);
-            const target = document.querySelector(steps[index].target);
-            const toReveal = interaction() === "composer" ? composer : target;
-            toReveal?.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+            button("Skip tour", confirmSkip);
+        } else if (mode === "invite") {
+            title.textContent = "Make AI work your way.";
+            text.textContent = "Discover smarter prompting, automation, memory and flexible AI models in one workspace. You can skip anytime and revisit the tour later.";
+            button("Explore TARVX", begin, true);
+            button("Skip for now", confirmSkip);
+        } else {
+            title.textContent = "Skip the guided tour?";
+            text.textContent = "Proceed with Skip stops the automatic walkthrough for this account. You can reopen it from Help & About or the Dashboard Profile.";
+            button("Cancel", () => { mode = previousMode; render(); actions.lastElementChild.focus(); }, true);
+            button("Proceed with Skip", async () => { if (!warning) await save("skip"); stop(); });
         }
+        copy.scrollTop = 0;
         position();
-        card.focus({preventScroll: true});
+        if (mode === "confirm") actions.firstElementChild.focus({preventScroll:true});
+        else card.focus({preventScroll:true});
     }
     async function open(manualLaunch) {
-        if (mode || !steps.length || busyChat() || document.querySelector("dialog[open]")) return;
+        if (mode || working || document.hidden || !steps.length || busyChat() || document.querySelector("dialog[open]")) return;
         if (!manualLaunch && (conversationIdInput.value || promptInput.value)) return;
         if (!manualLaunch) {
             try {
                 const latest = await status();
-                if (!latest.ready || latest.status !== "pending" || departed || busyChat() || promptInput.value) return;
+                if (!latest.ready || latest.status !== "pending" || departed || busyChat() || conversationIdInput.value || promptInput.value) return;
             } catch (_) { return; } // Invitation can wait; chat remains available.
         }
-        if (document.querySelector("dialog[open]") || departed) return;
+        if (mode || document.querySelector("dialog[open]") || document.hidden || departed) return;
         invoker = document.activeElement;
         automatic = !manualLaunch;
         warning = "";
-        rememberLayout();
         window.tarvxTourActive = true;
         if (manualLaunch) {
             // Reserve the launch during the Start write without rendering an invitation.
@@ -491,7 +453,6 @@
             await begin();
         } else {
             mode = "invite";
-            dialog.showModal();
             render();
         }
     }
@@ -505,39 +466,44 @@
             return;
         }
         document.getElementById("help-about-dialog").close();
-        if (conversationIdInput.value) location.assign("/?tour=1");
-        else open(true);
+        open(true);
     });
     window.addEventListener("keydown", event => {
         if (!mode || event.isComposing) return;
         if (event.key === "Escape") {
             block(event);
             if (working || event.repeat) return;
+            if (mode === "step" && cancelDemo?.()) return;
             if (mode === "confirm") { mode = previousMode; render(); }
             else confirmSkip();
             return;
         }
         if (event.altKey || ((event.ctrlKey || event.metaKey) && event.key === "Enter")) { block(event);return; }
-        if (mode !== "step") return;
         if (event.key === "Tab") {
             block(event);
-            const available = focusTargets();
+            const available = Array.from(dialog.querySelectorAll("button, input, select, summary, [tabindex]")).filter(node =>
+                node.getClientRects().length && !node.disabled && !node.closest("[inert]") &&
+                (permitted(node) || node === toolsHost.firstElementChild || (node === copy && copy.scrollHeight > copy.clientHeight)));
             const current = available.indexOf(document.activeElement);
             const next = event.shiftKey ? (current <= 0 ? available.length - 1 : current - 1) : (current + 1) % available.length;
-            (available[next] || card).focus({preventScroll:true});
+            (available[next] || card).focus();
             return;
         }
-        if (!card.contains(event.target) && (working || !targets().includes(event.target))) { block(event);return; }
-        if (event.key === "Enter" && (event.target === search || (event.target === composer && !event.shiftKey))) block(event);
+        if (!permitted(event.target) && event.target !== copy && event.target !== toolsHost.firstElementChild) block(event);
     }, true);
     dialog.addEventListener("cancel", event => { event.preventDefault(); if (mode !== "confirm") confirmSkip(); });
-    dialog.addEventListener("click", event => event.stopPropagation());
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", schedulePosition, true);
     visualViewport?.addEventListener("resize", schedulePosition);
+    new MutationObserver(schedulePosition).observe(document.querySelector(".container"), {childList:true, subtree:true});
     window.addEventListener("focus", async () => {
         if (mode !== "invite" || !automatic || working || controller) return;
         try { if ((await status()).status !== "pending" && mode === "invite" && !working) stop(); } catch (_) {}
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) return;
+        controller?.abort();
+        if (mode) stop();
     });
     window.addEventListener("pagehide", () => { departed = true; controller?.abort(); stop(); });
     window.addEventListener("pageshow", event => { if (event.persisted) { departed = false; stop(); } });

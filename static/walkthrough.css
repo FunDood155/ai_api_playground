@@ -1,34 +1,56 @@
 #walkthrough-dialog {
     position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
-    width: 100vw; height: 100dvh; max-width: none; max-height: none;
-    overflow: hidden; background: transparent; color: var(--text);
+    width: 100%; height: 100dvh; max-width: none; max-height: none;
+    overflow: hidden; background: var(--overlay); color: var(--text);
 }
 #walkthrough-dialog::backdrop { background: transparent; }
+#walkthrough-dialog.has-spotlight { background: transparent; }
 #walkthrough-spotlight {
-    position: fixed; pointer-events: none; border: 2px solid var(--accent);
-    border-radius: 10px; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .65);
-}
-#walkthrough-dialog[data-mode="invite"], #walkthrough-dialog[data-mode="confirm"] {
-    background: rgb(0 0 0 / .65);
+    box-sizing: border-box; position: fixed; pointer-events: none;
+    border: 2px solid var(--accent); border-radius: 9px;
+    box-shadow: 0 0 0 200vmax var(--overlay);
 }
 #walkthrough-card {
     box-sizing: border-box; position: fixed; display: flex; flex-direction: column;
-    width: min(350px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
-    padding: 16px; border: 1px solid var(--border); border-radius: 14px;
+    width: min(395px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
+    padding: 18px; border: 1px solid var(--border); border-radius: 14px;
     background: var(--panel); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / .3);
-    overflow: hidden;
+    overflow: hidden; font-size: 14px;
 }
-#walkthrough-card h2 { font-size: 18px; line-height: 1.3; margin: 0 0 10px; flex-shrink: 0; }
-#walkthrough-progress { color: var(--muted); font-size: 12px; margin: 0 0 8px; flex-shrink: 0; }
-.walkthrough-copy { overflow: auto; min-height: 0; line-height: 1.5; font-size: 14px; }
-.walkthrough-copy p { margin: 0 0 12px; overflow-wrap: anywhere; }
-#walkthrough-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; flex-shrink: 0; }
+.walkthrough-header, .walkthrough-brand {
+    display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+}
+.walkthrough-header { justify-content: space-between; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.walkthrough-brand { color: var(--accent); font-weight: 600; }
+#walkthrough-counter { font-variant-numeric: tabular-nums; }
+#walkthrough-meter {
+    display: flex; gap: 4px; flex-shrink: 0; padding: 0; margin: 0 0 12px;
+    list-style: none;
+}
+#walkthrough-meter li { flex: 1; height: 3px; border-radius: 3px; background: var(--border); }
+#walkthrough-meter [data-reached="true"] { background: var(--accent); }
+#walkthrough-dialog [hidden] { display: none; }
+.walkthrough-sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+}
+#walkthrough-card h2 { font-size: 20px; line-height: 1.22; margin: 0 0 8px; flex-shrink: 0; }
+.walkthrough-copy { overflow: auto; min-height: 0; line-height: 1.45; font-size: 14px; overscroll-behavior: contain; }
+.walkthrough-copy p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#walkthrough-text { color: var(--text); }
+#walkthrough-preview {
+    padding: 8px 10px; margin: 2px 0 8px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--panel-raised); color: var(--muted); font-size: 12px;
+}
+#walkthrough-preview p { margin: 0 0 4px; }
+#walkthrough-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 5px; flex-shrink: 0; }
 #walkthrough-actions button {
-    font: inherit; min-height: 40px; padding: 8px 12px; border-radius: 8px;
+    font: inherit; min-height: 40px; padding: 7px 10px; border-radius: 8px;
     background: var(--panel-raised); color: var(--text); border: 1px solid var(--border); cursor: pointer;
 }
-#walkthrough-actions button[data-primary] { background: var(--accent); color: var(--on-accent); }
-#walkthrough-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#walkthrough-actions button[data-primary] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+#walkthrough-dialog :is(button, .walkthrough-copy):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#walkthrough-actions button[data-primary]:focus-visible { outline-color: var(--on-accent); }
 #walkthrough-actions button:disabled { opacity: .55; cursor: wait; }
 #walkthrough-error { color: var(--muted); }
 #walkthrough-error:empty { display: none; }
@@ -42,30 +64,68 @@
     border: 1px solid var(--border); border-radius: 6px;
     background: var(--panel-raised); color: var(--text); cursor: pointer;
 }
+@media (max-height: 440px), (max-width: 420px) {
+    #walkthrough-card { padding: 12px; }
+    #walkthrough-card h2 { font-size: 17px; }
+    .walkthrough-header, #walkthrough-meter { margin-bottom: 6px; }
+    .walkthrough-copy { font-size: 13px; }
+}
+@media (any-pointer: coarse) {
+    #walkthrough-actions button { min-height: 44px; }
+}
 
-/* Real targets remain reachable during active steps; other branches are inert. */
-#walkthrough-dialog[data-mode="step"] { pointer-events: none; }
-#walkthrough-card { pointer-events: auto; }
-.tour-inspection-panel { max-height: 40dvh; overflow-y: auto; }
 .guided-tour-help-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .guided-tour-help-entry h3 { margin: 0; }
 .help-about-dialog #guided-tour-launcher { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; min-height: 32px; font-size: 12px; background: transparent; color: var(--accent); border-color: transparent; }
 .help-about-dialog #guided-tour-launcher:hover { border-color: var(--border); background: var(--panel-raised); }
 #guided-tour-launch-feedback:empty { display: none; }
-@media (max-height: 480px) {
-    #walkthrough-dialog[data-mode="step"] #walkthrough-card { max-height: calc(50dvh - 12px); padding: 8px; }
-    #walkthrough-dialog[data-mode="step"] #walkthrough-card h2 { font-size: 14px; margin-bottom: 4px; }
-    #walkthrough-dialog[data-mode="step"] .walkthrough-copy { font-size: 12px; }
-}
-#walkthrough-dialog { z-index: 20000; }
 
-@media (max-height: 480px) { #walkthrough-dialog[data-mode="step"] #walkthrough-progress { margin-bottom: 4px; } }
-
-/* Keep search previews readable without a sidebar-sized hole over empty space. */
-.conversation-list.tour-search-results { max-height: min(26dvh, 200px); }
-@media (max-height: 480px) {
-    /* Prioritize the input and result text over inactive filters/group headings. */
-    .sidebar-search:has(+ .tour-search-results) .search-role-filters,
-    .tour-search-results h4 { display: none; }
-    .conversation-list.tour-search-results { min-height: min(26dvh, 200px); margin-top: 8px; }
+/* A real drawer is temporarily hosted inside the native modal. Its only
+   enabled app controls are the section headings handled by the tour. */
+#walkthrough-tools #tools-sidebar {
+    width:min(380px, 45vw); max-width:none; z-index:2;
+    border-color:var(--accent); box-shadow:-8px 0 28px var(--shadow);
 }
+#walkthrough-tools #tools-sidebar > :not(header, details),
+#walkthrough-tools #tools-sidebar > header > :not(h2),
+#walkthrough-tools #tools-sidebar > details:not(#keyboard-shortcuts-guide, .walkthrough-show-models) > :not(summary, .walkthrough-tool-demo) { display:none; }
+#walkthrough-tools #tools-sidebar > details[open] { border-inline-start:2px solid var(--accent); padding-inline:8px; }
+#walkthrough-tools #tools-sidebar > details[hidden] { display:none; }
+#walkthrough-tools #tools-sidebar .walkthrough-tool-demo { margin-top:10px; }
+#walkthrough-tools #tools-sidebar .walkthrough-tool-demo p { margin:6px 0; }
+#walkthrough-preview button, .walkthrough-tool-demo button,
+#walkthrough-preview select, .walkthrough-tool-demo select,
+#walkthrough-preview input {
+    box-sizing:border-box; max-width:100%; min-height:36px; margin:3px 4px 3px 0;
+    padding:6px 8px; border:1px solid var(--border); border-radius:7px;
+    background:var(--panel); color:var(--text); font:inherit;
+}
+#walkthrough-preview label, .walkthrough-tool-demo label { display:block; }
+#walkthrough-preview :is(input,select), .walkthrough-tool-demo select { display:block; width:100%; }
+#walkthrough-preview [role=status], .walkthrough-tool-demo [role=status] { color:var(--text); }
+#walkthrough-preview button:disabled, .walkthrough-tool-demo button:disabled { opacity:.6; }
+.walkthrough-tool-note { color:var(--accent); font-size:12px; }
+.walkthrough-sample-palette {
+    padding:8px; margin:6px 0; border:1px solid var(--border); border-inline-start:16px solid var(--accent);
+    border-radius:7px; color:var(--text); background:var(--bg);
+}
+body #conversation-sidebar.walkthrough-reveal-sidebar { transform:none; display:flex; visibility:visible; }
+@media (max-width:829px), (max-height:399px) {
+    #walkthrough-dialog.has-tools { --walkthrough-card-share:48dvh; }
+    #walkthrough-dialog.has-tools #walkthrough-card {
+        top:8px !important; left:50% !important; transform:translateX(-50%);
+        max-height:calc(var(--walkthrough-card-share) - 10px);
+    }
+    #walkthrough-tools #tools-sidebar {
+        inset:var(--walkthrough-card-share) 0 0; width:100%; height:calc(100dvh - var(--walkthrough-card-share));
+        border-left:0; border-top:2px solid var(--accent);
+    }
+}
+@media (max-height:340px) {
+    #walkthrough-dialog.has-tools { --walkthrough-card-share:54dvh; }
+    #walkthrough-dialog.has-tools #walkthrough-card { padding:8px; }
+    #walkthrough-dialog.has-tools .walkthrough-header { margin-bottom:3px; }
+    #walkthrough-dialog.has-tools #walkthrough-card h2 { font-size:15px; margin-bottom:4px; }
+}
+
+html[data-theme] .ai-message > .ai-message-actions.walkthrough-response-anchor > :not([hidden]) { opacity:1; }
