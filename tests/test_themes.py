@@ -98,6 +98,21 @@ class ThemeTests(unittest.TestCase):
             "action": "appearance", "appearance": theme, "csrf_token": "test-csrf", **extra,
         }, follow_redirects=True)
 
+    def test_settings_json_save_is_scoped_and_confirmed(self):
+        endpoint = "/dashboard/appearance"
+        headers = {"X-CSRF-Token": "test-csrf"}
+        original_other = dict(self.db.records["users"][1])
+        self.assertEqual(self.client.post(endpoint, json={"appearance": "light"}).status_code, 403)
+        for invalid in ({"appearance": "invalid"}, {"appearance": "light", "user_id": 2}):
+            self.assertEqual(self.client.post(endpoint, headers=headers, json=invalid).status_code, 400)
+        result = self.client.post(endpoint, headers=headers, json={"appearance": "forest"})
+        self.assertEqual(result.json, {"saved": {"appearance": "forest"}})
+        self.assertEqual(self.db.records["users"][1], original_other)
+        self.assertIn(b'data-theme="forest"', self.client.get("/dashboard?tab=profile").data)
+        self.db.fail_save = True
+        self.assertEqual(self.client.post(endpoint, headers=headers, json={"appearance": "aqua"}).status_code, 503)
+        self.assertEqual(self.db.records["users"][0]["appearance"], "forest")
+
     def test_all_seven_themes_save_and_render_on_both_pages(self):
         self.assertEqual(set(APPEARANCES), {"dark", "light", "espresso", "aqua", "forest", "plum", "tarvx"})
         for theme in APPEARANCES:

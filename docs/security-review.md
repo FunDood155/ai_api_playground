@@ -202,6 +202,7 @@ use 401 as below. Global CSRF guards still run before authenticated mutations.
 | `/dashboard` GET | Session; get_account by session ID | Own public account fields; Overview/Analytics/Activity use owned history; Profile/Admin render no other account records; absent account clears session |
 | `/dashboard/export` GET | Session; load_user_history by session ID | Own csv/json usage rows; no prompt/response text; no global report |
 | `/dashboard/profile` POST | Session; get_account + UPDATE by session ID | Explicit validated fields only: display name/avatar/preferences/theme/password; forged owner IDs ignored; no account supplied by client |
+| `/dashboard/appearance` POST | Authenticated session and CSRF token. Reads and updates only the session user's row. | Accepts only a whitelisted appearance. Unconfirmed writes require reload before another Settings save. |
 | `/models/availability` GET | Session (401) | Shared provider model metadata only; no user/chat content |
 | `/login`, `/register` GET/POST | Public auth forms with mutation CSRF/throttles | Credential lookup/new registration only; not private data APIs; existing Stage 2 behavior retained |
 | `/logout` POST | CSRF | Clears caller's cookie session; GET 405 |

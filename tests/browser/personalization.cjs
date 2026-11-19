@@ -66,6 +66,115 @@ async function main() {
     }
     async function fresh(page) {await page.goto(base+'/new-chat');await page.waitForURL(base+'/');}
     const heading = page => page.locator('#welcome-heading').textContent();
+    async function openSettings(page) {
+      await page.locator('#account-trigger').click();
+      await page.locator('#settings-launcher').click();
+      await page.locator('#settings-dialog[open]').waitFor();
+    }
+    await scenario('Settings preview, account saves, greeting safeguards and fresh Dashboard values',async page=>{
+      await login(page);
+      await openSettings(page);
+      const initial=await page.locator('html').getAttribute('data-theme');
+      const theme=initial==='aqua'?'forest':'aqua';
+      const pick=value=>page.locator('[name=settings-theme][value='+value+']').check();
+      await pick(theme);await page.keyboard.press('Escape');
+      assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
+      await openSettings(page);await pick(theme);await page.locator('#settings-theme-save').click();
+      await page.waitForFunction(()=>document.querySelector('#settings-feedback').textContent==='Saved.');
+      await page.locator('#settings-tab-personal').click();
+      await page.locator('#settings-tone').selectOption('professional');
+      await page.waitForFunction(()=>document.querySelector('#settings-feedback').textContent==='Saved.');
+      await page.locator('#settings-editor').fill('Welcome aboard');await page.locator('#settings-apply').click();
+      const edit=page.getByRole('button',{name:'Edit welcome message: Welcome aboard',exact:true});
+      await edit.click();await page.locator('#settings-editor').fill('Keep this draft');
+      page.once('dialog',d=>d.dismiss());await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#settings-editor').inputValue(),'Keep this draft');
+      await page.locator('#settings-cancel-edit').click();
+      await page.locator('#settings-dashboard').click();
+      assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+      assert.equal(await page.locator('#response-tone').inputValue(),'professional');
+      await fresh(page);assert.equal(await heading(page),'Welcome aboard');
+    });
+    await scenario('Settings greeting limits, normalized duplicates and item-specific deletion',async page=>{
+      await login(page);await save(page,{action:'greetings',greetings:[]});await fresh(page);
+      await openSettings(page);await page.locator('#settings-tab-personal').click();
+      const field=page.locator('#settings-editor'), apply=page.locator('#settings-apply');
+      const count=page.locator('#settings-count');
+      assert.equal(await count.textContent(),'0 / 30');
+      assert.equal(await page.locator('#settings-greetings').innerText(),'What can I help you with?');
+      await field.fill('😀'.repeat(101));await apply.click();
+      await page.getByText('Enter 1–100 plain-text characters.').waitFor();
+      await field.fill('Café');await apply.click();await page.getByText('1 / 30',{exact:true}).waitFor();
+      await field.fill('Cafe\u0301');await apply.click();await page.getByText('That message already exists.').waitFor();
+      await page.locator('#settings-cancel-edit').click();
+      await page.getByRole('button',{name:'Edit welcome message: Café',exact:true}).click();
+      await field.fill('Edited');await apply.click();
+      const remove=page.getByRole('button',{name:'Delete welcome message: Edited',exact:true});
+      page.once('dialog',d=>d.dismiss());await remove.click();assert.equal(await count.textContent(),'1 / 30');
+      page.once('dialog',d=>d.accept());await remove.click();await page.getByText('0 / 30',{exact:true}).waitFor();
+      await save(page,{action:'greetings',greetings:Array.from({length:30},(_,i)=>'Hello '+i)});
+      await page.reload();await openSettings(page);await page.locator('#settings-tab-personal').click();
+      await field.fill('Extra');await apply.click();await page.getByText('You can save up to 30 welcome messages.').waitFor();
+    });
+    await scenario('Settings rejected and uncertain writes retain text and prevent replay',async page=>{
+      await login(page);await save(page,{action:'restore_greetings'});await fresh(page);
+      await openSettings(page);await page.locator('#settings-tab-personal').click();
+      let calls=0;
+      await page.route('**/dashboard/personalization',route=>{
+        calls++;
+        return route.fulfill({status:calls===1?400:503,contentType:'application/json',body:'{"error":"Rejected"}'});
+      });
+      await page.locator('#settings-editor').fill('Retain me');await page.locator('#settings-apply').click();
+      await page.getByText('Rejected',{exact:true}).waitFor();
+      await page.locator('#settings-apply').click();await page.locator('#settings-verify').waitFor();
+      assert.equal(await page.locator('#settings-editor').inputValue(),'Retain me');
+      assert.equal(await page.locator('#settings-apply').isDisabled(),true);
+      assert.equal(calls,2);
+    });
+    await scenario('Settings theme rejection, in-flight guard and uncertain response',async page=>{
+      await login(page);await openSettings(page);
+      const initial=await page.locator('html').getAttribute('data-theme');
+      const other=initial==='forest'?'light':'forest';
+      let calls=0, release;
+      await page.route('**/dashboard/appearance',async route=>{
+        calls++;
+        if(calls===1) return route.fulfill({status:400,contentType:'application/json',body:'{"error":"Choose again."}'});
+        await new Promise(resolve=>{release=resolve;});
+        return route.fulfill({contentType:'application/json',body:'{"saved":{}}'});
+      });
+      await page.locator('[name=settings-theme][value='+other+']').check();
+      await page.locator('#settings-theme-save').click();
+      await page.getByText('Choose again.',{exact:true}).waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
+      await page.locator('[name=settings-theme][value='+other+']').check();
+      await page.locator('#settings-theme-save').click();
+      await page.keyboard.press('Escape');
+      assert(await page.locator('#settings-close').isDisabled());
+      assert(await page.locator('#settings-dialog').isVisible());
+      release();await page.locator('#settings-verify').waitFor();
+      assert(await page.locator('#settings-theme-save').isDisabled());assert.equal(calls,2);
+      await page.locator('#settings-verify').click();await openSettings(page);
+      assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
+    });
+    await scenario('Settings renders seven palettes at narrow and desktop widths',async page=>{
+      await login(page);await openSettings(page);
+      for(const width of [1366,768,390,320]) {
+        await page.setViewportSize({width,height:720});
+        for(const radio of await page.locator('[name=settings-theme]').all()) {
+          await radio.check();
+          assert(await page.locator('#settings-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
+        }
+        if(process.env.SETTINGS_SCREENSHOT_DIR) await page.locator('#settings-dialog').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'appearance-'+width+'.png')});
+      }
+      await page.locator('#settings-tab-personal').click();
+      if(process.env.SETTINGS_SCREENSHOT_DIR) await page.locator('#settings-dialog').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'personal-mobile.png')});
+      // Browser page zoom halves the available CSS viewport at 200%.
+      await page.setViewportSize({width:384,height:260});
+      for(const tab of ['appearance','personal','voice']) {
+        await page.locator('#settings-tab-'+tab).click();
+        assert(await page.locator('#settings-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
+      }
+    });
     await scenario('default, one greeting and HTML-safe display survive refresh',async(page)=>{
       await login(page);
       await save(page,{action:'restore_greetings'});await fresh(page);

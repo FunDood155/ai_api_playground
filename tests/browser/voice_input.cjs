@@ -70,10 +70,16 @@ main(async({scenario,open,base})=>{
     await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
     assert.equal(await page.locator('#account-menu').isVisible(),false);
     assert.equal(await page.locator('#settings-dialog').evaluate(n=>n.matches(':modal')),true);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-tab-appearance');
+    await page.keyboard.press('ArrowRight');
+    if (!await page.locator('#settings-config').evaluate(n=>JSON.parse(n.textContent).ready)) {
+      assert(await page.locator('#settings-tone').isDisabled());
+      await page.getByText('Personalization is unavailable for this account.').waitFor();
+    }
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
     await page.locator('#voice-mode').selectOption('accuracy');
-    await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-close');
-    await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
     await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});
     assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
@@ -146,6 +152,7 @@ main(async({scenario,open,base})=>{
   });
   for(const [mode,model] of [['auto','whisper-large-v3-turbo'],['fast','whisper-large-v3-turbo'],['accuracy','whisper-large-v3']])await scenario(mode+' recording appends editable text, saves draft and never sends chat automatically',async(page,context)=>{
     await setup(page,context);await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
+    await page.locator('#settings-tab-voice').click();
     await page.locator('#voice-mode').selectOption(mode);await page.locator('#settings-close').click();await page.locator('#prompt-input').fill('Typed first');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);const before=await page.locator('.message').count();let sends=0;
     page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')sends++;});

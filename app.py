@@ -114,7 +114,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_personalization", "improve_prompt", "conversation_tools", "support_page", "support_context", "submit_support",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_settings_appearance", "save_personalization", "improve_prompt", "conversation_tools", "support_page", "support_context", "submit_support",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -662,6 +662,10 @@ def home():
         fallback_models=fallback_models,
         tour=tour_preferences(user_account),
         welcome_messages=safe_personalization(user_account)["greetings"] if conversation_id is None else [],
+        settings_preferences=safe_personalization(user_account),
+        settings_ready=personalization_ready(user_account), settings_themes=THEMES,
+        settings_tones=TONES, settings_default_welcome=DEFAULT_WELCOME,
+        settings_default_theme=DEFAULT_APPEARANCE, settings_theme_ready="appearance" in (user_account or {}),
         appearance=preferences["appearance"],
         profile_avatar_image=(user_account or {}).get("avatar_image"),
         profile_avatar_preset=(user_account or {}).get("avatar_preset", "initial"),
@@ -1267,6 +1271,34 @@ def dashboard_profile_update():
     # JavaScript restores the submitting user's scroll position after this reload.
     # Avoid anchors here: they cause an unwanted browser jump before restoration.
     return redirect(url_for("dashboard", tab="profile", edit=edit))
+
+
+@app.post("/dashboard/appearance")
+def save_settings_appearance():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return jsonify(error="Please log in again."), 401
+    if request.content_length is None or request.content_length > 1024:
+        return jsonify(error="Invalid appearance request."), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"appearance"}:
+        return jsonify(error="Choose a supported theme."), 400
+    try:
+        updates = validate_appearance(data["appearance"])
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    try:
+        account = get_account(supabase, user_id)
+        if not account:
+            return jsonify(error="Please log in again."), 401
+        if "appearance" not in account:
+            return jsonify(error="Appearance saving is unavailable."), 409
+        rows = supabase.table("users").update(updates).eq("id", user_id).execute().data
+        if len(rows) != 1 or rows[0].get("appearance") != updates["appearance"]:
+            raise ValueError("Unconfirmed appearance")
+    except Exception:
+        return jsonify(error="Reload to verify the saved theme."), 503
+    return jsonify(saved=updates)
 
 
 @app.post("/dashboard/personalization")

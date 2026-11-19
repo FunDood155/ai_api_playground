@@ -1007,12 +1007,41 @@
     <button type="button" id="voice-insert">Insert into prompt</button>
     <button type="button" id="voice-discard">Discard transcript</button>
 </section>
-<dialog id="settings-dialog" aria-labelledby="settings-title" aria-describedby="voice-settings-description">
+<dialog id="settings-dialog" aria-labelledby="settings-title">
     <div class="voice-settings-heading">
         <h2 id="settings-title">Settings</h2>
         <button type="button" id="settings-close" aria-label="Close Settings">Close</button>
     </div>
-    <section aria-labelledby="voice-settings-title">
+    <div role="tablist" aria-label="Settings sections">
+        {% for key, name in [('appearance','Appearance'), ('personal','Personalization'), ('voice','Voice Input')] %}
+        <button type="button" role="tab" id="settings-tab-{{ key }}" aria-controls="settings-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ name }}</button>
+        {% endfor %}
+    </div>
+    <section id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+        <fieldset id="settings-theme-grid"><legend>Account theme</legend>
+        {% for code, label in settings_themes.items() %}
+            <label><input type="radio" name="settings-theme" value="{{ code }}" {% if appearance == code %}checked{% endif %}>
+                <span class="settings-palette" data-theme="{{ code }}" aria-hidden="true"></span>{{ label }}</label>
+        {% endfor %}
+        </fieldset>
+        <button id="settings-theme-save" type="button">Save Theme</button>
+        <button id="settings-theme-default" type="button">Restore Default</button>
+    </section>
+    <section id="settings-personal" role="tabpanel" aria-labelledby="settings-tab-personal" hidden>
+        <label for="settings-tone">AI response tone</label>
+        <select id="settings-tone" aria-describedby="settings-tone-description">
+            {% for code, info in settings_tones.items() %}<option value="{{ code }}" data-description="{{ info[1] }}">{{ info[0] }}</option>{% endfor %}
+        </select><p id="settings-tone-description"></p>
+        <h3>Welcome messages <small id="settings-count"></small></h3>
+        <ul id="settings-greetings"></ul>
+        <label for="settings-editor" id="settings-editor-label">Add welcome message</label>
+        <input type="text" id="settings-editor" aria-describedby="settings-length">
+        <small id="settings-length"></small>
+        <div><button id="settings-apply" type="button">Add message</button>
+        <button id="settings-cancel-edit" type="button">Cancel</button></div>
+        <a id="settings-dashboard" href="{{ url_for('dashboard', tab='profile') }}#profile-personalization">Manage all personalization in Dashboard</a>
+    </section>
+    <section id="settings-voice" role="tabpanel" aria-labelledby="settings-tab-voice" hidden>
         <h3 id="voice-settings-title">Voice Input</h3>
         <label for="voice-mode">Transcription model</label>
         <select id="voice-mode" aria-label="Voice transcription mode" title="Auto prefers Turbo; no automatic fallback">
@@ -1020,10 +1049,13 @@
             <option value="fast">Fast — Whisper V3 Turbo</option>
             <option value="accuracy">Accuracy — Whisper V3</option>
         </select>
-        <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. This page's choice applies to your next recording and does not change your chat model.</p>
+        <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. Selection applies to this page only.</p>
         <p>Record up to 60 seconds. Stop uploads audio to Groq for transcription; Cancel before Stop discards it. Transcripts become editable drafts and never send automatically. An upload already submitted may still consume quota.</p>
     </section>
+    <p id="settings-feedback" role="status"></p>
+    <button type="button" id="settings-verify" hidden>Reload to verify</button>
 </dialog>
+<script id="settings-config" type="application/json">{{ dict(personal=settings_preferences, ready=settings_ready, theme=appearance, themeReady=settings_theme_ready, defaultTheme=settings_default_theme, defaultWelcome=settings_default_welcome, csrf=csrf_token)|tojson }}</script>
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
@@ -1070,6 +1102,7 @@
 <script src="{{ url_for('static', filename='support_context.js') }}"></script>
 <script src="{{ url_for('static', filename='read_aloud.js') }}"></script>
 <script src="{{ url_for('static', filename='voice_input.js') }}"></script>
+<script src="{{ url_for('static', filename='settings.js') }}"></script>
 {% include "_workspaces.html" %}
 <script src="{{ url_for('static', filename='workspaces.js') }}" defer></script>
 {% include "_api_keys.html" %}

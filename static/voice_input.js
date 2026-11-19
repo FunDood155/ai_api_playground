@@ -11,7 +11,6 @@
     const errorOutput=document.getElementById('voice-error'),progress=document.getElementById('voice-progress');
     const previewStatus=document.getElementById('voice-preview-status');
     const settings=document.getElementById('settings-dialog'),settingsOpen=document.getElementById('settings-launcher');
-    const settingsClose=document.getElementById('settings-close');
     const root=document.querySelector('.voice-input');
     if (!start || !input) return;
     const LIMIT=8*1024*1024;
@@ -165,13 +164,12 @@
     }
     function schedule(){if(!queued){queued=true;queueMicrotask(sync);}}
     settingsOpen.addEventListener('click',()=>{
-        if(active || document.querySelector('dialog[open]'))return;
+        if(active || reason())return;
         if(typeof settings.showModal!=='function'){fail('Settings requires a browser with dialog support.');return;}
         document.getElementById('account-menu').hidden=true;
         document.getElementById('account-trigger').setAttribute('aria-expanded','false');
-        settings.showModal();mode.focus({preventScroll:true});schedule();
+        settings.showModal();settings.querySelector('[aria-selected=true]').focus({preventScroll:true});schedule();
     });
-    settingsClose.addEventListener('click',()=>settings.close());
     settings.addEventListener('close',()=>{document.getElementById('account-trigger').focus({preventScroll:true});schedule();});
     dismiss.addEventListener('click',()=>{if(!active && preview.hidden){say('');(start.disabled?input:start).focus({preventScroll:true});}});
     function escapeVoice(event) {

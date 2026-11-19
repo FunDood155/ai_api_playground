@@ -29,7 +29,7 @@
 .voice-exception button, #settings-dialog button, #settings-dialog #voice-mode { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; margin:0; padding:6px 8px; }
 .voice-exception button { display:inline-flex; align-items:center; justify-content:center; margin-top:4px; }
 #voice-transcript { display:block; width:100%; box-sizing:border-box; min-height:65px; max-height:150px; resize:vertical; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:6px; margin-bottom:6px; }
-#settings-dialog { width:min(420px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain; padding:20px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); font:inherit; }
+#settings-dialog { width:min(480px,calc(100vw - 24px)); max-height:calc(100dvh - 32px); box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain; padding:20px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); font:inherit; }
 #settings-dialog::backdrop { background:#0008; }
 .voice-settings-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; }
 #settings-dialog h2 { margin:0; font-size:20px; }
@@ -49,3 +49,24 @@ html[data-theme="light"] #settings-dialog #voice-mode { color-scheme:light; }
     #settings-dialog { padding:16px; }
 }
 @media(prefers-reduced-motion:reduce) { #voice-progress svg { animation:none; } }
+
+#settings-dialog [hidden] { display:none; }
+#settings-dialog [role=tablist] { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:16px; }
+#settings-dialog [role=tab][aria-selected=true] { color:var(--accent); border-color:var(--accent); }
+#settings-theme-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); gap:6px; border:0; padding:0; margin:0 0 12px; }
+#settings-theme-grid legend { margin-bottom:8px; }
+#settings-theme-grid label { display:flex; align-items:center; gap:6px; padding:8px; margin:0; border:1px solid var(--border); border-radius:7px; }
+#settings-dialog input[type=radio] { margin:0; width:auto; accent-color:var(--accent); }
+.settings-palette { flex:none; width:26px; height:12px; border-radius:4px; background:linear-gradient(90deg,var(--bg) 33%,var(--panel-raised) 33% 66%,var(--accent) 66%); }
+#settings-dialog :is(#settings-tone,#settings-editor) { box-sizing:border-box; width:100%; padding:8px; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:6px; }
+#settings-dialog small { color:var(--muted); font-weight:normal; }
+#settings-greetings { max-height:9rem; overflow:auto; list-style:none; padding:0; }
+#settings-greetings li { display:flex; align-items:center; gap:4px; margin-bottom:4px; }
+#settings-greetings li span { flex:1; overflow-wrap:anywhere; min-width:0; }
+#settings-dashboard { display:inline-block; margin-top:12px; color:var(--accent); }
+#settings-feedback:empty { display:none; }
+#settings-dialog :disabled { opacity:.55; }
+
+@media (any-pointer:coarse) {
+    #settings-dialog :is(button,select), #settings-theme-grid label { min-height:44px; box-sizing:border-box; }
+}
