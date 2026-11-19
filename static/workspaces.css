@@ -34,7 +34,6 @@
 #workspace-file-preview,#workspace-recipient-order{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;}
 .workspace-save-response{opacity:0;}
 .ai-message:hover .workspace-save-response,.ai-message:focus-within .workspace-save-response{opacity:1;}
-#workspace-attachment{font-size:11px;overflow-wrap:anywhere;}
 #workspace-run-slot #tools-run-indicator{margin:0 0 10px;}
 @media(min-width:1200px){body.workspace-open .chat-main{margin-right:420px;}}
 @media(max-width:700px){#workspace-dialog{width:100%;padding:16px;}#workspace-dialog>header{top:-16px;}#workspace-dialog button{min-height:34px;}}
@@ -60,9 +59,16 @@
 #workspace-dialog label{display:block;margin-top:8px;}
 @media(hover:none), (pointer:coarse), (any-pointer:coarse){#workspace-dialog button,#workspace-dialog .workspace-item>a.workspace-download{min-height:44px;}}
 
-#workspace-attachment:empty{display:none;}
-#workspace-attachment:not(:empty){display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
-#workspace-attachment button{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;cursor:pointer;}
+#workspace-attachment{box-sizing:border-box;grid-column:1 / -1;display:grid;grid-template-columns:auto minmax(0,1fr) 6.5rem;grid-template-rows:auto minmax(28px,auto);align-items:center;gap:1px 7px;width:min(100%,24rem);padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised);font-size:12px;}
+#workspace-attachment[hidden],#workspace-attachment [hidden]{display:none;}
+.workspace-attachment-icon,.workspace-attachment-status,.workspace-attachment-note{color:var(--muted);}
+.workspace-attachment-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.workspace-attachment-status{grid-column:2;font-size:11px;}
+.workspace-attachment-note{grid-column:2 / -1;margin:3px 0;overflow-wrap:anywhere;}
+#workspace-attachment button{justify-self:end;min-height:28px;margin:0;padding:3px 4px;border:0;background:transparent;color:var(--text);font:inherit;cursor:pointer;}
+#workspace-attachment button:hover{color:var(--accent);}
+#workspace-attachment button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+@media(pointer:coarse){#workspace-attachment{grid-template-rows:auto minmax(40px,auto);}#workspace-attachment button{min-height:40px;}}
 
 /* Only Common Dropbox uses filename-led rows and an action disclosure. */
 #workspace-file-list .common-file-row{padding:12px 0;}

@@ -2152,7 +2152,7 @@ if (
         if (!fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review recipients and Save global settings before sending.";
         if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError + " Reload saved settings if the save was not confirmed.";
         providerControls();
-        sendButton.disabled = customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
+        updateManualSendButton();
         modelSelector.disabled = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
         updateModelBlockFeedback();
     }
@@ -3299,6 +3299,10 @@ if (
             return {outcome:"blocked"};
         }
         if (routingReviewPending || isRequestInProgress) return {outcome:"blocked"};
+        const workspace = window.tarvxWorkspace;
+        const initialPrompt = (override ?? promptInput.value).trim();
+        const grant = source === "manual" ? workspace?.manualGrant(initialPrompt) : null;
+        if (!initialPrompt || grant === false) return {outcome:"blocked"};
         const automationRevision=window.tarvxAutomationRevision||0;
         if (!await reviewRouting(source)) return {outcome:'blocked'};
         if(source==='auto' && automationRevision!==(window.tarvxAutomationRevision||0))return {outcome:'blocked'};
@@ -3320,8 +3324,8 @@ if (
 
         const prompt = override === null ? promptInput.value.trim() : override.trim();
 
-        if (!prompt) {
-            return;
+        if (!prompt || (source === "manual" && workspace?.manualGrant(prompt) !== grant)) {
+            return {outcome:"blocked"};
         }
 
         preserveExternalDraft = source !== "manual";
@@ -3359,6 +3363,12 @@ if (
             activeChatRequest = null;
             rememberDraft(false);
             preparationError("Your browser could not protect this first-send draft. Copy it and enable tab storage before sending.");
+            return {outcome:"blocked"};
+        }
+        const workspaceGrant = grant ? workspace.takeGrant(source, grant) : null;
+        if (grant && !workspaceGrant) {
+            activeChatRequest = null;
+            submittedDraft = "";
             return {outcome:"blocked"};
         }
         isRequestInProgress = true;
@@ -3426,7 +3436,6 @@ if (
             requestBody.set("credential_revision", keySettingsRevision);
             requestBody.set("routing_revision",String(routingState.revision));
             if (window.tarvxWorkspace?.available()) requestBody.set("workspace_expected", "1");
-            const workspaceGrant = window.tarvxWorkspace?.takeGrant(source);
             if (workspaceGrant) requestBody.set("workspace_grant", workspaceGrant);
             effectiveOrder().forEach(id => requestBody.append("confirmed_models",id));
 
@@ -3666,9 +3675,7 @@ if (
             providerControls();
             modelSelector.disabled =
                 modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
-            sendButton.disabled =
-                customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty ||
-                !promptInput.value.trim();
+            updateManualSendButton();
 
             chat.querySelectorAll(".retry-button").forEach(function (button) {
                 button.disabled = outcomeUnknown || !canRetry();
@@ -4025,6 +4032,13 @@ document.addEventListener("keydown", function (event) {
     });
 
 
+    function updateManualSendButton() {
+        const prompt = promptInput.value.trim();
+        sendButton.disabled = !prompt || customReviewRequired() || providerUnavailable() ||
+            conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
+            fallbackDirty || Boolean(window.tarvxAutomationActive) || window.tarvxWorkspace?.manualGrant(prompt) === false;
+    }
+
     // Auto-resize textarea
 
     function updatePromptInput() {
@@ -4039,9 +4053,7 @@ document.addEventListener("keydown", function (event) {
 
         // Enable Send only when text exists
         // and no request is already processing
-        sendButton.disabled =
-            customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || isRequestInProgress || modelSaving || fallbackSaving ||
-            fallbackDirty || !promptInput.value.trim();
+        updateManualSendButton();
 
     }
     function updateConversationSendControls() {
