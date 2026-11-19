@@ -13,7 +13,7 @@ audio download/export or additional chat model. No dependency or migration is ad
 
 ## Limits and behavior
 
-The whole reply must fit **1,200 normalized characters and at most 8 chunks**.
+The whole reply must fit **3,000 normalized characters and at most 20 chunks**.
 Each upstream request contains at most **200 characters**. The server rejects an
 ineligible whole reply before any TTS request; it never silently truncates.
 Markdown headings/emphasis/fence syntax, link destinations and HTML markup are
@@ -25,6 +25,7 @@ speech. Latin-script language is not reliably detectable without another service
 English is the supported language, with no translation or pronunciation guarantee.
 
 Loading, Playing, Pause/Resume, Stop, Finished and Failed are visible/live states.
+Finished and stopped statuses clear after three seconds. Failures remain visible for eight seconds. Active playback and pause controls remain available.
 The next chunk is requested only after the previous audio ends. Pause uses the
 current in-memory audio; it does not generate again. Only one reply plays in the
 page. Rapid repeated starts are suppressed. Starting another reply, changing a
@@ -64,7 +65,7 @@ objects are released on completion/cancellation; ordinary browser memory GC is
 responsible for reclaiming temporary buffers.
 
 A bounded **per-process** registry holds only plan metadata (one current plan per
-account, up to 256 accounts, ten-minute expiry) and permits at most eight upstream
+account, up to 256 accounts, ten-minute expiry) and permits at most twenty upstream
 speech requests in flight, at most one per account. It does not implement durable
 quota accounting or cross-process locking. Multi-worker requests that reach a
 worker without their plan fail closed; seamless multi-worker playback requires

@@ -14,8 +14,8 @@ from groq_speech import SpeechError
 from response_regeneration import effective_query
 from security_controls import valid_csrf
 
-MAX_TEXT = 1200
-MAX_CHUNKS = 8
+MAX_TEXT = 3000
+MAX_CHUNKS = 20
 
 
 class SpeechTextError(ValueError):
@@ -46,7 +46,7 @@ class PlainText(HTMLParser):
 
 def speech_chunks(source):
     if not isinstance(source, str) or len(source) > 100000:
-        raise SpeechTextError('This reply is too long for Read aloud (1,200 normalized characters, at most 8 chunks).')
+        raise SpeechTextError('This reply is too long for Read aloud (3,000 normalized characters, at most 20 chunks).')
     text = re.sub(r'(?ms)^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$', lambda m: escape(m[2]), source)
     text = re.sub(r'`([^`\n]+)`', lambda m: escape(m[1]), text)
     text = re.sub(r'^\s*(```|~~~)[^\n]*$', '', text, flags=re.M)
@@ -59,7 +59,7 @@ def speech_chunks(source):
     if not text or not any(c.isalnum() for c in text):
         raise SpeechTextError('This reply has no readable speech text.')
     if len(text) > MAX_TEXT:
-        raise SpeechTextError('Read aloud supports the whole reply only up to 1,200 normalized characters and 8 chunks. Nothing was sent.')
+        raise SpeechTextError('Read aloud supports the whole reply only up to 3,000 normalized characters and 20 chunks. Nothing was sent.')
     if any(c.isalpha() and 'LATIN' not in unicodedata.name(c, '') for c in text):
         raise SpeechTextError('Read aloud supports English speech only. This reply contains unsupported writing; no translation or speech request was made.')
     chunks, remaining = [], text
@@ -68,11 +68,11 @@ def speech_chunks(source):
         if len(remaining) > 200:
             natural = [m.end() for m in re.finditer(r'[.!?;:,](?=\s)', remaining[:200]) if m.end() >= 160]
             end = natural[-1] if natural else (remaining.rfind(' ', 0, 201) or 200)
-            if end < 1: end = 200
+            if end < 150: end = 200
         chunks.append(remaining[:end].strip())
         remaining = remaining[end:].lstrip()
     if len(chunks) > MAX_CHUNKS:
-        raise SpeechTextError('This whole reply needs more than 8 speech chunks. Nothing was sent.')
+        raise SpeechTextError('This whole reply needs more than 20 speech chunks. Nothing was sent.')
     return text, chunks
 
 

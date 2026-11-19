@@ -12,7 +12,7 @@ async function main() {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py')],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--workspaces'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -155,7 +155,19 @@ async function main() {
       await chord(page,'k');assert.equal(page.url(),current);
     });
 
-    for(const width of [1366,390]){
+    await scenario('Tools, Memory, Settings and Help shortcuts',async(page,context)=>{
+      await open(page,context);
+      await page.goto(base+'/?conversation_id=1');
+      await chord(page,'t');await page.locator('#tools-sidebar').waitFor();
+      await chord(page,'t');await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+      for(const [key,id] of [['s','settings-dialog'],['h','help-about-dialog']]){
+        await chord(page,key);await page.locator('#'+id+'[open]').waitFor();await page.keyboard.press('Escape');
+      }
+      await page.evaluate(()=>fetch('/__test__/workspace',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({mode:'reset'})}));
+      await page.reload();await page.waitForFunction(()=>window.tarvxWorkspace?.available());
+      await chord(page,'g');await page.locator('#workspace-dialog').waitFor();
+    });
+    for(const width of [1366,390,320]){
       await scenario('guide, focus and seven palettes at '+width+'px',async(page,context)=>{
         await open(page,context);
         await page.goto(base+'/?conversation_id=1');
@@ -164,12 +176,12 @@ async function main() {
           await page.locator('#tools-toggle').click();assert.equal(await launcher(page).isVisible(),true);
           await launcher(page).click();
           await guide(page).waitFor();
-          assert.equal(await guide(page).getByRole('term').count(),12);
+          assert.equal(await guide(page).getByRole('term').count(),19);
           assert.deepEqual(await guide(page).locator('dd').allTextContents(),[
-            'Alt + N','Alt + A','Alt + M','Alt + Q','Alt + L','Alt + / or Tools → Keyboard Shortcuts',
-            'Alt + X','Alt + P','Alt + R','Alt + U','Alt + J / Alt + K','Esc',
+            ...'NAMQLJKTGSH/XPRU'.split('').map(key=>'Alt + '+key),'Esc','Enter','Shift + Enter',
           ]);
           assert.equal(await guide(page).evaluate(e=>e.open&&e.contains(document.activeElement)),true);
+          if(process.env.SHORTCUT_SCREENSHOT_DIR && theme==='tarvx')await page.screenshot({path:path.join(process.env.SHORTCUT_SCREENSHOT_DIR,'guide-'+width+'.png')});
           const box=await guide(page).boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=width);assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
           assert.equal(await guide(page).evaluate(e=>e.scrollWidth<=e.clientWidth),true);
@@ -215,7 +227,7 @@ async function main() {
         {key:'m',altKey:true,repeat:true},{key:'m',altKey:true,isComposing:true},
         {key:'m',altKey:true,ctrlKey:true},{key:'m',altKey:true,shiftKey:true},
         {key:'m',altKey:true,metaKey:true},{key:'m',altKey:true,altGraph:true},
-        {key:'s',altKey:true},{key:'b',altKey:true},{key:'g',altKey:true},
+        {key:'b',altKey:true},{key:'z',altKey:true},
       ]){
         assert.equal(await page.evaluate(({altGraph,...opts})=>{
           const e=new KeyboardEvent('keydown',{...opts,cancelable:true,bubbles:true});

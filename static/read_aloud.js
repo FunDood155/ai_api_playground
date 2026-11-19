@@ -5,6 +5,14 @@
     let active = null, sequence = 0, syncQueued = false;
     function source(message) { return originalAiMarkdown.get(message.querySelector('.ai-response')); }
     function setStatus(view, text) { if (view.status.textContent !== text) view.status.textContent = text; }
+    const dismissals = new Map();
+    function hideStatus(message) {
+        const pending = dismissals.get(message);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        pending.view.panel.hidden = true;
+        dismissals.delete(message);
+    }
     function release(run) {
         run.controller?.abort();
         if (run.audio) {
@@ -17,7 +25,10 @@
         if (!active) return;
         const run = active; active = null; sequence++; release(run);
         if (text.startsWith('Stopped')) run.view.startedAt=0;
+        if ([run.view.pause, run.view.stop].includes(document.activeElement)) run.view.button.focus({preventScroll:true});
         run.view.pause.hidden = run.view.stop.hidden = true;
+        const timer = setTimeout(() => hideStatus(run.message), text.startsWith('Failed') ? 8000 : 3000);
+        dismissals.set(run.message, {timer, view:run.view, text:run.text});
         setStatus(run.view, text);
     }
     function current(run) { return active === run && run.id === sequence; }
@@ -67,6 +78,7 @@
         const text = source(message), cid = conversationIdInput.value;
         if (!cid || typeof text !== 'string' || !text.trim()) return;
         const run = {id:++sequence, message, view, text, cid, index:0}; active = run;
+        hideStatus(message);
         view.panel.hidden = false; view.stop.hidden = false; view.pause.hidden = true;
         setStatus(view, 'Loading speech plan…');
         try {
@@ -76,7 +88,7 @@
             run.base = {...(message.id ? {message_id:message.id.slice(8)} : {prompt_id:message.dataset.regenerationPrompt}), content_digest:[...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('')};
             const response = await post(run, run.base), plan = await response.json();
             if (!current(run)) return;
-            if (!Number.isInteger(plan.chunks) || plan.chunks < 1 || plan.chunks > 8 || typeof plan.playback_id !== 'string') throw Error('Invalid speech plan. Nothing will be retried.');
+            if (!Number.isInteger(plan.chunks) || plan.chunks < 1 || plan.chunks > 20 || typeof plan.playback_id !== 'string') throw Error('Invalid speech plan. Nothing will be retried.');
             if (!/^[1-9]\d*$/.test(plan.message_id)) throw Error('Invalid saved response reference.');
             run.base = {message_id:plan.message_id, content_digest:run.base.content_digest};
             run.token = plan.playback_id; run.count = plan.chunks;
@@ -94,6 +106,9 @@
     function sync() {
         syncQueued = false;
         if (active && (!active.message.isConnected || source(active.message) !== active.text || conversationIdInput.value !== active.cid)) stop('Stopped: response or conversation changed.');
+        for (const [message, pending] of dismissals) {
+            if (!message.isConnected || source(message) !== pending.text) hideStatus(message);
+        }
         for (const message of document.querySelectorAll('.ai-message')) {
             if ((!/^message-[1-9]\d*$/.test(message.id) && !/^[1-9]\d*$/.test(message.dataset.regenerationPrompt || '')) || !source(message)?.trim()) continue;
             const actions = message.querySelector(':scope > .ai-message-actions');

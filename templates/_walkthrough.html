@@ -1,10 +1,20 @@
 <dialog id="walkthrough-dialog" aria-labelledby="walkthrough-title" aria-describedby="walkthrough-text">
     <div id="walkthrough-spotlight" aria-hidden="true" hidden></div>
+    <div id="walkthrough-tools" hidden></div>
     <section id="walkthrough-card" tabindex="-1">
-        <p id="walkthrough-progress" aria-live="polite"></p>
+        <header class="walkthrough-header">
+            <span class="walkthrough-brand"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" width="22" height="22" alt=""><span id="walkthrough-brand">Discover TARVX</span></span>
+            <span id="walkthrough-counter" aria-hidden="true" hidden></span>
+        </header>
+        <ol id="walkthrough-meter" aria-hidden="true" hidden></ol>
+        <p id="walkthrough-progress" class="walkthrough-sr-only" aria-live="polite"></p>
         <h2 id="walkthrough-title"></h2>
-        <div class="walkthrough-copy">
+        <div class="walkthrough-copy" tabindex="0" role="region" aria-label="Tour details">
             <p id="walkthrough-text"></p>
+            <div id="walkthrough-preview" hidden>
+                <p>Preview — no changes saved</p>
+                <div id="walkthrough-demo"></div>
+            </div>
             <p id="walkthrough-error" role="status"></p>
         </div>
         <div id="walkthrough-actions"></div>
@@ -14,3 +24,4 @@
     <span id="walkthrough-feedback-text"></span>
     <button type="button" id="walkthrough-feedback-dismiss" aria-label="Dismiss tour notification">Dismiss</button>
 </div>
+<script src="{{ url_for('static', filename='walkthrough_previews.js') }}"></script>

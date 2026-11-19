@@ -6,6 +6,21 @@ Attempt durations are model-call milliseconds, NOT complete browser latency.
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
+def activity_date(value):
+    """Display the stored UTC day or ISO week without changing report data."""
+    try:
+        if "-W" not in value:
+            return date.fromisoformat(value).strftime("%a, %d %b %Y")
+        year, week = value.split("-W")
+        monday = date.fromisocalendar(int(year), int(week), 1)
+        sunday = monday + timedelta(days=6)
+        start_format = ("%d %b %Y" if monday.year != sunday.year else
+                        "%d %b" if monday.month != sunday.month else "%d")
+        return monday.strftime(start_format) + "–" + sunday.strftime("%d %b %Y")
+    except (TypeError, ValueError, OverflowError):
+        return "Unavailable"
+
+
 PAGE_SIZE = 500
 MESSAGE_COLUMNS = (
     "id,conversation_id,role,status,created_at,"

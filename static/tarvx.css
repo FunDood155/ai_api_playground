@@ -38,45 +38,58 @@ body.auth-page {
         radial-gradient(ellipse at 22% 38%, #15212b, #080c10 58%);
 }
 .auth-page .auth-card {
-    --cut: 16px;
-    min-height: 420px;
+    width: min(1040px, 100%);
+    min-height: 490px;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    border: 1px solid #38444f;
+    border-radius: 30px;
+    background: #10171e;
+}
+.auth-identity {
     position: relative;
-    border: 0;
-    border-radius: 0;
-    background: #10161c;
-    clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut),
-        100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%,
-        var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: linear-gradient(128deg,#15212b,#0f171e 52%,#121d26);
 }
-.auth-page .auth-card::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: url("tarvx-frame.svg") center / 100% 100% no-repeat;
+.auth-page .auth-panel, .auth-page .auth-card--register .auth-panel, .auth-page .auth-identity {
+    padding: clamp(28px,5vw,74px);
 }
-.auth-page .auth-art::after {
-    background: linear-gradient(90deg, transparent 66%, #10161c99);
+.auth-card--login .auth-identity { border-right:1px solid #26313a; }
+.auth-card--register .auth-identity { border-left:1px solid #26313a; }
+.auth-identity::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    z-index:-1;
+    width:145%;
+    height:30%;
+    left:-15%;
+    bottom:-21%;
+    border:1px solid #455c71;
+    border-radius:50%;
+    transform:rotate(-12deg);
+    box-shadow:0 -4px 24px #38577540;
 }
-.auth-page .auth-card--register .auth-art::after {
-    background: linear-gradient(270deg, transparent 66%, #10161c99);
-}
-.auth-page .auth-panel { padding-inline: 30px; }
-.auth-page .tarvx-brand { gap: 15px; margin-bottom: 18px; }
-.auth-page .tarvx-mark { width: 50px; height: 50px; }
-.auth-page .tarvx-wordmark { width: min(46%, 175px); }
-.auth-page .auth-submit,
-.auth-page .auth-submit:hover {
-    background: linear-gradient(180deg, #446781, #233f53);
-    color: #f5faff;
-    border: 1px solid #7396b3;
-    border-radius: 5px;
-}
-.auth-page .auth-spinner { border-color: #d7eaff50; border-top-color: #edf7ff; }
-.auth-page .auth-switch a { color: #a9d2ef; }
-.auth-page .auth-form input:not([type="hidden"]):focus-visible { outline: 2px solid #7ea6c9; outline-offset: 2px; }
-@media (max-width: 700px) {
-    .auth-page .auth-card, .auth-page .auth-card--register { min-height: 0; border-radius: 0; }
+.auth-page .auth-brand { gap:14px; margin:0; }
+.auth-page .auth-brand .tarvx-wordmark { width:145px; }
+.auth-intro::before { content:""; display:block; width:42px; height:2px; margin:26px 0 20px; background:#80b0d0; }
+.auth-intro h2 { margin:0; max-width:19ch; font-size:clamp(27px,2.5vw,38px); line-height:1.13; letter-spacing:-.035em; }
+.auth-intro p { color:#b6c1cb; line-height:1.6; margin:14px 0 20px; }
+.auth-intro ul { display:flex; flex-wrap:wrap; gap:10px; padding:0; margin:0; list-style:none; }
+.auth-intro li { padding:6px 11px; border:1px solid #2c3945; background:#19242e; border-radius:8px; font-size:13px; }
+.auth-page .auth-submit { background:linear-gradient(#466e8b,#284257); color:#f6faff; border:1px solid #698aa5; border-radius:10px; }
+.auth-page .auth-submit:hover { background:linear-gradient(#527e9d,#304e64); }
+.auth-page .auth-submit:active { background:#2d495e; }
+.auth-page .auth-switch a { color:#a9d2ef; }
+.auth-page .auth-form input:focus-visible { outline:2px solid #7ea6c9; outline-offset:2px; }
+@media(max-width:700px) {
+    .auth-page .auth-card { display:flex; flex-direction:column; min-height:0; border-radius:22px; }
+    .auth-page .auth-identity { order:-1; padding:24px 24px 18px; border:0; border-bottom:1px solid #2c3945; }
+    .auth-page .auth-panel, .auth-page .auth-card--register .auth-panel { width:100%; padding:26px 24px; }
+    .auth-intro, .auth-identity::after { display:none; }
 }
 
 /* Authenticated landscape is isolated to the new theme. */

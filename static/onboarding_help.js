@@ -49,19 +49,21 @@
             button.setAttribute("aria-pressed", String(selected));
             document.getElementById(button.getAttribute("aria-controls")).hidden = !selected;
         }
-        content.scrollTop = 0;
+        content.scrollTo({ top: 0, behavior: "instant" });
     }
 
     for (const button of sections) {
         button.addEventListener("click", () => showSection(button));
     }
 
-    launcher.addEventListener("click", () => {
+    function openHelp(resetSection = false) {
         if (document.querySelector("dialog[open]")) return;
         closeAccountMenu();
-        showSection(sections[0]);
         dialog.showModal();
-    });
+        if (resetSection) showSection(sections[0]);
+    }
+    window.tarvxHelp = {open: openHelp};
+    launcher.addEventListener("click", () => openHelp(true));
 
     dialog.addEventListener("close", () => {
         const target = sidebar.inert ? document.getElementById("sidebar-toggle") : account;

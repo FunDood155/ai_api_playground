@@ -429,28 +429,38 @@
                 </div>
             </details>
 <details id="keyboard-shortcuts-guide"><summary id="keyboard-shortcuts-launcher">Keyboard Shortcuts</summary>
-    <p id="keyboard-shortcuts-description">
-        Hold <kbd>Alt</kbd> and press the listed key. Shortcuts also work while typing.
-        Browser shortcuts or keyboard layouts may take priority.
-    </p>
+    <p id="keyboard-shortcuts-description">Hold Alt and press the listed key.</p>
+    <h3 class="shortcut-section">Chat &amp; Navigation</h3>
     <dl class="keyboard-shortcuts-list">
         <div><dt>New chat</dt><dd><kbd>Alt</kbd> + <kbd>N</kbd></dd></div>
         <div><dt>Conversation search</dt><dd><kbd>Alt</kbd> + <kbd>A</kbd></dd></div>
         <div><dt>Focus composer</dt><dd><kbd>Alt</kbd> + <kbd>M</kbd></dd></div>
         <div><dt>Toggle sidebar</dt><dd><kbd>Alt</kbd> + <kbd>Q</kbd></dd></div>
         <div><dt>Jump to latest</dt><dd><kbd>Alt</kbd> + <kbd>L</kbd></dd></div>
-        <div><dt>Open this guide</dt><dd><kbd>Alt</kbd> + <kbd>/</kbd> or Tools → Keyboard Shortcuts</dd></div>
-        <div><dt>Conversation export</dt><dd><kbd>Alt</kbd> + <kbd>X</kbd></dd></div>
-        <div><dt>Model selection</dt><dd><kbd>Alt</kbd> + <kbd>P</kbd></dd></div>
-        <div><dt>Fallback settings</dt><dd><kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
-        <div><dt>Dashboard</dt><dd><kbd>Alt</kbd> + <kbd>U</kbd></dd></div>
-        <div><dt>Next / previous conversation</dt><dd><kbd>Alt</kbd> + <kbd>J</kbd> / <kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
-        <div><dt>Close Tools</dt><dd><kbd>Esc</kbd></dd></div>
+        <div><dt>Next conversation</dt><dd><kbd>Alt</kbd> + <kbd>J</kbd></dd></div>
+        <div><dt>Previous conversation</dt><dd><kbd>Alt</kbd> + <kbd>K</kbd></dd></div>
     </dl>
-    <p class="keyboard-shortcuts-existing">
-        <strong>Already available in the composer</strong><br>
-        <kbd>Enter</kbd> sends · <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line
-    </p>
+    <h3 class="shortcut-section">Tools &amp; Productivity</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Toggle Tools</dt><dd><kbd>Alt</kbd> + <kbd>T</kbd></dd></div>
+        <div><dt>Memory &amp; Projects</dt><dd><kbd>Alt</kbd> + <kbd>G</kbd></dd></div>
+        <div><dt>Settings</dt><dd><kbd>Alt</kbd> + <kbd>S</kbd></dd></div>
+        <div><dt>Help &amp; About</dt><dd><kbd>Alt</kbd> + <kbd>H</kbd></dd></div>
+        <div><dt>Open this guide</dt><dd><kbd>Alt</kbd> + <kbd>/</kbd></dd></div>
+        <div><dt>Export Conversation</dt><dd><kbd>Alt</kbd> + <kbd>X</kbd></dd></div>
+        <div><dt>Model Selection</dt><dd><kbd>Alt</kbd> + <kbd>P</kbd></dd></div>
+        <div><dt>Models &amp; Fallback settings</dt><dd><kbd>Alt</kbd> + <kbd>R</kbd></dd></div>
+    </dl>
+    <h3 class="shortcut-section">Account &amp; Dashboard</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Dashboard</dt><dd><kbd>Alt</kbd> + <kbd>U</kbd></dd></div>
+    </dl>
+    <h3 class="shortcut-section">General Controls</h3>
+    <dl class="keyboard-shortcuts-list">
+        <div><dt>Close Tools</dt><dd><kbd>Esc</kbd></dd></div>
+        <div><dt>Send</dt><dd><kbd>Enter</kbd></dd></div>
+        <div><dt>Add a new line</dt><dd><kbd>Shift</kbd> + <kbd>Enter</kbd></dd></div>
+    </dl>
 </details>
     </aside>
     <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
@@ -808,7 +818,7 @@
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
                         </button>
                     </div>
-                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0 / 60s</output>
+                    <output id="voice-duration" aria-label="Recording duration" aria-live="off" hidden>0:00 / 1:00</output>
                     <span id="voice-status" class="voice-sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
                 </section>
 
@@ -918,34 +928,42 @@
                 </button>
             </div>
             <p id="guided-tour-launch-feedback" role="status"></p>
-            <ol>
-                <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic chooses its own primary from eligible Groq/OpenRouter models; it never includes Gemini.</li>
-                <li>Open Tools → Models &amp; Fallback to review and save account-wide choices.</li>
-                <li>Enter or edit your message, then send it.</li>
-                <li>Revisit, search, and export your conversations.</li>
-            </ol>
-            <h3>Chat and drafts</h3>
-            <p>Conversations are associated with your signed-in account. Unsent text is saved separately for each chat in this browser tab (session storage). Drafts do not sync across devices and may not survive closing the tab. Use Send when your message is ready.</p>
-            <h3>Models &amp; fallback</h3>
-            <p>Automatic chooses up to 3 or 6 eligible non-Gemini models in the reviewed priority order. Custom lets you choose a primary and ordered backups; Off uses one model. The composer stages manual changes in Tools, where one Save global settings commits the complete plan. Availability and quotas still apply.</p>
-            <h3>Find and manage chats</h3>
-            <p>Sidebar search matches conversation titles and messages. Open a result to see the highlighted match, or use sidebar controls to manage your conversations.</p>
-            <h3>Export</h3>
-            <p>Once a conversation exists, use Export to choose the available content and format.</p>
-            <h3>Dashboard &amp; preferences</h3>
-            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance. Account-wide model settings live in Tools → Models &amp; Fallback.</p>
-            <h3>Keyboard shortcuts</h3>
-            <p>Use Tools → Keyboard Shortcuts or <kbd>Alt</kbd> + <kbd>/</kbd> to open the shortcuts guide. In the composer, <kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line.</p>
-            <h3>Use AI output with care</h3>
-            <p>AI output can contain errors. Verify important facts, and keep passwords, API keys, and other secrets out of prompts.</p>
+            <p>Start a New Chat or choose a starter prompt to fill the composer. Pick a model, check your message, and send when you’re ready.</p>
+            <div class="help-topic">
+                <h3>Conversations &amp; Projects</h3>
+                <p>Search chat titles and messages from the sidebar. Open a result to jump to the highlighted match. Rename, pin, or archive chats from their menus. Group related chats in Projects and manage Chat or Project Memory in the Memory drawer.</p>
+                <p>Unsent drafts are kept separately for each chat in this browser tab. They don’t sync across devices and may be lost when you close the tab.</p>
+            </div>
+            <div class="help-topic">
+                <h3>AI Models &amp; Fallback</h3>
+                <p>Review your model and backup plan in Tools → Models &amp; Fallback. Off uses one model, Custom lets you choose a primary and ordered backups, and Automatic uses eligible non-Gemini models in priority order. Provider availability and quotas still apply.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Messages &amp; Productivity</h3>
+                <p>Copy or regenerate a reply, browse its saved versions, or edit or delete a sent prompt. Use Export to save a conversation and Improve Prompt to refine a draft.</p>
+                <p><kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a line. Open the full guide with <kbd>Alt</kbd> + <kbd>/</kbd> or Tools → Keyboard Shortcuts.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Audio Features</h3>
+                <p>Voice Input records up to 60 seconds. Stop to transcribe and review the text before sending it yourself. Use Read Aloud on eligible replies to listen where audio is available.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Personalization &amp; Settings</h3>
+                <p>Use Dashboard → Profile to manage your saved theme, response tone, and welcome messages. Choose the transcription model for this page in Settings → Voice Input.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Support &amp; Privacy</h3>
+                <p>Open Feedback &amp; Support from the account menu to report an error or share feedback. Keep private prompts, passwords, and API keys out of reports. Verify important information in AI replies.</p>
+            </div>
         </section>
         <section id="about-section" aria-labelledby="about-title" hidden>
             <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
-            <p>TARVX is an AI chat application for conversations with Google Gemini and Groq/OpenRouter text models. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
-            <h3>Technology</h3>
-            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
-            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
+            <p class="about-lead">One workspace. Multiple AI models. Your way of working.</p>
+            <p>TARVX is an AI playground built for people who want more control over their AI experience. Chat with different models, organize conversations, work with projects, and explore ideas in one focused workspace.</p>
+            <p>What started as a hands-on development project continues to grow through experimentation, feedback, and plenty of refinement. The goal is to make powerful AI tools feel practical, organized, and enjoyable to use.</p>
+            <h3>Built with</h3>
+            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS, and vanilla JavaScript.</p>
+            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">View TARVX on GitHub</a></p>
         </section>
     </div>
 </dialog>
@@ -1007,23 +1025,72 @@
     <button type="button" id="voice-insert">Insert into prompt</button>
     <button type="button" id="voice-discard">Discard transcript</button>
 </section>
-<dialog id="settings-dialog" aria-labelledby="settings-title" aria-describedby="voice-settings-description">
-    <div class="voice-settings-heading">
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="settings-heading">
         <h2 id="settings-title">Settings</h2>
         <button type="button" id="settings-close" aria-label="Close Settings">Close</button>
     </div>
-    <section aria-labelledby="voice-settings-title">
-        <h3 id="voice-settings-title">Voice Input</h3>
-        <label for="voice-mode">Transcription model</label>
-        <select id="voice-mode" aria-label="Voice transcription mode" title="Auto prefers Turbo; no automatic fallback">
-            <option value="auto">Auto (recommended)</option>
-            <option value="fast">Fast — Whisper V3 Turbo</option>
-            <option value="accuracy">Accuracy — Whisper V3</option>
-        </select>
-        <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. This page's choice applies to your next recording and does not change your chat model.</p>
-        <p>Record up to 60 seconds. Stop uploads audio to Groq for transcription; Cancel before Stop discards it. Transcripts become editable drafts and never send automatically. An upload already submitted may still consume quota.</p>
-    </section>
+    <div role="tablist" aria-label="Settings sections">
+        {% for key, name in [('appearance','Appearance'), ('personal','Personalization'), ('voice','Voice Input')] %}
+        <button type="button" role="tab" id="settings-tab-{{ key }}" aria-controls="settings-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ name }}</button>
+        {% endfor %}
+    </div>
+    <div class="settings-scroll">
+        <section id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+            <fieldset id="settings-theme-grid"><legend>Account theme</legend>
+            {% for code, label in settings_themes.items() %}
+                <label><input type="radio" name="settings-theme" value="{{ code }}" {% if appearance == code %}checked{% endif %}>
+                    <span class="settings-palette" data-theme="{{ code }}" aria-hidden="true"></span>{{ label }}</label>
+            {% endfor %}
+            </fieldset>
+            <button id="settings-theme-save" type="button">Save Theme</button>
+            <button id="settings-theme-default" type="button">Restore Default</button>
+        </section>
+        <section id="settings-personal" role="tabpanel" aria-labelledby="settings-tab-personal" hidden>
+            <div class="settings-field-heading">
+                <h3 id="settings-welcome-title">Welcome messages</h3>
+                <small id="settings-count"></small>
+            </div>
+            <ul id="settings-greetings" aria-labelledby="settings-welcome-title"></ul>
+            <div class="settings-field-heading">
+                <label for="settings-editor" id="settings-editor-label">Add a welcome message</label>
+                <small id="settings-length"></small>
+            </div>
+            <div class="settings-editor-row">
+                <input type="text" id="settings-editor" placeholder="Type your message…" autocomplete="off" aria-describedby="settings-length">
+                <button id="settings-apply" type="button">+ Add</button>
+            </div>
+            <button id="settings-cancel-edit" type="button" hidden>Cancel editing</button>
+            <div class="settings-tone-section">
+                <label for="settings-tone">AI response tone</label>
+                <div class="settings-select">
+                    <select id="settings-tone" aria-describedby="settings-tone-description">
+                        {% for code, info in settings_tones.items() %}<option value="{{ code }}" data-description="{{ info[1] }}">{{ info[0] }}</option>{% endfor %}
+                    </select>
+                </div>
+                <p id="settings-tone-description"></p>
+            </div>
+            <a id="settings-dashboard" href="{{ url_for('dashboard', tab='profile') }}#profile-personalization">Manage all personalization in Dashboard</a>
+        </section>
+        <section id="settings-voice" role="tabpanel" aria-labelledby="settings-tab-voice" hidden>
+            <label for="voice-mode">Transcription model</label>
+            <div class="settings-select">
+                <select id="voice-mode" aria-label="Voice transcription mode" aria-describedby="voice-settings-description voice-settings-safety" title="Auto prefers Turbo; no automatic fallback">
+                    <option value="auto">Auto (recommended)</option>
+                    <option value="fast">Fast — Whisper V3 Turbo</option>
+                    <option value="accuracy">Accuracy — Whisper V3</option>
+                </select>
+            </div>
+            <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. This choice applies to this page only.</p>
+            <p id="voice-settings-safety">Record up to 60 seconds. Stop sends audio to Groq and returns an editable draft. You send the draft yourself. Cancel before Stop to discard the recording. A submitted upload may use quota.</p>
+        </section>
+        <p id="settings-feedback" role="status"></p>
+        <button type="button" id="settings-verify" hidden>Reload to verify</button>
+    </div>
+    <template id="settings-edit-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3l5 5M3 21l5-1L21 7a3.5 3.5 0 0 0-5-5L4 15l-1 6Z"/></svg></template>
+    <template id="settings-delete-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg></template>
 </dialog>
+<script id="settings-config" type="application/json">{{ dict(personal=settings_preferences, ready=settings_ready, theme=appearance, themeReady=settings_theme_ready, defaultTheme=settings_default_theme, defaultWelcome=settings_default_welcome, csrf=csrf_token)|tojson }}</script>
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],
@@ -1070,6 +1137,7 @@
 <script src="{{ url_for('static', filename='support_context.js') }}"></script>
 <script src="{{ url_for('static', filename='read_aloud.js') }}"></script>
 <script src="{{ url_for('static', filename='voice_input.js') }}"></script>
+<script src="{{ url_for('static', filename='settings.js') }}"></script>
 {% include "_workspaces.html" %}
 <script src="{{ url_for('static', filename='workspaces.js') }}" defer></script>
 {% include "_api_keys.html" %}

@@ -11,7 +11,6 @@
     const errorOutput=document.getElementById('voice-error'),progress=document.getElementById('voice-progress');
     const previewStatus=document.getElementById('voice-preview-status');
     const settings=document.getElementById('settings-dialog'),settingsOpen=document.getElementById('settings-launcher');
-    const settingsClose=document.getElementById('settings-close');
     const root=document.querySelector('.voice-input');
     if (!start || !input) return;
     const LIMIT=8*1024*1024;
@@ -128,11 +127,11 @@
             run.recorder.onerror=()=>{if(current(run))discardCapture('The microphone recording failed. Nothing was uploaded.',true);};
             run.recorder.onstop=()=>{if(current(run)&&!run.canceled)void upload(run);};
             run.recorder.start(1000);run.phase='recording';run.started=performance.now();
-            duration.textContent='0 / 60s';say('Recording… Stop transcribes; Cancel discards. Maximum 60 seconds.');sync();
+            duration.textContent='0:00 / 1:00';say('Recording… Stop transcribes; Cancel discards. Maximum 60 seconds.');sync();
             if(document.activeElement===cancel || document.activeElement===document.body)stop.focus({preventScroll:true});
             run.timer=setInterval(()=>{
                 if(!current(run))return;
-                const seconds=Math.floor((performance.now()-run.started)/1000);duration.textContent=Math.min(60,seconds)+' / 60s';
+                const seconds=Math.floor((performance.now()-run.started)/1000);duration.textContent=(seconds >= 60 ? '1:00' : '0:'+String(seconds).padStart(2,'0'))+' / 1:00';
                 if(seconds>=60)finish();
             },250);
         } catch(error) {
@@ -150,6 +149,7 @@
         if(active && blocked && ['permission','recording'].includes(active.phase)) {discardCapture('Recording canceled because the composer entered a conflicting state.',true);return;}
         property(start,'disabled',Boolean(active||blocked||!preview.hidden));property(mode,'disabled',Boolean(active));
         property(start,'hidden',Boolean(active));property(settingsOpen,'disabled',Boolean(active));
+        property(duration,'hidden',active?.phase!=='recording');
         property(stop,'hidden',active?.phase!=='recording');property(stop,'disabled',active?.phase!=='recording');
         property(cancel,'hidden',!active);
         const addition=(input.value&&!/\s$/.test(input.value)?'\n':'')+transcript.value;
@@ -165,13 +165,12 @@
     }
     function schedule(){if(!queued){queued=true;queueMicrotask(sync);}}
     settingsOpen.addEventListener('click',()=>{
-        if(active || document.querySelector('dialog[open]'))return;
+        if(active || reason())return;
         if(typeof settings.showModal!=='function'){fail('Settings requires a browser with dialog support.');return;}
         document.getElementById('account-menu').hidden=true;
         document.getElementById('account-trigger').setAttribute('aria-expanded','false');
-        settings.showModal();mode.focus({preventScroll:true});schedule();
+        settings.showModal();settings.querySelector('[aria-selected=true]').focus({preventScroll:true});schedule();
     });
-    settingsClose.addEventListener('click',()=>settings.close());
     settings.addEventListener('close',()=>{document.getElementById('account-trigger').focus({preventScroll:true});schedule();});
     dismiss.addEventListener('click',()=>{if(!active && preview.hidden){say('');(start.disabled?input:start).focus({preventScroll:true});}});
     function escapeVoice(event) {

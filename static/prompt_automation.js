@@ -13,7 +13,7 @@
     const saveAuto = $('auto-repeat-save'), reload = $('tools-reload');
     const narrow = matchMedia('(max-width:1199px)');
     const closeReview = $('tools-close-review'), models = window.tarvxToolsModels;
-    let closing = false;
+    let closing = false, drawerLayoutDeferred = false;
     const emptyAuto = () => ({prompt:'', count:1, retry_once:false});
     const emptySettings = () => ({quick_prompts:[], auto_repeat:emptyAuto()});
     let boundId = window.tarvxChat.state().conversationId;
@@ -137,7 +137,7 @@
             schedule();
         }
     }
-    window.tarvxTools={close:transferTools,open(section){
+    window.tarvxTools={close:transferTools,canPreview:()=>!pendingWrite && !binding && !closing && !run,open(section){
         showTools(true,false);if(panel.hidden)return false;
         const target=$(section==='export'?'export-menu':section==='shortcuts'?'keyboard-shortcuts-guide':section);
         if(target){target.open=true;target.querySelector('summary').focus({preventScroll:true});}else close.focus({preventScroll:true});
@@ -149,7 +149,10 @@
     },0)));
     close.addEventListener('click', requestToolsClose);
     backdrop.addEventListener('click', requestToolsClose);
-    narrow.addEventListener('change', () => { if (!panel.hidden) syncDrawerLayout(); });
+    narrow.addEventListener('change', () => {
+        if (window.tarvxTourActive) drawerLayoutDeferred = true;
+        else if (!panel.hidden) syncDrawerLayout();
+    });
     document.addEventListener('keydown', event => {
         if (panel.hidden || editor.open || event.defaultPrevented || document.querySelector('dialog[open]')) return;
         if (event.key === 'Escape') { event.preventDefault();void requestToolsClose(); }
@@ -162,12 +165,16 @@
     });
     // Opening a different modal/sidebar wins; no simultaneous narrow overlays.
     document.addEventListener('sidebar-state-changed', () => {
-        if (narrow.matches && document.body.classList.contains('sidebar-open') && !panel.hidden) transferTools(false);
+        if (!window.tarvxTourActive && narrow.matches && document.body.classList.contains('sidebar-open') && !panel.hidden) transferTools(false);
     });
     function sync() {
-        queued = false;if (departed) return;
+        queued = false;if (departed || window.tarvxTourActive) return;
+        if (drawerLayoutDeferred) {
+            drawerLayoutDeferred = false;
+            if (!panel.hidden) syncDrawerLayout();
+        }
         if (!panel.hidden && !closing && !models.state().saving &&
-            (window.tarvxTourActive || document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])'))) transferTools(false);
+            document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])')) transferTools(false);
         const state = busy(), active = Boolean(run);
         const guarded = departed || state.blocked || state.busy || saving || binding || active || !activeChat();
         for (const [scope, list] of Object.entries(quickLists)) {
