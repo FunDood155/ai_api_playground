@@ -411,7 +411,7 @@
         if (!busy().busy) {
             modelSelector.disabled = modelSaving || fallbackSaving;
             [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=false; });
-            sendButton.disabled=customReviewRequired() || providerUnavailable() || conversationSendBlocked() || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty || !promptInput.value.trim();
+            updateManualSendButton();
         }
         updateFallbackDirty();changed();schedule();
     }
