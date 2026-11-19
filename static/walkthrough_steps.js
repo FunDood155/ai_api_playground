@@ -1,17 +1,55 @@
-/* Edit/reorder this list to change the tour. Navigation derives from its length. */
+/* Showcase descriptors. Targets are visual anchors only and are never activated. */
 window.tarvxTourSteps = [
-    {title: "Your conversations", target: "#conversation-sidebar", sidebar: true, interaction: "scroll",
-        text: "Scroll your saved conversations here. Opening or changing a chat stays paused during the tour."},
-    {title: "New Chat", target: ".new-chat", sidebar: true, interaction: "new-chat",
-        text: "Try this control to see where a fresh chat starts. During the tour your current draft stays in place."},
-    {title: "Find a conversation", target: "#conversation-search", sidebar: true, interaction: "search",
-        text: "Try searching saved chats and messages. Your original search returns after this step. New accounts can have no results."},
-    {title: "Write a message", target: ".prompt-composer", interaction: "composer",
-        text: "Try typing a draft here. Send and Enter are paused for the tour; Shift+Enter adds a line. Your draft is kept."},
-    {title: "Choose a model", target: "#model-selector", interaction: "model",
-        text: "Open the model list to explore your choices. Tour selections are temporary and return to your original model."},
-    {title: "Global Models & Fallback", target: "#tools-toggle", interaction: "tools",
-        text: "Open or close the backup panel and inspect its options. Temporary choices are restored after this step."},
-    {title: "Your account and help", target: "#account-trigger", sidebar: true, interaction: "account",
-        text: "Open this menu to find Dashboard and Help & About. Menu actions are paused for the tour. Exports appear once a chat exists."}
+    {
+        title: "Your AI, Your Rules",
+        target: "#model-selector",
+        text: "Choose an eligible model from Gemini, GroqCloud or OpenRouter. Set account-wide backups under Tools → Models & Fallback, or add an optional personal key under My API Keys.",
+        preview: ["Model choice", "Fallback plan", "Optional personal keys"]
+    },
+    {
+        title: "Turn Ideas Into Better Prompts",
+        target: "#improve-prompt",
+        text: "Use Improve Prompt beside the composer to refine a draft, add Suggestions, or use Undo and edit it yourself. Improving a prompt outside the tour can use the selected provider’s quota.",
+        preview: ["Draft", "Improve Prompt or Suggestions", "Edit or Undo"]
+    },
+    {
+        title: "Let TARVX Handle Repetition",
+        target: "#tools-toggle",
+        text: "Save messages in Tools → Quick Prompts for reuse. With Auto Repeat, choose when to start or stop a run. It runs in your browser tab and can use provider quota.",
+        preview: ["Quick Prompts", "Auto Repeat", "Start and Stop"]
+    },
+    {
+        title: "Give Conversations Memory",
+        target: "#sidebar-project-new",
+        text: "Group related chats in sidebar Projects. In Memory, Chat Memory applies to one chat, and Project Memory applies within its project.",
+        preview: ["Chat Memory · one chat", "Project Memory · one project"]
+    },
+    {
+        title: "Work With Your Files",
+        text: "Open Common Dropbox from Memory or Project Dropbox from a project. Select a file and review who can receive it. File access requires fresh consent for one send.",
+        preview: ["Choose a file", "Review consent", "One send"]
+    },
+    {
+        title: "Stay in Control of Responses",
+        text: "Use the controls beside a saved exchange to copy a reply, regenerate it or switch between response versions. Sent prompts can be edited or deleted where available, with confirmation before deletion.",
+        preview: ["Saved exchange", "Regenerate", "Browse versions"]
+    },
+    {
+        title: "Navigate Without Losing Context",
+        target: "#conversation-search",
+        text: "Search in the sidebar to jump to and highlight a match, or move between prompts in a chat. Drafts stay separate per chat in this browser tab. Find shortcuts under Tools or press Alt + /.",
+        preview: ["Search", "Jump to a match", "Return to your draft"]
+    },
+    {
+        title: "Speak, Listen, Continue",
+        target: "#voice-start",
+        text: "Use the composer microphone for up to 60 seconds. Review its editable transcription before sending anything. Read Aloud is available on eligible replies.",
+        preview: ["Voice Input", "Editable draft", "Read Aloud on eligible replies"]
+    },
+    {
+        title: "Make TARVX Yours",
+        target: "#account-trigger",
+        text: "Use Dashboard → Profile to choose your theme, response tone and welcome messages. Settings lets you choose the voice transcription model. Feedback & Support is in the account menu.",
+        preview: ["Theme", "Response tone", "Welcome messages"]
+    }
 ];

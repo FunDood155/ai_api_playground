@@ -70,7 +70,7 @@ async function main() {
       await login(page);await control(page);await page.goto(base+'/?tour=1');
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
     }
-    async function finish(page, count=7) {
+    async function finish(page, count=9) {
       for(let i=1;i<count;i++) await action(page,'Next').click();
       await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
     }
@@ -81,11 +81,11 @@ async function main() {
       await page.locator('[name=username]').fill('New tour user');await page.locator('[name=password]').fill('offline-register-password');
       await page.locator('.auth-submit').click();await page.waitForURL(base+'/');
       await dialog(page).waitFor();assert.equal(await page.locator('.conversation-row').count(),0);
-      assert.equal(await page.locator('#walkthrough-text').textContent(),"Would you like a guided tour of TARVX's features?");
+      assert.match(await page.locator('#walkthrough-text').textContent(),/Discover smarter prompting/);
       assert.equal((await state(page)).status,'pending');
-      await action(page,'Skip').click();await action(page,'Cancel').click();
+      await action(page,'Skip for now').click();await action(page,'Cancel').click();
       assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();
+      await action(page,'Skip for now').click();await action(page,'Proceed with Skip').click();
       await dialog(page).waitFor({state:'hidden'});assert.equal((await state(page)).status,'skipped');
       await page.reload();assert.equal(await dialog(page).isVisible(),false);
       assert.equal(await page.locator('.conversation-row').count(),0);
@@ -98,14 +98,14 @@ async function main() {
       await page.reload();assert.equal(await dialog(page).isVisible(),false);
     });
     await scenario('Start consumes automatic invitation, middle Skip Cancel preserves the step, Done persists',async(page)=>{
-      await invite(page);await action(page,'Start Tour').click();
-      await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 7'}).waitFor();
+      await invite(page);await action(page,'Explore TARVX').click();
+      await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 9'}).waitFor();
       assert.equal((await state(page)).status,'started');
       await action(page,'Next').click();await action(page,'Next').click();
-      await action(page,'Skip').click();await action(page,'Cancel').click();
-      assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 3 of 7');
-      await action(page,'Back').click();assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 2 of 7');
-      for(let i=2;i<7;i++)await action(page,'Next').click();
+      await action(page,'Skip tour').click();await action(page,'Cancel').click();
+      assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 3 of 9');
+      await action(page,'Back').click();assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 2 of 9');
+      for(let i=2;i<9;i++)await action(page,'Next').click();
       await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
       assert.equal((await state(page)).status,'completed');
       await page.reload();assert.equal(await dialog(page).isVisible(),false);
@@ -115,7 +115,7 @@ async function main() {
       assert.equal(await dialog(page).getAttribute('data-mode'),'confirm');
       await page.keyboard.press('Escape');assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
       await dialog(page).click({position:{x:2,y:2}});assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
-      await action(page,'Start Tour').click();
+      await action(page,'Explore TARVX').click();
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();await page.keyboard.press('Escape');
       await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
       assert.equal((await state(page)).status,'skipped');
@@ -172,14 +172,14 @@ async function main() {
             await page.goto(base+'/dashboard?tab=profile');
             await page.locator('#profile-guided-tour a').click();
           }
-          await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 7'}).waitFor();
-          assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show'],'manual launch must never open a modal invitation');
+          await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 9'}).waitFor();
+          assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal'],'manual launch must never open a modal invitation');
           assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false,'invite mode must never be rendered');
-          assert.equal(await page.locator('#walkthrough-title').textContent(),'Your conversations');
+          assert.equal(await page.locator('#walkthrough-title').textContent(),'Your AI, Your Rules');
           assert.equal(await page.locator('#help-about-dialog').isVisible(),false);
           assert.equal(await page.locator('#prompt-input').inputValue(),'Saved manual tour draft');
           if(source==='help') await finish(page);
-          else {await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});}
+          else {await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});}
           assert.equal((await state(page)).status,status||null);
           assert.equal(await page.locator('#prompt-input').inputValue(),'Saved manual tour draft');
           assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
@@ -191,26 +191,26 @@ async function main() {
       await trackTourDisplays(context);await invite(page);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
-      assert.equal(await page.locator('#walkthrough-title').textContent(),'Welcome to TARVX');
+      assert.equal(await page.locator('#walkthrough-title').textContent(),'Make AI work your way.');
       assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal']);
       assert.equal((await state(page)).status,'pending');
-      await action(page,'Skip').click();await action(page,'Cancel').click();
+      await action(page,'Skip for now').click();await action(page,'Cancel').click();
       assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
       assert.equal((await state(page)).status,'pending');
-      await action(page,'Start Tour').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      await action(page,'Explore TARVX').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       assert.equal((await state(page)).status,'started');
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
       assert.equal((await state(page)).status,'skipped');
     });
     await scenario('missing schema and failed status writes remain truthful and leave chat usable',async(page,context)=>{
       await trackTourDisplays(context);await login(page);await control(page,{schema:'missing'});await page.goto(base+'/?tour=1');
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       assert.ok((await page.locator('#walkthrough-error').textContent()).includes('migration'));
-      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show']);
+      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal']);
       assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
       await finish(page);assert.equal(await page.locator('#walkthrough-feedback').isVisible(),true);
       await control(page,{status:'pending',fail:'1'});await page.reload();await dialog(page).waitFor();
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();
+      await action(page,'Skip for now').click();await action(page,'Proceed with Skip').click();
       await dialog(page).waitFor({state:'hidden'});assert.equal((await state(page)).status,'pending');
       assert.ok((await page.locator('#walkthrough-feedback').textContent()).includes('could not be confirmed'));
       await page.locator('#prompt-input').fill('Chat still works');assert.equal(await page.locator('#send-button').isEnabled(),true);
@@ -218,28 +218,30 @@ async function main() {
     });
     await scenario('two tabs and reload cannot reset started/skipped lifecycle',async(page,context)=>{
       await invite(page);const second=await context.newPage();await second.goto(base+'/');await dialog(second).waitFor();
-      await action(page,'Start Tour').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      await action(page,'Explore TARVX').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       await second.reload();assert.equal(await dialog(second).isVisible(),false);
       await page.reload();assert.equal(await dialog(page).isVisible(),false);
       await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
       await second.reload();assert.equal(await dialog(second).isVisible(),false);assert.equal((await state(second)).status,'skipped');
     });
-    await scenario('progress and navigation follow an eighth test-only step without engine changes',async(page,context)=>{
+    await scenario('progress and navigation follow a tenth test-only step without engine changes',async(page,context)=>{
       await context.route('**/static/walkthrough_steps.js',route=>route.fulfill({contentType:'text/javascript',body:
         fs.readFileSync(path.join(__dirname,'../../static/walkthrough_steps.js'),'utf8')+"\nwindow.tarvxTourSteps.push({title:'Extra test step',text:'A test-only card.',target:'#prompt-input'});"}));
-      await manual(page);assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 1 of 8');
-      for(let i=1;i<8;i++)await action(page,'Next').click();
+      await manual(page);assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 1 of 10');
+      for(let i=1;i<10;i++)await action(page,'Next').click();
       assert.equal(await page.locator('#walkthrough-title').textContent(),'Extra test step');
       await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
     });
     await scenario('absent target and viewport resize do not freeze navigation',async(page)=>{
-      await manual(page);await action(page,'Next').click();
-      await page.locator('#conversation-search').evaluate(node=>{node.hidden=true;});
-      await action(page,'Next').click();assert.ok((await page.locator('#walkthrough-text').textContent()).includes("isn't visible"));
+      await manual(page);
+      await page.locator('#improve-prompt').evaluate(node=>{node.hidden=true;});
+      await action(page,'Next').click();
+      assert.equal(await page.locator('#walkthrough-spotlight').isVisible(),false);
+      assert.equal(await page.locator('#walkthrough-preview').isVisible(),true);
       await page.setViewportSize({width:320,height:300});await action(page,'Next').click();
-      await action(page,'Skip').click();await action(page,'Cancel').click();
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      await action(page,'Skip tour').click();await action(page,'Cancel').click();
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
     });
     await scenario('new invitation defers to drafts and uncertain recovery',async(page)=>{
       await login(page);await control(page,{status:'pending'});
@@ -248,7 +250,7 @@ async function main() {
       await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({id:'',text:'Unknown draft',submitted:'Unknown draft',unknown:true,refreshToken:''})));
       await page.reload();await page.locator('.recovery-notice').waitFor();assert.equal(await dialog(page).isVisible(),false);
     });
-    await scenario('tour requires no chat mutations and restores a temporarily revealed desktop sidebar',async(page)=>{
+    await scenario('tour requires no chat mutations and leaves a collapsed desktop sidebar unchanged',async(page)=>{
       await login(page);await control(page);await page.reload();
       let release;
       const held = new Promise(resolve=>{release=resolve;});
@@ -262,8 +264,8 @@ async function main() {
       release();await dialog(page).waitFor();
       let mutations=0;
       page.on('request',request=>{if(request.method()==='POST'&&!request.url().endsWith('/walkthrough'))mutations++;});
-      await action(page,'Start Tour').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('sidebar-collapsed')),false);
+      await action(page,'Explore TARVX').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('sidebar-collapsed')),true);
       await finish(page);assert.equal(mutations,0);
       assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('sidebar-collapsed')),true);
       assert.equal(await page.locator('#sidebar-toggle').evaluate(node=>node===document.activeElement),true,'focus should return to the initiating control');
@@ -275,7 +277,7 @@ async function main() {
         :route.continue());
       await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       assert.ok((await page.locator('#walkthrough-error').textContent()).includes('session expired'));
-      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['show']);
+      assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal']);
       assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
       await finish(page);assert.ok((await page.locator('#walkthrough-feedback').textContent()).includes('session expired'));
       await page.getByRole('button',{name:'Dismiss tour notification'}).click();
@@ -314,7 +316,7 @@ async function main() {
       assert.equal(await page.locator('#prompt-input').inputValue(),'Saved-chat draft');
     });
     await scenario('navigation and browser Back release an unfinished modal without replaying invitation',async(page)=>{
-      await invite(page);await action(page,'Start Tour').click();
+      await invite(page);await action(page,'Explore TARVX').click();
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       await page.goto(base+'/dashboard?tab=profile');await page.goBack();
       assert.equal(await dialog(page).isVisible(),false);
@@ -337,258 +339,115 @@ async function main() {
     await scenario('only explicit Skip or Escape opens confirmation; outside clicks are ignored in every mode',async(page)=>{
       await invite(page);
       await page.mouse.click(2,2);assert.equal(await dialog(page).getAttribute('data-mode'),'invite');
-      await action(page,'Start Tour').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
+      await action(page,'Explore TARVX').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
       await page.mouse.click(1200,600);assert.equal(await dialog(page).getAttribute('data-mode'),'step');
-      await action(page,'Skip').click();await page.mouse.click(2,2);
+      await action(page,'Skip tour').click();await page.mouse.click(2,2);
       assert.equal(await dialog(page).getAttribute('data-mode'),'confirm');
       assert.equal((await state(page)).status,'started');
-      await action(page,'Cancel').click();assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 1 of 7');
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      await action(page,'Cancel').click();assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 1 of 9');
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
     });
-    await scenario('real sidebar wheel and keyboard scroll work while nested links and actions stay blocked',async(page)=>{
-      await login(page);await control(page);await page.reload();
-      const csrf=await page.locator('[name=csrf_token]').first().inputValue();
-      await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}});
-      await page.reload();const list=page.locator('.conversation-list');
-      await list.evaluate(node=>{node.scrollTop=60;});
-      await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
-      await page.locator('#guided-tour-launcher').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      const mutations=watchMutations(page), url=page.url();
-      const box=await list.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+40);await page.mouse.wheel(0,450);
-      await page.waitForFunction(()=>document.querySelector('.conversation-list').scrollTop>100);
-      await list.focus();const before=await list.evaluate(node=>node.scrollTop);
-      await page.keyboard.press('PageDown');await page.waitForFunction(value=>document.querySelector('.conversation-list').scrollTop>value,before);
-      await list.evaluate(node=>new Promise(resolve=>{
-        let last=node.scrollTop,stable=0;
-        function settled(){const top=node.scrollTop;stable=top===last?stable+1:0;last=top;if(stable>=10)resolve();else requestAnimationFrame(settled);}
-        requestAnimationFrame(settled);
-      }));
-      await page.locator('.conversation-row > a').first().evaluate(node=>node.click());
-      await page.keyboard.press('Alt+n');assert.equal(page.url(),url);assert.deepEqual(mutations,[]);
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-      assert.ok(Math.abs((await list.evaluate(node=>node.scrollTop))-60)<2);
-    });
-    await scenario('New Chat demo is focusable but cannot navigate, submit or erase a draft',async(page)=>{
-      await manual(page);const mutations=watchMutations(page);await nextTo(page,2);
-      const url=page.url();await page.locator('.new-chat').focus();await page.keyboard.press('Enter');
-      assert.equal(page.url(),url);assert.equal(await page.locator('#walkthrough-progress').textContent(),'Step 2 of 7');
-      assert.ok((await page.locator('#walkthrough-error').textContent()).includes('Tour preview'));
-      await page.locator('.new-chat').click();assert.deepEqual(mutations,[]);
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();
-    });
-    await scenario('actual search accepts typing and feedback, blocks results and restores original query and cache',async(page)=>{
-      await login(page);await control(page);await page.reload();
-      await page.locator('#conversation-search').fill('Synthetic');
-      await page.waitForFunction(()=>sessionStorage.getItem('ai-playground-search-1')==='Synthetic');
-      await page.locator('[data-search-role="user"]').click();
-      await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
-      await page.locator('#guided-tour-launcher').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      await nextTo(page,3);const mutations=watchMutations(page),url=page.url();
-      await page.locator('#conversation-search').click();await page.locator('#conversation-search').fill('No matching tour query');
-      await page.waitForFunction(()=>document.querySelector('#search-empty').textContent.includes('No matching'));
-      assert.equal(await page.evaluate(()=>sessionStorage.getItem('ai-playground-search-1')),'Synthetic');
-      await page.keyboard.press('Enter');await page.keyboard.press('Alt+j');
-      assert.equal(page.url(),url);assert.deepEqual(mutations,[]);
-      await action(page,'Next').click();assert.equal(await page.locator('#conversation-search').inputValue(),'Synthetic');
-      assert.equal(await page.locator('[data-search-role="user"]').getAttribute('aria-pressed'),'true');
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-      assert.equal(await page.evaluate(()=>sessionStorage.getItem('ai-playground-search-1')),'Synthetic');
-    });
-    await scenario('real composer typing persists but Enter, Send, submits and shortcuts cannot generate',async(page)=>{
-      await manual(page);await nextTo(page,4);const mutations=watchMutations(page);
-      await page.locator('#prompt-input').click();await page.locator('#prompt-input').fill('Tour draft');
-      await page.keyboard.press('Enter');assert.equal(await page.locator('#prompt-input').inputValue(),'Tour draft');
-      await page.keyboard.press('Shift+Enter');await page.keyboard.type('Second line');
-      const draft=await page.locator('#prompt-input').inputValue();assert.ok(draft.includes('\n'));
-      await page.locator('#send-button').click();await page.keyboard.press('Alt+n');await page.keyboard.press('Control+Enter');
-      await page.evaluate(()=>document.querySelector('#prompt-form').requestSubmit());
-      assert.deepEqual(mutations,[]);assert.equal(await page.locator('#conversation-id').inputValue(),'');
-      await action(page,'Skip').click();await action(page,'Cancel').click();assert.equal(await page.locator('#prompt-input').inputValue(),draft);
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-      await page.reload();assert.equal(await page.locator('#prompt-input').inputValue(),draft);
-    });
-    await scenario('real model and fallback inspection restores temporary values without any settings/provider request',async(page)=>{
-      await manual(page);const original=await page.locator('#model-selector').inputValue();const fallback=await page.locator('#fallback-mode').inputValue();
-      const mutations=watchMutations(page);await nextTo(page,5);
-      await page.locator('#model-selector').focus();await page.keyboard.press('ArrowDown');
-      const options=await page.locator('#model-selector option').evaluateAll(nodes=>nodes.map(node=>node.value));
-      await page.locator('#model-selector').selectOption(options.find(value=>value!==original));
-      await action(page,'Next').click();assert.equal(await page.locator('#model-selector').inputValue(),original);
-      await page.locator('#tools-toggle').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-      assert.match(await dialog(page).innerText(),/Close this preview.*global settings/s);
-      await action(page,'Next').click();assert.equal(await page.locator('#fallback-mode').inputValue(),fallback);
-      assert.deepEqual(mutations,[]);
-      await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
-      await page.locator('#prompt-input').fill('Normal use restored');assert.equal(await page.locator('#send-button').isEnabled(),true);
-    });
-    await scenario('actual account menu opens for inspection but navigation, Help and logout stay inactive',async(page)=>{
-      await manual(page);await nextTo(page,7);const mutations=watchMutations(page),url=page.url();
-      await page.locator('#account-trigger').click();assert.equal(await page.locator('#account-menu').isVisible(),true);
-      for(const selector of ['#account-menu a','#help-about-launcher','.logout-option']) await page.locator(selector).first().evaluate(node=>node.click());
-      await page.locator('.logout-form').evaluate(node=>node.requestSubmit());
-      assert.equal(page.url(),url);assert.equal(await page.locator('#help-about-dialog').isVisible(),false);assert.deepEqual(mutations,[]);
-      await page.mouse.click(1200,400);assert.equal(await page.locator('#account-menu').isVisible(),true);
-      await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});assert.equal(await page.locator('#account-menu').isVisible(),false);
-    });
-    await scenario('keyboard focus stays with card and allowed input; unrelated dimmed controls stay inert',async(page)=>{
-      await manual(page);await nextTo(page,4);
-      for(let i=0;i<8;i++) {
-        await page.keyboard.press('Tab');
-        assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-card')||document.activeElement.matches('#prompt-input,#send-button')),true);
-      }
-      await page.locator('#conversation-search').evaluate(node=>node.focus());
-      assert.equal(await page.locator('#conversation-search').evaluate(node=>node===document.activeElement),false);
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-      assert.equal(await page.locator('#conversation-search').evaluate(node=>!!node.closest('[inert]')),false);
-    });
-    for(const viewport of [{width:390,height:844},{width:320,height:300}]) {
-      await scenario('real target remains clickable on mobile '+viewport.width+'x'+viewport.height,async(page)=>{
-        await manual(page);await nextTo(page,2);const mutations=watchMutations(page);
-        await page.locator('.new-chat').tap();await action(page,'Next').click();
-        await page.locator('#conversation-search').tap();await page.locator('#conversation-search').fill('Tour query');
-        await action(page,'Next').click();await page.locator('#prompt-input').click();
-        await page.locator('#prompt-input').fill('Mobile tour draft');await page.keyboard.press('Enter');
-        await action(page,'Next').click();await page.locator('#model-selector').focus();await page.keyboard.press('ArrowDown');
-        await action(page,'Next').click();await page.locator('#tools-toggle').click();
-        assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-        await action(page,'Next').click();await page.locator('#account-trigger').click();
-        assert.equal(await page.locator('#account-menu').isVisible(),true);
-        assert.deepEqual(mutations,[]);await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
-        assert.equal(await page.locator('#prompt-input').inputValue(),'Mobile tour draft');
-      },{viewport,hasTouch:true,reducedMotion:'reduce'});
+    const titles = [
+      'Your AI, Your Rules', 'Turn Ideas Into Better Prompts', 'Let TARVX Handle Repetition',
+      'Give Conversations Memory', 'Work With Your Files', 'Stay in Control of Responses',
+      'Navigate Without Losing Context', 'Speak, Listen, Continue', 'Make TARVX Yours'
+    ];
+    async function screenshot(page, name) {
+      if(process.env.TOUR_SCREENSHOT_DIR)
+        await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,name+'.png')});
     }
-    await scenario('mobile touch scroll reaches the real list while outside taps leave the tour unchanged',async(page,context)=>{
-      await login(page);await control(page);await page.reload();
-      const csrf=await page.locator('[name=csrf_token]').first().inputValue();
-      await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}});await page.reload();
-      await page.locator('#sidebar-toggle').tap();await page.locator('#account-trigger').tap();
-      await page.locator('#help-about-launcher').tap();await page.locator('#guided-tour-launcher').tap();
-      await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      const list=page.locator('.conversation-list'),box=await list.boundingBox();
-      const before=await list.evaluate(node=>node.scrollTop);
-      const session=await context.newCDPSession(page);
-      const x=box.x+box.width/2,start=box.y+box.height-35;
-      await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:start}]});
-      for(let i=1;i<=6;i++) {
-        await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:start-i*30}]});
-        await page.evaluate(()=>new Promise(requestAnimationFrame));
-      }
-      await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-      await page.waitForFunction(value=>document.querySelector('.conversation-list').scrollTop>value,before);
-      await session.detach();await page.touchscreen.tap(380,30);
-      assert.equal(await dialog(page).getAttribute('data-mode'),'step');
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-    },{viewport:{width:390,height:844},hasTouch:true,isMobile:true});
-    async function searchHighlight(page) {
-      await page.waitForFunction(()=>{
-        const spot=document.querySelector('#walkthrough-spotlight').getBoundingClientRect();
-        const list=document.querySelector('.conversation-list').getBoundingClientRect();
-        const input=document.querySelector('#conversation-search').getBoundingClientRect();
-        const results=[...document.querySelectorAll('.conversation-item,#search-empty')].filter(node=>
-          !node.closest('[hidden]')&&node.getBoundingClientRect().bottom>list.top&&node.getBoundingClientRect().top<list.bottom);
-        return results.length&&spot.top<=input.top&&spot.left<=list.left&&spot.right>=list.right&&
-          results.every(node=>Math.min(node.getBoundingClientRect().bottom,list.bottom)<=spot.bottom+1);
+    async function geometry(page) {
+      const bounds=await dialog(page).evaluate(node=>{
+        const rect=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+        return {card:rect('walkthrough-card'),nav:rect('walkthrough-actions'),
+          spotlight:document.getElementById('walkthrough-spotlight').hidden?null:rect('walkthrough-spotlight'),
+          modal:node.matches(':modal'),w:innerWidth,h:innerHeight};
       });
-      assert.equal(await page.locator('.conversation-list').evaluate(node=>!!node.closest('[inert]')),false);
-      assert.equal(await page.locator('.chat-main').evaluate(node=>!!node.closest('[inert]')),true);
-      const hole=await page.locator('#walkthrough-spotlight').boundingBox();
-      assert.ok(hole.width<320,'search hole must stay within the sidebar');
-      const shadow=await page.locator('#walkthrough-spotlight').evaluate(node=>getComputedStyle(node).boxShadow);
-      assert.ok(shadow.includes('0.65'),'outside dimming remains active');
+      const {card,nav,spotlight,modal,w,h}=bounds;
+      assert(modal);
+      assert(card.left>=0 && card.right<=w+1 && card.top>=0 && card.bottom<=h+1);
+      assert(nav.bottom<=card.bottom && nav.height>=40);
+      if(spotlight)assert(card.right<=spotlight.left || card.left>=spotlight.right ||
+        card.bottom<=spotlight.top || card.top>=spotlight.bottom);
+      return spotlight;
     }
-    for(const viewport of [{width:1366,height:768},{width:390,height:844}]) {
-      await scenario('search spotlight includes async previews and empty feedback at '+viewport.width,async(page)=>{
-        await manual(page);
-        if(!await page.locator('[data-conversation-id="100"]').count()) {
-          const csrf=await page.locator('[name=csrf_token]').first().inputValue();
-          await page.request.post(base+'/__test__/long-sidebar',{form:{csrf_token:csrf}});
-          await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-        }
-        await nextTo(page,3);
-        const requests=watchMutations(page),url=page.url();let reads=0;
-        await page.route(base+'/search-messages?*',async route=>{
-          reads++;await new Promise(resolve=>setTimeout(resolve,120));
-          const q=new URL(route.request().url()).searchParams.get('q');
-          const ids=q==='needle'?Array.from({length:20},(_,i)=>100+i):[];
-          await route.fulfill({json:{conversation_ids:ids,matches:ids.map(id=>({conversation_id:id,message_id:id,
-            role:'user',preview:'A needle matching preview for the guided search'}))}});
+    for(const [width,height] of [[1366,768],[390,720],[320,280],[384,260]]) {
+      await scenario('nine stages, read-only controls and exit protections at '+width+'×'+height,async(page)=>{
+        await invite(page);
+        const requests=watchMutations(page), startURL=page.url();
+        const tourActions=[];
+        page.on('request',request=>{
+          if(request.method()==='POST'&&request.url()===base+'/walkthrough')tourActions.push(request.postDataJSON().action);
         });
-        await page.locator('#conversation-search').fill('needle');
-        await page.locator('.search-match-preview:not([hidden])').first().waitFor();
-        await searchHighlight(page);
-        const list=page.locator('.conversation-list');await list.evaluate(node=>{node.scrollTop=0;});
-        await page.evaluate(()=>new Promise(requestAnimationFrame));
-        const preview=page.locator('.search-match-preview:not([hidden])').first();
-        assert.equal(await preview.getAttribute('tabindex'),'-1');
-        const p=await preview.boundingBox(),area=await list.boundingBox();
-        await page.mouse.click(p.x+20,Math.min(p.y+8,area.y+area.height-4));
-        await preview.evaluate(node=>node.click());
-        await page.locator('.conversation-row > a').first().evaluate(node=>node.click());
-        assert.equal(page.url(),url);assert.deepEqual(requests,[]);
-        await page.mouse.move(area.x+30,area.y+25);await page.mouse.wheel(0,160);
-        await page.waitForFunction(()=>document.querySelector('.conversation-list').scrollTop>0);
-        await searchHighlight(page);
-        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'search-'+viewport.width+'.png')});
-        await page.locator('#conversation-search').fill('zero matches');
-        await page.waitForFunction(()=>document.querySelector('#search-empty').textContent.includes('No matching'));
-        await searchHighlight(page);assert.ok(reads>=2);
-        const original=await page.evaluate(()=>sessionStorage.getItem('ai-playground-search-1')||'');
-        await action(page,'Next').click();assert.equal(await page.locator('#conversation-search').inputValue(),original);
-        assert.equal(await list.evaluate(node=>node.classList.contains('tour-search-results')),false);
-        await action(page,'Back').click();await page.locator('#conversation-search').fill('needle');
-        await page.locator('.search-match-preview:not([hidden])').first().waitFor();await searchHighlight(page);
-        await page.setViewportSize({width:320,height:300});await searchHighlight(page);
-        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'search-short-'+viewport.width+'.png')});
-        await action(page,'Skip').click();await action(page,'Cancel').click();await searchHighlight(page);
-        await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-        assert.equal(await page.locator('#conversation-search').inputValue(),original);
-        assert.equal(await list.evaluate(node=>node.classList.contains('tour-search-results')),false);
-        assert.equal(page.url(),url);assert.deepEqual(requests,[]);
-      },{viewport,reducedMotion:'reduce'});
-    }
-    for(const theme of ['tarvx','light']) {
-      await scenario(theme+' native model options retain contrast in ordinary chat and tour',async(page)=>{
-        await login(page);await control(page);await page.reload();
-        await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
-        const model=page.locator('#model-selector'),fallback=page.locator('#fallback-mode');
-        const fallbackStyle=await fallback.evaluate(node=>({color:getComputedStyle(node).color,background:getComputedStyle(node).backgroundColor}));
-        const catalog=await model.locator('option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent})));
-        async function contrast() {
-          const styles=await model.evaluate(node=>({scheme:getComputedStyle(node).colorScheme,
-            color:getComputedStyle(node).color,background:getComputedStyle(node.closest(".model-selector-group")).backgroundColor,
-            options:[...node.options].map(option=>({color:getComputedStyle(option).color,background:getComputedStyle(option).backgroundColor}))}));
-          assert.equal(styles.scheme,theme==='light'?'light':'dark');
-          function luminance(rgb) {return rgb.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;}).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);}
-          for(const option of styles.options) {
-            assert.equal(option.color,styles.color);assert.equal(option.background,styles.background);
-            const values=[luminance(option.color),luminance(option.background)].sort((a,b)=>b-a);
-            assert.ok((values[0]+.05)/(values[1]+.05)>=4.5,'option contrast below 4.5:1');
-          }
+        await screenshot(page,'invite-'+width);
+        await page.keyboard.press('Escape');await screenshot(page,'skip-'+width);
+        assert(await action(page,'Cancel').evaluate(n=>n===document.activeElement));
+        await page.keyboard.press('Escape');
+        await action(page,'Explore TARVX').click();
+        await page.locator("#walkthrough-dialog[data-mode=step]").waitFor();
+        const expected=await page.evaluate(()=>{
+          const get=id=>document.getElementById(id);
+          return [get('prompt-input').value,get('model-selector').value,get('conversation-search').value,
+            get('account-menu').hidden, get('tools-sidebar').hidden, get('workspace-dialog').hidden,
+            get('fallback-settings').open, document.body.className,document.querySelector('.conversation-list').scrollTop];
+        });
+        for(const [index,title] of titles.entries()){
+          assert.equal(await page.locator('#walkthrough-title').textContent(),title);
+          assert.equal(await page.locator('#walkthrough-counter').textContent(),String(index+1).padStart(2,'0')+' / 09');
+          assert.equal(await page.locator('#walkthrough-meter [data-reached=true]').count(),index+1);
+          const spotlight=await geometry(page);
+          if(index===0&&width===1366) assert(spotlight);
+          if([4,5].includes(index))assert.equal(spotlight,null);
+          assert.equal(await page.locator('#walkthrough-preview :is(a,button,input)').count(),0);
+          if([0,2,4,5,8].includes(index))await screenshot(page,'stage-'+(index+1)+'-'+width);
+          await page.mouse.click(2,2);
+          await page.keyboard.press('Escape');
+          assert.equal(await dialog(page).getAttribute('data-mode'),'confirm');
+          await page.mouse.click(2,2);
+          assert.equal(await dialog(page).getAttribute('data-mode'),'confirm');
+          await action(page,'Cancel').click();
+          assert.equal(await page.locator('#walkthrough-title').textContent(),title);
+          if(index<8)await action(page,'Next').click();
         }
-        await contrast();await model.click();
-        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'model-normal-'+theme+'.png')});
-        await page.keyboard.press('Escape');
-        const initial=await model.inputValue();const chosen=catalog.find(option=>option.value!==initial);
-        await model.selectOption(chosen.value);
-        assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
-        await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
-        await page.locator('#guided-tour-launcher').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-        await nextTo(page,5);const requests=watchMutations(page);await contrast();await model.click();
-        if(process.env.TOUR_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.TOUR_SCREENSHOT_DIR,'model-tour-'+theme+'.png')});
-        // Escape in the tour opens the unchanged Skip confirmation.
-        await page.keyboard.press('Escape');
-        if(await dialog(page).getAttribute('data-mode')==='confirm') await action(page,'Cancel').click();
-        await model.selectOption(initial);await action(page,'Next').click();
-        assert.equal(await model.inputValue(),chosen.value);
-        await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-        assert.deepEqual(requests,[]);await model.selectOption(initial);
-        assert.equal(await page.locator('#model-status').textContent(),'Model set for new chat.');
-        await page.locator('#prompt-input').fill('Normal send remains available');assert.equal(await page.locator('#send-button').isEnabled(),true);
-        assert.deepEqual(await model.locator('option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent}))),catalog);
-        assert.deepEqual(await fallback.evaluate(node=>({color:getComputedStyle(node).color,background:getComputedStyle(node).backgroundColor})),fallbackStyle);
-      });
+        for(let index=8;index>0;index--){
+          await action(page,'Back').click();
+          assert.equal(await page.locator('#walkthrough-title').textContent(),titles[index-1]);
+        }
+        await page.evaluate(()=>{
+          for(const node of document.querySelectorAll('#send-button, .new-chat, #improve-prompt, #tools-toggle, #voice-start, #account-trigger, #sidebar-project-new, #account-menu a'))node.click();
+          document.querySelector('#prompt-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+          document.querySelector('#model-selector').dispatchEvent(new Event('change',{bubbles:true}));
+        });
+        await page.keyboard.press('Alt+n');
+        for(let i=0;i<8;i++)await action(page,'Next').click();
+        await action(page,'Done').click();
+        await dialog(page).waitFor({state:'hidden'});
+        const after=await page.evaluate(()=>{
+          const get=id=>document.getElementById(id);
+          return [get('prompt-input').value,get('model-selector').value,get('conversation-search').value,
+            get('account-menu').hidden, get('tools-sidebar').hidden, get('workspace-dialog').hidden,
+            get('fallback-settings').open, document.body.className,document.querySelector('.conversation-list').scrollTop];
+        });
+        assert.deepEqual(after,expected);assert.deepEqual(requests,[]);assert.equal(page.url(),startURL);
+        assert.deepEqual(tourActions,['start','complete']);
+        assert.equal((await state(page)).status,'completed');
+      },{viewport:{width,height},reducedMotion:'reduce'});
     }
-
+    await scenario('a hidden tab exits the preview and keeps a typed draft intact',async(page)=>{
+      await login(page);await control(page);await page.reload();
+      await page.locator('#prompt-input').fill('Keep this draft');
+      await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
+      await page.locator('#guided-tour-launcher').click();
+      await action(page,'Next').click();
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+      });
+      await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft');
+      assert.equal(await page.evaluate(()=>window.tarvxTourActive),false);
+    });
     await scenario('combined Profile personalization and tour relaunch preserve independent state and greeting drafts',async(page)=>{
       await login(page);await control(page);await page.reload();
       const csrf=await page.locator('[name=csrf_token]').first().inputValue();
@@ -599,7 +458,8 @@ async function main() {
       await page.goto(base+'/dashboard?tab=profile');
       assert.equal(await page.locator('#profile-personalization').count(),1);
       assert.equal(await page.locator('#profile-guided-tour').count(),1);
-      await page.locator('#response-tone').selectOption('concise');
+      await page.locator('#response-tone-picker [role=combobox]').click();
+      await page.getByRole('option',{name:/Concise/}).click();
       await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='Saved');
       assert.equal((await state(page)).status,null);
       await page.locator('#profile-guided-tour a').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
@@ -607,9 +467,9 @@ async function main() {
       assert.deepEqual(config.welcomeMessages,['Combined hello']);assert.equal(config.tour.ready,true);
       assert.equal(await page.locator('#welcome-heading').textContent(),'Combined hello');
       const model=await page.locator('#model-selector').inputValue(),requests=watchMutations(page);
-      await nextTo(page,4);await page.locator('#prompt-input').fill('Combined tour draft');
-      await nextTo(page,7);await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
-      assert.equal(await page.locator('#prompt-input').inputValue(),'Combined tour draft');
+      const draft=await page.locator('#prompt-input').inputValue();
+      await nextTo(page,9);await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('#prompt-input').inputValue(),draft);
       assert.equal(await page.locator('#welcome-heading').textContent(),'Combined hello');
       assert.equal(await page.locator('#model-selector').inputValue(),model);assert.deepEqual(requests,[]);
       assert.equal((await state(page)).status,null);
@@ -618,8 +478,8 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#personalization-status').textContent==='Saved');
       assert.equal((await state(page)).status,null);
       await page.locator('#profile-guided-tour a').click();await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      await action(page,'Skip').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
-      assert.equal(await page.locator('#prompt-input').inputValue(),'Combined tour draft');
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('#prompt-input').inputValue(),draft);
       assert.equal((await state(page)).status,null);
     });
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
@@ -628,13 +488,13 @@ async function main() {
         const csrf=await page.locator('[name=csrf_token]').first().inputValue();
         await page.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:theme}});
         await page.goto(base+'/?tour=1');await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-        for(let i=0;i<7;i++) {
+        for(let i=0;i<9;i++) {
           const box=await page.locator('#walkthrough-card').boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=320&&box.y>=0&&box.y+box.height<=300,'card clipped');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
-          assert.equal(await page.locator('#walkthrough-spotlight').isVisible(),true);
-          await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-dialog')||document.activeElement.matches('.conversation-list,.new-chat,#conversation-search,#prompt-input,#send-button,#model-selector,#tools-toggle,#fallback-settings select,#account-trigger')),true);
-          if(i<6)await action(page,'Next').click();
+          await geometry(page);
+          await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-dialog')),true);
+          if(i<8)await action(page,'Next').click();
         }
         await action(page,'Done').click();await dialog(page).waitFor({state:'hidden'});
         assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('sidebar-open')),false);

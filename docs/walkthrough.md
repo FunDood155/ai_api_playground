@@ -1,8 +1,6 @@
-# First-time guided tour
+# Discover TARVX
 
-Custom Feature 11 adds a guided tour to the chat page. It is independent of
-Custom Feature 6 and uses no welcome-message or response-tone fields or modules.
-The implementation branch starts from main `9c3b1fe7a725f519794df2d6e90080ee27be8ab4`.
+The first-time walkthrough showcases nine features from model control to personalization.
 
 ## Activation and durable account state
 
@@ -43,7 +41,7 @@ status check. Existing conversations, composer drafts, active messages, open
 edit/recovery UI, unsaved fallback settings and other dialogs defer the tour.
 No account is deemed new merely because its chat list is empty.
 
-Start persists `started` before presenting the steps. Refresh or later login
+Explore TARVX persists `started` before presenting the steps. Refresh or later login
 therefore does not automatically replay an unfinished tour. The explicit Skip action from either
 invitation or a step opens a modal confirmation. Cancel returns to
 the same invitation/step; Escape opens confirmation and Escape within confirmation
@@ -69,51 +67,26 @@ Start may allow exploration, but completing that unsaved tour cannot falsely
 advance a still-pending account. Reopen the tour after resolving persistence.
 
 Two tabs share server state, not a browser-only eligibility flag. Auto invitation
-preflight and focus checks re-read state. An already-started tour can stay open
-in another tab, while server transitions preserve whichever terminal state won.
+preflight and focus checks re-read state. When a tour tab becomes hidden, the preview closes and any pending request is aborted. Server transitions preserve whichever terminal state won.
 No localStorage or sessionStorage is needed for durable tour eligibility.
 
-## Editable content and presentation
+## Showcase content and safety
 
-`static/walkthrough_steps.js` defines titles, concise text, target selectors,
-sidebar disclosure and a named interaction policy for each step. The engine derives count, Back/Next and Done
-from this list. The initial seven topics follow the handoff order: sidebar,
-New Chat, search, composer, model selector, fallback toggle, account/help.
-Fallback supports opening/closing the real panel and inspecting temporary choices;
-its persisted settings and application save state are never changed.
-Exports are mentioned contextually in the final card because they are unavailable
-in an empty chat. No sample conversations are inserted.
+The nine descriptors in `static/walkthrough_steps.js` define model control,
+prompt improvement, automation, scoped memory, Dropbox, response management,
+navigation, audio, and personalization. Navigation and progress derive from the
+list. Each stage includes a short read-only workflow preview. Missing, hidden or
+space-constrained anchors use a centered card with the same preview.
 
-The invitation and Skip confirmation use native modal dialogs. Active steps use
-a nonmodal dialog, preserving the same spotlight/card design while allowing real
-controls to receive input. Unrelated DOM branches are made inert. Read-only
-inspection regions expose their text with disabled/unfocusable nested actions.
-A focus cycle includes the card and allowed controls; capture guards block
-unrelated pointer/keyboard actions, forms, navigation, Alt shortcuts, Enter sends
-and menu activation. Closing the tour restores the original accessibility
-attributes, sidebar scroll/menu state and focus.
+The invitation, stages and Skip confirmation use a native modal. A spotlight
+can reveal a real control, while the modal and capture guards keep it inactive.
+The tour opens no product panels, stages no sample draft and creates no
+demonstration records. It leaves the sidebar, search, routing and settings in
+place. Only the explicit tour lifecycle actions write progress.
 
-| Step policy | Real interaction | Cleanup/protection |
-| --- | --- | --- |
-| Conversations | Wheel/touch/keyboard scroll in the conversation list | Nested links/actions stay inactive; original scroll restored |
-| New Chat | Focus/click the actual link for a demo acknowledgement | Navigation and draft clearing blocked |
-| Search | Focus/type, read undimmed matching rows/previews or empty feedback, and scroll the result list | Results cannot navigate; original query/role/scroll restored; demo cache writes suppressed |
-| Composer | Type a retained draft, including Shift+Enter | Send, Enter, form submits and shortcuts cannot generate |
-| Model | Focus/open the real selector and inspect temporary choices | Change handlers cannot persist; original value restored on step exit |
-| Fallback | Open/close the real panel and inspect selectors | Save/availability actions blocked; temporary values/panel state restored |
-| Account | Open the real menu and read its destinations | Links, Help, logout and forms blocked; original menu state restored |
-
-The Help & About entry is now a compact **Take a guided tour** action aligned with
-Getting started. Profile retains its existing relaunch link. Cards use existing
-theme variables, viewport clamping and internal scrolling for short screens.
-The positioning code prefers space beside/above/below the actual control and
-uses tighter cards in short windows. Missing targets keep usable navigation.
-The search spotlight includes only visible result content inside a temporarily
-height-limited, scrollable list, keeping the card usable without lighting unrelated
-chat areas. Leaving Search removes this layout limit.
-Resize, scrolling and dynamically rendered search results update the spotlight
-and access policy. Page exit removes guards/overlays and cancels pending work.
-No tour library, dependency, schema or eligibility changes are introduced.
+On short screens the details scroll inside the card. The keyboard cycle keeps
+the user inside the tour and includes the details region when it scrolls. Skip
+confirmation puts initial focus on Cancel.
 
 ## Verification and local acceptance
 
@@ -132,15 +105,17 @@ or replace local Chrome acceptance.
    invitation. Confirm no conversations/prompts were created by the tour.
 4. Relaunch from Help and Profile with a composer draft. Check manual tours keep
    completed/skipped history, draft text, model/fallback values and sidebar state.
-5. Test keyboard/Escape, touch, 320–390px and a short window in your themes.
-   Scroll the real list, type in search and composer, inspect model/fallback and
-   account controls. Confirm zero sends/saves/navigation, retained draft text,
-   restored search/settings/scroll and normal chat behavior after exit.
+5. Use keyboard, touch, a 320–390px viewport, and a short window. Try clicking the
+   highlighted controls and check that only tour navigation responds. Confirm
+   that the draft, search, model settings, and scroll position are still intact
+   after the tour.
 6. Try two tabs and a temporary offline interruption. Confirm failures are truthful,
    notifications dismiss, chat remains accessible, and later status reflects the
    actual saved account state.
 
-### Original implementation verification (historical)
+## Historical verification prior to Discover TARVX
+
+### Original implementation verification
 
 | Command | Actual result |
 | --- | --- |
