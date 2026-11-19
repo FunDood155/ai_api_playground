@@ -928,34 +928,42 @@
                 </button>
             </div>
             <p id="guided-tour-launch-feedback" role="status"></p>
-            <ol>
-                <li>Start a New Chat or choose an example. Examples only fill the composer.</li>
-                <li>Select a model. Custom supports up to two or five ordered backups with a total attempt limit of 3 or 6 across the nine text models. Automatic chooses its own primary from eligible Groq/OpenRouter models; it never includes Gemini.</li>
-                <li>Open Tools → Models &amp; Fallback to review and save account-wide choices.</li>
-                <li>Enter or edit your message, then send it.</li>
-                <li>Revisit, search, and export your conversations.</li>
-            </ol>
-            <h3>Chat and drafts</h3>
-            <p>Conversations are associated with your signed-in account. Unsent text is saved separately for each chat in this browser tab (session storage). Drafts do not sync across devices and may not survive closing the tab. Use Send when your message is ready.</p>
-            <h3>Models &amp; fallback</h3>
-            <p>Automatic chooses up to 3 or 6 eligible non-Gemini models in the reviewed priority order. Custom lets you choose a primary and ordered backups; Off uses one model. The composer stages manual changes in Tools, where one Save global settings commits the complete plan. Availability and quotas still apply.</p>
-            <h3>Find and manage chats</h3>
-            <p>Sidebar search matches conversation titles and messages. Open a result to see the highlighted match, or use sidebar controls to manage your conversations.</p>
-            <h3>Export</h3>
-            <p>Once a conversation exists, use Export to choose the available content and format.</p>
-            <h3>Dashboard &amp; preferences</h3>
-            <p>Open Dashboard from the account menu to see available activity and usage views. Use Profile for supported preferences, including appearance. Account-wide model settings live in Tools → Models &amp; Fallback.</p>
-            <h3>Keyboard shortcuts</h3>
-            <p>Use Tools → Keyboard Shortcuts or <kbd>Alt</kbd> + <kbd>/</kbd> to open the shortcuts guide. In the composer, <kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a new line.</p>
-            <h3>Use AI output with care</h3>
-            <p>AI output can contain errors. Verify important facts, and keep passwords, API keys, and other secrets out of prompts.</p>
+            <p>Start a New Chat or choose a starter prompt to fill the composer. Pick a model, check your message, and send when you’re ready.</p>
+            <div class="help-topic">
+                <h3>Conversations &amp; Projects</h3>
+                <p>Search chat titles and messages from the sidebar. Open a result to jump to the highlighted match. Rename, pin, or archive chats from their menus. Group related chats in Projects and manage Chat or Project Memory in the Memory drawer.</p>
+                <p>Unsent drafts are kept separately for each chat in this browser tab. They don’t sync across devices and may be lost when you close the tab.</p>
+            </div>
+            <div class="help-topic">
+                <h3>AI Models &amp; Fallback</h3>
+                <p>Review your model and backup plan in Tools → Models &amp; Fallback. Off uses one model, Custom lets you choose a primary and ordered backups, and Automatic uses eligible non-Gemini models in priority order. Provider availability and quotas still apply.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Messages &amp; Productivity</h3>
+                <p>Copy or regenerate a reply, browse its saved versions, or edit or delete a sent prompt. Use Export to save a conversation and Improve Prompt to refine a draft.</p>
+                <p><kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a line. Open the full guide with <kbd>Alt</kbd> + <kbd>/</kbd> or Tools → Keyboard Shortcuts.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Audio Features</h3>
+                <p>Voice Input records up to 60 seconds. Stop to transcribe and review the text before sending it yourself. Use Read Aloud on eligible replies to listen where audio is available.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Personalization &amp; Settings</h3>
+                <p>Use Dashboard → Profile to manage your saved theme, response tone, and welcome messages. Choose the transcription model for this page in Settings → Voice Input.</p>
+            </div>
+            <div class="help-topic">
+                <h3>Support &amp; Privacy</h3>
+                <p>Open Feedback &amp; Support from the account menu to report an error or share feedback. Keep private prompts, passwords, and API keys out of reports. Verify important information in AI replies.</p>
+            </div>
         </section>
         <section id="about-section" aria-labelledby="about-title" hidden>
             <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
-            <p>TARVX is an AI chat application for conversations with Google Gemini and Groq/OpenRouter text models. It includes conversation management, search, exports, a dashboard, model selection and fallback, and local unsent drafts.</p>
-            <h3>Technology</h3>
-            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript.</p>
-            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">Project on GitHub</a></p>
+            <p class="about-lead">One workspace. Multiple AI models. Your way of working.</p>
+            <p>TARVX is an AI playground built for people who want more control over their AI experience. Chat with different models, organize conversations, work with projects, and explore ideas in one focused workspace.</p>
+            <p>What started as a hands-on development project continues to grow through experimentation, feedback, and plenty of refinement. The goal is to make powerful AI tools feel practical, organized, and enjoyable to use.</p>
+            <h3>Built with</h3>
+            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS, and vanilla JavaScript.</p>
+            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">View TARVX on GitHub</a></p>
         </section>
     </div>
 </dialog>

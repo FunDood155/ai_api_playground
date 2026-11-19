@@ -1,5 +1,13 @@
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg, #0c1219); color:var(--text, #e6edf3); font:14px/1.55 system-ui,sans-serif; }
+html[data-theme="tarvx"] { background-color:var(--bg); }
+html[data-theme="tarvx"] .tarvx-support-page {
+    min-height:100vh;
+    background:
+        linear-gradient(180deg, #080d12ed 0%, #080d127a 56%, #080d1259 100%) center / cover no-repeat fixed,
+        url("tarvx-landscape.webp") center bottom / cover no-repeat fixed,
+        var(--bg);
+}
 .support-page { width:min(720px, 100%); margin:0 auto; padding:26px 22px 36px; }
 header { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
 h1 { font-size:clamp(23px,5vw,30px); margin:0; letter-spacing:-.03em; }

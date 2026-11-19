@@ -108,10 +108,11 @@ async function main() {
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.include_diagnostics,false);assert.equal(sent.include_conversation,false);
     });
     await scenario('contextual recovery Report action is manual, bounded and has no sensitive URL',async page=>{
-      await login(page);let submissions=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')submissions++;});
+      await login(page);await saveStealth(page);let submissions=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')submissions++;});
       await page.evaluate(()=>{const n=document.createElement('div');n.className='recovery-notice';n.textContent='Private prompt and stack must not be attached';document.querySelector('.chat').append(n);});
       await page.locator('.report-support-issue').waitFor();assert.equal(submissions,0);
       await page.locator('.report-support-issue').click();await page.waitForURL(base+'/support/context');
+      assert.match((await mountain(page))[0],/tarvx-landscape\.webp/);
       assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#include-conversation').isChecked(),false);
       await page.locator('#include-conversation').check();assert.equal(submissions,0);
       let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
@@ -245,8 +246,91 @@ async function main() {
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').tap()]);
       assert.equal(await page.locator('#support-title').inputValue(),'');assert.equal(await page.locator('#support-submit').isEnabled(),true);
     },{viewport:{width:320,height:844},hasTouch:true,isMobile:true});
+    async function saveStealth(page) {
+      const csrf=await page.evaluate(()=>chatPageConfig.csrfToken);
+      const saved=await page.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:'tarvx'}});
+      assert.equal(saved.status(),200);
+    }
+    async function mountain(page) {
+      return page.locator('body').evaluate(node=>{
+        const css=getComputedStyle(node);
+        return [css.backgroundImage,css.backgroundPosition,css.backgroundSize];
+      });
+    }
+    for(const width of [1366,390]) await scenario('Stealth landscape matches chat and stays through Support at '+width,async page=>{
+      await login(page);
+      await saveStealth(page);
+      await page.reload();
+      assert.equal(await page.locator('html').getAttribute('data-theme'),'tarvx');
+      const expected=await mountain(page);
+      assert.match(expected[0],/tarvx-landscape\.webp/);
+      assert.equal((await page.request.get(base+'/static/tarvx-landscape.webp')).status(),200);
+      if(process.env.SUPPORT_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'chat-'+width+'.png')});
+      await page.goto(base+'/support');assert.deepEqual(await mountain(page),expected);
+      await fill(page,'review');assert.deepEqual(await mountain(page),expected);
+      await page.reload();
+      await fill(page,'review');await page.locator('#support-submit').scrollIntoViewIfNeeded();
+      assert.deepEqual(await mountain(page),expected);
+      assert.match(await page.locator('body').evaluate(n=>getComputedStyle(n).backgroundAttachment),/^fixed, fixed/);
+      await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
+      assert.deepEqual(await mountain(page),expected);
+      await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').click()]);
+      assert.deepEqual(await mountain(page),expected);
+    },{viewport:{width,height:768}});
+    await scenario('Help and About stay readable and keyboard accessible in seven themes',async page=>{
+      await login(page);
+      const dialog=page.locator('#help-about-dialog'), guide=dialog.getByRole('region',{name:'Guide content'});
+      const launcher=page.locator('#account-trigger');
+      const launch=async()=>{
+        if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
+        await launcher.click();await page.locator('#help-about-launcher').click();
+        await dialog.waitFor();
+      };
+      for(const [width,height] of [[1366,768],[768,435],[390,550],[320,480],[384,260]]){
+        await page.setViewportSize({width,height});
+        await launch();
+        assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).getAttribute('aria-pressed'),'true');
+        assert.equal(await dialog.getByRole('heading',{level:3}).count(),7);
+        assert.equal(await guide.evaluate(n=>n.scrollTop),0);
+        assert.match(await guide.innerText(),/60 seconds/);
+        for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']){
+          await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+          assert(await guide.evaluate(n=>n.clientHeight>0&&n.scrollWidth<=n.clientWidth));
+        }
+        await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'help-'+width+'.png')});
+        if(height<=550){
+          await guide.focus();await page.keyboard.press('End');
+          await page.waitForFunction(()=>{const n=document.querySelector('.help-about-content');return n.scrollTop+n.clientHeight>=n.scrollHeight-1;});
+        }
+        const about=dialog.getByRole('button',{name:'About',exact:true});
+        await about.focus();await page.keyboard.press('Enter');
+        assert.equal(await guide.evaluate(n=>n.scrollTop),0);
+        const link=dialog.getByRole('link',{name:'View TARVX on GitHub'});
+        assert.equal(await link.getAttribute('href'),'https://github.com/FunDood155/ai_api_playground');
+        assert.match(await link.getAttribute('rel'),/noopener/);
+        assert.match(await guide.innerText(),/Supabase PostgreSQL/);
+        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'about-'+width+'.png')});
+        if(width===1366)await dialog.getByRole('button',{name:'Close'}).click();
+        else await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+        assert(await launcher.evaluate(n=>n===document.activeElement));
+      }
+    });
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
       await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      const paint=await page.locator('body').evaluate(n=>{
+        const style=getComputedStyle(n);
+        return {image:style.backgroundImage,base:style.backgroundColor,theme:style.getPropertyValue('--bg').trim()};
+      });
+      if(theme==='tarvx')assert.match(paint.image,/tarvx-landscape\.webp/);
+      else assert.equal(paint.image,'none');
+      const baseColor=await page.evaluate(themeColor=>{
+        const sample=document.createElement('span');sample.style.color=themeColor;
+        document.body.append(sample);
+        const color=getComputedStyle(sample).color;sample.remove();return color;
+      },paint.theme);
+      assert.equal(paint.base,baseColor);
       await page.locator('#share-feedback').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#support-title').evaluate(n=>n===document.activeElement),true);
       await page.locator('#report-error').click();await fill(page);
       for(const id of ['support-title','support-details','support-feature','support-submit']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
