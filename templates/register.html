@@ -14,7 +14,6 @@
 <body class="auth-page">
     <main class="auth-card auth-card--register">
         <section class="auth-panel" aria-labelledby="auth-heading">
-            <p class="auth-brand tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"></p>
             <h1 id="auth-heading">Create account</h1>
             <p class="auth-subtitle">Get started with your AI playground.</p>
             {% if error %}
@@ -48,9 +47,7 @@
                 <a href="{{ url_for('login') }}">Log in</a>
             </p>
         </section>
-        <div class="auth-art" aria-hidden="true">
-            <img src="{{ url_for('static', filename='tarvx-auth.webp') }}" alt="" width="492" height="391" fetchpriority="low">
-        </div>
+        {% include '_auth_identity.html' %}
     </main>
 </body>
 </html>

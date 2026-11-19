@@ -627,7 +627,7 @@ html[data-theme="tarvx"] #conversation-action-menu { border-radius: 4px; }
     place-items: center;
     box-sizing: border-box;
     padding: 40px 24px;
-    background: #101113 url("auth_mountains_background.png") center / cover fixed;
+    background: #10171e;
     color: #f4f4f5;
     color-scheme: dark;
 }

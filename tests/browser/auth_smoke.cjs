@@ -68,7 +68,7 @@ async function main() {
           assert.equal(await page.locator('[name=password]').getAttribute('maxlength'),'128');
         }
         await page.waitForFunction(()=>[...document.images].every(i=>i.complete&&i.naturalWidth>0));
-        const art=await page.locator('.auth-art').boundingBox(),panel=await page.locator('.auth-panel').boundingBox();
+        const art=await page.locator('.auth-identity').boundingBox(),panel=await page.locator('.auth-panel').boundingBox();
         assert.ok(route==='login'?art.x<panel.x:panel.x<art.x);
         assert.equal(await page.locator('script[src*=theme]').count(),0);
         assert.equal(await page.locator('.auth-panel h1').textContent(),route==='login'?'Welcome back':'Create account');
@@ -84,14 +84,15 @@ async function main() {
         assert.equal(await page.getByRole('button',{name:'Hide password'}).getAttribute('aria-pressed'),'true');
         await page.keyboard.press('Enter');assert.equal(posts,0);
         assert.equal(await page.locator('[name=password]').getAttribute('type'),'password');
-        await page.setViewportSize({width:390,height:844});
-        assert.equal(await page.locator('.auth-art').isVisible(),false);
-        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-        for(const selector of ['.auth-card','[name=username]','[name=password]','.auth-submit']) {
-          const b=await page.locator(selector).boundingBox();assert.ok(b.x>=0&&b.x+b.width<=391);
+        for(const width of [768,390,320]){
+          await page.setViewportSize({width,height:844});
+          const identity=await page.locator('.auth-identity').boundingBox();
+          const form=await page.locator('.auth-panel').boundingBox();
+          assert.ok(width<=700 ? identity.y+identity.height<=form.y+1 :
+            route==='login' ? identity.x<form.x : form.x<identity.x);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          if(process.env.AUTH_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTH_SCREENSHOT_DIR,route+'-'+width+'.png')});
         }
-        await page.locator('.auth-password-toggle').evaluate(e=>e.blur());
-        if(process.env.AUTH_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTH_SCREENSHOT_DIR,route+'-mobile.png')});
         await page.locator('.auth-switch a').click();await page.waitForURL(base+'/'+(route==='login'?'register':'login'));
       });
     }
