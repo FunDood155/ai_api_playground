@@ -27,6 +27,7 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.SETTINGS_CASE_FILTER&&!name.includes(process.env.SETTINGS_CASE_FILTER))return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
       try {
@@ -67,6 +68,7 @@ async function main() {
     async function fresh(page) {await page.goto(base+'/new-chat');await page.waitForURL(base+'/');}
     const heading = page => page.locator('#welcome-heading').textContent();
     async function openSettings(page) {
+      if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
       await page.locator('#account-trigger').click();
       await page.locator('#settings-launcher').click();
       await page.locator('#settings-dialog[open]').waitFor();
@@ -101,12 +103,14 @@ async function main() {
       const field=page.locator('#settings-editor'), apply=page.locator('#settings-apply');
       const count=page.locator('#settings-count');
       assert.equal(await count.textContent(),'0 / 30');
-      assert.equal(await page.locator('#settings-greetings').innerText(),'What can I help you with?');
+      assert.equal(await page.locator('#settings-greetings').innerText(),'Default greeting · What can I help you with?');
+      assert.equal(await page.locator('#settings-greetings button').count(),0);
       await field.fill('😀'.repeat(101));await apply.click();
       await page.getByText('Enter 1–100 plain-text characters.').waitFor();
       await field.fill('Café');await apply.click();await page.getByText('1 / 30',{exact:true}).waitFor();
       await field.fill('Cafe\u0301');await apply.click();await page.getByText('That message already exists.').waitFor();
-      await page.locator('#settings-cancel-edit').click();
+      assert.equal(await page.locator('#settings-cancel-edit').isVisible(),false);
+      await field.fill('');
       await page.getByRole('button',{name:'Edit welcome message: Café',exact:true}).click();
       await field.fill('Edited');await apply.click();
       const remove=page.getByRole('button',{name:'Delete welcome message: Edited',exact:true});
@@ -149,32 +153,124 @@ async function main() {
       await page.locator('[name=settings-theme][value='+other+']').check();
       await page.locator('#settings-theme-save').click();
       await page.keyboard.press('Escape');
+      await page.mouse.click(2,2);
       assert(await page.locator('#settings-close').isDisabled());
       assert(await page.locator('#settings-dialog').isVisible());
       release();await page.locator('#settings-verify').waitFor();
-      assert(await page.locator('#settings-theme-save').isDisabled());assert.equal(calls,2);
+      assert(await page.locator('#settings-theme-save').isDisabled());
+      await page.mouse.click(2,2);
+      await page.keyboard.press('Escape');
+      await page.locator('#settings-close').click();
+      assert(await page.locator('#settings-dialog').isVisible());
+      assert.match(await page.locator('#settings-feedback').innerText(),/Save unconfirmed/);
+      assert.equal(calls,2);
       await page.locator('#settings-verify').click();await openSettings(page);
       assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
     });
-    await scenario('Settings renders seven palettes at narrow and desktop widths',async page=>{
+    await scenario('Settings backdrop handles clean, preview, dirty text and inside drags',async page=>{
       await login(page);await openSettings(page);
-      for(const width of [1366,768,390,320]) {
-        await page.setViewportSize({width,height:720});
-        for(const radio of await page.locator('[name=settings-theme]').all()) {
-          await radio.check();
-          assert(await page.locator('#settings-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
-        }
-        if(process.env.SETTINGS_SCREENSHOT_DIR) await page.locator('#settings-dialog').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'appearance-'+width+'.png')});
-      }
+      const settings=page.locator('#settings-dialog');
+      const initial=await page.locator('html').getAttribute('data-theme');
+      let writes=0;
+      page.on('request',req=>{if(req.method()==='POST'&&/dashboard\/(appearance|personalization)$/.test(req.url()))writes++;});
+      await page.mouse.click(2,2);
+      await settings.waitFor({state:'hidden'});
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
+      await openSettings(page);
+      const box=await settings.boundingBox();
+      await page.mouse.move(box.x+15,box.y+15);
+      await page.mouse.down();await page.mouse.move(2,2,{steps:4});await page.mouse.up();
+      assert(await settings.isVisible());
+      const other=initial==='light'?'forest':'light';
+      await page.locator('[name=settings-theme][value='+other+']').check();
+      await page.mouse.click(2,2);await settings.waitFor({state:'hidden'});
+      assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
+      await openSettings(page);await page.locator('#settings-theme-default').click();
+      assert.equal(await page.locator('html').getAttribute('data-theme'),'tarvx');
       await page.locator('#settings-tab-personal').click();
-      if(process.env.SETTINGS_SCREENSHOT_DIR) await page.locator('#settings-dialog').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'personal-mobile.png')});
-      // Browser page zoom halves the available CSS viewport at 200%.
-      await page.setViewportSize({width:384,height:260});
-      for(const tab of ['appearance','personal','voice']) {
-        await page.locator('#settings-tab-'+tab).click();
-        assert(await page.locator('#settings-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
+      const editor=page.locator('#settings-editor');
+      await editor.fill('Keep or discard this text');
+      page.once('dialog',d=>d.dismiss());
+      await page.mouse.click(2,2);
+      assert.equal(await editor.inputValue(),'Keep or discard this text');
+      page.once('dialog',d=>d.dismiss());
+      await page.locator('#settings-close').click();
+      assert(await settings.isVisible());
+      page.once('dialog',d=>d.accept());
+      await page.mouse.click(2,2);await settings.waitFor({state:'hidden'});
+      assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
+      assert.equal(writes,0);
+    });
+    await scenario('Settings palette geometry stays stable in seven themes',async page=>{
+      await login(page);await openSettings(page);
+      const settings=page.locator('#settings-dialog');
+      for(const [width,height] of [[1366,768],[768,620],[390,720],[320,620],[384,260]]) {
+        await page.setViewportSize({width,height});
+        const initial=await settings.boundingBox();
+        const radios=await page.locator('[name=settings-theme]').all();
+        assert.equal(radios.length,7);
+        for(const radio of radios) {
+          await radio.check();
+          const theme=await radio.getAttribute('value');
+          const bounds=await settings.boundingBox();
+          for(const dimension of ['width','height','x','y'])
+            assert(Math.abs(bounds[dimension]-initial[dimension])<=0.5,
+              theme+' at '+width+'×'+height+' shifted '+dimension+' '+JSON.stringify({initial,bounds}));
+          assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=height);
+          assert(await page.locator('.settings-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth));
+          if(process.env.SETTINGS_SCREENSHOT_DIR&&width===1366) await settings.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'appearance-'+theme+'.png')});
+        }
+        if(process.env.SETTINGS_SCREENSHOT_DIR) await settings.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'appearance-'+width+'.png')});
+      }
+      const tab=page.locator('#settings-tab-appearance');
+      await tab.focus();await page.keyboard.press('ArrowRight');
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-tab-personal');
+      await page.keyboard.press('End');
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-tab-voice');
+      await page.keyboard.press('Home');
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'settings-tab-appearance');
+    });
+    await scenario('Settings welcome rows, integrated editor and Voice Input render at desktop and mobile',async page=>{
+      await login(page);
+      const messages=['Welcome back!', 'Ready for something new?', 'W'.repeat(100)];
+      await save(page,{action:'greetings',greetings:messages});await fresh(page);
+      for(const width of [1366,390,320]) {
+        await page.setViewportSize({width,height:720});
+        await page.goto(base+'/dashboard?tab=profile#profile-personalization');
+        if(process.env.SETTINGS_SCREENSHOT_DIR) await page.locator('#profile-personalization').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'dashboard-'+width+'.png')});
+        await fresh(page);
+        if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
+        await openSettings(page);
+        const settings=page.locator('#settings-dialog');
+        await page.locator('#settings-tab-personal').click();
+        assert.equal(await page.locator('#settings-tone option').count(),4);
+        const edit=page.getByRole('button',{name:'Edit welcome message: '+messages[2],exact:true});
+        assert.equal(await edit.locator('svg').count(),1);assert.equal(await edit.textContent(),'');
+        assert(await page.locator('#settings-greetings').evaluate(n=>n.scrollWidth<=n.clientWidth));
+        await edit.click();assert.equal(await page.locator('#settings-length').innerText(),'100 / 100');
+        const input=await page.locator('#settings-editor').boundingBox(),apply=await page.locator('#settings-apply').boundingBox();
+        assert(input.x+input.width<=apply.x);
+        await page.locator('#settings-cancel-edit').click();
+        await page.locator('#settings-greetings').evaluate(list=>{list.scrollTop=0;});
+        if(process.env.SETTINGS_SCREENSHOT_DIR)await settings.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'personal-'+width+'.png')});
+        await page.locator('#settings-tab-voice').click();
+        assert.equal(await page.locator('#voice-mode option').count(),3);
+        await page.locator('#voice-mode').selectOption('accuracy');
+        assert.match(await page.locator('#voice-settings-safety').innerText(),/60 seconds.*editable draft/);
+        if(process.env.SETTINGS_SCREENSHOT_DIR)await settings.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'voice-'+width+'.png')});
+        await page.locator('#settings-close').click();await settings.waitFor({state:'hidden'});
       }
     });
+    await scenario('Settings at 320px touch ignores inside taps and dismisses the backdrop',async page=>{
+      await login(page);
+      await page.locator('#sidebar-toggle').tap();
+      await openSettings(page);
+      const settings=page.locator('#settings-dialog');
+      await page.locator('#settings-tab-voice').tap();
+      await page.locator('#voice-settings-description').tap();
+      assert(await settings.isVisible());
+      await page.touchscreen.tap(2,2);await settings.waitFor({state:'hidden'});
+    },{viewport:{width:320,height:540},hasTouch:true,isMobile:true});
     await scenario('default, one greeting and HTML-safe display survive refresh',async(page)=>{
       await login(page);
       await save(page,{action:'restore_greetings'});await fresh(page);

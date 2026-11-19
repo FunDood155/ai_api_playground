@@ -29,14 +29,14 @@
         get('verify').hidden = !uncertain;
         tabs.forEach(tab => { tab.disabled = busy; });
         get('length').textContent = Array.from(editor.value.trim()).length + ' / 100';
-        get('cancel-edit').hidden = editing === null && !editor.value;
+        get('cancel-edit').hidden = editing === null;
         get('tone-description').textContent = tone.selectedOptions[0].dataset.description;
     }
     function edit(index) {
         editing = index;
         editor.value = index === null ? '' : greetings[index];
-        get('editor-label').textContent = index === null ? 'Add welcome message' : 'Edit welcome message';
-        get('apply').textContent = index === null ? 'Add message' : 'Save changes';
+        get('editor-label').textContent = index === null ? 'Add a welcome message' : 'Edit welcome message';
+        get('apply').textContent = index === null ? '+ Add' : 'Save changes';
         controls();
     }
     function renderList() {
@@ -45,18 +45,23 @@
         get('count').textContent = greetings.length + ' / 30';
         if (!greetings.length) {
             const item = document.createElement('li');
-            item.textContent = config.defaultWelcome;
+            item.className = 'settings-greeting-empty';
+            item.textContent = 'Default greeting · ' + config.defaultWelcome;
             list.append(item);
         }
         greetings.forEach((value, index) => {
             const item = document.createElement('li'), label = document.createElement('span');
             label.textContent = value;
-            item.append(label);
+            const buttons = document.createElement('div');
+            buttons.className = 'settings-row-actions';
+            item.append(label, buttons);
             for (const action of ['Edit','Delete']) {
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.textContent = action;
-                button.setAttribute('aria-label', action + ' welcome message: ' + value);
+                const description = action + ' welcome message: ' + value;
+                button.setAttribute('aria-label', description);
+                button.title = description;
+                button.append(get(action.toLowerCase() + '-icon').content.cloneNode(true));
                 button.onclick = () => {
                     if (action === 'Edit') {
                         if (discardEditor()) { edit(index); editor.focus(); }
@@ -64,7 +69,7 @@
                         save('greetings', greetings.filter((_, i) => i !== index));
                     }
                 };
-                item.append(button);
+                buttons.append(button);
             }
             list.append(item);
         });
@@ -151,13 +156,30 @@
     };
     get('cancel-edit').onclick = () => edit(null);
     function close() {
-        if (busy || !discardEditor()) return;
+        if (busy) return;
+        if (uncertain) { get('verify').focus(); return; }
+        if (!discardEditor()) return;
         edit(null); selectTheme(savedTheme); controls(); dialog.close();
         activate(tabs[0]);
     }
     get('close').onclick = close;
     dialog.oncancel = event => { event.preventDefault(); close(); };
-    get('dashboard').onclick = event => { if (busy || !discardEditor()) event.preventDefault(); };
+    function isBackdrop(event) {
+        if (event.target !== dialog) return false;
+        const {left, top, right, bottom} = dialog.getBoundingClientRect();
+        return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+    }
+    let backdropPress = false;
+    dialog.addEventListener('pointerdown', event => {
+        backdropPress = event.isPrimary && event.button === 0 && isBackdrop(event);
+    });
+    dialog.addEventListener('pointercancel', () => { backdropPress = false; });
+    dialog.addEventListener('click', event => {
+        const shouldClose = backdropPress && isBackdrop(event);
+        backdropPress = false;
+        if (shouldClose) close();
+    });
+    get('dashboard').onclick = event => { if (busy || uncertain || !discardEditor()) event.preventDefault(); };
     get('verify').onclick = () => { if (discardEditor()) location.reload(); };
     window.addEventListener('pageshow', event => {
         if (event.persisted) {

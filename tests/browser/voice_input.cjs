@@ -81,7 +81,7 @@ main(async({scenario,open,base})=>{
     assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
     await page.locator('#voice-mode').selectOption('accuracy');
     await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});
-    assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
+    await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
     await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
     assert.equal(await page.locator('#voice-mode').inputValue(),'accuracy');
