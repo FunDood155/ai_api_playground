@@ -549,3 +549,19 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     .admin-panel .admin-chart-card { padding:12px; }
     .admin-panel .admin-chart-label { font-size:16px; }
 }
+
+.generation-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.generation-cards .panel { margin:0; min-width:0; }
+.generation-measures { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0; }
+.generation-measures dt, .generation-counting { font-size:.85rem; color:var(--muted); }
+.generation-measures dd { margin:3px 0 0; font-weight:650; font-variant-numeric:tabular-nums; }
+.generation-counting { margin:12px 0; }
+.model-count { display:flex; justify-content:space-between; gap:12px; overflow-wrap:anywhere; }
+.model-count strong { flex:none; font-variant-numeric:tabular-nums; }
+.preference-track { height:3px; background:var(--border); margin:4px 0 12px; }
+.preference-track i { display:block; height:100%; background:var(--accent); }
+.backup-ranking { padding-inline-start:1.5em; }
+#attempt-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+#attempt-controls button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:5px 10px; cursor:pointer; }
+#attempt-controls [hidden], tr[data-attempt][hidden] { display:none; }
+@media(max-width:700px) { .generation-cards { grid-template-columns:1fr; } }

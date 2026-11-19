@@ -149,6 +149,23 @@
         </ul>
     </section>
 
+    {% set usage_groups = [(regeneration_stats, "Response regeneration usage"), (edit_stats, "Edited prompt generation usage")] %}
+    <div class="generation-cards">
+        {% for usage, heading in usage_groups %}
+        <section class="panel" aria-label="{{ heading }}">
+            <h3>{{ heading }}</h3>
+            <dl class="generation-measures">
+            {% for key, label in [('requests','Requests'), ('saved','Saved versions'), ('known_attempts','Recorded model attempts'), ('known_tokens','Known tokens')] %}
+                <div><dt>{{ label }}</dt><dd>{{ usage[key] if usage is not none else 'Unavailable' }}</dd></div>
+            {% endfor %}
+            </dl>
+        </section>
+        {% endfor %}
+    </div>
+    <details class="generation-counting"><summary>How these are counted</summary>
+        <p>These recorded generations cover the selected period and are counted separately from ordinary chat-turn totals and charts. Known tokens sum only reported totals. Unresolved or deleted requests may be missing.</p>
+        {% for usage, heading in usage_groups %}<p>{{ heading }} · {% if usage is none %}Reporting unavailable.{% else %}Requests without reported token totals: {{ usage.without_token_totals }}.{% endif %}</p>{% endfor %}
+    </details>
     {% elif active_tab == "Analytics" %}
     <div class="analytics-metric-groups">
         {% for group_title, cards in [
@@ -222,32 +239,38 @@
     <div class="content-grid">
         <section class="panel">
             <h3>Preferred model selection</h3>
-            <p class="panel-intro">Model preferred for recorded requests; compare with actual model distribution above.</p>
+            <p class="panel-intro">Requested preferences. Actual responding models appear above.</p>
+            {% set total = stats.preferred_models|sum(attribute="count") %}
             {% for model in stats.preferred_models %}
-            <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} requests</strong></div>
+            <div class="model-count"><span>{{ model.label }}</span><strong>{{ model.count }} requests</strong></div>
+            <div class="preference-track" aria-hidden="true"><i style="width:{{ 100 * model.count / total if total else 0 }}%"></i></div>
             {% else %}<p class="empty">No preferred model metadata available.</p>{% endfor %}
         </section>
         <section class="panel">
             <h3>Fallback effectiveness</h3>
-            <p class="panel-intro"><strong>{{ stats.fallback.events }} total fallback events (model switches)</strong> across
-                {{ stats.fallback.multi_attempt_requests }} requests with multiple attempts; {{ stats.fallback.attempts }} total recorded attempts.
-                {{ stats.fallback.rescued }} successfully recovered through fallback.</p>
-            <h3>Most-used backup models</h3>
-            <p class="panel-intro">All recorded backup attempts are counted, including unsuccessful ones.</p>
-            {% for model in stats.fallback.backups %}
-                <div class="model-head"><span>{{ model.label }}</span><strong>{{ model.count }} attempt{{ '' if model.count == 1 else 's' }}</strong></div>
-            {% else %}<p class="empty">No backup-model attempts recorded.</p>{% endfor %}
+            <dl class="generation-measures">
+                {% for key, label in [('events','Model switches'),('multi_attempt_requests','Requests with multiple attempts'),('rescued','Successfully recovered'),('attempts','Total attempts')] %}
+                <div><dt>{{ label }}</dt><dd>{{ stats.fallback[key] }}</dd></div>
+                {% endfor %}
+            </dl>
+            <h4>Most-used backup models</h4>
+            {% if stats.fallback.backups %}
+            <ol class="backup-ranking">{% for model in stats.fallback.backups %}
+                <li><div class="model-count"><span>{{ model.label }}</span><strong>{{ model.count }} attempt{{ '' if model.count == 1 else 's' }}</strong></div></li>
+            {% endfor %}</ol>
+            {% else %}<p class="empty">No backup-model attempts recorded.</p>{% endif %}
+            <details><summary>What these mean</summary><p>Multiple attempts can use the same model. Switches count changes of model. Backup counts include unsuccessful attempts.</p></details>
         </section>
     </div>
     <section class="panel">
         <h3>Recent model attempts</h3>
-        <p class="panel-intro">Up to 50 most recent recorded model attempts for the selected period. Times are shown in seconds; HTTP status is displayed only for recorded API errors.</p>
+        <p class="panel-intro">Latest 50 recorded attempts at most for the selected period. Times are in seconds. HTTP status appears for recorded API errors.</p>
         <div class="table-scroll">
             <table class="detail-table">
                 <thead><tr><th>Date (UTC)</th><th>Model</th><th>Result</th><th>HTTP</th><th>Time</th></tr></thead>
                 <tbody>
                 {% for attempt in stats.attempt_rows %}
-                    <tr><td>{{ attempt.date_utc[:19]|replace("T"," ") if attempt.date_utc else "Unknown" }}</td>
+                    <tr data-attempt><td>{{ attempt.date_utc[:19]|replace("T"," ") if attempt.date_utc else "Unknown" }}</td>
                         <td>{{ attempt.model }}</td><td>{{ attempt.outcome }}</td>
                         <td>{{ attempt.status_code if attempt.status_code is not none else "—" }}</td>
                         <td>{{ "%.2f"|format(attempt.elapsed_ms / 1000) ~ "s" if attempt.elapsed_ms is not none else "Unavailable" }}</td></tr>
@@ -255,11 +278,15 @@
                 </tbody>
             </table>
         </div>
+        <div id="attempt-controls">
+            <span role="status">Showing {{ stats.attempt_rows|length }} of {{ stats.attempt_rows|length }} recent attempts</span>
+            <button type="button" hidden>Show 10 more</button><button type="button" hidden>Show fewer</button>
+        </div>
     </section>
     <section class="panel analytics-reports">
-        <div class="panel-header"><h3>Reports and tracking coverage</h3><span class="pill">{{ window.label }}</span></div>
+        <div class="panel-header"><h3>Data completeness &amp; exports</h3><span class="pill">{{ window.label }}</span></div>
         <div class="analytics-report-intro">
-            <p class="panel-intro">Export your request metadata · prompts and replies are excluded.</p>
+            <p class="panel-intro">CSV contains tabular request metadata. JSON includes structured usage and reporting metadata. Both exclude prompt and reply text.</p>
             <div class="header-actions analytics-export-actions">
                 <a class="button" href="{{ url_for('dashboard_export', format='csv', range=window.key) }}{{ custom_date_suffix }}">↓ CSV report</a>
                 <a class="button" href="{{ url_for('dashboard_export', format='json', range=window.key) }}{{ custom_date_suffix }}">↓ JSON report</a>
@@ -267,6 +294,7 @@
         </div>
         <div class="analytics-coverage-area">
             <h4>Metadata coverage</h4>
+            <p class="panel-intro">Each fraction shows how many completed AI responses in this period have the named detail recorded, out of all completed responses.</p>
             <div class="analytics-coverage-grid">
                 {% for label, count in [
                     ("Actual AI models", stats.coverage.model),
@@ -278,7 +306,7 @@
                     <strong>{{ count }} / {{ stats.coverage.responses }}</strong>
                     <div class="analytics-coverage-track" role="progressbar"
                          aria-label="{{ label }} coverage" aria-valuemin="0"
-                         aria-valuemax="{{ stats.coverage.responses }}" aria-valuenow="{{ count }}">
+                         aria-valuemax="100" aria-valuenow="{{ (100 * count / stats.coverage.responses)|round if stats.coverage.responses else 0 }}" aria-valuetext="{{ count }} of {{ stats.coverage.responses }} completed responses">
                         <span style="width:{{ ((count / stats.coverage.responses) * 100)|round(1) if stats.coverage.responses else 0 }}%"></span>
                     </div>
                 </div>
@@ -287,7 +315,7 @@
             <p class="footer-note analytics-coverage-note">Older untracked records remain unavailable · Remaining API quota: <strong>Not tracked</strong>.</p>
         </div>
         <details class="analytics-report-details">
-            <summary>Performance trends and reporting notes</summary>
+            <summary>Trends &amp; reporting details</summary>
             <div class="analytics-report-facts">
                 {% for label, value in [
                     ("Fastest recorded reply", "%.2f"|format(stats.summary.fastest_ms / 1000) ~ "s" if stats.summary.fastest_ms is not none else "Unavailable"),
@@ -340,9 +368,9 @@
         <h3 id="activity-records-heading">Personal records</h3>
         {% for heading, group, records in [
             ("Activity highlights", "highlights", [
-            ("Most active day", stats.records.busiest_day.date if stats.records.busiest_day else "Unavailable",
+            ("Most active day", stats.records.busiest_day.date|activity_date if stats.records.busiest_day else "Unavailable",
                 stats.records.busiest_day.requests|string ~ " prompts" if stats.records.busiest_day else "Not recorded"),
-            ("Most active week", stats.records.busiest_week.week if stats.records.busiest_week else "Unavailable",
+            ("Most active week", stats.records.busiest_week.week|activity_date if stats.records.busiest_week else "Unavailable",
                 stats.records.busiest_week.requests|string ~ " prompts" if stats.records.busiest_week else "Not recorded"),
             ("Active days", stats.records.active_days, "Days with at least one prompt · last 365 UTC days")
             ]),
@@ -526,18 +554,6 @@
         {% include "_admin_panel.html" %}
     {% endif %}
 
-    {% for usage, heading in [(regeneration_stats, "Response regeneration usage"), (edit_stats, "Edited prompt generation usage")] %}
-    {% if usage is not none %}
-    <section class="panel" aria-label="{{ heading }}">
-        <h2>{{ heading }}</h2>
-        <p>{{ usage.requests }} requests · {{ usage.saved }} saved versions ·
-            {{ usage.known_attempts }} recorded model attempts · {{ usage.known_tokens }} known tokens</p>
-        <p class="footer-note">Separate from the chat-turn totals, charts and CSV above.
-            {{ usage.without_token_totals }} requests have no reported token total.
-            Totals reflect recorded activity only and may exclude unresolved or deleted requests.</p>
-    </section>
-    {% endif %}
-    {% endfor %}
     {% if stats %}
     <p class="footer-note">Statistics are based on stored records. Missing historical tokens, durations and model IDs are never treated as zero. All reporting dates are UTC.</p>
     <script id="dashboard-chart-data" type="application/json">{{ stats.chart|tojson }}</script>

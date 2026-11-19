@@ -223,7 +223,8 @@ class RegenerationTests(TestCase):
         self.assertEqual([row["content"] for row in chosen["messages"]],
                          ["prompt 1", "original 1", "Variant **answer** 1"])
         self.assertEqual([row.get("version_number") for row in chosen["messages"]], [None, 1, 2])
-        self.assertIn(b"Response regeneration usage", self.user.get("/dashboard?tab=analytics&period=all").data)
+        self.assertIn(b"Response regeneration usage", self.user.get("/dashboard?tab=overview&period=all").data)
+        self.assertNotIn(b"Response regeneration usage", self.user.get("/dashboard?tab=analytics&period=all").data)
         report = self.user.get("/dashboard/export?format=json&period=all").json
         self.assertEqual(report["regeneration_usage"]["known_tokens"], 12)
         self.assertEqual(len(self.db.records["messages"]), 6)

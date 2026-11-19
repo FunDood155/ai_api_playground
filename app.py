@@ -20,7 +20,7 @@ from prompt_automation import install_prompt_automation_routes, transient_repeat
 from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
 from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
-from dashboard_metrics import load_user_history, window_from_args, build_dashboard
+from dashboard_metrics import activity_date, load_user_history, window_from_args, build_dashboard
 from dashboard_activity import activity_months
 from admin_dashboard import authorized_account, load_admin
 from conversation_export import (
@@ -90,6 +90,7 @@ from flask import (
     send_file, make_response, flash,
 )
 app = Flask(__name__)
+app.jinja_env.filters["activity_date"] = activity_date
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
