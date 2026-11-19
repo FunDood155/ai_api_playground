@@ -17,6 +17,72 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  async function upload(page,name='notes.md',text='PRIVATE FILE ✓'){
   await page.locator('[data-workspace-view="files"]').click();await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name,mimeType:'text/markdown',buffer:Buffer.from(text)});await page.locator('#workspace-upload-save').click();await page.locator('.workspace-item').filter({hasText:name}).waitFor();
  }
+ await scenario('Memory header, feedback and source metadata stay useful at every width',async page=>{
+  await open(page);
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const holdMemories=async route=>{
+   if(route.request().postDataJSON()?.action==='memories')await gate;
+   await route.continue();
+  };
+  await page.route(base+'/workspace/action',holdMemories);
+  await menuLaunch(page);
+  const status=page.locator('#workspace-status');
+  const drawer=page.locator('#workspace-dialog');
+  try{assert.equal(await status.innerText(),'Loading workspace…');}
+  finally{release();}
+  await page.waitForFunction(()=>!document.querySelector('#workspace-status').textContent);
+  await page.unroute(base+'/workspace/action',holdMemories);
+  assert.equal(await drawer.getByRole('heading',{name:'Memory',exact:true}).count(),1);
+  assert.equal(await drawer.getByText('YOUR MEMORY',{exact:true}).isVisible(),false);
+  assert.equal(await drawer.getByText('Automatically used in this chat only.',{exact:true}).isVisible(),true);
+  assert.equal(await status.isVisible(),false);
+
+  await page.locator('#workspace-chat-memory-add').click();
+  await page.locator('#workspace-memory-title').fill('Manual note');
+  await page.locator('#workspace-memory-content').fill('Keep this in the current chat.');
+  await page.locator('#workspace-memory-save').click();
+  const manual=page.locator('#workspace-memory-list .workspace-item').filter({hasText:'Manual note'});
+  await manual.waitFor();
+  assert.equal(await manual.locator('small').count(),0);
+  assert.match(await status.innerText(),/Memory saved/);
+  await page.locator('#workspace-close').click();
+  const saveResponse=page.getByRole('button',{name:'Save response to…',exact:true}).first();
+  await saveResponse.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#workspace-response-name').fill('Saved reply');
+  await page.locator('#workspace-response-destination').selectOption('chat_memory');
+  await page.locator('#workspace-response-save').click();
+  await page.waitForFunction(()=>document.querySelector('#workspace-response-status').textContent==='Saved.');
+  await page.locator('#workspace-response-close').click();
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');
+  await menuLaunch(page);
+  const saved=page.locator('#workspace-memory-list .workspace-item').filter({hasText:'Saved reply'});
+  await saved.locator('small').waitFor();
+  assert.match(await saved.locator('small').innerText(),/^Source: .*"message_id"/);
+  assert.equal(await manual.locator('small').count(),0);
+
+  for(const width of [1366,390,320]){
+   await page.setViewportSize({width,height:800});
+   await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);
+   assert(await drawer.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+   const refresh=drawer.getByRole('button',{name:'Refresh workspace state',exact:true});
+   assert.equal(await refresh.isEnabled(),true);
+   const boxes=await Promise.all([refresh,drawer.getByRole('button',{name:'Tools',exact:true}),drawer.getByRole('button',{name:'Close memory panel',exact:true})].map(button=>button.boundingBox()));
+   assert(boxes.every(box=>box&&box.x>=0&&box.x+box.width<=width+1));
+   assert(boxes[0].x+boxes[0].width<=boxes[1].x && boxes[1].x+boxes[1].width<=boxes[2].x);
+   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/chat-memory-'+width+'.png'});
+  }
+  await manual.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.locator('#workspace-memory-content').fill('Updated chat note.');
+  await page.locator('#workspace-memory-save').click();
+  await manual.getByText('Updated chat note.',{exact:true}).waitFor();
+  page.once('dialog',dialog=>dialog.accept());
+  await manual.getByRole('button',{name:'Delete',exact:true}).click();
+  await manual.waitFor({state:'detached'});
+  assert.match(await status.innerText(),/Memory deleted/);
+ });
  await scenario('default disabled readiness is honest and ordinary chat remains usable',async page=>{await open(page);await control(page,'off');await page.reload();await page.waitForFunction(()=>document.querySelector('.workspace-launch').textContent.includes('inactive'));await menuLaunch(page);assert.equal(await page.locator('#workspace-active').isHidden(),true);await page.locator('#workspace-close').click();await send(page,'Ordinary send');assert.equal(await page.locator('.ai-message').count(),2);});
  await scenario('create rename project and move chat while deletion remains separately inactive',async page=>{
   await open(page);const h=require('./project_test_helpers.cjs')(page);const id=await h.create();await h.move('1',id);await h.action(id,'Delete Project');await page.waitForFunction(()=>document.querySelector('#project-delete-status').textContent.includes('not activated'));assert.equal(await page.locator('#project-delete-submit').isDisabled(),true);assert.equal(await page.locator('#project-delete-chats').isChecked(),false);await page.locator('#project-delete-cancel').click();await h.action(id,'Rename project');await page.locator('#project-org-name').fill('Renamed project');await page.locator('#project-org-submit').click();await page.locator('#project-org-dialog').waitFor({state:'hidden'});await h.details(id);assert.equal(await page.locator('#workspace-title').innerText(),'Renamed project');
@@ -63,6 +129,9 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('project workspace manages memory and Dropbox without changing destinations or membership implicitly',async page=>{
   await open(page);const pid=await createProject(page);
   assert.equal((await control(page)).members?.['1'],undefined);
+  assert.equal(await page.locator('#workspace-project-label').isVisible(),true);
+  assert.equal(await page.locator('#workspace-title').innerText(),await page.locator('[data-sidebar-project="'+pid+'"] .sidebar-project-name').innerText());
+  assert.equal(await page.getByText("Automatically used in this project's chats.",{exact:true}).isVisible(),true);
   await page.locator('#workspace-project-memory-add').click();await page.locator('#workspace-memory-title').fill('Project note');await page.locator('#workspace-memory-content').fill('PROJECT ONLY');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('PROJECT ONLY',{exact:true}).waitFor();
   await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT FILE')});await page.locator('#workspace-upload-save').click();await page.locator('#workspace-project-file-list').getByText('project.md',{exact:true}).waitFor();
   await page.locator('#workspace-project-file-list').getByRole('button',{name:'Preview',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#workspace-file-preview').textContent==='PROJECT FILE');
