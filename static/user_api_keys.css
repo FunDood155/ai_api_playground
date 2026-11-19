@@ -1,27 +1,29 @@
-#api-keys-dialog { box-sizing:border-box; width:min(660px,calc(100% - 24px)); max-height:calc(100dvh - 32px); padding:14px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); overflow:auto; }
+#api-keys-dialog { box-sizing:border-box; width:min(600px,calc(100% - 24px)); max-height:calc(100dvh - 32px); padding:16px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); overflow:auto; }
 #api-keys-dialog::backdrop { background:var(--overlay); }
 #api-keys-dialog header { display:flex; align-items:center; justify-content:space-between; gap:6px 10px; }
 #api-keys-dialog > header h2 { margin:0; font-size:1.15rem; }
 #api-keys-dialog p { color:var(--muted); line-height:1.4; }
 .api-keys-intro { margin:3px 0 10px; font-size:.8125rem; }
-#api-keys-dialog button,#api-keys-dialog input { font:inherit; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:4px 8px; background:var(--panel-raised); min-height:30px; }
+#api-keys-dialog button,#api-keys-dialog input { font:inherit; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:4px 8px; background:var(--panel-raised); min-height:34px; }
 #api-keys-dialog button { cursor:pointer; }
 #api-keys-dialog button:disabled { opacity:.55; cursor:default; }
 #api-keys-dialog :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 #api-keys-close { min-width:32px; }
-#api-keys-providers { display:grid; gap:6px; }
-.api-key-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(15rem,1fr); align-items:center; gap:4px 10px; padding:7px 9px; background:var(--panel-raised); border:1px solid var(--border); border-radius:9px; }
-#api-keys-dialog .api-key-card > header { justify-content:flex-start; flex-wrap:wrap; gap:2px 8px; }
-.api-key-card h3 { margin:0; font-size:.875rem; }
-.api-key-card header span { color:var(--muted); font-size:.75rem; white-space:nowrap; }
+#api-keys-providers { display:grid; gap:8px; }
+.api-key-card { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:9px 11px; background:var(--panel-raised); border:1px solid var(--border); border-radius:9px; }
+#api-keys-dialog .api-key-card > header { flex-wrap:wrap; gap:3px 8px; }
+.api-key-card h3 { margin:0; font-size:.875rem; font-weight:700; }
+.api-key-card header span { margin-inline-start:auto; color:var(--muted); font-size:.75rem; white-space:nowrap; }
 .api-key-modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; padding:2px; background:var(--bg); border-radius:8px; font-size:.8125rem; }
 #api-keys-dialog .api-key-modes button { min-width:0; padding-inline:2px; line-height:1.15; border-color:transparent; background:transparent; }
 #api-keys-dialog .api-key-modes [aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); }
-.api-key-card > :not(header, .api-key-modes) { grid-column:1 / -1; }
+#api-keys-dialog .api-key-modes button:not(:disabled):not([aria-pressed="true"]):hover { background:var(--panel); border-color:var(--border); }
+#api-keys-dialog .api-key-modes button:focus-visible { outline-offset:-2px; }
 .api-key-credentials { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:3px 8px; font-size:.8125rem; }
-.api-key-authorization-status { flex:1 1 8rem; margin:0; overflow-wrap:anywhere; }
+.api-key-authorization-status { flex:1 1 8rem; min-width:0; margin:0; overflow-wrap:anywhere; }
 .api-key-actions,.api-key-editor-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
-.api-key-editor-actions { justify-content:flex-end; }
+.api-key-actions { margin-inline-start:auto; max-width:100%; }
+.api-key-actions,.api-key-editor-actions { justify-content:flex-end; }
 .api-key-editor { display:grid; gap:6px; padding-top:7px; border-top:1px solid var(--border); }
 .api-key-editor input { min-width:0; width:100%; box-sizing:border-box; margin-top:3px; }
 .api-key-editor[hidden] { display:none; }
@@ -36,8 +38,8 @@
 .api-keys-details li + li { margin-top:6px; }
 @media(max-width:540px) {
  #api-keys-dialog { padding:10px; }
- .api-key-card { grid-template-columns:minmax(0,1fr); }
- #api-keys-dialog .api-key-actions button { padding-inline:6px; }
+ .api-key-card { padding-inline:8px; }
+ #api-keys-dialog .api-key-actions button { padding-inline:4px; }
 }
 @media(pointer:coarse) {
  #api-keys-dialog button,#api-keys-dialog input { min-height:40px; }

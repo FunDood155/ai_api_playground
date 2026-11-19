@@ -42,16 +42,18 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
    assert.equal(await page.locator('.api-key-card').count(),3);
    for(const provider of await page.locator('.api-key-card').all()){
     const header=await provider.locator('header').boundingBox();
+    const modelCount=await provider.getByText('3 chat models').boundingBox();
     const modes=await provider.locator('.api-key-modes').boundingBox();
+    const segments=await Promise.all((await provider.locator('.api-key-modes button').all()).map(segment=>segment.boundingBox()));
     const status=await provider.locator('.api-key-authorization-status').boundingBox();
     const add=await provider.getByRole('button',{name:'+ Add personal key',exact:true}).boundingBox();
-    if(width===1280){
-     assert(Math.abs(status.y+status.height/2-add.y-add.height/2)<=2);
-     assert(Math.abs(header.y+header.height/2-modes.y-modes.height/2)<=2);
-     assert((await provider.boundingBox()).height<=90);
-    }else{
-     assert(header.y+header.height<=modes.y+1);
-    }
+    assert.equal(segments.length,3);
+    assert(segments.every(segment=>Math.abs(segment.width-segments[0].width)<=1));
+    assert(header.y+header.height<modes.y && modes.y+modes.height<=Math.min(status.y,add.y));
+    assert(Math.abs(header.x-modes.x)<=1 && Math.abs(header.width-modes.width)<=1);
+    assert(Math.abs(modelCount.x+modelCount.width-header.x-header.width)<=1);
+    assert(Math.abs(add.x+add.width-header.x-header.width)<=1);
+    if(width===1280)assert(Math.abs(status.y+status.height/2-add.y-add.height/2)<=2);
    }
   }
   assert.equal(reads,1);
