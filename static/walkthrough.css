@@ -43,8 +43,6 @@
     border-radius: 8px; background: var(--panel-raised); color: var(--muted); font-size: 12px;
 }
 #walkthrough-preview p { margin: 0 0 4px; }
-#walkthrough-preview ul { display: flex; flex-wrap: wrap; gap: 3px 12px; padding: 0; margin: 0; list-style: none; color: var(--text); }
-#walkthrough-preview li + li::before { content: "·"; margin-inline-end: 5px; color: var(--accent); }
 #walkthrough-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 5px; flex-shrink: 0; }
 #walkthrough-actions button {
     font: inherit; min-height: 40px; padding: 7px 10px; border-radius: 8px;
@@ -81,3 +79,53 @@
 .help-about-dialog #guided-tour-launcher { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; min-height: 32px; font-size: 12px; background: transparent; color: var(--accent); border-color: transparent; }
 .help-about-dialog #guided-tour-launcher:hover { border-color: var(--border); background: var(--panel-raised); }
 #guided-tour-launch-feedback:empty { display: none; }
+
+/* A real drawer is temporarily hosted inside the native modal. Its only
+   enabled app controls are the section headings handled by the tour. */
+#walkthrough-tools #tools-sidebar {
+    width:min(380px, 45vw); max-width:none; z-index:2;
+    border-color:var(--accent); box-shadow:-8px 0 28px var(--shadow);
+}
+#walkthrough-tools #tools-sidebar > :not(header, details),
+#walkthrough-tools #tools-sidebar > header > :not(h2),
+#walkthrough-tools #tools-sidebar > details:not(#keyboard-shortcuts-guide, .walkthrough-show-models) > :not(summary, .walkthrough-tool-demo) { display:none; }
+#walkthrough-tools #tools-sidebar > details[open] { border-inline-start:2px solid var(--accent); padding-inline:8px; }
+#walkthrough-tools #tools-sidebar > details[hidden] { display:none; }
+#walkthrough-tools #tools-sidebar .walkthrough-tool-demo { margin-top:10px; }
+#walkthrough-tools #tools-sidebar .walkthrough-tool-demo p { margin:6px 0; }
+#walkthrough-preview button, .walkthrough-tool-demo button,
+#walkthrough-preview select, .walkthrough-tool-demo select,
+#walkthrough-preview input {
+    box-sizing:border-box; max-width:100%; min-height:36px; margin:3px 4px 3px 0;
+    padding:6px 8px; border:1px solid var(--border); border-radius:7px;
+    background:var(--panel); color:var(--text); font:inherit;
+}
+#walkthrough-preview label, .walkthrough-tool-demo label { display:block; }
+#walkthrough-preview :is(input,select), .walkthrough-tool-demo select { display:block; width:100%; }
+#walkthrough-preview [role=status], .walkthrough-tool-demo [role=status] { color:var(--text); }
+#walkthrough-preview button:disabled, .walkthrough-tool-demo button:disabled { opacity:.6; }
+.walkthrough-tool-note { color:var(--accent); font-size:12px; }
+.walkthrough-sample-palette {
+    padding:8px; margin:6px 0; border:1px solid var(--border); border-inline-start:16px solid var(--accent);
+    border-radius:7px; color:var(--text); background:var(--bg);
+}
+body #conversation-sidebar.walkthrough-reveal-sidebar { transform:none; display:flex; visibility:visible; }
+@media (max-width:829px), (max-height:399px) {
+    #walkthrough-dialog.has-tools { --walkthrough-card-share:48dvh; }
+    #walkthrough-dialog.has-tools #walkthrough-card {
+        top:8px !important; left:50% !important; transform:translateX(-50%);
+        max-height:calc(var(--walkthrough-card-share) - 10px);
+    }
+    #walkthrough-tools #tools-sidebar {
+        inset:var(--walkthrough-card-share) 0 0; width:100%; height:calc(100dvh - var(--walkthrough-card-share));
+        border-left:0; border-top:2px solid var(--accent);
+    }
+}
+@media (max-height:340px) {
+    #walkthrough-dialog.has-tools { --walkthrough-card-share:54dvh; }
+    #walkthrough-dialog.has-tools #walkthrough-card { padding:8px; }
+    #walkthrough-dialog.has-tools .walkthrough-header { margin-bottom:3px; }
+    #walkthrough-dialog.has-tools #walkthrough-card h2 { font-size:15px; margin-bottom:4px; }
+}
+
+html[data-theme] .ai-message > .ai-message-actions.walkthrough-response-anchor > :not([hidden]) { opacity:1; }

@@ -14,6 +14,19 @@
     const meter = document.getElementById("walkthrough-meter");
     const preview = document.getElementById("walkthrough-preview");
     const copy = card.querySelector(".walkthrough-copy");
+    const demo = document.getElementById("walkthrough-demo");
+    const toolsHost = document.getElementById("walkthrough-tools");
+    const sectionIds = {
+        models: "fallback-settings",
+        quick: "tools-quick-section",
+        repeat: "tools-auto-section",
+        exports: "export-menu",
+        shortcuts: "keyboard-shortcuts-guide"
+    };
+    const controls = new Set();
+    const restore = [];
+    const summaryActions = new Map();
+    let cancelDemo;
     const steps = window.tarvxTourSteps || [];
     meter.replaceChildren(...steps.map(() => document.createElement("li")));
     const launch = document.getElementById("guided-tour-launcher");
@@ -39,17 +52,191 @@
         event.stopImmediatePropagation();
     }
 
-    // Native modality makes every real control inert. Capture the remaining
-    // event paths (including synthetic clicks/submits) before app handlers.
-    for (const name of ["click", "submit", "change", "input", "auxclick", "contextmenu", "pointerdown", "pointerup"]) {
+    function permitted(target) {
+        const control = target instanceof Element && target.closest("button, input, select, summary, option");
+        return controls.has(control?.closest("select") || control);
+    }
+
+    // The app stays outside a native modal. Even the live drawer's business
+    // controls are inert. Use object identity for the remaining exact controls.
+    const interactions = ["click", "change", "input", "pointerdown", "pointerup", "mousedown", "mouseup"];
+    for (const name of interactions) {
         window.addEventListener(name, event => {
-            if (mode && !card.contains(event.target)) block(event);
+            if (!mode) return;
+            if (name === "click" && summaryActions.has(event.target.closest?.("summary"))) {
+                block(event);
+                if (!working) summaryActions.get(event.target.closest("summary"))();
+                return;
+            }
+            const scrolling = /^(pointer|mouse)/.test(name) &&
+                (event.target === copy || event.target === toolsHost.firstElementChild);
+            if (working || (!scrolling && !permitted(event.target))) block(event);
         }, true);
     }
-    for (const name of ["wheel", "touchmove"]) {
+    for (const name of ["submit", "reset", "auxclick", "contextmenu", "dragstart", "dragover", "drop"]) {
+        window.addEventListener(name, event => { if (mode) block(event); }, true);
+    }
+    for (const name of ["wheel", "touchstart", "touchmove"]) {
         window.addEventListener(name, event => {
-            if (mode && !copy.contains(event.target)) block(event);
+            if (mode && !copy.contains(event.target) && !toolsHost.contains(event.target) && !permitted(event.target)) block(event);
         }, {capture:true, passive:false});
+    }
+    for (const name of [...interactions, "keydown", "keyup", "wheel", "touchstart", "touchmove"]) {
+        dialog.addEventListener(name, event => event.stopPropagation());
+    }
+    window.addEventListener("focusin", event => {
+        if (mode && dialog.open && event.target !== card && event.target !== copy &&
+            event.target !== toolsHost.firstElementChild && !permitted(event.target)) {
+            event.stopImmediatePropagation();
+            card.focus({preventScroll:true});
+        }
+    }, true);
+
+    function register(root) {
+        root.querySelectorAll("button, input, select").forEach(node => controls.add(node));
+    }
+    function clearStep() {
+        while (restore.length) restore.pop()();
+        demo.replaceChildren();
+        cancelDemo = undefined;
+        controls.clear();
+        summaryActions.clear();
+        dialog.classList.remove("has-tools");
+    }
+    function reveal(stage) {
+        if (!stage?.reveal) return;
+        const sidebar = document.getElementById("conversation-sidebar");
+        if (!sidebar) return;
+        const menu = document.getElementById("account-menu");
+        const scroll = sidebar.querySelector(".conversation-list");
+        const saved = {sidebar:sidebar.scrollTop, list:scroll?.scrollTop, menu:menu?.hidden};
+        sidebar.classList.add("walkthrough-reveal-sidebar");
+        if (stage.reveal === "account" && menu) menu.hidden = false;
+        restore.push(() => {
+            sidebar.classList.remove("walkthrough-reveal-sidebar");
+            if (menu) menu.hidden = saved.menu;
+            sidebar.scrollTop = saved.sidebar;
+            if (scroll) scroll.scrollTop = saved.list;
+        });
+    }
+
+    function previewTools(stage) {
+        if (window.tarvxTools?.canPreview?.() === false) return false;
+        const drawer = document.getElementById("tools-sidebar");
+        const sections = Object.entries(sectionIds).map(([kind,id]) => {
+            const node = document.getElementById(id);
+            return {kind, node, summary: node?.querySelector(":scope > summary")};
+        });
+        if (!drawer || sections.some(({node,summary}) => node?.parentElement !== drawer || !summary)) return false;
+
+        const position = document.createComment("Tools drawer position");
+        drawer.before(position);
+        const saved = {hidden:drawer.hidden, scroll:drawer.scrollTop, tabindex:drawer.getAttribute("tabindex")};
+        const sectionState = sections.map(({node}) => [node, node.open, node.hidden]);
+        const inert = new Map();
+        const preventInteraction = node => { inert.set(node,node.inert); node.inert = true; };
+        for (const child of drawer.children) {
+            const section = sections.find(section => section.node === child);
+            if (section) {
+                for (const part of child.children) if (part !== section.summary) preventInteraction(part);
+            } else preventInteraction(child);
+        }
+        toolsHost.append(drawer);
+        toolsHost.hidden = drawer.hidden = false;
+        drawer.tabIndex = 0;
+        dialog.classList.add("has-tools");
+        const panel = document.createElement("div");
+        panel.className = "walkthrough-tool-demo";
+        const allowed = stage.tools === "all" ? sections : sections.filter(s => s.kind === stage.tools);
+        function inspect(section, open) {
+            for (const item of sections) {
+                item.node.open = item === section && open;
+                item.node.classList.remove("walkthrough-show-models");
+            }
+            if (!open) { panel.remove(); return; }
+            panel.querySelectorAll("button, input, select").forEach(node => controls.delete(node));
+            panel.replaceChildren();
+            section.node.append(panel);
+            const note = document.createElement("p");
+            note.className = "walkthrough-tool-note";
+            note.textContent = "Preview — no changes saved";
+            panel.append(note);
+            window.tarvxWalkthroughPreview[section.kind]?.(panel);
+            if (section.kind === "models") {
+                const inspect = document.createElement("button");
+                inspect.type = "button";
+                inspect.textContent = "Show read-only model controls";
+                inspect.setAttribute("aria-expanded","false");
+                inspect.addEventListener("click", () => {
+                    const show = section.node.classList.toggle("walkthrough-show-models");
+                    inspect.setAttribute("aria-expanded", String(show));
+                    inspect.textContent = show ? "Hide read-only model controls" : "Show read-only model controls";
+                });
+                panel.append(inspect);
+            }
+            register(panel);
+        }
+        sections.forEach(section => {
+            section.node.hidden = !allowed.includes(section);
+            if (!section.node.hidden) {
+                controls.add(section.summary);
+                summaryActions.set(section.summary, () => inspect(section,!section.node.open));
+            }
+        });
+        inspect(allowed[0], true);
+        drawer.scrollTop = 0;
+        restore.push(() => {
+            panel.remove();
+            for (const [node,open,hidden] of sectionState) {
+                node.open = open; node.hidden = hidden;
+                node.classList.remove("walkthrough-show-models");
+            }
+            for (const [node,state] of inert) node.inert = state;
+            position.replaceWith(drawer);
+            drawer.hidden = saved.hidden;
+            drawer.scrollTop = saved.scroll;
+            if (saved.tabindex === null) drawer.removeAttribute("tabindex");
+            else drawer.setAttribute("tabindex", saved.tabindex);
+            toolsHost.hidden = true;
+        });
+        return true;
+    }
+
+    function renderDemo(stage) {
+        reveal(stage);
+        const reply = stage?.demo === "responses" && document.querySelector(stage.target);
+        if (reply) {
+            reply.classList.add("walkthrough-response-anchor");
+            restore.push(() => reply.classList.remove("walkthrough-response-anchor"));
+        }
+        const tools = stage?.tools && previewTools(stage);
+        const builder = window.tarvxWalkthroughPreview[stage?.demo];
+        const showCardDemo = builder && (!tools || stage.demo === "navigation");
+        preview.hidden = !(showCardDemo || (stage?.demo === "tools" && !tools));
+        if (showCardDemo) {
+            cancelDemo = builder(demo);
+            register(demo);
+        } else if (stage?.demo === "tools" && !tools) {
+            for (const [kind,label] of Object.entries({
+                models:"Models & Fallback", quick:"Quick Prompts", repeat:"Auto Repeat",
+                exports:"Export Conversation", shortcuts:"Keyboard Shortcuts"
+            })) {
+                const toggle = document.createElement("button");
+                toggle.type = "button";
+                toggle.textContent = label;
+                toggle.addEventListener("click", () => {
+                    body.querySelectorAll("button, input, select").forEach(node => controls.delete(node));
+                    body.replaceChildren();
+                    if (kind === "shortcuts") body.textContent = "Alt + / opens the guide. Alt + M focuses the composer.";
+                    else window.tarvxWalkthroughPreview[kind](body);
+                    register(body);
+                });
+                demo.append(toggle);
+            }
+            const body = document.createElement("div");
+            demo.append(body);
+            register(demo);
+        }
     }
     const sizes = new ResizeObserver(schedulePosition);
     sizes.observe(card);
@@ -57,7 +244,7 @@
 
     function busyChat() {
         return window.tarvxAutomationActive || document.querySelector(
-                ".voice-input[data-phase]:not([data-phase=idle]):not([data-phase=preview]), #tools-sidebar:not([hidden]), #workspace-dialog:not([hidden])"
+                ".voice-input[data-phase]:not([data-phase=idle]):not([data-phase=preview]), #workspace-dialog:not([hidden])"
             ) ||
             isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || window.tarvxToolsModels?.state().dirty ||
             Boolean(document.querySelector('.exchange-editor, .recovery-notice, .regeneration-status:not([hidden])')) ||
@@ -113,6 +300,7 @@
         }
     }
     function stop() {
+        clearStep();
         mode = null;
         window.tarvxTourActive = false;
         if (frame !== null) cancelAnimationFrame(frame);
@@ -121,7 +309,7 @@
         spotlight.hidden = true;
         if (!departed && !document.hidden) {
             const visible = invoker?.isConnected && invoker.getClientRects().length &&
-                invoker.matches('button, a[href], input, select, textarea, [tabindex]') &&
+                invoker.matches('button, a[href], input, select, textarea, summary, [tabindex]') &&
                 !invoker.matches(':disabled') && !invoker.closest('dialog:not([open]), [inert]');
             (visible ? invoker : document.getElementById("prompt-input")).focus({preventScroll: true});
             notify(warning);
@@ -134,6 +322,7 @@
         if (primary) node.dataset.primary = "";
         node.addEventListener("click", () => { if (!working) action(); });
         actions.append(node);
+        controls.add(node);
         return node;
     }
     function position() {
@@ -142,7 +331,7 @@
         const height = innerHeight;
         const stage = mode === "step" ? steps[index] : null;
         const target = stage?.target ? document.querySelector(stage.target) : null;
-        const rect = target && target.getClientRects().length && !target.closest("[hidden], [inert]") &&
+        const rect = target && target.getClientRects().length && !target.closest("[hidden]") &&
             getComputedStyle(target).visibility === "visible" ? target.getBoundingClientRect() : null;
         const clamp = (value, max) => Math.max(12, Math.min(max - 12, value));
         const cardWidth = card.offsetWidth;
@@ -159,6 +348,17 @@
             else if (rect.right + gap + cardWidth <= width - 12) point = [rect.right + gap, y];
             else if (rect.left - gap - cardWidth >= 12) point = [rect.left - gap - cardWidth, y];
         }
+        if (dialog.classList.contains("has-tools")) {
+            const drawer = toolsHost.firstElementChild.getBoundingClientRect();
+            if (width < 830 || height < 400) point = null;
+            else if (rect && stage.demo !== "tools" && rect.right < drawer.left && rect.top >= 0 && rect.bottom <= height) {
+                point = [12, 12];
+                const h = card.offsetHeight;
+                if (rect.top >= h + 26) point[1] = rect.top - h - 14;
+                else if (rect.bottom + h + 26 <= height) point[1] = rect.bottom + 14;
+                else point = null;
+            } else point = null;
+        }
         spotlight.hidden = !point;
         dialog.classList.toggle("has-spotlight", Boolean(point));
         if (point) {
@@ -169,7 +369,9 @@
                 height: Math.min(height - rect.top, rect.height + 8) + "px"
             });
         }
-        const [left, top] = point || [clamp((width - cardWidth) / 2, width - cardWidth),
+        const availableWidth = dialog.classList.contains("has-tools") && width >= 830 && height >= 400
+            ? toolsHost.firstElementChild.getBoundingClientRect().left : width;
+        const [left, top] = point || [clamp((availableWidth - cardWidth) / 2, availableWidth - cardWidth),
             clamp((height - card.offsetHeight) / 2, height - card.offsetHeight)];
         card.style.left = left + "px";
         card.style.top = top + "px";
@@ -193,6 +395,7 @@
         render();
     }
     function render() {
+        clearStep();
         dialog.dataset.mode = mode;
         if (!dialog.open) dialog.showModal();
         actions.replaceChildren();
@@ -200,7 +403,7 @@
         const stage = mode === "step" ? steps[index] : null;
         document.getElementById("walkthrough-brand").textContent = mode === "invite" ? "Welcome to TARVX" : "Discover TARVX";
         counter.hidden = meter.hidden = !stage;
-        preview.hidden = !stage?.preview?.length;
+        renderDemo(stage);
         progress.textContent = stage ? "Step " + (index + 1) + " of " + steps.length : "";
         if (stage) {
             const padded = number => String(number).padStart(2, "0");
@@ -208,13 +411,6 @@
             Array.from(meter.children).forEach((segment, step) => { segment.dataset.reached = String(step <= index); });
             title.textContent = stage.title;
             text.textContent = stage.text;
-            const flow = preview.querySelector("ul");
-            flow.replaceChildren();
-            for (const label of stage.preview || []) {
-                const item = document.createElement("li");
-                item.textContent = label;
-                flow.append(item);
-            }
             if (index > 0) button("Back", () => { index--; render(); });
             button(index === steps.length - 1 ? "Done" : "Next", async () => {
                 if (index === steps.length - 1) { if (!warning) await save("complete"); stop(); }
@@ -270,34 +466,36 @@
             return;
         }
         document.getElementById("help-about-dialog").close();
-        if (conversationIdInput.value) location.assign("/?tour=1");
-        else open(true);
+        open(true);
     });
     window.addEventListener("keydown", event => {
         if (!mode || event.isComposing) return;
         if (event.key === "Escape") {
             block(event);
             if (working || event.repeat) return;
+            if (mode === "step" && cancelDemo?.()) return;
             if (mode === "confirm") { mode = previousMode; render(); }
             else confirmSkip();
             return;
         }
         if (event.altKey || ((event.ctrlKey || event.metaKey) && event.key === "Enter")) { block(event);return; }
-        if (!card.contains(event.target)) { block(event);return; }
         if (event.key === "Tab") {
             block(event);
-            const available = Array.from(actions.querySelectorAll("button:not(:disabled)"));
-            if (copy.scrollHeight > copy.clientHeight) available.unshift(copy);
+            const available = Array.from(dialog.querySelectorAll("button, input, select, summary, [tabindex]")).filter(node =>
+                node.getClientRects().length && !node.disabled && !node.closest("[inert]") &&
+                (permitted(node) || node === toolsHost.firstElementChild || (node === copy && copy.scrollHeight > copy.clientHeight)));
             const current = available.indexOf(document.activeElement);
             const next = event.shiftKey ? (current <= 0 ? available.length - 1 : current - 1) : (current + 1) % available.length;
-            (available[next] || card).focus({preventScroll:true});
+            (available[next] || card).focus();
+            return;
         }
+        if (!permitted(event.target) && event.target !== copy && event.target !== toolsHost.firstElementChild) block(event);
     }, true);
     dialog.addEventListener("cancel", event => { event.preventDefault(); if (mode !== "confirm") confirmSkip(); });
-    dialog.addEventListener("click", event => event.stopPropagation());
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", schedulePosition, true);
     visualViewport?.addEventListener("resize", schedulePosition);
+    new MutationObserver(schedulePosition).observe(document.querySelector(".container"), {childList:true, subtree:true});
     window.addEventListener("focus", async () => {
         if (mode !== "invite" || !automatic || working || controller) return;
         try { if ((await status()).status !== "pending" && mode === "invite" && !working) stop(); } catch (_) {}

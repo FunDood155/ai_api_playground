@@ -46,15 +46,14 @@ therefore does not automatically replay an unfinished tour. The explicit Skip ac
 invitation or a step opens a modal confirmation. Cancel returns to
 the same invitation/step; Escape opens confirmation and Escape within confirmation
 returns to the previous view. Outside clicks are ignored in all three modes; they never initiate Skip. Done/confirmed
-Skip ends in ordinary New Chat without creating or sending anything.
+Skip returns to chat without creating or sending anything.
 
 Manual entry points are Help & About's **Take a guided tour** action and Profile's
 **Start guided tour** link. Manual launch starts directly at Step 1 and never
 renders the first-time invitation. The existing Start write still settles before
 the steps open; an internal launch reservation prevents duplicate activation,
 without adding a loading popup. Failed writes retain the existing truthful warning. Profile links to `/?tour=1`; the browser consumes that
-flag without keeping it on reload. From an existing conversation, Help uses the
-same New Chat entry, preserving normal per-conversation draft storage. Existing
+flag without keeping it on reload. Help starts the tour in the current conversation, with its draft and URL intact. Existing
 started/skipped/completed/exempt history is never reset by relaunching.
 
 Missing schema suppresses automatic invitations, while manual exploration works
@@ -70,23 +69,28 @@ Two tabs share server state, not a browser-only eligibility flag. Auto invitatio
 preflight and focus checks re-read state. When a tour tab becomes hidden, the preview closes and any pending request is aborted. Server transitions preserve whichever terminal state won.
 No localStorage or sessionStorage is needed for durable tour eligibility.
 
-## Showcase content and safety
+## Interactive showcase and safety
 
-The nine descriptors in `static/walkthrough_steps.js` define model control,
-prompt improvement, automation, scoped memory, Dropbox, response management,
-navigation, audio, and personalization. Navigation and progress derive from the
-list. Each stage includes a short read-only workflow preview. Missing, hidden or
-space-constrained anchors use a centered card with the same preview.
+All nine showcases let the user try sample interactions. Examples live only in
+the current stage and use fictional prompts, files, replies, and preferences.
+Real controls remain visual references. Memory and Dropbox use illustrative
+data, so the tour can work before the account contains a project or file.
 
-The invitation, stages and Skip confirmation use a native modal. A spotlight
-can reveal a real control, while the modal and capture guards keep it inactive.
-The tour opens no product panels, stages no sample draft and creates no
-demonstration records. It leaves the sidebar, search, routing and settings in
-place. Only the explicit tour lifecycle actions write progress.
+The app stays behind a native modal. During the Tools showcase the actual
+right-hand drawer is temporarily hosted inside the tour. Its five real headings
+open Models & Fallback, Quick Prompts, Auto Repeat, Export Conversation, and
+Keyboard Shortcuts. The tour runs only its explicit heading and sample handlers.
+Real business controls remain inert, and the original drawer location,
+visibility, sections, and scroll position restore between stages and on exit.
+The existing keyboard guide is readable inside the drawer. Models & Fallback
+also offers a disclosure for viewing the real controls without editing them.
 
-On short screens the details scroll inside the card. The keyboard cycle keeps
-the user inside the tour and includes the details region when it scrolls. Skip
-confirmation puts initial focus on Cancel.
+The tour can briefly reveal the sidebar or account menu without activating its
+handlers. It restores display and scroll state when leaving the stage.
+On narrow or short screens, the card and live drawer use stacked scroll regions.
+If the drawer or a target is unavailable, isolated sample controls remain
+available in the card. Only walkthrough status requests can originate from the
+tour. The browser retains control of its own navigation UI.
 
 ## Verification and local acceptance
 
@@ -106,9 +110,9 @@ or replace local Chrome acceptance.
 4. Relaunch from Help and Profile with a composer draft. Check manual tours keep
    completed/skipped history, draft text, model/fallback values and sidebar state.
 5. Use keyboard, touch, a 320–390px viewport, and a short window. Try clicking the
-   highlighted controls and check that only tour navigation responds. Confirm
-   that the draft, search, model settings, and scroll position are still intact
-   after the tour.
+   highlighted controls and explore all five real Tools headings. Confirm that
+   preview interactions change only sample content. Check your draft, search,
+   routing settings, and scroll position after exit.
 6. Try two tabs and a temporary offline interruption. Confirm failures are truthful,
    notifications dismiss, chat remains accessible, and later status reflects the
    actual saved account state.

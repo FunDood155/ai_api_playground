@@ -89,6 +89,13 @@ async function main() {
       await dialog(page).waitFor({state:'hidden'});assert.equal((await state(page)).status,'skipped');
       await page.reload();assert.equal(await dialog(page).isVisible(),false);
       assert.equal(await page.locator('.conversation-row').count(),0);
+      await page.goto(base+'/?tour=1');
+      await action(page,'Next').click();await action(page,'Next').click();
+      await page.locator('#walkthrough-tools #tools-sidebar').waitFor();
+      assert.equal(await page.locator('#walkthrough-tools #tools-sidebar > details > summary:visible').count(),5);
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
+      await dialog(page).waitFor({state:'hidden'});
+      assert.equal((await state(page)).status,'skipped');
     });
     await scenario('historical zero-chat accounts never auto-invite and manual tours keep exemption',async(page)=>{
       await login(page);await control(page);await page.reload();
@@ -235,7 +242,7 @@ async function main() {
     });
     await scenario('absent target and viewport resize do not freeze navigation',async(page)=>{
       await manual(page);
-      await page.locator('#improve-prompt').evaluate(node=>{node.hidden=true;});
+      await page.locator('.prompt-assistance').evaluate(node=>{node.hidden=true;});
       await action(page,'Next').click();
       assert.equal(await page.locator('#walkthrough-spotlight').isVisible(),false);
       assert.equal(await page.locator('#walkthrough-preview').isVisible(),true);
@@ -311,8 +318,13 @@ async function main() {
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
       await page.locator('#guided-tour-launcher').click();
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      assert.equal(await page.locator('#conversation-id').inputValue(),'');
-      await finish(page);await page.goto(base+'/?conversation_id=1');
+      assert.equal(await page.locator('#conversation-id').inputValue(),'1');
+      await nextTo(page,6);
+      assert.equal(await page.locator('.ai-message-actions.walkthrough-response-anchor').count(),1);
+      await nextTo(page,9);await action(page,'Done').click();
+      await dialog(page).waitFor({state:'hidden'});
+      assert.equal(await page.locator('.walkthrough-response-anchor').count(),0);
+      assert.equal(page.url(),base+'/?conversation_id=1');
       assert.equal(await page.locator('#prompt-input').inputValue(),'Saved-chat draft');
     });
     await scenario('navigation and browser Back release an unfinished modal without replaying invitation',async(page)=>{
@@ -383,23 +395,29 @@ async function main() {
         await page.keyboard.press('Escape');await screenshot(page,'skip-'+width);
         assert(await action(page,'Cancel').evaluate(n=>n===document.activeElement));
         await page.keyboard.press('Escape');
-        await action(page,'Explore TARVX').click();
-        await page.locator("#walkthrough-dialog[data-mode=step]").waitFor();
-        const expected=await page.evaluate(()=>{
+        const snapshot=()=>page.evaluate(()=>{
           const get=id=>document.getElementById(id);
           return [get('prompt-input').value,get('model-selector').value,get('conversation-search').value,
             get('account-menu').hidden, get('tools-sidebar').hidden, get('workspace-dialog').hidden,
             get('fallback-settings').open, document.body.className,document.querySelector('.conversation-list').scrollTop];
         });
+        const expected=await snapshot();
+        await action(page,'Explore TARVX').click();
+        await page.locator("#walkthrough-dialog[data-mode=step]").waitFor();
         for(const [index,title] of titles.entries()){
           assert.equal(await page.locator('#walkthrough-title').textContent(),title);
           assert.equal(await page.locator('#walkthrough-counter').textContent(),String(index+1).padStart(2,'0')+' / 09');
           assert.equal(await page.locator('#walkthrough-meter [data-reached=true]').count(),index+1);
           const spotlight=await geometry(page);
-          if(index===0&&width===1366) assert(spotlight);
-          if([4,5].includes(index))assert.equal(spotlight,null);
-          assert.equal(await page.locator('#walkthrough-preview :is(a,button,input)').count(),0);
-          if([0,2,4,5,8].includes(index))await screenshot(page,'stage-'+(index+1)+'-'+width);
+          if(index===2){
+            assert(await page.locator('#walkthrough-tools #tools-sidebar').isVisible());
+            assert.equal(await page.locator('#tools-sidebar > details > summary:visible').count(),5);
+            const toolsBox=await page.locator('#tools-sidebar').boundingBox(), cardBox=await page.locator('#walkthrough-card').boundingBox();
+            assert(cardBox.x+cardBox.width<=toolsBox.x||cardBox.y+cardBox.height<=toolsBox.y+1);
+          }
+          if(index===5)assert.equal(spotlight,null);
+          assert(await dialog(page).getByText('Preview — no changes saved',{exact:true}).count());
+          await screenshot(page,'stage-'+(index+1)+'-'+width);
           await page.mouse.click(2,2);
           await page.keyboard.press('Escape');
           assert.equal(await dialog(page).getAttribute('data-mode'),'confirm');
@@ -422,23 +440,160 @@ async function main() {
         for(let i=0;i<8;i++)await action(page,'Next').click();
         await action(page,'Done').click();
         await dialog(page).waitFor({state:'hidden'});
-        const after=await page.evaluate(()=>{
-          const get=id=>document.getElementById(id);
-          return [get('prompt-input').value,get('model-selector').value,get('conversation-search').value,
-            get('account-menu').hidden, get('tools-sidebar').hidden, get('workspace-dialog').hidden,
-            get('fallback-settings').open, document.body.className,document.querySelector('.conversation-list').scrollTop];
-        });
+        const after=await snapshot();
         assert.deepEqual(after,expected);assert.deepEqual(requests,[]);assert.equal(page.url(),startURL);
         assert.deepEqual(tourActions,['start','complete']);
         assert.equal((await state(page)).status,'completed');
       },{viewport:{width,height},reducedMotion:'reduce'});
     }
+    await scenario('all nine interactive features and the five real Tools headings make no business requests',async(page)=>{
+      await invite(page);
+      const calls=[];
+      await page.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin===base&&url.pathname==='/walkthrough')return route.continue();
+        calls.push(url.pathname);
+        return route.abort();
+      });
+      const guarded=await page.evaluate(()=>{
+        window.previewMediaCalls=0;
+        if(navigator.mediaDevices)navigator.mediaDevices.getUserMedia=()=>{
+          window.previewMediaCalls++;
+          return Promise.reject(new Error('Tour microphone request'));
+        };
+        HTMLMediaElement.prototype.play=()=>{window.previewMediaCalls++; return Promise.resolve();};
+        HTMLInputElement.prototype.showPicker=()=>{window.previewMediaCalls++;};
+        return [document.documentElement.dataset.theme,document.getElementById('model-selector').value];
+      });
+      const select=(name,value)=>dialog(page).getByLabel(name,{exact:true}).selectOption({label:value});
+      const click=name=>action(page,name).click();
+      const result=async text=>dialog(page).getByRole('status').filter({hasText:text}).first().waitFor();
+      const tool=async name=>{
+        const heading=page.locator('#walkthrough-tools #tools-sidebar > details > summary').filter({hasText:name});
+        await heading.click();await heading.evaluate(node=>{if(!node.parentElement.open)throw Error('Drawer section failed to expand');});
+      };
+      await click('Explore TARVX');
+      await select('Sample routing mode','Custom');await click('Swap sample backups');
+      await result(/Gemini model → OpenRouter model → GroqCloud model/);
+      await select('Sample routing mode','Off');await result(/^Gemini model$/);
+      await click('Show read-only model controls');
+      assert(await page.locator('#fallback-save').evaluate(node=>!!node.closest('[inert]')));
+      await page.evaluate(()=>{
+        for(const id of ['fallback-save','model-availability-check','global-routing-reload']){
+          const control=document.getElementById(id);
+          control.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+        }
+        document.getElementById('fallback-primary').dispatchEvent(new Event('change',{bubbles:true,cancelable:true}));
+      });
+      await click('Next');
+      await select('Sample suggestion','Add an example');await click('Preview improvement');await result(/Add an example/);
+      await click('Undo preview');await result(/^Explain rain\.$/);
+      await click('Next');
+      await screenshot(page,'tools-models');
+      await tool('Quick Prompts');await click('Summarize');await result(/three bullets/);await screenshot(page,'tools-quick');
+      await tool('Auto Repeat');await select('Sample repetitions','3');await click('Simulate next repetition');await result(/1 \/ 3/);await screenshot(page,'tools-repeat');
+      await tool('Export Conversation');await select('Sample format','Markdown');await select('Sample content','Selected');await result(/Markdown preview · One selected exchange/);
+      await screenshot(page,'tools-export');
+      const keyboard=page.locator('#keyboard-shortcuts-guide > summary');
+      await keyboard.focus();await page.keyboard.press('Enter');await page.locator('#walkthrough-tools .keyboard-shortcuts-list').waitFor();await screenshot(page,'tools-shortcuts');
+      await page.keyboard.press('Alt+n');
+      await page.evaluate(()=>{
+        const forged=document.createElement('button');
+        forged.dataset.tourAllowed='true';
+        forged.onclick=()=>{window.previewMediaCalls++;};
+        document.getElementById('walkthrough-card').append(forged);
+        forged.click();forged.remove();
+        for(const id of ['quick-prompt-add','auto-repeat-start','voice-start','workspace-launch','settings-launcher','improve-prompt','send-button']){
+          document.getElementById(id)?.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+        }
+        document.querySelector('.new-chat').click();
+        document.querySelector('form[action="/logout"]').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+        document.getElementById('prompt-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+        if(document.getElementById('prompt-input').dispatchEvent(new Event('drop',{bubbles:true,cancelable:true})))throw Error('Drop was not blocked');
+      });
+      await click('Next');assert(await page.locator('#tools-sidebar').isHidden());
+      await select('Sample memory scope','Project Memory');await click('Open sample project: Study notes');await result(/Study notes → Week 1/);
+      await click('Next');
+      await select('Sample Dropbox','Project Dropbox');await click('Select project-outline.txt');await click('Review sample consent');await result(/one send only/);
+      await click('Next');
+      await click('Switch sample version');await result(/Version 2/);await click('Preview regeneration');await result(/Version 3/);
+      await click('Preview edit');await result(/edited prompt/);await click('Preview Copy');await result(/Would copy sample/);
+      await click('Preview deletion');await page.keyboard.press('Escape');
+      assert.equal(await dialog(page).getAttribute('data-mode'),'step');
+      assert(await action(page,'Cancel sample deletion').isHidden());
+      await click('Preview deletion');await click('Cancel sample deletion');
+      await click('Preview deletion');await click('Delete sample exchange');await result(/Sample exchange removed/);
+      await click('Next');
+      await dialog(page).getByLabel('Search sample conversations').fill('exam');await click('Study plan · exam practice');
+      await dialog(page).locator('mark').waitFor();await page.locator('#walkthrough-tools .keyboard-shortcuts-list').waitFor();
+      await click('Next');
+      await click('Simulate record');await click('Pause sample recording');await click('Resume sample recording');
+      await click('Stop sample recording');await result(/Editable transcript/);
+      await dialog(page).getByLabel('Sample transcript').fill('An edited sample transcript');
+      await click('Simulate Read Aloud');await click('Pause sample playback');await click('Resume sample playback');await click('Stop sample playback');
+      await click('Next');
+      for(const theme of ['TARVX Stealth','Midnight Dark','Classic Light','Espresso & Sandal','Arctic Aqua','Forest & Sage','Velvet Plum'])
+        await select('Sample theme',theme);
+      await select('Sample tone','Concise');await result(/Concise/);
+      await click('Edit sample greeting');await dialog(page).getByLabel('Edit sample greeting',{exact:true}).fill('Sample edit');
+      await click('Cancel sample greeting edit');await result(/Welcome back/);
+      await click('Back');await click('Next');
+      assert.equal(await dialog(page).getByLabel('Sample tone').inputValue(),'Balanced');
+      await click('Done');await dialog(page).waitFor({state:'hidden'});
+      assert.deepEqual(calls,[]);
+      assert.equal(await page.evaluate(()=>window.previewMediaCalls),0);
+      assert.deepEqual(await page.evaluate(()=>[document.documentElement.dataset.theme,document.getElementById('model-selector').value]),guarded);
+    });
+    await scenario('busy Tools drawer falls back to isolated interactive controls',async(page)=>{
+      await invite(page);
+      await page.evaluate(()=>{window.tarvxTools.canPreview=()=>false;});
+      await action(page,'Explore TARVX').click();
+      await dialog(page).getByLabel('Sample routing mode').selectOption({label:'Custom'});
+      await action(page,'Next').click();await action(page,'Next').click();
+      assert(await page.locator('#tools-sidebar').isHidden());
+      await action(page,'Quick Prompts').click();
+      await action(page,'Compare').click();
+      await dialog(page).getByRole('status').filter({hasText:'Compare the two approaches'}).waitFor();
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
+      await dialog(page).waitFor({state:'hidden'});
+    });
+    await scenario('pre-opened live drawer and focus restore across move, Skip and exit',async(page)=>{
+      await login(page);await control(page,{status:'pending'});
+      let release;
+      const held=new Promise(resolve=>{release=resolve;});
+      await page.route(base+'/walkthrough',async route=>{
+        if(route.request().method()==='GET')await held;
+        return route.continue();
+      });
+      await page.reload();
+      await page.locator('#tools-toggle').click();
+      const quick=page.locator('#tools-quick-section > summary');
+      if(!await quick.evaluate(node=>node.parentElement.open))await quick.click();
+      await quick.focus();
+      const snapshot=()=>page.locator('#tools-sidebar').evaluate(node=>({
+        hidden:node.hidden,scroll:node.scrollTop,sections:[...node.querySelectorAll(':scope > details')].map(d=>[d.id,d.open,d.hidden]),
+        parent:node.parentElement.id,focus:document.activeElement.textContent
+      }));
+      const before=await snapshot();
+      release();await dialog(page).waitFor();
+      await action(page,'Explore TARVX').click();await action(page,'Next').click();await action(page,'Next').click();
+      await page.locator('#tools-auto-section > summary').click();
+      await action(page,'Skip tour').click();await action(page,'Cancel').click();
+      assert(await page.locator('#walkthrough-tools #tools-sidebar').isVisible());
+      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
+      await dialog(page).waitFor({state:'hidden'});
+      await quick.evaluate(node=>{if(node!==document.activeElement)throw Error('Drawer heading did not regain focus');});
+      assert.deepEqual(await snapshot(),before);
+      await page.locator('#tools-close').click();
+      assert(await page.locator('#tools-sidebar').isHidden());
+    });
     await scenario('a hidden tab exits the preview and keeps a typed draft intact',async(page)=>{
       await login(page);await control(page);await page.reload();
       await page.locator('#prompt-input').fill('Keep this draft');
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
       await page.locator('#guided-tour-launcher').click();
-      await action(page,'Next').click();
+      await action(page,'Next').click();await action(page,'Next').click();
+      await page.locator('#walkthrough-tools #tools-sidebar').waitFor();
       await page.evaluate(()=>{
         Object.defineProperty(document,'hidden',{configurable:true,value:true});
         document.dispatchEvent(new Event('visibilitychange'));
@@ -447,6 +602,7 @@ async function main() {
       await dialog(page).waitFor({state:'hidden'});
       assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft');
       assert.equal(await page.evaluate(()=>window.tarvxTourActive),false);
+      assert(await page.locator('#tools-sidebar').isHidden());
     });
     await scenario('combined Profile personalization and tour relaunch preserve independent state and greeting drafts',async(page)=>{
       await login(page);await control(page);await page.reload();
@@ -493,6 +649,13 @@ async function main() {
           assert.ok(box.x>=0&&box.x+box.width<=320&&box.y>=0&&box.y+box.height<=300,'card clipped');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
           await geometry(page);
+          if(i===2&&['tarvx','light'].includes(theme)){
+            await screenshot(page,'tools-'+theme+'-320');
+            const heading=page.locator('#tools-quick-section > summary');
+            await heading.tap();
+            await action(page,'Summarize').tap();
+            assert.match(await page.locator('#tools-quick-section [role=status]').textContent(),/three bullets/);
+          }
           await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#walkthrough-dialog')),true);
           if(i<8)await action(page,'Next').click();
         }
