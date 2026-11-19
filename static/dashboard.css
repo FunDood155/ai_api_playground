@@ -348,6 +348,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 
 /* Compact account personalization, scoped to the existing Profile panel. */
 #profile-personalization { border-radius: 14px; }
+/* Raise the open picker with its panel so later panel borders paint below it. */
+#profile-personalization:has(#response-tone-trigger[aria-expanded="true"]) { position: relative; z-index: 1; }
 #profile-personalization fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 #profile-personalization > h3 { margin-bottom: 18px; }
 .personalization-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -379,7 +381,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 #profile-personalization #response-tone-trigger:disabled { cursor: not-allowed; }
 #profile-personalization #response-tone-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 #response-tone-trigger svg { flex: none; }
-#response-tone-options { position: absolute; z-index: 3; inset: calc(100% + 4px) 0 auto; box-sizing: border-box; max-height: min(17rem, var(--tone-options-height, 45dvh)); overflow: auto; overscroll-behavior: contain; margin: 0; padding: 3px 6px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); color: var(--text); box-shadow: 0 8px 24px var(--shadow); }
+#response-tone-options { position: absolute; z-index: 3; inset: calc(100% + 4px) 0 auto; box-sizing: border-box; max-height: min(17rem, var(--tone-options-height, 45dvh)); overflow: auto; overscroll-behavior: contain; margin: 0; padding: 3px 6px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--panel-raised), var(--panel-raised)), var(--bg); color: var(--text); box-shadow: 0 8px 24px var(--shadow); }
 #response-tone-picker.opens-above #response-tone-options { inset: auto 0 calc(100% + 4px); }
 #response-tone-options [role="option"] { position: relative; padding: 8px 8px 8px 27px; cursor: pointer; font-size: 13px; line-height: 1.35; }
 #response-tone-options [role="option"] + [role="option"] { border-top: 1px solid var(--border); }

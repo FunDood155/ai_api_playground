@@ -40,6 +40,19 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
    await page.setViewportSize({width,height:800});
    assert(await page.locator('#api-keys-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    assert.equal(await page.locator('.api-key-card').count(),3);
+   for(const provider of await page.locator('.api-key-card').all()){
+    const header=await provider.locator('header').boundingBox();
+    const modes=await provider.locator('.api-key-modes').boundingBox();
+    const status=await provider.locator('.api-key-authorization-status').boundingBox();
+    const add=await provider.getByRole('button',{name:'+ Add personal key',exact:true}).boundingBox();
+    if(width===1280){
+     assert(Math.abs(status.y+status.height/2-add.y-add.height/2)<=2);
+     assert(Math.abs(header.y+header.height/2-modes.y-modes.height/2)<=2);
+     assert((await provider.boundingBox()).height<=90);
+    }else{
+     assert(header.y+header.height<=modes.y+1);
+    }
+   }
   }
   assert.equal(reads,1);
  });

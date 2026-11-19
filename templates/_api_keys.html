@@ -1,6 +1,6 @@
 <dialog id="api-keys-dialog" aria-labelledby="api-keys-title" data-csrf="{{ csrf_token }}" data-revision="{{ key_settings_revision|default('') }}">
-    <header><div><p>Account settings</p><h2 id="api-keys-title">My API Keys</h2></div><button type="button" id="api-keys-close" aria-label="Close My API Keys">×</button></header>
-    <p>Choose the credential for each provider's three chat models. Saved keys are write-only and encrypted.</p>
+    <header><h2 id="api-keys-title">My API Keys</h2><button type="button" id="api-keys-close" aria-label="Close My API Keys">×</button></header>
+    <p class="api-keys-intro">Choose the credential for each provider's three chat models. Saved keys are write-only and encrypted.</p>
     <div id="api-keys-providers"></div>
     <p id="api-keys-status" role="status" aria-live="polite"></p>
     <details class="api-keys-details">

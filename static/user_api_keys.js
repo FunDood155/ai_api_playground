@@ -94,7 +94,6 @@ function render(){
   saved.textContent=info.authorized?'Authorized using '+info.authorized_model_label+'.':info.saved?'Verification needed. Reauthorize or replace this saved key.':'No personal key saved.';
   if(info.mode==='disabled')saved.textContent+=' Three chat models hidden.';
   else if(!info.usable)saved.textContent+=' Selected credential unavailable; review before sending.';
-  card.append(saved);
   const form=document.createElement('form');form.className='api-key-editor';form.hidden=true;form.autocomplete='off';
   const label=document.createElement('label');label.textContent='New '+names[provider]+' key (write-only)';
   const input=document.createElement('input');input.type='password';input.autocomplete='off';input.maxLength=4096;input.minLength=16;input.required=true;input.spellcheck=false;input.setAttribute('aria-label',label.textContent);label.append(input);form.append(label);
@@ -115,7 +114,8 @@ function render(){
     confirmation.append(message,button('Remove key',()=>change({provider,action:'remove',confirm_app:selected})),cancelRemove);card.append(confirmation);cancelRemove.focus();
    });remove.disabled=busy||!state.management_ready;controls.append(remove);
   }
-  card.append(controls,form);area.append(card);
+  const credentials=document.createElement('div');credentials.className='api-key-credentials';credentials.append(saved,controls);
+  card.append(credentials,form);area.append(card);
  }
  if(!state.management_ready)say('Personal key management is unavailable until migration, encryption and activation are ready.');
 }

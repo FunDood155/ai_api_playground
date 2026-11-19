@@ -177,6 +177,25 @@ async function main() {
         }
       });
     }
+    await scenario('Open tone options paint over the following panel',async page=>{
+      await page.setViewportSize({width:1366,height:900});
+      await profile(page);
+      const trigger=page.locator('#response-tone-trigger');
+      await trigger.evaluate(button=>button.scrollIntoView({block:'start'}));
+      await trigger.click();
+      const overlay=await page.evaluate(()=>{
+        const list=document.querySelector('#response-tone-options');
+        const next=document.querySelector('#profile-guided-tour');
+        const listBox=list.getBoundingClientRect();
+        const panelBox=next.getBoundingClientRect();
+        const x=Math.max(listBox.left,panelBox.left)+8;
+        const y=panelBox.top+1;
+        return {overlaps:y>listBox.top&&y<listBox.bottom,hit:list.contains(document.elementFromPoint(x,y))};
+      });
+      assert.deepEqual(overlay,{overlaps:true,hit:true});
+      await page.keyboard.press('Escape');
+      assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+    });
     await scenario('Native tone selector remains available without enhancement',async page=>{
       await profile(page,['Original'],'friendly');
       await page.route('**/static/personalization.js*',route=>route.abort());

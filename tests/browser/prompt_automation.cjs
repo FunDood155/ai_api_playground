@@ -83,7 +83,14 @@ async function main() {
       const details=page.locator('#auto-repeat-help');
       const summary=details.getByText('How Auto Repeat works',{exact:true});
       const quota=page.locator('#auto-repeat-quota');
-      assert.match(await section.locator(':scope > summary').innerText(),/Auto Repeat.*Up to 15 repeats/s);
+      const autoHeading=section.locator(':scope > summary');
+      const countLabel=section.locator('label[for=auto-repeat-count]');
+      await autoHeading.click();
+      assert.equal(await autoHeading.innerText(),'Auto Repeat');
+      assert.equal(await countLabel.isVisible(),false);
+      await autoHeading.click();
+      assert.equal(await autoHeading.innerText(),'Auto Repeat');
+      assert.equal(await countLabel.innerText(),'Repetitions (1–15)');
       assert.equal(await quota.innerText(),'Runs in this tab. Each repeat may consume API quota.');
       assert.match(await page.locator('#auto-repeat-start').getAttribute('aria-describedby'),/\bauto-repeat-quota\b/);
       assert.equal(await page.locator('#auto-repeat-status').textContent(),'Stopped · 0/5 completed');
