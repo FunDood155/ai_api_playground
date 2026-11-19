@@ -55,6 +55,7 @@ main(async({scenario,open})=>{
     await page.getByRole('button',{name:'Pause',exact:true}).click();assert.equal(await status(page).innerText(),'Paused.');
     await page.getByRole('button',{name:'Resume',exact:true}).click();assert.match(await status(page).innerText(),/^Playing/);
     await page.evaluate(()=>window.mockAudio.at(-1).onended());await page.getByText('Finished.',{exact:true}).waitFor();
+    await status(page).waitFor({state:'hidden',timeout:5000});
     assert.equal(await page.locator('#prompt-input').inputValue(),'Keep my unsent draft');
     assert.equal(await page.locator('.message').count(),2);assert.equal(await page.evaluate(()=>window.revokedAudio.length),1);
   });
@@ -67,13 +68,21 @@ main(async({scenario,open})=>{
     await page.getByRole('button',{name:'Stop',exact:true}).click();assert.match(await status(page).innerText(),/^Stopped/);
     assert.equal(await page.evaluate(()=>window.mockAudio.at(-1).paused),true);assert.equal((await control(page,'inspect')).calls,2);
   });
+  await scenario('stopped status clears and stale dismissal cannot hide restarted playback',async(page,context)=>{
+    await setup(page,context);await page.clock.install();await play(page);
+    const stop=page.getByRole('button',{name:'Stop',exact:true});
+    await stop.click();await page.clock.fastForward(3001);assert.equal(await status(page).isVisible(),false);
+    await play(page);await stop.click();await play(page);await page.clock.fastForward(8100);
+    assert.match(await status(page).innerText(),/^Playing/);assert.equal(await stop.isVisible(),true);
+  });
   for(const mode of ['missing','quota','unknown','long','mixed'])await scenario(mode+' speech failure is explicit and never retried or sent to chat',async(page,context)=>{
     await setup(page,context,mode);const before=await page.locator('.message').count();
     await page.getByRole('button',{name:'Read Aloud',exact:true}).focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Failed:'));
     const inspect=await control(page,'inspect');assert.equal(inspect.calls,['quota','unknown'].includes(mode)?1:0);
     assert.equal(await page.locator('.message').count(),before);
-    if(mode==='long')assert.match(await status(page).innerText(),/1,200/);
+    if(mode==='unknown')await status(page).waitFor({state:'hidden',timeout:10000});
+    if(mode==='long')assert.match(await status(page).innerText(),/3,000/);
     if(mode==='mixed')assert.match(await status(page).innerText(),/English/);
   });
   await scenario('Stop aborts a held request and stale completion cannot begin audio or another chunk',async(page,context)=>{

@@ -71,6 +71,10 @@
         m: () => focus(get("prompt-input")),
         q: () => click(sidebarToggle),
         l: () => click(get("jump-to-latest")),
+        t: () => click(get('tools-toggle').getAttribute('aria-expanded') === 'true' ? get('tools-close') : get('tools-toggle')),
+        g: () => window.tarvxWorkspace?.available() && accountAction('workspace-launch'),
+        s: () => accountAction('settings-launcher'),
+        h: () => accountAction('help-about-launcher'),
         x: openExport,
         p: () => focus(get("model-selector")),
         r: openFallback,
@@ -79,6 +83,15 @@
         k: () => adjacentConversation(-1),
         "/": openGuide,
     };
+
+    function accountAction(id) {
+        if (isRequestInProgress || get('tools-toggle').getAttribute('aria-expanded') === 'true') return false;
+        const action = get(id);
+        if (!action || action.disabled) return false;
+        if (id === 'help-about-launcher') window.tarvxHelp.open();
+        else action.click();
+        return true;
+    }
 
     function overlayOpen() {
         return !!document.querySelector('dialog[open], #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
@@ -99,9 +112,10 @@
         if (!event.altKey || overlayOpen()) return;
 
         const key = event.code === "Slash" ? "/" : event.key.toLowerCase();
+        if (['t','g','s','h'].includes(key) && document.body.classList.contains('workspace-open')) return;
         if (document.body.classList.contains("sidebar-open") && !sidebarCommands.has(key)) return;
         if (Object.hasOwn(commands,key)) {
-            if (key!=='x' && key!=='/') {
+            if (!['x','/','t','g','s','h'].includes(key)) {
                 window.tarvxTools?.close(false);window.tarvxWorkspace?.close(false);
             }
             if(commands[key]())event.preventDefault();

@@ -190,14 +190,14 @@ class SpeechTextTests(TestCase):
         self.assertIn('alert',speech_chunks('```html\n<script>alert(1)</script>\n```')[0])
 
     def test_bounded_chunks_natural_boundaries_and_no_lost_content(self):
-        for source in ['Word. '*190, 'x'*1200, 'Sentence, with some words. '*35, 'café résumé 123. '*40]:
+        for source in ['Word. '*190, 'x'*3000, 'Sentence, with some words. '*35, 'café résumé 123. '*40]:
             text,chunks=speech_chunks(source)
-            self.assertLessEqual(len(chunks),8);self.assertTrue(all(0<len(c)<=200 for c in chunks))
+            self.assertLessEqual(len(chunks),20);self.assertTrue(all(0<len(c)<=200 for c in chunks))
             self.assertEqual(''.join(chunks).replace(' ',''),text.replace(' ',''))
         self.assertEqual(speech_chunks('x'*200)[1],['x'*200])
 
     def test_blank_non_english_mixed_and_over_limit_fail_before_speech(self):
-        for source in ['', '** **', '🙂', 'a'*1201, 'Hello வணக்கம்', '你好', 'x'*100001]:
+        for source in ['', '** **', '🙂', 'a'*3001, 'Hello வணக்கம்', '你好', 'x'*100001]:
             with self.assertRaises(ValueError):speech_chunks(source)
 
     def test_plan_claims_are_ordered_bounded_and_duplicates_terminal(self):
@@ -258,7 +258,7 @@ class ReadAloudRoutes(TestCase):
     def test_missing_key_long_blank_mixed_and_stale_reject_before_provider(self):
         self.provider.configured=False;self.assertEqual(self.post().status_code,503);self.provider.configured=True
         self.assertEqual(self.post(dict(message_id='2',content_digest='0'*64)).status_code,409)
-        for text in ('x'*1201,'** **','Hello வணக்கம்'):
+        for text in ('x'*3001,'** **','Hello வணக்கம்'):
             self.db.records['messages'][1]['content']=text;self.assertEqual(self.post().status_code,400)
         self.provider.generate.assert_not_called()
 

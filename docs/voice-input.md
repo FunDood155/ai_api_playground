@@ -35,8 +35,8 @@ microphone slot stays fixed in every phase:
 | Recording | Stop square and Cancel icon |
 | Stopping / transcription | Small spinner and Cancel icon |
 
-Stop transcribes; Cancel discards capture or aborts local browser work. There is
-no visible routine status, timer, success/cancellation message, recording row or
+Stop transcribes; Cancel discards capture or aborts local browser work. A small elapsed timer appears above the controls while recording. There is
+no visible routine status, success/cancellation message, recording row or
 recording popup. Screen-reader-only announcements retain state, action and quota
 information. Routine transitions do not enter the composer's grid. Constant
 right padding reserves both icon slots, including 44px touch targets; entering

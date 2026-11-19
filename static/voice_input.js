@@ -128,11 +128,11 @@
             run.recorder.onerror=()=>{if(current(run))discardCapture('The microphone recording failed. Nothing was uploaded.',true);};
             run.recorder.onstop=()=>{if(current(run)&&!run.canceled)void upload(run);};
             run.recorder.start(1000);run.phase='recording';run.started=performance.now();
-            duration.textContent='0 / 60s';say('Recording… Stop transcribes; Cancel discards. Maximum 60 seconds.');sync();
+            duration.textContent='0:00 / 1:00';say('Recording… Stop transcribes; Cancel discards. Maximum 60 seconds.');sync();
             if(document.activeElement===cancel || document.activeElement===document.body)stop.focus({preventScroll:true});
             run.timer=setInterval(()=>{
                 if(!current(run))return;
-                const seconds=Math.floor((performance.now()-run.started)/1000);duration.textContent=Math.min(60,seconds)+' / 60s';
+                const seconds=Math.floor((performance.now()-run.started)/1000);duration.textContent=(seconds >= 60 ? '1:00' : '0:'+String(seconds).padStart(2,'0'))+' / 1:00';
                 if(seconds>=60)finish();
             },250);
         } catch(error) {
@@ -150,6 +150,7 @@
         if(active && blocked && ['permission','recording'].includes(active.phase)) {discardCapture('Recording canceled because the composer entered a conflicting state.',true);return;}
         property(start,'disabled',Boolean(active||blocked||!preview.hidden));property(mode,'disabled',Boolean(active));
         property(start,'hidden',Boolean(active));property(settingsOpen,'disabled',Boolean(active));
+        property(duration,'hidden',active?.phase!=='recording');
         property(stop,'hidden',active?.phase!=='recording');property(stop,'disabled',active?.phase!=='recording');
         property(cancel,'hidden',!active);
         const addition=(input.value&&!/\s$/.test(input.value)?'\n':'')+transcript.value;

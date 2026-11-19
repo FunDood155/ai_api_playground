@@ -49,3 +49,5 @@ html[data-theme="light"] #settings-dialog #voice-mode { color-scheme:light; }
     #settings-dialog { padding:16px; }
 }
 @media(prefers-reduced-motion:reduce) { #voice-progress svg { animation:none; } }
+
+#voice-duration { position:absolute; top:2px; right:18px; white-space:nowrap; font-size:10px; line-height:12px; font-variant-numeric:tabular-nums; color:var(--muted); }
