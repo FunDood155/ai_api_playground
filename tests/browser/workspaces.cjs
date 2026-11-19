@@ -60,6 +60,13 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
    await page.setViewportSize({width,height:800});
    if(width<700)await page.waitForFunction(()=>document.querySelector('#conversation-sidebar').getBoundingClientRect().right<=1);
    assert(await chip.evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth));
+   const geometry=await chip.evaluate(node=>{
+    const textarea=document.getElementById('prompt-input'),mic=document.getElementById('voice-start');
+    const c=node.getBoundingClientRect(),t=textarea.getBoundingClientRect(),v=mic.getBoundingClientRect(),p=node.parentElement.getBoundingClientRect();
+    return {inside:node.parentElement.matches('.prompt-composer')&&node.nextElementSibling===textarea&&c.top>=p.top&&c.bottom<=p.bottom&&c.left>=p.left&&c.right<=p.right,
+     above:c.bottom<=t.top,voiceAtTextarea:v.top>=t.top&&v.bottom<=t.bottom};
+   });
+   assert.deepEqual(geometry,{inside:true,above:true,voiceAtTextarea:true});
    if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/attachment-pending-'+width+'.png'});
   }
   for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']){
@@ -71,7 +78,10 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
   await chip.getByText('Ready for one send',{exact:true}).waitFor();
   assert.equal(await sendButton.isEnabled(),true);assert.equal(grants,1);assert.equal(sends,0);
-  if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/attachment-ready-320.png'});
+  for(const width of [320,390,1366]){
+   await page.setViewportSize({width,height:800});
+   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/attachment-ready-'+width+'.png'});
+  }
   await input.fill('Updated message');
   assert.match(await chip.innerText(),/Consent needed/);assert.equal(await sendButton.isDisabled(),true);
   await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
@@ -88,6 +98,60 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(sends,3);assert.equal(await chip.isHidden(),true);assert((await control(page)).history.includes('ONE SEND FILE'));
   await send(page,'Later turn');assert(!(await control(page)).history.includes('ONE SEND FILE'));
  });
+ await scenario('compact Dropbox consent toggles Attach and recovers from a definite rejection',async page=>{
+  await open(page);await launch(page,'files');await upload(page);
+  await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
+  const input=page.locator('#prompt-input'),modal=page.getByRole('dialog',{name:'One-time file access'});
+  await input.fill('Use these notes');
+  const review=page.getByRole('button',{name:'Review access'}),check=modal.getByRole('checkbox');
+  const attach=modal.getByRole('button',{name:'Attach file',exact:true});
+  await review.click();
+  assert.equal(await check.isChecked(),false);assert.equal(await attach.isDisabled(),true);
+  assert.equal(await modal.locator('#workspace-consent-filename').innerText(),'notes.md');
+  assert.deepEqual(await modal.locator('#workspace-recipient-order li').allTextContents(),['Gemini 3.6 Flash']);
+  assert.match(await modal.locator('.workspace-consent-privacy').innerText(),/OpenRouter.*upstream data-use policies/);
+  const details=modal.locator('#workspace-consent-details');
+  assert.equal(await details.evaluate(node=>node.open),false);
+  await details.locator('summary').press('Enter');
+  assert.equal(await details.evaluate(node=>node.open),true);
+  await details.locator('summary').press('Enter');
+  await check.check();assert.equal(await attach.isEnabled(),true);
+  await check.uncheck();assert.equal(await attach.isDisabled(),true);
+  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
+  await review.click();assert.equal(await check.isChecked(),false);
+  await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
+  assert.match(await page.locator('#workspace-attachment').innerText(),/Consent needed/);
+  await review.click();
+  await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+  for(const width of [1366,390,320]){
+   await page.setViewportSize({width,height:800});
+   assert(await modal.evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth));
+   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/file-consent-'+width+'.png'});
+  }
+  let posts=0,release;
+  const held=new Promise(resolve=>{release=resolve;});
+  await page.route(base+'/workspace/grant',async route=>{
+   if(++posts!==1)return route.continue();
+   await held;
+   return route.fulfill({status:400,json:{error:'Review the file access and try again.'}});
+  });
+  await check.check();await attach.click();
+  try{
+   await modal.getByText('Requesting file access…',{exact:true}).waitFor();
+   assert.equal(await attach.isDisabled(),true);assert.equal(await check.isDisabled(),true);
+   await attach.evaluate(button=>button.click());
+  }finally{release();}
+  await modal.getByText('Review the file access and try again.',{exact:true}).waitFor();
+  assert.equal(posts,1);assert.equal(await attach.isEnabled(),true);
+  await check.uncheck();assert.equal(await modal.locator('#workspace-consent-status').innerText(),'');
+  assert.equal(await attach.isDisabled(),true);
+  await check.check();await attach.click();
+  await modal.waitFor({state:'hidden'});
+  assert.equal(posts,2);
+  await page.locator('#workspace-attachment').getByText('Ready for one send',{exact:true}).waitFor();
+ });
  await scenario('uncertain Dropbox consent stays blocked until recovery and never retries automatically',async page=>{
   await open(page);await launch(page,'files');await upload(page);
   await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
@@ -97,6 +161,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.route(base+'/workspace/grant',route=>{posts++;return route.fulfill({status:503,json:{error:'Grant outcome uncertain.'}});});
   await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
   await page.waitForFunction(()=>document.querySelector('#workspace-consent-status').textContent.includes('uncertain'));
+  assert.equal(await page.locator('#workspace-consent-save').isDisabled(),true);
   await page.locator('#workspace-consent-close').click();
   await review.click();
   assert.match(await page.locator('#workspace-attachment').innerText(),/Refresh workspace state/);

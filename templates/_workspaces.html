@@ -27,8 +27,28 @@
   <label for="workspace-response-destination">Save to</label><select id="workspace-response-destination"><option value="chat_memory">In-Chat Memory</option><option value="project_memory">Project Memory</option><option value="project_dropbox">Project Dropbox</option><option value="common_dropbox">Common Dropbox</option></select>
   <label for="workspace-response-content">Complete selected response</label><textarea id="workspace-response-content" readonly rows="8"></textarea><p id="workspace-response-status" role="status"></p><button id="workspace-response-save" type="button">Save once</button>
 </dialog>
-<dialog id="workspace-consent-dialog" aria-labelledby="workspace-consent-title"><header><h2 id="workspace-consent-title">One-send file access</h2><button id="workspace-consent-close" type="button" aria-label="Cancel file consent">×</button></header>
-  <p>This file’s complete extracted text may be sent once to every model listed below, including eligible sequential backups. OpenRouter free endpoints have upstream data-use policies. No later turn, retry, tool, title, speech or automation receives this file automatically.</p>
-  <pre id="workspace-recipient-order"></pre><label><input id="workspace-file-consent" type="checkbox"> I authorize this file for this exact prompt and entire displayed recipient chain, once.</label>
-  <button id="workspace-consent-save" type="button">Attach for one manual send</button><p id="workspace-consent-status" role="status"></p>
+<dialog id="workspace-consent-dialog" aria-labelledby="workspace-consent-title" aria-describedby="workspace-consent-intro">
+  <header>
+    <h2 id="workspace-consent-title">One-time file access</h2>
+    <button id="workspace-consent-close" type="button" aria-label="Close file consent">×</button>
+  </header>
+  <div class="workspace-consent-body">
+    <p class="workspace-consent-file"><span aria-hidden="true">▤</span><strong id="workspace-consent-filename"></strong></p>
+    <p id="workspace-consent-intro">This file may be shared once with the models below, including eligible backups. It won't attach to later messages.</p>
+    <section aria-labelledby="workspace-recipient-heading">
+      <h3 id="workspace-recipient-heading">Model recipients</h3>
+      <ol id="workspace-recipient-order"></ol>
+    </section>
+    <p class="workspace-consent-privacy"><strong>OpenRouter</strong> free endpoints are subject to upstream data-use policies.</p>
+    <details id="workspace-consent-details">
+      <summary>More privacy details</summary>
+      <p>The file's complete extracted text may be included in this send. No later turn, retry, tool, title, speech or automation receives it automatically.</p>
+    </details>
+    <label class="workspace-consent-choice"><input id="workspace-file-consent" type="checkbox"><span>I authorize this file for this prompt and all listed recipients, once.</span></label>
+    <p id="workspace-consent-status" role="status"></p>
+    <div class="workspace-consent-actions">
+      <button id="workspace-consent-cancel" type="button">Cancel</button>
+      <button id="workspace-consent-save" type="button" disabled>Attach file</button>
+    </div>
+  </div>
 </dialog>

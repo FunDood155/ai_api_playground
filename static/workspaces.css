@@ -31,7 +31,7 @@
 .workspace-note,.workspace-empty,#workspace-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere;}
 .workspace-empty{padding:12px 0;}
 #workspace-dialog .workspace-subtle{font-size:11px;background:transparent;margin-bottom:8px;}
-#workspace-file-preview,#workspace-recipient-order{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;}
+#workspace-file-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;}
 .workspace-save-response{opacity:0;}
 .ai-message:hover .workspace-save-response,.ai-message:focus-within .workspace-save-response{opacity:1;}
 #workspace-run-slot #tools-run-indicator{margin:0 0 10px;}
@@ -59,7 +59,7 @@
 #workspace-dialog label{display:block;margin-top:8px;}
 @media(hover:none), (pointer:coarse), (any-pointer:coarse){#workspace-dialog button,#workspace-dialog .workspace-item>a.workspace-download{min-height:44px;}}
 
-#workspace-attachment{box-sizing:border-box;grid-column:1 / -1;display:grid;grid-template-columns:auto minmax(0,1fr) 6.5rem;grid-template-rows:auto minmax(28px,auto);align-items:center;gap:1px 7px;width:min(100%,24rem);padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised);font-size:12px;}
+#workspace-attachment{box-sizing:border-box;order:-2;grid-column:1 / -1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto minmax(26px,auto);align-items:center;gap:1px 7px;width:min(100%,24rem);padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised);font-size:12px;}
 #workspace-attachment[hidden],#workspace-attachment [hidden]{display:none;}
 .workspace-attachment-icon,.workspace-attachment-status,.workspace-attachment-note{color:var(--muted);}
 .workspace-attachment-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -68,7 +68,14 @@
 #workspace-attachment button{justify-self:end;min-height:28px;margin:0;padding:3px 4px;border:0;background:transparent;color:var(--text);font:inherit;cursor:pointer;}
 #workspace-attachment button:hover{color:var(--accent);}
 #workspace-attachment button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
-@media(pointer:coarse){#workspace-attachment{grid-template-rows:auto minmax(40px,auto);}#workspace-attachment button{min-height:40px;}}
+#workspace-attachment .workspace-attachment-remove{min-width:28px;font-size:18px;line-height:1;}
+#workspace-attachment .workspace-attachment-review{grid-column:3;grid-row:2;text-decoration:underline;text-underline-offset:2px;}
+.chat-main #prompt-form .prompt-composer:has(> #workspace-attachment:not([hidden])) > .voice-input{grid-column:1 / -1;grid-row:2 / 3;}
+.chat-main #prompt-form .prompt-composer:has(> #workspace-attachment:not([hidden])) .voice-input-launch{top:4px;right:4px;}
+@media(pointer:coarse){
+ #workspace-attachment{grid-template-rows:auto minmax(40px,auto);}
+ #workspace-attachment button,#workspace-attachment .workspace-attachment-remove{min-width:40px;min-height:40px;}
+}
 
 /* Only Common Dropbox uses filename-led rows and an action disclosure. */
 #workspace-file-list .common-file-row{padding:12px 0;}
@@ -84,6 +91,27 @@
 #workspace-file-list .common-file-actions :is(button,a):hover{background:var(--hover);}
 #workspace-file-list .common-file-actions button:disabled{opacity:.5;cursor:default;}
 @media(hover:none),(pointer:coarse),(any-pointer:coarse){#workspace-file-list .common-file-trigger,#workspace-file-list .common-file-actions :is(button,a){min-height:44px;}#workspace-file-list .common-file-trigger{min-width:44px;}}
+/* File consent is a single, compact review step. */
+#workspace-consent-dialog{width:min(460px,calc(100vw - 24px));padding:16px;}
+#workspace-consent-dialog h2{line-height:1.25;}
+#workspace-consent-dialog button{min-height:34px;margin:0;}
+#workspace-consent-close{min-width:34px;}
+.workspace-consent-body{display:grid;gap:9px;margin-top:10px;overflow-wrap:anywhere;}
+.workspace-consent-body p{margin:0;}
+.workspace-consent-file{display:flex;gap:7px;align-items:baseline;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-raised);}
+.workspace-consent-body h3{margin:0 0 3px;font-size:13px;}
+#workspace-recipient-order{margin:0;padding:6px 8px 6px 30px;border:1px solid var(--border);border-radius:6px;background:var(--bg);}
+#workspace-recipient-order li+li{margin-top:3px;}
+.workspace-consent-privacy,#workspace-consent-details{color:var(--muted);font-size:12px;}
+#workspace-consent-details p{margin-top:4px;}
+#workspace-consent-details summary{cursor:pointer;}
+.workspace-consent-choice{display:flex;align-items:flex-start;gap:8px;}
+.workspace-consent-choice input{flex:none;margin:4px 0 0;accent-color:var(--accent);}
+.workspace-consent-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;}
+#workspace-consent-save:not(:disabled){background:var(--accent);color:var(--on-accent);border-color:var(--accent);}
+#workspace-consent-status:empty{position:absolute;}
+@media(pointer:coarse){#workspace-consent-dialog button{min-height:44px;}#workspace-consent-close{min-width:44px;}}
+
 #workspace-dialog #workspace-general-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
 #workspace-dialog #workspace-general-nav[hidden] { display:none; }
 #workspace-title { overflow-wrap:anywhere; }

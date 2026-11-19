@@ -1753,8 +1753,9 @@ if (
     }
 
     const chat = document.querySelector(".chat");
-    // Keep keyboard order aligned with the shared textarea-first compact layout.
-    promptInput.parentNode.prepend(promptInput);
+    // Keep the attachment and textarea first in both visual and keyboard order.
+    const composerAttachment = document.getElementById("workspace-attachment");
+    promptInput.parentNode.prepend(...[composerAttachment, promptInput].filter(Boolean));
     const csrfToken = chatPageConfig.csrfToken;
 
     // Manual navigation only: observing layout never initiates a scroll.
