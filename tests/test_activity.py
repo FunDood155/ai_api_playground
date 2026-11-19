@@ -131,6 +131,22 @@ class ActivityPageTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 
+    def test_generation_values_and_native_attempt_table(self):
+        usage = dict(requests=11, saved=9, known_attempts=17, known_tokens=83, without_token_totals=3)
+        with patch.object(self.module, "regeneration_usage", side_effect=[usage, None]):
+            html = self.client.get("/dashboard?tab=overview").get_data(as_text=True)
+        for label, value in [("Requests", 11), ("Saved versions", 9), ("Recorded model attempts", 17), ("Known tokens", 83)]:
+            self.assertIn(f"<dt>{label}</dt><dd>{value}</dd>", html)
+            self.assertIn(f"<dt>{label}</dt><dd>Unavailable</dd>", html)
+        self.assertIn("Requests without reported token totals: 3", html)
+        stats = self.stats()
+        stats["attempt_rows"] = [dict(date_utc=None, model=str(i), outcome="ok",
+                                      status_code=None, elapsed_ms=None) for i in range(50)]
+        with patch.object(self.module, "build_dashboard", return_value=stats):
+            html = self.client.get("/dashboard?tab=analytics").get_data(as_text=True)
+        self.assertEqual(html.count("<tr data-attempt>"), 50)
+        self.assertIn("Showing 50 of 50 recent attempts", html)
+
     def test_rendered_dates_levels_and_accessible_native_details(self):
         stats = self.stats()
         counts = (0, 1, 2, 4, 5, 9, 10, 30)
@@ -164,8 +180,8 @@ class ActivityPageTests(unittest.TestCase):
         self.assertIn(stats["recent"][0]["title"].strip(), elements.text)
         self.assertNotIn('<script>alert("title")</script>', html)
         self.assertIn(stats["records"]["all_time_most_used"], elements.text)
-        self.assertIn("2026-10-22", elements.text)
-        self.assertIn("2026-W43", elements.text)
+        self.assertIn("Thu, 22 Oct 2026", elements.text)
+        self.assertIn("19–25 Oct 2026", elements.text)
         self.assertEqual(stats, original)
 
     def test_empty_historic_state_in_all_six_themes(self):
@@ -195,6 +211,23 @@ class ActivityPageTests(unittest.TestCase):
         response = self.client.get("/dashboard?tab=activity")
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.location.endswith("/login"))
+
+
+
+class ActivityDateDisplayTests(unittest.TestCase):
+    def test_utc_days_and_iso_week_boundaries(self):
+        from dashboard_metrics import activity_date
+        for raw, label in [
+            ("2026-10-15", "Thu, 15 Oct 2026"),
+            ("2026-W42", "12–18 Oct 2026"),
+            ("2020-W53", "28 Dec 2020–03 Jan 2021"),
+            ("2025-W01", "30 Dec 2024–05 Jan 2025"),
+            ("2026-W14", "30 Mar–05 Apr 2026"),
+            ("2021-W53", "Unavailable"),
+            (None, "Unavailable"),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(activity_date(raw), label)
 
 
 if __name__ == "__main__":

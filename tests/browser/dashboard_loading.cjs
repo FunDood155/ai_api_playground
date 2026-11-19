@@ -314,6 +314,60 @@ async function main() {
         await page.unroute(base+'/'+route,handler);
       }
     });
+    await scenario('Overview usage is scoped and responsive',async(page,context)=>{
+      await open(page,context,'overview');
+      const cards=page.locator('.generation-cards section');
+      assert.equal(await cards.count(),2);
+      assert.equal(await cards.locator('dt').count(),8);
+      for(const width of [1366,768,390,320]){
+        await page.setViewportSize({width,height:800});
+        const [a,b]=await Promise.all([cards.first().boundingBox(),cards.last().boundingBox()]);
+        assert.ok(width>700 ? a.y===b.y && a.height===b.height : b.y>=a.y+a.height);
+        if(process.env.DASHBOARD_SCREENSHOT_DIR)await page.locator('.generation-cards').screenshot({path:path.join(process.env.DASHBOARD_SCREENSHOT_DIR,'overview-'+width+'.png')});
+      }
+      await page.getByText('How these are counted',{exact:true}).click();
+      for(const tab of ['analytics','activity','profile']){
+        await page.goto(base+'/dashboard?tab='+tab);
+        assert.equal(await cards.count(),0);
+      }
+    });
+    await scenario('attempt pages preserve table order and native fallback',async(page,context)=>{
+      await open(page,context,'analytics');
+      for(const total of [0,7,27,50]){
+        // Replace only the fixture table body in the server response, before dashboard.js runs.
+        const url=base+'/dashboard?tab=analytics&fixture='+total;
+        await page.route(url,async route=>{
+          const response=await route.fetch();
+          const html=(await response.text()).replace(/(<h3>Recent model attempts<\/h3>[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,
+            (_,start,end)=>start+(total?Array.from({length:total},(_,i)=>'<tr data-attempt><td>'+i+'</td><td>Fixture</td><td>Success</td><td>—</td><td>1s</td></tr>').join(''):'<tr><td colspan="5">No model attempt metadata for this period.</td></tr>')+end);
+          await route.fulfill({response,body:html});
+        });
+        await page.goto(url);
+        const rows=page.locator('[data-attempt]:visible'),controls=page.locator('#attempt-controls');
+        const more=controls.getByText('Show 10 more'),fewer=controls.getByText('Show fewer');
+        for(let shown=Math.min(10,total);;shown=Math.min(total,shown+10)){
+          assert.equal(await rows.count(),shown);
+          assert.equal(await controls.getByRole('status').textContent(),'Showing '+shown+' of '+total+' recent attempts');
+          if(shown)assert.equal(await rows.last().locator('td').first().innerText(),String(shown-1));
+          if(shown===total)break;
+          await more.focus();await page.keyboard.press('Enter');
+        }
+        assert.equal(await more.isVisible(),false);
+        if(total>10){await fewer.click();assert.equal(await rows.count(),10);}
+        else assert.equal(await fewer.isVisible(),false);
+        if(!total)assert.ok(await page.getByText('No model attempt metadata for this period.').isVisible());
+      }
+      await page.setViewportSize({width:320,height:800});
+      await page.locator('.model-count span').first().evaluate(node=>node.textContent='SyntheticLongModel'.repeat(15));
+      for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']){
+        await page.locator('html').evaluate((node,theme)=>node.dataset.theme=theme,theme);
+        for(const selector of ['.model-count','.analytics-reports','#attempt-controls']){
+          assert.ok(await page.locator(selector).first().evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+        }
+      }
+      assert.equal(await page.locator('.analytics-export-actions a').count(),2);
+      if(process.env.DASHBOARD_SCREENSHOT_DIR)await page.locator('.analytics-reports').screenshot({path:path.join(process.env.DASHBOARD_SCREENSHOT_DIR,'analytics.png')});
+    });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   } finally {
     clearTimeout(timer);if(browser)await browser.close();server.kill();

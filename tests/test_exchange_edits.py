@@ -100,7 +100,7 @@ class ExchangeEditTests(TestCase):
         report = self.user.get("/dashboard/export?format=json&period=all").json
         self.assertEqual(report["edit_usage"]["known_tokens"], 12)
         self.assertEqual(report["regeneration_usage"]["known_tokens"], 24)
-        self.assertIn(b"Edited prompt generation usage", self.user.get("/dashboard?tab=analytics&period=all").data)
+        self.assertIn(b"Edited prompt generation usage", self.user.get("/dashboard?tab=overview&period=all").data)
 
     def test_followup_freezes_pair_even_if_followup_is_deleted(self):
         pid, aid = self.send("first")

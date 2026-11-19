@@ -651,3 +651,25 @@ renderAdminCharts();
 if (document.getElementById('admin-chart-data')) {
     window.matchMedia('(max-width:700px)').addEventListener('change',renderAdminCharts);
 }
+
+function enhanceRecentAttempts() {
+    const controls = document.getElementById("attempt-controls");
+    if (!controls) return;
+    const rows = Array.from(controls.closest("section").querySelectorAll("[data-attempt]"));
+    const [more, fewer] = controls.querySelectorAll("button");
+    const status = controls.querySelector('[role="status"]');
+    function show(limit) {
+        const count = Math.min(limit, rows.length);
+        rows.forEach((row, i) => { row.hidden = i >= count; });
+        status.textContent = `Showing ${count} of ${rows.length} recent attempts`;
+        const focus = document.activeElement;
+        more.hidden = count === rows.length;
+        fewer.hidden = count <= 10;
+        if (focus === more && more.hidden) fewer.focus();
+        if (focus === fewer && fewer.hidden) more.focus();
+        more.onclick = () => show(count + 10);
+    }
+    fewer.onclick = () => show(10);
+    show(10);
+}
+enhanceRecentAttempts();
