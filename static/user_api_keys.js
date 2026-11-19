@@ -82,15 +82,17 @@ function render(){
  area.replaceChildren();
  for(const [provider,info] of Object.entries(state.providers)){
   const card=document.createElement('section');card.className='api-key-card';card.dataset.keyProvider=provider;
+  const information=document.createElement('div');information.className='api-key-information';
+  const credentialControls=document.createElement('div');credentialControls.className='api-key-controls';
   const header=document.createElement('header'),title=document.createElement('h3'),count=document.createElement('span');
-  title.textContent=names[provider];count.textContent='3 chat models';header.append(title,count);card.append(header);
+  title.textContent=names[provider];count.textContent='3 chat models';header.append(title,count);
   const modes=document.createElement('div');modes.className='api-key-modes';modes.setAttribute('role','group');modes.setAttribute('aria-label',names[provider]+' credential source');
   const usable=Object.values(state.providers).filter(p=>p.usable).length,disabled=Object.values(state.providers).filter(p=>p.mode==='disabled').length;
   for(const [mode,label] of [['app','TARVX Key'],['personal','My Key'],['disabled','Disable']]){
    const b=button(label,()=>change({provider,action:'mode',mode}));b.setAttribute('aria-pressed',String(info.mode===mode));
    b.disabled=busy||!state.management_ready||(mode==='personal'&&!info.authorized)||(mode==='app'&&!info.app_available)||(mode==='disabled'&&info.mode!=='disabled'&&(disabled>=2||usable===0||(info.usable&&usable===1)));modes.append(b);
   }
-  card.append(modes);const saved=document.createElement('p');saved.className='api-key-authorization-status';
+  const saved=document.createElement('p');saved.className='api-key-authorization-status';
   saved.textContent=info.authorized?'Authorized using '+info.authorized_model_label+'.':info.saved?'Verification needed. Reauthorize or replace this saved key.':'No personal key saved.';
   if(info.mode==='disabled')saved.textContent+=' Three chat models hidden.';
   else if(!info.usable)saved.textContent+=' Selected credential unavailable; review before sending.';
@@ -114,8 +116,9 @@ function render(){
     confirmation.append(message,button('Remove key',()=>change({provider,action:'remove',confirm_app:selected})),cancelRemove);card.append(confirmation);cancelRemove.focus();
    });remove.disabled=busy||!state.management_ready;controls.append(remove);
   }
-  const credentials=document.createElement('div');credentials.className='api-key-credentials';credentials.append(saved,controls);
-  card.append(credentials,form);area.append(card);
+  information.append(header,saved);
+  credentialControls.append(modes,controls);
+  card.append(information,credentialControls,form);area.append(card);
  }
  if(!state.management_ready)say('Personal key management is unavailable until migration, encryption and activation are ready.');
 }

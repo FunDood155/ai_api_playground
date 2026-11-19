@@ -41,7 +41,8 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
    assert(await page.locator('#api-keys-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    assert.equal(await page.locator('.api-key-card').count(),3);
    for(const provider of await page.locator('.api-key-card').all()){
-    const header=await provider.locator('header').boundingBox();
+    const information=await provider.locator('.api-key-information').boundingBox();
+    const name=await provider.locator('h3').boundingBox();
     const modelCount=await provider.getByText('3 chat models').boundingBox();
     const modes=await provider.locator('.api-key-modes').boundingBox();
     const segments=await Promise.all((await provider.locator('.api-key-modes button').all()).map(segment=>segment.boundingBox()));
@@ -49,11 +50,17 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
     const add=await provider.getByRole('button',{name:'+ Add personal key',exact:true}).boundingBox();
     assert.equal(segments.length,3);
     assert(segments.every(segment=>Math.abs(segment.width-segments[0].width)<=1));
-    assert(header.y+header.height<modes.y && modes.y+modes.height<=Math.min(status.y,add.y));
-    assert(Math.abs(header.x-modes.x)<=1 && Math.abs(header.width-modes.width)<=1);
-    assert(Math.abs(modelCount.x+modelCount.width-header.x-header.width)<=1);
-    assert(Math.abs(add.x+add.width-header.x-header.width)<=1);
-    if(width===1280)assert(Math.abs(status.y+status.height/2-add.y-add.height/2)<=2);
+    assert(name.y+name.height<=modelCount.y && modelCount.y+modelCount.height<=status.y);
+    assert(Math.abs(name.x-modelCount.x)<=1 && Math.abs(name.x-status.x)<=1);
+    assert(modes.y+modes.height<=add.y);
+    assert(Math.abs(add.x+add.width-modes.x-modes.width)<=1);
+    if(width===1280){
+     assert(information.x+information.width<modes.x);
+     assert(Math.abs(information.y-modes.y)<=1);
+    }else{
+     assert(information.y+information.height<modes.y);
+     assert(Math.abs(information.x-modes.x)<=1 && Math.abs(information.width-modes.width)<=1);
+    }
    }
   }
   assert.equal(reads,1);
@@ -75,12 +82,23 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
  await scenario('authorized save selects My Key, write-only settings and remove confirmation',async page=>{
   await open(page);const c=card(page,'GroqCloud');assert(await c.getByRole('button',{name:'My Key',exact:true}).isDisabled());
   await save(page,'GroqCloud');assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert.equal(await c.locator('input').inputValue(),'');
+  if(process.env.KEYS_SCREENSHOT_DIR)await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+  for(const width of [1280,390,320]){
+   await page.setViewportSize({width,height:800});
+   assert.deepEqual(await c.locator('.api-key-actions button').allTextContents(),['Replace key','Reauthorize','Remove']);
+   assert.match(await c.locator('.api-key-authorization-status').innerText(),/Authorized using/);
+   assert(await c.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   if(process.env.KEYS_SCREENSHOT_DIR)await page.screenshot({path:process.env.KEYS_SCREENSHOT_DIR+'/keys-saved-'+width+'.png'});
+  }
   const publicState=await page.evaluate(async()=>{const r=await fetch('/account/api-keys');return {body:await r.text(),cache:r.headers.get('cache-control')};});assert(!publicState.body.includes(secret));assert(!publicState.body.includes('ciphertext'));assert.match(publicState.cache,/no-store/);
   await c.getByRole('button',{name:'Remove',exact:true}).click();await page.getByRole('button',{name:'Remove key',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');assert.equal(await c.getByRole('button',{name:'TARVX Key',exact:true}).getAttribute('aria-pressed'),'true');assert.match(await c.innerText(),/No personal key/);
  });
  await scenario('Authorize and Save bootstraps a personal key without app keys and protects last usable provider',async page=>{
-  await open(page);await page.evaluate(async()=>fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({missing_apps:['gemini','groq','openrouter']})}));await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();
-  const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert(await c.getByRole('button',{name:'Disable',exact:true}).isDisabled());
+  await open(page);
+  try {
+   await page.evaluate(async()=>fetch('/__test__/keys',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({missing_apps:['gemini','groq','openrouter']})}));await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();
+   const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');assert(await c.getByRole('button',{name:'Disable',exact:true}).isDisabled());
+  } finally {await reset(page);}
  });
  await scenario('Disable filters composer and backups, preserves draft, blocks third disabled',async page=>{
   await open(page);await page.evaluate(()=>document.getElementById('prompt-input').value='Preserve my draft');await mode(page,'GroqCloud','Disable');await mode(page,'OpenRouter','Disable');
@@ -160,7 +178,7 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   await open(page);await save(page,'GroqCloud');const before=await page.evaluate(async()=>(await fetch('/account/api-keys')).json());await control(page,{verification:'invalid'});const c=card(page,'GroqCloud');await c.getByRole('button',{name:'Reauthorize',exact:true}).click();await popup(page).waitFor();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('Key rejected'));await dismiss(page);await page.waitForFunction(()=>document.activeElement?.dataset.keyAction==='reauthorize');assert.equal(await c.getByRole('button',{name:'Reauthorize',exact:true}).evaluate(n=>n===document.activeElement),true);assert.equal((await page.evaluate(async()=>(await fetch('/account/api-keys')).json())).revision,before.revision);
  });
  await scenario('failure after closing is shown once on reopen without interrupting other UI',async page=>{
-  await open(page);let held;const request=page.waitForRequest(r=>r.url().endsWith('/account/api-keys')&&r.method()==='POST');await page.route('**/account/api-keys',route=>{if(route.request().method()==='POST'){held=route;return;}return route.continue();});const c=card(page,'OpenRouter');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await request;await page.locator('#api-keys-close').click();await held.fulfill({status:422,json:{save_outcome:'not_saved',error:'PRIVATE'}});await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('Key rejected'));assert.equal(await popup(page).isVisible(),false);await page.locator('#account-trigger').click();await page.getByRole('button',{name:'My API Keys',exact:true}).click();await popup(page).waitFor();assert.equal(await page.locator('#api-key-error-dialog[open]').count(),1);await dismiss(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();assert.equal(await popup(page).isVisible(),false);
+  await open(page);let held;const request=page.waitForRequest(r=>r.url().endsWith('/account/api-keys')&&r.method()==='POST');await page.route('**/account/api-keys',route=>{if(route.request().method()==='POST'){held=route;return;}return route.continue();});const c=card(page,'OpenRouter');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await request;await page.locator('#api-keys-close').click();const refresh=page.waitForResponse(r=>r.url().endsWith('/account/api-keys')&&r.request().method()==='GET');await held.fulfill({status:422,json:{save_outcome:'not_saved',error:'PRIVATE'}});await refresh;assert.equal(await popup(page).isVisible(),false);await page.locator('#account-trigger').click();await page.getByRole('button',{name:'My API Keys',exact:true}).click();await popup(page).waitFor();assert.equal(await page.locator('#api-key-error-dialog[open]').count(),1);await dismiss(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();assert.equal(await popup(page).isVisible(),false);
  });
  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1440,390,320])await scenario('authorization popup '+theme+' '+width+' stays visible above scrolled editor with focus',async page=>{
   await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const c=card(page,'OpenRouter');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill('plausible-but-invalid-key');await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();await popup(page).waitFor();await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent.includes('Key rejected'));
