@@ -1075,14 +1075,13 @@
         <section id="settings-voice" role="tabpanel" aria-labelledby="settings-tab-voice" hidden>
             <label for="voice-mode">Transcription model</label>
             <div class="settings-select">
-                <select id="voice-mode" aria-label="Voice transcription mode" aria-describedby="voice-settings-description voice-settings-safety" title="Auto prefers Turbo; no automatic fallback">
-                    <option value="auto">Auto (recommended)</option>
-                    <option value="fast">Fast — Whisper V3 Turbo</option>
-                    <option value="accuracy">Accuracy — Whisper V3</option>
+                <select id="voice-mode" aria-label="Voice transcription mode" aria-describedby="voice-settings-status" title="Auto prefers Turbo; no automatic fallback" data-preference-readonly="{{ 'false' if settings_voice.ready else 'true' }}" {% if not settings_voice.ready %}disabled{% endif %}>
+                    <option value="auto" {% if settings_voice.mode == 'auto' %}selected{% endif %}>Auto (recommended)</option>
+                    <option value="fast" {% if settings_voice.mode == 'fast' %}selected{% endif %}>Fast — Whisper V3 Turbo</option>
+                    <option value="accuracy" {% if settings_voice.mode == 'accuracy' %}selected{% endif %}>Accuracy — Whisper V3</option>
                 </select>
             </div>
-            <p id="voice-settings-description">Auto and Fast use Whisper V3 Turbo. Accuracy uses Whisper V3. This choice applies to this page only.</p>
-            <p id="voice-settings-safety">Record up to 60 seconds. Stop sends audio to Groq and returns an editable draft. You send the draft yourself. Cancel before Stop to discard the recording. A submitted upload may use quota.</p>
+            <p id="voice-settings-status" role="status">{{ 'Saved to your account. Applies to future recordings on all devices.' if settings_voice.ready else 'Account-wide voice setting unavailable until the database update is applied.' }}</p>
         </section>
         <p id="settings-feedback" role="status"></p>
         <button type="button" id="settings-verify" hidden>Reload to verify</button>
@@ -1090,7 +1089,7 @@
     <template id="settings-edit-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3l5 5M3 21l5-1L21 7a3.5 3.5 0 0 0-5-5L4 15l-1 6Z"/></svg></template>
     <template id="settings-delete-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg></template>
 </dialog>
-<script id="settings-config" type="application/json">{{ dict(personal=settings_preferences, ready=settings_ready, theme=appearance, themeReady=settings_theme_ready, defaultTheme=settings_default_theme, defaultWelcome=settings_default_welcome, csrf=csrf_token)|tojson }}</script>
+<script id="settings-config" type="application/json">{{ dict(voice=settings_voice, personal=settings_preferences, ready=settings_ready, theme=appearance, themeReady=settings_theme_ready, defaultTheme=settings_default_theme, defaultWelcome=settings_default_welcome, csrf=csrf_token)|tojson }}</script>
 <script id="chat-page-config" type="application/json">
     {{ {
         "userId": session["user_id"],

@@ -106,8 +106,9 @@
         run.phase='stopping';clearInterval(run.timer);say('Finishing recording…');sync();cancel.focus({preventScroll:true});
         try{run.recorder.stop();release(run);}catch(_){discardCapture('Recording could not be stopped safely; nothing was uploaded.',true);}
     }
+    function preferenceBlocked() { return mode.dataset.preferenceBlocked === 'true'; }
     async function begin() {
-        if(active || !preview.hidden || reason())return;
+        if(active || !preview.hidden || reason() || preferenceBlocked())return;
         renderPanel();
         if(!supported()) {fail('Microphone recording requires a supported browser on HTTPS or localhost.');return;}
         const choice=format();if(!choice){fail('This browser cannot record a supported audio format. Try Chrome or another supported browser.');return;}
@@ -147,7 +148,8 @@
         const blocked=reason();
         if(active && (active.cid!==conversationIdInput.value || active.edits!==edits || active.before!==input.value || blocked))active.changed=true;
         if(active && blocked && ['permission','recording'].includes(active.phase)) {discardCapture('Recording canceled because the composer entered a conflicting state.',true);return;}
-        property(start,'disabled',Boolean(active||blocked||!preview.hidden));property(mode,'disabled',Boolean(active));
+        property(start,'disabled',Boolean(active||blocked||!preview.hidden||preferenceBlocked()));
+        property(mode,'disabled',Boolean(active||mode.dataset.preferenceReadonly==='true'||mode.dataset.preferenceBlocked==='true'));
         property(start,'hidden',Boolean(active));property(settingsOpen,'disabled',Boolean(active));
         property(duration,'hidden',active?.phase!=='recording');
         property(stop,'hidden',active?.phase!=='recording');property(stop,'disabled',active?.phase!=='recording');
@@ -188,7 +190,7 @@
     insert.addEventListener('click',()=>{if(!insert.disabled&&!reason()&&append(transcript.value)){preview.hidden=true;transcript.value='';say('Transcript inserted. Review the prompt and send manually.');sync();}});
     discard.addEventListener('click',()=>{preview.hidden=true;transcript.value='';say('Transcript discarded.');sync();input.focus({preventScroll:true});});
     input.addEventListener('input',()=>{edits++;if(active)active.changed=true;schedule();});
-    for(const event of ['tarvx-chat-updated','tarvx-conversation-send-state','tarvx-chat-request-state','tarvx-chat-request-complete','tarvx-provider-changed'])document.addEventListener(event,schedule);
+    for(const event of ['tarvx-chat-updated','tarvx-conversation-send-state','tarvx-chat-request-state','tarvx-chat-request-complete','tarvx-provider-changed','tarvx-voice-preference'])document.addEventListener(event,schedule);
     new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','hidden','open']});
     function leave(){departed=true;discardCapture('Voice input canceled on navigation. An upstream upload may still consume quota.');transcript.value='';}
     document.addEventListener('submit',event=>{

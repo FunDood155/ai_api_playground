@@ -12,7 +12,7 @@ from openrouter_provider import OpenRouterProvider
 from groq_speech import GroqSpeech
 from read_aloud import install_read_aloud
 from groq_transcription import GroqTranscription
-from voice_input import install_voice_input
+from voice_input import VOICE_MODE_COLUMN, install_voice_input, valid_voice_mode, voice_preference
 from feedback_support import install_support_routes
 from walkthrough import install_walkthrough_routes, tour_preferences
 from prompt_assistance import install_prompt_assistance_routes
@@ -115,7 +115,7 @@ def private_authenticated_pages(response):
     if request.endpoint in {
         "home", "select_conversation", "new_chat", "search_messages",
         "generate_conversation_title", "get_export_messages", "export_conversation",
-        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_settings_appearance", "save_personalization", "improve_prompt", "conversation_tools", "support_page", "support_context", "submit_support",
+        "dashboard", "dashboard_export", "dashboard_profile_update", "walkthrough_status", "save_settings_appearance", "save_voice_input_preference", "save_personalization", "improve_prompt", "conversation_tools", "support_page", "support_context", "submit_support",
         "set_conversation_model", "set_conversation_fallback", "model_availability",
         "regeneration_status", "regenerate_response", "select_response_version",
         "rename_conversation", "delete_conversation", "set_conversation_state", "login", "register", "logout",
@@ -664,6 +664,7 @@ def home():
         tour=tour_preferences(user_account),
         welcome_messages=safe_personalization(user_account)["greetings"] if conversation_id is None else [],
         settings_preferences=safe_personalization(user_account),
+        settings_voice=voice_preference(user_account),
         settings_ready=personalization_ready(user_account), settings_themes=THEMES,
         settings_tones=TONES, settings_default_welcome=DEFAULT_WELCOME,
         settings_default_theme=DEFAULT_APPEARANCE, settings_theme_ready="appearance" in (user_account or {}),
@@ -1300,6 +1301,31 @@ def save_settings_appearance():
     except Exception:
         return jsonify(error="Reload to verify the saved theme."), 503
     return jsonify(saved=updates)
+
+
+@app.post("/settings/voice-input")
+def save_voice_input_preference():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return jsonify(error="Please log in again."), 401
+    if request.content_length is None or request.content_length > 1024:
+        return jsonify(error="Invalid voice preference request."), 413
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"mode"} or not valid_voice_mode(data["mode"]):
+        return jsonify(error="Choose Auto, Fast or Accuracy."), 400
+    mode = data["mode"]
+    try:
+        account = get_account(supabase, user_id)
+        if not account:
+            return jsonify(error="Please log in again."), 401
+        if VOICE_MODE_COLUMN not in account:
+            return jsonify(error="Account-wide voice setting unavailable until the database update is applied."), 409
+        rows = supabase.table("users").update({VOICE_MODE_COLUMN: mode}).eq("id", user_id).execute().data
+        if len(rows) != 1 or rows[0].get("id") != user_id or rows[0].get(VOICE_MODE_COLUMN) != mode:
+            raise ValueError("Unconfirmed voice preference")
+    except Exception:
+        return jsonify(error="Save not confirmed. Reload to verify before changing again."), 503
+    return jsonify(saved={"mode": mode})
 
 
 @app.post("/dashboard/personalization")

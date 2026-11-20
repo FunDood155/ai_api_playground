@@ -61,6 +61,9 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             return original_rpc(name, params)
         db.rpc = protected_rpc
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
+    if voice or personalization:
+        for account in db.records['users']:
+            account['voice_transcription_mode'] = 'auto'
     if personalization:
         for account in db.records['users']:
             account.update(welcome_messages=[], response_tone="balanced",
@@ -228,15 +231,23 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         fake_voice.transcribe.side_effect=transcribe
         @module.app.post('/__test__/voice')
         def voice_control():
-            from flask import request,jsonify
+            from flask import request,jsonify,session
             nonlocal voice_mode
             mode=request.form.get('mode','reset')
-            if mode=='release':voice_release.set()
+            if mode in ('legacy-preference', 'restore-preference'):
+                account = next(row for row in db.records['users'] if row['id'] == session['user_id'])
+                if mode == 'legacy-preference':
+                    account.pop('voice_transcription_mode', None)
+                else:
+                    account['voice_transcription_mode'] = 'auto'
+            elif mode=='release':voice_release.set()
             elif mode=='inspect':pass
             else:
                 voice_mode=mode
                 if mode=='reset':
                     voice_calls.clear();fake_voice.configured=True;voice_release.set()
+                    for account in db.records['users']:
+                        account['voice_transcription_mode'] = 'auto'
                     db.records['messages']=deepcopy(initial_voice_messages);db.records['conversations']=deepcopy(initial_voice_conversations);db.claims.clear()
                     module.app.extensions['voice_input_guard'].entries.clear()
                 elif mode=='delay':voice_release.clear();voice_waiting.clear()

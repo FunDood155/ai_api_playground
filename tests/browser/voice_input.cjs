@@ -60,6 +60,98 @@ main(async({scenario,open,base})=>{
     assert.deepEqual(names,phase==='recording'?['Stop recording','Cancel voice input']:phase==='idle'?['Start voice input']:['Cancel voice input']);
     assert.equal(await page.locator('#voice-progress').isVisible(),['permission','stopping','transcribing'].includes(phase));
   }
+  async function openPreference(page) {
+    await page.locator('#account-trigger').click();
+    await page.locator('#settings-launcher').click();
+    await page.locator('#settings-tab-voice').click();
+  }
+  await scenario('voice preference reject, pending dialog protection, unknown lock and verification',async(page,context)=>{
+    await setup(page,context);await openPreference(page);
+    const mode=page.locator('#voice-mode'), feedback=page.locator('#voice-settings-status');
+    const confirmed=await mode.inputValue(), choice=confirmed==='fast'?'accuracy':'fast';
+    let release, arrived;
+    const pending=new Promise(resolve=>{arrived=resolve;});
+    const hold=new Promise(resolve=>{release=resolve;});
+    let calls=0;
+    await page.route('**/settings/voice-input',async route=>{
+      calls++;
+      if(calls===1)return route.fulfill({status:400,json:{error:'Rejected'}});
+      arrived();
+      await hold;
+      return route.fulfill({status:200,json:{saved:{}}});
+    });
+    await mode.selectOption(choice);
+    await feedback.filter({hasText:'Previous setting restored'}).waitFor();
+    assert.equal(await mode.inputValue(),confirmed);
+    await mode.selectOption(choice);
+    await pending;
+    await feedback.filter({hasText:'Saving…'}).waitFor();
+    assert(await mode.isDisabled());
+    await page.keyboard.press('Escape');
+    await page.mouse.click(2,2);
+    assert(await page.locator('#settings-dialog').isVisible());
+    assert(await page.locator('#settings-close').isDisabled());
+    await mode.evaluate(node=>{
+      node.value='auto';
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+      document.getElementById('voice-start').dispatchEvent(new Event('click'));
+    });
+    assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
+    release();
+    await feedback.filter({hasText:'Save not confirmed'}).waitFor();
+    assert.equal(await mode.inputValue(),confirmed);
+    await page.locator('#settings-close').click();
+    assert(await page.locator('#settings-verify').evaluate(node=>node===document.activeElement));
+    assert(await page.locator('#settings-dialog').isVisible());
+    // Simulate external modal dismissal to verify the recorder guard also
+    // holds independently of the modal's native inertness.
+    await page.locator('#settings-dialog').evaluate(node=>node.close());
+    await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
+    assert(await page.locator('#voice-start').isDisabled());
+    await page.locator('#voice-start').evaluate(node=>node.dispatchEvent(new Event('click')));
+    assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
+    await openPreference(page);
+    assert.equal(calls,2);
+    await Promise.all([page.waitForNavigation(),page.locator('#settings-verify').click()]);
+    assert.equal(await mode.inputValue(),confirmed);
+    assert.equal(calls,2);
+    await page.waitForFunction(()=>!document.getElementById('voice-start').disabled);
+  });
+  await scenario('missing voice preference column leaves Auto transcription available',async(page,context)=>{
+    await setup(page,context);
+    await control(page,'legacy-preference');
+    await page.reload();
+    await openPreference(page);
+    assert(await page.locator('#voice-mode').isDisabled());
+    assert.equal(await page.locator('#voice-mode').inputValue(),'auto');
+    assert.match(await page.locator('#voice-settings-status').innerText(),/database update/);
+    await page.locator('#settings-close').click();
+    await start(page);await finish(page);
+    assert.equal((await control(page,'inspect')).requests[0].mode,'auto');
+    await control(page,'restore-preference');
+  });
+  await scenario('navigation during voice preference save loads account state without replay',async(page,context)=>{
+    await setup(page,context);await openPreference(page);
+    const mode=page.locator('#voice-mode');
+    const confirmed=await mode.inputValue(), choice=confirmed==='fast'?'accuracy':'fast';
+    let release, arrived, resolved;
+    const hold=new Promise(resolve=>{release=resolve;});
+    const pending=new Promise(resolve=>{arrived=resolve;});
+    const done=new Promise(resolve=>{resolved=resolve;});
+    let calls=0;
+    await page.route('**/settings/voice-input',async route=>{
+      calls++;arrived();await hold;
+      try { await route.fulfill({status:200,json:{saved:{mode:choice}}}); }
+      catch (_) { /* The originating page has navigated. */ }
+      finally { resolved(); }
+    });
+    await mode.selectOption(choice);await pending;
+    await page.goto(base+'/');
+    release();await done;
+    assert.equal(await mode.inputValue(),confirmed);
+    assert.equal(calls,1);
+    assert.equal(await page.locator('#settings-dialog').isVisible(),false);
+  });
   await scenario('idle microphone only; Settings owns mode selection without microphone permission',async(page,context)=>{
     await setup(page,context);
     assert.equal(await page.locator('#voice-start').isVisible(),true);
@@ -80,6 +172,7 @@ main(async({scenario,open,base})=>{
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'voice-mode');
     await page.locator('#voice-mode').selectOption('accuracy');
+    await page.locator('#voice-settings-status').filter({hasText:'Saved to your account'}).waitFor();
     await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'hidden'});
     await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
     assert.equal(await page.evaluate(()=>window.mockMic.calls),0);
@@ -206,7 +299,8 @@ main(async({scenario,open,base})=>{
   await scenario('manual chat send during transcription causes preview rather than a late composer overwrite',async(page,context)=>{
     await setup(page,context);await control(page,'delay');await start(page);await page.locator('#voice-stop').click();
     await page.waitForFunction(()=>document.querySelector('#voice-status').textContent.startsWith('Transcribing'));
-    await page.locator('#prompt-input').fill('Manual prompt');await page.locator('#send-button').click();await page.waitForFunction(()=>!isRequestInProgress);
+    await page.locator('#prompt-input').fill('Manual prompt');await page.locator('#send-button').click();
+    await page.waitForFunction(()=>!isRequestInProgress && document.querySelector('#prompt-input').value==='');
     await control(page,'release');await page.locator('#voice-preview').waitFor();assert.equal(await page.locator('#prompt-input').inputValue(),'');
     assert.equal(await page.locator('.user-message').count(),2);assert.equal((await control(page,'inspect')).calls,1);
   });

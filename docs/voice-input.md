@@ -1,10 +1,5 @@
 # Groq Voice Input (Whisper)
 
-Branch `feature/groq_voice_input` starts directly from completed
-`feature/groq_read_aloud` at `88e0d1529cb1ff22eb0103fa3a1f0e114818a702`.
-The parent contains Read Aloud, three Groq text models and the User-Agent fix.
-No parent branch synchronization, merge, schema change or dependency is included.
-
 ## User flow
 
 The idle composer has a single microphone icon, with no settings arrow.
@@ -22,8 +17,15 @@ Auto is a deterministic Turbo preference, not permission discovery or guaranteed
 availability. The existing credential flow is unchanged: a definitively rejected
 personal audio capability may offer one server-token-bound TARVX-key attempt;
 uncertain uploads are never replayed. There is no fallback to another Whisper
-model, Gemini or another provider. Settings are page-local and do not alter the
-chat model or account preferences.
+model, Gemini or another provider. Voice mode is saved per account and applies
+to future recordings after each page loads the saved preference. It does not
+change the chat model. An unconfirmed save requires a reload before changing the
+preference or recording again.
+
+Apply `migrations/20261120040000_voice_input_mode.sql` manually after review.
+It defaults existing and new accounts to Auto. Before the column is available,
+the selector is disabled and voice transcription continues to use Auto.
+The offline tests simulate database responses and do not apply this migration.
 
 Only clicking the microphone requests permission. The original top-right
 microphone slot stays fixed in every phase:

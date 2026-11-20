@@ -14,6 +14,20 @@ from security_controls import valid_csrf
 MAX_REQUEST = MAX_AUDIO + 64 * 1024
 
 
+VOICE_MODE_COLUMN = "voice_transcription_mode"
+
+
+def valid_voice_mode(mode):
+    return isinstance(mode, str) and mode in MODELS
+
+
+def voice_preference(account):
+    account = account or {}
+    mode = account.get(VOICE_MODE_COLUMN)
+    return {"mode": mode if valid_voice_mode(mode) else "auto",
+            "ready": VOICE_MODE_COLUMN in account}
+
+
 class MemoryAudioRequest(Request):
     def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
         if self.endpoint == 'transcribe_audio':

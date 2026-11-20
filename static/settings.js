@@ -3,6 +3,11 @@
     const get = id => document.getElementById('settings-' + id);
     const config = JSON.parse(get('config').textContent);
     const dialog = get('dialog'), editor = get('editor'), tone = get('tone');
+    const voiceMode = document.getElementById('voice-mode');
+    const voiceStatus = document.getElementById('voice-settings-status');
+    let savedVoiceMode = config.voice.mode, voiceReady = config.voice.ready;
+    let voiceSaving = false, voiceUncertain = false;
+    const voiceUnavailable = 'Account-wide voice setting unavailable until the database update is applied.';
     const tabs = Array.from(dialog.querySelectorAll('[role=tab]'));
     const radios = Array.from(dialog.querySelectorAll('[name=settings-theme]'));
     let savedTheme = config.theme, preview = savedTheme;
@@ -19,6 +24,9 @@
     function controls() {
         const locked = busy || uncertain;
         const unavailable = locked || !config.ready;
+        voiceMode.dataset.preferenceReadonly = String(locked || !voiceReady);
+        voiceMode.dataset.preferenceBlocked = String(voiceSaving || voiceUncertain);
+        document.dispatchEvent(new Event('tarvx-voice-preference'));
         tone.disabled = unavailable;
         editor.readOnly = unavailable;
         for (const button of get('personal').querySelectorAll('button')) button.disabled = unavailable;
@@ -77,39 +85,52 @@
     async function save(action, value) {
         if (busy || uncertain) return;
         const theme = action === 'appearance';
-        const field = action === 'greetings' ? 'welcome_messages' : action === 'tone' ? 'response_tone' : action;
+        const voice = action === 'voice';
+        const feedback = voice ? message => { voiceStatus.textContent = message; } : say;
+        const field = voice ? 'mode' : action === 'greetings' ? 'welcome_messages' : action === 'tone' ? 'response_tone' : action;
         busy = true;
+        voiceSaving = voice;
         controls();
-        say('Saving…');
+        feedback('Saving…');
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
         try {
-            const response = await fetch(theme ? '/dashboard/appearance' : '/dashboard/personalization', {
+            const response = await fetch(voice ? '/settings/voice-input' : theme ? '/dashboard/appearance' : '/dashboard/personalization', {
                 method:'POST', signal:controller.signal, redirect:'error',
                 headers:{'Content-Type':'application/json','X-CSRF-Token':config.csrf},
-                body:JSON.stringify(theme ? {appearance:value} : {action,[action]:value})
+                body:JSON.stringify(voice ? {mode:value} : theme ? {appearance:value} : {action,[action]:value})
             });
             if ([400,401,403,409,413].includes(response.status)) {
                 const error = await response.json().catch(() => ({}));
                 if (theme) selectTheme(savedTheme);
                 tone.value = savedTone;
-                say(error.error || 'Save rejected. Review your settings.');
+                if (voice) {
+                    if (response.status === 409) voiceReady = false;
+                    voiceMode.value = savedVoiceMode;
+                    feedback(voiceReady ? 'Could not save that choice. Previous setting restored.' : voiceUnavailable);
+                } else feedback(error.error || 'Save rejected. Review your settings.');
                 return;
             }
             const data = await response.json();
             if (!response.ok || JSON.stringify(data.saved?.[field]) !== JSON.stringify(value)) throw Error();
             if (theme) savedTheme = value;
+            else if (voice) voiceMode.value = savedVoiceMode = value;
             else if (action === 'tone') savedTone = value;
             else { greetings = value; edit(null); renderList(); }
-            say('Saved.');
+            feedback(voice ? 'Saved to your account. Applies to future recordings on all devices.' : 'Saved.');
         } catch {
             uncertain = true;
             if (theme) selectTheme(savedTheme);
             tone.value = savedTone;
-            say('Save unconfirmed. Copy any unsaved text and reload to verify before editing.');
+            if (voice) {
+                voiceUncertain = true;
+                voiceMode.value = savedVoiceMode;
+                feedback('Save not confirmed. Reload to verify before changing again.');
+            } else feedback('Save unconfirmed. Copy any unsaved text and reload to verify before editing.');
         } finally {
             clearTimeout(timer);
             busy = false;
+            voiceSaving = false;
             controls();
         }
     }
@@ -142,6 +163,13 @@
         selectTheme(config.defaultTheme); say(preview === savedTheme ? '' : 'Unsaved preview'); controls();
     };
     get('theme-save').onclick = () => save('appearance', preview);
+    voiceMode.addEventListener('change', () => {
+        if (busy || uncertain || !voiceReady || window.tarvxVoiceRecording || !dialog.open) {
+            voiceMode.value = savedVoiceMode;
+            return;
+        }
+        if (voiceMode.value !== savedVoiceMode) void save('voice', voiceMode.value);
+    });
     tone.onchange = () => { if (tone.value !== savedTone) save('tone', tone.value); };
     editor.oninput = controls;
     get('apply').onclick = () => {
@@ -183,6 +211,10 @@
     get('verify').onclick = () => { if (discardEditor()) location.reload(); };
     window.addEventListener('pageshow', event => {
         if (event.persisted) {
+            if (voiceReady) {
+                voiceUncertain = true;
+                voiceStatus.textContent = 'Reload to verify the current voice setting.';
+            }
             uncertain = true; controls(); say('Reload to verify current account settings before editing.');
         }
     });

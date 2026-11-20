@@ -73,6 +73,30 @@ async function main() {
       await page.locator('#settings-launcher').click();
       await page.locator('#settings-dialog[open]').waitFor();
     }
+    await scenario('Voice preference saves independently across chats, sign-ins and accounts',async(page,context)=>{
+      await login(page);await openSettings(page);
+      let requests=0;
+      page.on('request',req=>{if(req.url()===base+'/settings/voice-input')requests++;});
+      const mode=page.locator('#voice-mode');
+      await page.locator('#settings-tab-voice').click();
+      assert.equal(await mode.inputValue(),'auto');
+      assert.equal(requests,0);
+      const saved=page.waitForResponse(response=>response.url()===base+'/settings/voice-input');
+      await mode.selectOption('fast');
+      assert.deepEqual(await (await saved).json(),{saved:{mode:'fast'}});
+      await page.getByText('Saved to your account. Applies to future recordings on all devices.').waitFor();
+      await page.locator('#settings-close').click();
+      await page.reload();assert.equal(await mode.inputValue(),'fast');
+      await page.goto(base+'/?conversation_id=1');assert.equal(await mode.inputValue(),'fast');
+      await fresh(page);assert.equal(await mode.inputValue(),'fast');
+      await page.locator('form[action="/logout"]').evaluate(form=>form.requestSubmit());
+      await page.waitForURL(base+'/login');
+      sessions.delete(1);
+      await login(page,2);assert.equal(await mode.inputValue(),'auto');
+      await context.clearCookies();
+      await login(page,1);assert.equal(await mode.inputValue(),'fast');
+      assert.equal(requests,1);
+    });
     await scenario('Settings preview, account saves, greeting safeguards and fresh Dashboard values',async page=>{
       await login(page);
       await openSettings(page);
@@ -175,7 +199,7 @@ async function main() {
       page.on('request',req=>{if(req.method()==='POST'&&/dashboard\/(appearance|personalization)$/.test(req.url()))writes++;});
       await page.mouse.click(2,2);
       await settings.waitFor({state:'hidden'});
-      assert.equal(await page.evaluate(()=>document.activeElement.id),'account-trigger');
+      await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
       await openSettings(page);
       const box=await settings.boundingBox();
       await page.mouse.move(box.x+15,box.y+15);
@@ -256,9 +280,29 @@ async function main() {
         await page.locator('#settings-tab-voice').click();
         assert.equal(await page.locator('#voice-mode option').count(),3);
         await page.locator('#voice-mode').selectOption('accuracy');
-        assert.match(await page.locator('#voice-settings-safety').innerText(),/60 seconds.*editable draft/);
+        await page.locator('#voice-settings-status').filter({hasText:'Saved to your account'}).waitFor();
+        assert.equal(await page.locator('#voice-settings-safety').count(),0);
         if(process.env.SETTINGS_SCREENSHOT_DIR)await settings.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'voice-'+width+'.png')});
         await page.locator('#settings-close').click();await settings.waitFor({state:'hidden'});
+      }
+    });
+    await scenario('Voice preference renders in Light and Stealth at desktop and mobile widths',async page=>{
+      await login(page);
+      for(const width of [1366,390,320]) {
+        await page.setViewportSize({width,height:720});
+        await openSettings(page);
+        for(const theme of ['light','tarvx']) {
+          await page.locator('#settings-tab-appearance').click();
+          await page.locator('[name=settings-theme][value='+theme+']').check();
+          await page.locator('#settings-tab-voice').click();
+          assert.equal(await page.locator('#settings-voice p').count(),1);
+          assert.equal(await page.locator('#voice-mode option').count(),3);
+          const dialog=page.locator('#settings-dialog'), bounds=await dialog.boundingBox();
+          assert(bounds.x>=0 && bounds.x+bounds.width<=width);
+          if(process.env.SETTINGS_SCREENSHOT_DIR)
+            await dialog.screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'voice-'+theme+'-'+width+'.png')});
+        }
+        await page.locator('#settings-close').click();
       }
     });
     await scenario('Settings at 320px touch ignores inside taps and dismisses the backdrop',async page=>{
@@ -267,7 +311,7 @@ async function main() {
       await openSettings(page);
       const settings=page.locator('#settings-dialog');
       await page.locator('#settings-tab-voice').tap();
-      await page.locator('#voice-settings-description').tap();
+      await page.locator('#voice-settings-status').tap();
       assert(await settings.isVisible());
       await page.touchscreen.tap(2,2);await settings.waitFor({state:'hidden'});
     },{viewport:{width:320,height:540},hasTouch:true,isMobile:true});

@@ -44,7 +44,7 @@ def configure_security(app, environment):
             return render_template(request.endpoint + ".html", error=message), 503
         if request.endpoint in {"home", "generate_conversation_title", "search_messages",
                                 "get_export_messages", "set_conversation_model",
-                                "set_conversation_fallback", "model_availability", "improve_prompt", "conversation_tools", "global_prompt_tools", "support_context", "submit_support", "read_aloud", "transcribe_audio"}:
+                                "set_conversation_fallback", "model_availability", "improve_prompt", "conversation_tools", "global_prompt_tools", "support_context", "submit_support", "read_aloud", "transcribe_audio", "save_voice_input_preference"}:
             return jsonify(error=message), 500
         return message, 500
 
@@ -73,14 +73,14 @@ def configure_security(app, environment):
         expected = session.get("dashboard_csrf")
         supplied = request.headers.get("X-CSRF-Token")
         # Voice uploads require a header token: reject before multipart parsing.
-        if not supplied and request.endpoint not in {"transcribe_audio", "workspace_upload"}:
+        if not supplied and request.endpoint not in {"transcribe_audio", "workspace_upload", "save_voice_input_preference"}:
             supplied = request.form.get("csrf_token", "")
         if valid_csrf(expected, supplied):
             return None
         error = "Invalid or expired security token. Refresh the page and try again."
         if request.endpoint in {"login", "register"}:
             return render_template(request.endpoint + ".html", error=error), 403
-        if request.endpoint in {"home", "generate_conversation_title", "set_conversation_model", "set_conversation_fallback", "improve_prompt", "conversation_tools", "global_prompt_tools", "support_context", "submit_support", "read_aloud", "transcribe_audio"}:
+        if request.endpoint in {"home", "generate_conversation_title", "set_conversation_model", "set_conversation_fallback", "improve_prompt", "conversation_tools", "global_prompt_tools", "support_context", "submit_support", "read_aloud", "transcribe_audio", "save_voice_input_preference"}:
             return jsonify(error=error), 403
         return error, 403
 
