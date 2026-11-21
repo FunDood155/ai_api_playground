@@ -264,11 +264,11 @@ class WorkspaceTests(TestCase):
         self.assertEqual(result.status_code,503);self.assertEqual(self.db.records['messages'],before)
         self.module.client.chats.create.assert_not_called()
 
-    def test_upload_scope_spoofed_mime_and_size_bounds_use_signed_storage_flow(self):
+    def test_upload_scope_content_signature_and_size_bounds_use_signed_storage_flow(self):
         foreign=self.project(2)
         denied=self.upload_via_signed_url(b'owned bytes','own.txt',pid=foreign)
         self.assertEqual(denied.status_code,404);self.assertEqual(self.ws.files,{})
-        spoofed=self.upload_via_signed_url(b'text that is not a PNG','image.png')
+        spoofed=self.upload_via_signed_url(b'text that is not a PDF','fake.pdf')
         self.assertEqual(spoofed.status_code,400);self.assertEqual(self.ws.files,{})
         oversized=self.upload_via_signed_url(b'X'*(MAX_FILE+1),'large.txt')
         self.assertEqual(oversized.status_code,413);self.assertEqual(self.ws.files,{})
