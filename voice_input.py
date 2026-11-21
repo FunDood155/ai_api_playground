@@ -82,6 +82,7 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         data=request.get_json(silent=True)
         if not isinstance(data,dict) or set(data)!={'mode'} or not valid_voice_mode(data.get('mode')):
             return jsonify(error='Choose Auto, Fast or Accuracy.',outcome='rejected'),400
+        if not publishable_key:return jsonify(error='Direct Storage uploads are not configured.',outcome='rejected'),503
         selected=provider()
         if not selected.configured:
             return jsonify(error='Voice input is not configured. Set GROQ_API_KEY privately and restart.',outcome='rejected'),503

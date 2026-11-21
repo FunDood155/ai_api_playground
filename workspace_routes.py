@@ -129,6 +129,7 @@ def install_workspaces(app,service,database,exporter):
         if not isinstance(data,dict):raise WorkspaceError('Invalid upload request.',400)
         pid=opaque(data['project_id']) if data.get('project_id') else None
         name=data.get('name');validate_name(name)
+        if not current_app.config.get('SUPABASE_PUBLISHABLE_KEY'):raise WorkspaceError('Direct Storage uploads are not configured.',503)
         if pid:\n            projects=service().rpc(session['user_id'],'overview')['projects']\n            if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)\n        result=service().create_upload(session['user_id'],name,pid)
         result['upload_url']=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1/object/upload/sign/tarvx-workspaces/'+result['path']+'?token='+result['token']
         result['publishable_key']=current_app.config['SUPABASE_PUBLISHABLE_KEY']

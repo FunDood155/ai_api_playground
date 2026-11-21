@@ -127,7 +127,7 @@ class VoiceGuardTests(TestCase):
 
 class VoiceUploadRoutes(TestCase):
     @classmethod
-    def setUpClass(cls):cls.module=load_test_app()
+    def setUpClass(cls):cls.module=load_test_app({'SUPABASE_PUBLISHABLE_KEY':'sb_publishable_test'})
 
     def setUp(self):
         self.provider=Mock(configured=True)
@@ -154,8 +154,8 @@ class VoiceUploadRoutes(TestCase):
     def test_signed_upload_then_transcription_uses_private_storage_and_no_database(self):
         plan=self.prepare()
         self.assertEqual(plan.status_code,200,plan.json)
-        self.assertEqual(plan.json['upload_url'].split('?')[0].split('/')[-2], 'tarvx-voice-temp')
-        self.assertEqual(plan.json['publishable_key'], '')
+        self.assertIn('/tarvx-voice-temp/',plan.json['upload_url'])
+        self.assertEqual(plan.json['publishable_key'], 'sb_publishable_test')
         result=self.transcribe(plan)
         self.assertEqual(result.status_code,200,result.json)
         self.assertEqual(result.json,{'text':'A transcript','model_used':'whisper-large-v3-turbo'})
