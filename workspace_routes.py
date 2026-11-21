@@ -130,7 +130,10 @@ def install_workspaces(app,service,database,exporter):
         pid=opaque(data['project_id']) if data.get('project_id') else None
         name=data.get('name');validate_name(name)
         if not current_app.config.get('SUPABASE_PUBLISHABLE_KEY'):raise WorkspaceError('Direct Storage uploads are not configured.',503)
-        if pid:\n            projects=service().rpc(session['user_id'],'overview')['projects']\n            if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)\n        result=service().create_upload(session['user_id'],name,pid)
+        if pid:
+            projects=service().rpc(session['user_id'],'overview')['projects']
+            if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
+        result=service().create_upload(session['user_id'],name,pid)
         result['upload_url']=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1/object/upload/sign/tarvx-workspaces/'+result['path']+'?token='+result['token']
         result['publishable_key']=current_app.config['SUPABASE_PUBLISHABLE_KEY']
         return jsonify(result)
@@ -158,7 +161,9 @@ def install_workspaces(app,service,database,exporter):
             raw=service().bytes(session['user_id'],row)
             data=inspect_file(raw,row['name'],row['mime'])
             return jsonify(name=row['name'],**data)
-        target=service().signed_download_url(session['user_id'],row)\n        if not target.startswith('https://'):target=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1'+(target if target.startswith('/') else '/'+target)\n        return redirect(target,code=302)
+        target=service().signed_download_url(session['user_id'],row)
+        if not target.startswith('https://'):target=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1'+(target if target.startswith('/') else '/'+target)
+        return redirect(target,code=302)
 
     @app.post('/workspace/file/<uuid:file_id>/delete')
     @protected
