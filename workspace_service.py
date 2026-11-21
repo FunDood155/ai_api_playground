@@ -109,7 +109,12 @@ class WorkspaceService:
         try:
             raw=self.client.storage.from_(BUCKET).download(key)
             if not isinstance(raw,bytes) or not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)
-            return self.save_file(uid,raw,name,pid,nonce,mime=MIMES[validate_name(name)])
+            try:
+                return self.save_file(uid,raw,name,pid,nonce,mime=MIMES[validate_name(name)])
+            except ValueError as error:
+                # Content/signature/parser validation failures are client errors,
+                # not uncertain Storage or database outcomes.
+                raise WorkspaceError(str(error),400) from None
         except WorkspaceError:raise
         except Exception:raise WorkspaceError('Uploaded file could not be verified or finalized. Inspect workspace state before retrying.',503) from None
         finally:
