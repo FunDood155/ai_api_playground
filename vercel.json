@@ -1,0 +1,10 @@
+{
+  "buildCommand": "python scripts/prepare_vercel.py",
+  "outputDirectory": "public",
+  "regions": ["sin1"],
+  "functions": {
+    "app.py": {
+      "maxDuration": 300
+    }
+  }
+}
