@@ -11,6 +11,10 @@ from werkzeug.exceptions import BadRequest
 from groq_transcription import MAX_AUDIO, MODELS, TranscriptionError, audio_format
 from security_controls import valid_csrf
 
+class MemoryAudioRequest(Request):
+    pass
+
+
 VOICE_MODE_COLUMN = "voice_transcription_mode"
 
 
@@ -49,6 +53,7 @@ class UploadGuard:
 
 
 def install_voice_input(app, provider, storage, supabase_url, publishable_key):
+    app.request_class = MemoryAudioRequest
     guard = UploadGuard()
     app.extensions['voice_input_guard'] = guard
 

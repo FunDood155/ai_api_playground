@@ -109,7 +109,7 @@
             }
             sync();
         } catch(error) {
-            if(current(run)) {active=null;release(run);fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
+            if(current(run)) {active=null;release(run);if(run.uploadId)fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
         }
     }
     function finish() {

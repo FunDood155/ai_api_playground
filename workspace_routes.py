@@ -117,6 +117,11 @@ def install_workspaces(app,service,database,exporter):
         except Exception:return jsonify(error='Chat was created but project assignment is unconfirmed. Inspect this chat before trying again.',conversation_id=str(cid)),503
         return jsonify(conversation_id=str(cid))
 
+    @app.post('/workspace/upload')
+    @protected
+    def workspace_upload_legacy():
+        raise WorkspaceError('Use the signed direct-to-Storage upload flow.',410)
+
     @app.post('/workspace/upload-url')
     @protected
     def workspace_upload_url():
@@ -124,7 +129,7 @@ def install_workspaces(app,service,database,exporter):
         if not isinstance(data,dict):raise WorkspaceError('Invalid upload request.',400)
         pid=opaque(data['project_id']) if data.get('project_id') else None
         name=data.get('name');validate_name(name)
-        result=service().create_upload(session['user_id'],name,pid)
+        if pid:\n            projects=service().rpc(session['user_id'],'overview')['projects']\n            if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)\n        result=service().create_upload(session['user_id'],name,pid)
         result['upload_url']=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1/object/upload/sign/tarvx-workspaces/'+result['path']+'?token='+result['token']
         result['publishable_key']=current_app.config['SUPABASE_PUBLISHABLE_KEY']
         return jsonify(result)
@@ -136,6 +141,13 @@ def install_workspaces(app,service,database,exporter):
         if not isinstance(data,dict):raise WorkspaceError('Invalid upload completion.',400)
         pid=opaque(data['project_id']) if data.get('project_id') else None
         return jsonify(service().complete_upload(session['user_id'],data.get('id'),data.get('name'),pid,data.get('nonce')))
+    @app.post('/workspace/upload-abort')
+    @protected
+    def workspace_upload_abort():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload cancellation.',400)
+        service().discard_upload(session['user_id'],data.get('id'))
+        return jsonify(discarded=True)
 
     @app.get('/workspace/file/<uuid:file_id>')
     @protected
@@ -145,7 +157,7 @@ def install_workspaces(app,service,database,exporter):
             raw=service().bytes(session['user_id'],row)
             data=inspect_file(raw,row['name'],row['mime'])
             return jsonify(name=row['name'],**data)
-        return redirect(service().signed_download_url(session['user_id'],row),code=302)
+        target=service().signed_download_url(session['user_id'],row)\n        if not target.startswith('https://'):target=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1'+(target if target.startswith('/') else '/'+target)\n        return redirect(target,code=302)
 
     @app.post('/workspace/file/<uuid:file_id>/delete')
     @protected

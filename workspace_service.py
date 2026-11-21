@@ -122,8 +122,12 @@ class WorkspaceService:
             result=self.client.storage.from_(BUCKET).create_signed_url(key,60,{'download':row['name']})
             url=(result.get('signedURL') or result.get('signed_url') or result.get('url')) if isinstance(result,dict) else None
             if not isinstance(url,str) or not url:raise ValueError
-            return url if url.startswith('https://') else self.client.storage_url.rstrip('/')+url
+            return url
         except Exception:raise WorkspaceError('A secure download could not be prepared.',503) from None
+    def discard_upload(self,uid,fid):
+        fid=opaque(fid);key=f'{uid}/_pending/{fid}'
+        try:self.client.storage.from_(BUCKET).remove([key])
+        except Exception:raise WorkspaceError('Temporary upload cleanup could not be confirmed.',503) from None
     def save_file(self,uid,raw,name,project_id,nonce,source=None,mime=None):
         validate_name(name)
         if not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)
