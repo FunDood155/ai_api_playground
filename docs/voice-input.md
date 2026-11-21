@@ -108,8 +108,10 @@ identifier, mode and optional one-time fallback token. It requires the same
 session and CSRF checks, retrieves the object server-to-server, validates its
 container/MIME and 8 MiB bound, then transcribes it in memory. The route does
 not accept multipart audio, transcript text, arbitrary model IDs, URLs,
-conversation IDs or context. It does not perform a database/conversation
-lookup or write.
+conversation IDs or context. It does not look up or write conversation/message
+data. Provider selection may read the signed-in account's provider-key preference
+and credential metadata through the existing API-key service; audio bytes and
+transcripts are not persisted.
 
 The fixed urllib transport posts bounded multipart data to
 `https://api.groq.com/openai/v1/audio/transcriptions`, with
