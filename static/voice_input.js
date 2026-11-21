@@ -93,8 +93,6 @@
                 try{data=await response.json();}catch(_){throw Error('Audio fallback outcome is unknown. No retry.');}
             }
             if(!current(run))return;
-                try{data=await response.json();}catch(_){throw Error('Audio fallback outcome is unknown. No retry.');}
-            }
             if(!response.ok)throw Error(data?.error || 'Transcription failed. No automatic retry.');
             if(typeof data?.text!=='string' || !data.text.trim() || data.text.length>32000 ||
                 data.model_used!==(run.mode==='accuracy'?'whisper-large-v3':'whisper-large-v3-turbo'))
