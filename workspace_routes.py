@@ -117,14 +117,25 @@ def install_workspaces(app,service,database,exporter):
         except Exception:return jsonify(error='Chat was created but project assignment is unconfirmed. Inspect this chat before trying again.',conversation_id=str(cid)),503
         return jsonify(conversation_id=str(cid))
 
-    @app.post('/workspace/upload')
+    @app.post('/workspace/upload-url')
     @protected
-    def workspace_upload():
-        pid=opaque(request.form['project_id']) if request.form.get('project_id') else None
-        upload=request.files.get('file')
-        if not upload:raise WorkspaceError('Choose one supported local file.',400)
-        return jsonify(service().save_file(session['user_id'],upload.stream.read(MAX_FILE+1),upload.filename,pid,
-                       request.form.get('nonce'),mime=upload.mimetype))
+    def workspace_upload_url():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload request.',400)
+        pid=opaque(data['project_id']) if data.get('project_id') else None
+        name=data.get('name');validate_name(name)
+        result=service().create_upload(session['user_id'],name,pid)
+        result['upload_url']=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1/object/upload/sign/tarvx-workspaces/'+result['path']+'?token='+result['token']
+        result['publishable_key']=current_app.config['SUPABASE_PUBLISHABLE_KEY']
+        return jsonify(result)
+
+    @app.post('/workspace/upload-complete')
+    @protected
+    def workspace_upload_complete():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload completion.',400)
+        pid=opaque(data['project_id']) if data.get('project_id') else None
+        return jsonify(service().complete_upload(session['user_id'],data.get('id'),data.get('name'),pid,data.get('nonce')))
 
     @app.get('/workspace/file/<uuid:file_id>')
     @protected

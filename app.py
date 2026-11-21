@@ -92,6 +92,8 @@ from flask import (
 app = Flask(__name__)
 app.jinja_env.filters["activity_date"] = activity_date
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
+app.config["SUPABASE_URL"] = supabase_url or ""
+app.config["SUPABASE_PUBLISHABLE_KEY"] = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 configure_security(app, os.getenv("APP_ENV", "development"))
