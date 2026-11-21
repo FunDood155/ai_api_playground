@@ -22,7 +22,7 @@ Run the preparation and focused tests locally:
 
 ```bash
 python scripts/prepare_vercel.py
-python -m unittest tests.test_vercel_deployment
+python -m unittest discover -s tests -p 'test_vercel_deployment.py'
 ```
 
 ## Runtime and region
