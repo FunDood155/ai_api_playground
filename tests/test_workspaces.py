@@ -40,6 +40,17 @@ class WorkspaceTests(TestCase):
         return self.action('memory_save',title='Entry',content=content,nonce=str(uuid4()),**scope)
     def file(self,raw=b'PRIVATE FILE',name='file.md',pid=None,uid=1,nonce=None):
         return self.service.save_file(uid,raw,name,pid,nonce or str(uuid4()))['id']
+    def upload_via_signed_url(self,raw,name='file.md',pid=None,nonce=None):
+        plan=self.post('/workspace/upload-url',dict(name=name,project_id=pid))
+        if plan.status_code!=200:return plan
+        self.ws.accept_signed_upload(plan.json['token'],raw)
+        return self.post('/workspace/upload-complete',dict(id=plan.json['id'],name=name,project_id=pid,nonce=nonce or str(uuid4())))
+    def download_bytes(self,fid):
+        response=self.user.get('/workspace/file/'+fid)
+        self.assertEqual(response.status_code,302,response.get_data(as_text=True))
+        self.assertIn('no-store',response.headers.get('Cache-Control',''))
+        self.assertTrue(response.headers['Location'].startswith('https://storage.invalid/'))
+        return self.ws.read_signed_download(response.headers['Location'])
     def send(self,prompt='Question',**more):return self.user.post('/',data=dict(routing_fields(self.module),conversation_id='1',model_id=G,prompt=prompt,**more),headers={'X-CSRF-Token':'token'})
     def grant(self,fid,**more):return self.post('/workspace/grant',{'cid':1,'file_id':fid,'expected_project_id':self.ws.members.get(1),'prompt':'Question','order':[G],'consent':True,**more})
 
@@ -204,7 +215,10 @@ class WorkspaceTests(TestCase):
     def test_upload_download_rename_delete_and_uncertain_storage_no_duplicate_upload(self):
         raw='Exact ✓\n```py\nx=1\n```'.encode();nonce=str(uuid4());fid=self.file(raw=raw,nonce=nonce)
         download=self.user.get('/workspace/file/'+fid)
-        self.assertEqual(download.data,raw);self.assertIn('attachment',download.headers['Content-Disposition']);self.assertIn('no-store',download.headers['Cache-Control'])
+        self.assertEqual(download.status_code,302);self.assertIn('no-store',download.headers['Cache-Control'])
+        self.assertEqual(self.ws.read_signed_download(download.headers['Location']),raw)
+        signed_call=next(call for call in self.ws.storage_calls if call[0]=='signed_download_url')
+        self.assertEqual(signed_call[2],60);self.assertEqual(signed_call[3],{'download':'file.md'})
         with self.assertRaises(WorkspaceError):self.file(raw=raw,nonce=nonce)
         self.assertEqual(sum(x[0]=='upload' for x in self.ws.storage_calls),1)
         self.assertEqual(self.action('file_rename',id=fid,name='renamed.py',version=1).status_code,400)
@@ -220,7 +234,7 @@ class WorkspaceTests(TestCase):
         preview=self.post('/workspace/response',{'cid':1,'message_id':2,'preview':True}).json
         body=dict(cid=1,message_id=2,fingerprint=preview['fingerprint'],destination='common_dropbox',nonce=str(uuid4()),title='Response')
         response=self.post('/workspace/response',body);self.assertEqual(response.status_code,200,response.json)
-        self.assertEqual(self.user.get('/workspace/file/'+response.json['id']).data,preview['content'].encode())
+        self.assertEqual(self.download_bytes(response.json['id']),preview['content'].encode())
         self.db.records['messages'][1]['content']='A'*4001
         body.update(destination='chat_memory',fingerprint=digest('A'*4001),nonce=str(uuid4()))
         result=self.post('/workspace/response',body);self.assertEqual(result.status_code,400);self.assertIn('Dropbox',result.json['error'])
@@ -236,7 +250,7 @@ class WorkspaceTests(TestCase):
                 self.assertEqual(project_result.status_code,200,project_result.json)
                 self.assertEqual(self.ws.files[project_result.json['id']]['project_id'],pid)
                 ordinary=self.user.get(f'/export-conversation/1?format={fmt}&mode={mode}')
-                saved=self.user.get('/workspace/file/'+response.json['id']).data
+                saved=self.download_bytes(response.json['id'])
                 # PDF creation timestamps/IDs may differ; all content comes from
                 # the same existing builder, asserted by its PDF signature.
                 if fmt=='pdf':self.assertTrue(saved.startswith(b'%PDF-'))
@@ -249,27 +263,32 @@ class WorkspaceTests(TestCase):
         self.assertEqual(result.status_code,503);self.assertEqual(self.db.records['messages'],before)
         self.module.client.chats.create.assert_not_called()
 
-    def test_upload_scope_spoofed_mime_and_http_size_bounds(self):
-        pid=self.project(2)
-        for data in [dict(project_id=pid,nonce=str(uuid4()),file=(io.BytesIO(b'owned bytes'),'own.txt','text/plain')),
-                     dict(nonce=str(uuid4()),file=(io.BytesIO(b'text'),'own.txt','image/png'))]:
-            response=self.user.post('/workspace/upload',data=data,headers={'X-CSRF-Token':'token'})
-            self.assertIn(response.status_code,(400,404));self.assertEqual(self.ws.objects,{})
-        self.assertEqual(self.user.post('/workspace/upload',data=b'X'*(MAX_FILE+65537),headers={'X-CSRF-Token':'token','Content-Type':'application/octet-stream'}).status_code,413)
-        self.assertEqual(self.post('/workspace/start-chat',{'project_id':pid}).status_code,404)
+    def test_upload_scope_spoofed_mime_and_size_bounds_use_signed_storage_flow(self):
+        foreign=self.project(2)
+        denied=self.upload_via_signed_url(b'owned bytes','own.txt',pid=foreign)
+        self.assertEqual(denied.status_code,404);self.assertEqual(self.ws.files,{})
+        spoofed=self.upload_via_signed_url(b'text that is not a PNG','image.png')
+        self.assertEqual(spoofed.status_code,400);self.assertEqual(self.ws.files,{})
+        oversized=self.upload_via_signed_url(b'X'*(MAX_FILE+1),'large.txt')
+        self.assertEqual(oversized.status_code,413);self.assertEqual(self.ws.files,{})
+        # The retired multipart route must stay closed; the new flow is JSON + signed Storage.
+        legacy=self.user.post('/workspace/upload',data=b'X'*(MAX_FILE+65537),headers={'X-CSRF-Token':'token','Content-Type':'application/octet-stream'})
+        self.assertEqual(legacy.status_code,410)
+        self.assertEqual(self.post('/workspace/start-chat',{'project_id':foreign}).status_code,404)
         self.assertEqual(len(self.db.records['conversations']),2)
 
     def test_pdf_upload_checks_later_pages_before_reserving_or_storing(self):
         from test_workspace_security_checks import pdf_document
         for unsafe in ('page','annotation'):
-            before=len(self.ws.storage_calls)
-            response=self.user.post('/workspace/upload',data=dict(nonce=str(uuid4()),file=(io.BytesIO(pdf_document('X'*12001,unsafe)),'unsafe.pdf','application/pdf')),headers={'X-CSRF-Token':'token'})
+            before=len([call for call in self.ws.calls if call[1]=='file_prepare'])
+            response=self.upload_via_signed_url(pdf_document('X'*12001,unsafe),'unsafe.pdf')
             self.assertEqual(response.status_code,400);self.assertEqual(self.ws.files,{})
-            self.assertEqual(len(self.ws.storage_calls),before)
-        response=self.user.post('/workspace/upload',data=dict(nonce=str(uuid4()),file=(io.BytesIO(pdf_document('X'*12001)),'large.pdf','application/pdf')),headers={'X-CSRF-Token':'token'})
+            self.assertEqual(len([call for call in self.ws.calls if call[1]=='file_prepare']),before)
+            self.assertFalse(any('/common/' in key for key in self.ws.objects))
+        response=self.upload_via_signed_url(pdf_document('X'*12001),'large.pdf')
         self.assertEqual(response.status_code,200,response.json)
         row=self.ws.files[response.json['id']];self.assertFalse(row['extractable'])
-        self.assertIn('12,000',row['reason']);self.assertEqual(self.user.get('/workspace/file/'+row['id']).status_code,200)
+        self.assertIn('12,000',row['reason']);self.assertEqual(self.user.get('/workspace/file/'+row['id']).status_code,302)
 
     def test_unverified_policy_contract_blocks_readiness_without_breaking_chat(self):
         from test_workspace_security_checks import StoragePolicyContractTests
@@ -363,7 +382,7 @@ class WorkspaceTests(TestCase):
         self.ws.members[1]=self.project();result=self.post('/workspace/response',{**body,'destination':'project_memory','nonce':str(uuid4())});self.assertEqual(result.status_code,409)
         response=self.user.post('/workspace/export/1?format=json&mode=clean&start_utc=2027-01-01T00:00:00Z&end_utc=2028-01-01T00:00:00Z',data={'destination':'project_dropbox','nonce':str(uuid4())},headers={'X-CSRF-Token':'token'})
         self.assertEqual(response.status_code,200,response.json)
-        filtered=json.loads(self.user.get('/workspace/file/'+response.json['id']).data)
+        filtered=json.loads(self.download_bytes(response.json['id']))
         self.assertEqual(filtered['messages'],[])
 
 
@@ -407,7 +426,7 @@ class WorkspaceTests(TestCase):
         current=self.post('/workspace/response',{'cid':1,'message_id':mid,'preview':True}).json
         self.assertEqual(current['content'],'Selected revision ✓')
         saved=self.post('/workspace/response',dict(cid=1,message_id=mid,fingerprint=current['fingerprint'],destination='common_dropbox',nonce=str(uuid4())))
-        self.assertEqual(saved.status_code,200,saved.json);self.assertEqual(self.user.get('/workspace/file/'+saved.json['id']).data,'Selected revision ✓'.encode())
+        self.assertEqual(saved.status_code,200,saved.json);self.assertEqual(self.download_bytes(saved.json['id']),'Selected revision ✓'.encode())
 
 
     def test_bigint_resource_identifiers_are_not_rounded_by_workspace_protocol(self):
