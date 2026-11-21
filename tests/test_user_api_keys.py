@@ -225,7 +225,10 @@ class AudioExceptionTests(TestCase):
 
 class KeyRouteTests(TestCase):
     @classmethod
-    def setUpClass(cls):cls.module=load_test_app()
+    def setUpClass(cls):
+        cls.module=load_test_app()
+        # install_voice_input captures the original synthetic Storage client.
+        cls.voice_storage=cls.module.supabase
     def setUp(self):
         self.s,self.db,self.clients=service()
         self.module.key_service.database=self.s.database
@@ -277,14 +280,25 @@ class AudioAcknowledgementRoutes(TestCase):
         self.app_speech.generate.return_value=wav_bytes()
         self.app_voice=self.module.transcription_client=Mock(configured=True)
         self.app_voice.transcribe.return_value=dict(text='Transcript',model_used='whisper-large-v3-turbo')
+        bucket=self.voice_storage.storage.from_.return_value
+        bucket.reset_mock()
+        bucket.create_signed_upload_url.return_value={'token':'signed-token'}
+        from test_voice_input import audio_wav
+        bucket.download.return_value=audio_wav()
+        bucket.remove.return_value={}
         self.module.app.extensions['voice_input_guard'].entries.clear()
     def speech(self,body):
         return self.user.post('/conversation/1/read-aloud',json=body,headers={'X-CSRF-Token':'test-token'})
     def voice(self,token=None,audio=None):
         from test_voice_input import audio_wav
-        data=dict(mode='auto',file=(BytesIO(audio or audio_wav()),'recording.wav','audio/wav'))
+        raw=audio or audio_wav()
+        plan=self.user.post('/audio/upload-url',json={'mode':'auto'},headers={'X-CSRF-Token':'test-token'})
+        if plan.status_code!=200:return plan
+        bucket=self.voice_storage.storage.from_.return_value
+        bucket.download.return_value=raw
+        data={'id':plan.json['id'],'mode':'auto'}
         if token is not None:data['fallback_token']=token
-        return self.user.post('/audio/transcribe',data=data,headers={'X-CSRF-Token':'test-token'})
+        return self.user.post('/audio/transcribe',json=data,headers={'X-CSRF-Token':'test-token','X-Recording-Mime':'audio/wav'})
     def test_tts_denial_has_no_app_call_until_ack_and_chunk_is_single_use(self):
         with patch('user_api_keys.GroqSpeech',return_value=self.personal):
             plan=self.speech(self.base);self.assertEqual(plan.status_code,200)
