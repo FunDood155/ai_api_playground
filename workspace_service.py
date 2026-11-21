@@ -115,6 +115,15 @@ class WorkspaceService:
         finally:
             try:self.client.storage.from_(BUCKET).remove([key])
             except Exception:pass
+    def signed_download_url(self,uid,row):
+        key=row.get('object_key','')
+        if not key.startswith(str(uid)+'/') or '..' in key:raise WorkspaceError('Invalid private object metadata.',409)
+        try:
+            result=self.client.storage.from_(BUCKET).create_signed_url(key,60,{'download':row['name']})
+            url=(result.get('signedURL') or result.get('signed_url') or result.get('url')) if isinstance(result,dict) else None
+            if not isinstance(url,str) or not url:raise ValueError
+            return url if url.startswith('https://') else self.client.storage_url.rstrip('/')+url
+        except Exception:raise WorkspaceError('A secure download could not be prepared.',503) from None
     def save_file(self,uid,raw,name,project_id,nonce,source=None,mime=None):
         validate_name(name)
         if not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)

@@ -3,7 +3,7 @@ from functools import wraps
 from io import BytesIO
 import json
 from uuid import uuid4
-from flask import current_app, g,request,session,jsonify,send_file
+from flask import current_app, g,request,session,jsonify,send_file,redirect
 from model_fallback import MODEL_CATALOG, resolve_model_attempts
 from response_regeneration import effective_query
 from read_aloud import owned_response
@@ -140,11 +140,12 @@ def install_workspaces(app,service,database,exporter):
     @app.get('/workspace/file/<uuid:file_id>')
     @protected
     def workspace_file(file_id):
-        row=service().file(session['user_id'],str(file_id));raw=service().bytes(session['user_id'],row)
+        row=service().file(session['user_id'],str(file_id))
         if request.args.get('preview')=='1':
+            raw=service().bytes(session['user_id'],row)
             data=inspect_file(raw,row['name'],row['mime'])
             return jsonify(name=row['name'],**data)
-        return send_file(BytesIO(raw),as_attachment=True,download_name=row['name'],mimetype='application/octet-stream',max_age=0)
+        return redirect(service().signed_download_url(session['user_id'],row),code=302)
 
     @app.post('/workspace/file/<uuid:file_id>/delete')
     @protected

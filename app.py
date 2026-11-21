@@ -264,7 +264,7 @@ install_prompt_assistance_routes(app, lambda: supabase, lambda: client, auxiliar
 install_prompt_automation_routes(app, lambda: supabase)
 install_support_routes(app, lambda: supabase)
 install_read_aloud(app, lambda: supabase, lambda: key_service.audio("speech", speech_client))
-install_voice_input(app, lambda: key_service.audio("transcription", transcription_client))
+install_voice_input(app, lambda: key_service.audio("transcription", transcription_client), supabase, supabase_url or "", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 
 
 def sidebar_view(source):
