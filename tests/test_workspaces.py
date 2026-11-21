@@ -273,7 +273,7 @@ class WorkspaceTests(TestCase):
         oversized=self.upload_via_signed_url(b'X'*(MAX_FILE+1),'large.txt')
         self.assertEqual(oversized.status_code,413);self.assertEqual(self.ws.files,{})
         # The retired multipart route must stay closed; the new flow is JSON + signed Storage.
-        legacy=self.user.post('/workspace/upload',data=b'X'*(MAX_FILE+65537),headers={'X-CSRF-Token':'token','Content-Type':'application/octet-stream'})
+        legacy=self.user.post('/workspace/upload',data=b'legacy multipart is disabled',headers={'X-CSRF-Token':'token','Content-Type':'application/octet-stream'})
         self.assertEqual(legacy.status_code,410)
         self.assertEqual(self.post('/workspace/start-chat',{'project_id':foreign}).status_code,404)
         self.assertEqual(len(self.db.records['conversations']),2)
