@@ -225,10 +225,7 @@ class AudioExceptionTests(TestCase):
 
 class KeyRouteTests(TestCase):
     @classmethod
-    def setUpClass(cls):
-        cls.module=load_test_app()
-        # install_voice_input captures the original synthetic Storage client.
-        cls.voice_storage=cls.module.supabase
+    def setUpClass(cls):cls.module=load_test_app()
     def setUp(self):
         self.s,self.db,self.clients=service()
         self.module.key_service.database=self.s.database
