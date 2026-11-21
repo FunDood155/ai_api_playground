@@ -52,7 +52,7 @@
     }
     function discardCapture(message='Voice input canceled. Recording discarded.',exceptional=false) {
         const run=active;if(!run)return;
-        active=null;serial++;run.canceled=true;release(run);run.controller?.abort();
+        active=null;serial++;run.canceled=true;release(run);run.controller?.abort();if(run.uploadId)fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});
         if(run.recorder && run.recorder.state!=='inactive') { try{run.recorder.stop();}catch(_){} }
         run.chunks=[];say(message,exceptional);sync();
     }
@@ -73,17 +73,26 @@
             const extension={'audio/webm':'webm','audio/ogg':'ogg','audio/mp4':'mp4','audio/wav':'wav'}[type];
             const blob=new Blob(run.chunks,{type});run.chunks=[];
             if(!extension || !blob.size || blob.size>LIMIT)throw Error('Recording is empty, unsupported or larger than 8 MiB. Record again.');
-            const body=new FormData();body.append('file',blob,'recording.'+extension);body.append('mode',run.mode);
             run.controller=new AbortController();
-            let response=await fetch('/audio/transcribe',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body,signal:run.controller.signal,cache:'no-store'});
+            const init=await fetch('/audio/upload-url',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({mode:run.mode}),signal:run.controller.signal,cache:'no-store'});
+            let plan;try{plan=await init.json();}catch(_){throw Error('Secure voice upload could not be prepared.');}
+            if(!init.ok)throw Error(plan?.error||'Secure voice upload could not be prepared.');
+            run.uploadId=plan.id;
+            const uploaded=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':type,'apikey':plan.publishable_key},body:blob,signal:run.controller.signal,cache:'no-store'});
+            if(!uploaded.ok)throw Error('Supabase Storage rejected the recording. No transcription was started.');
+            const transcribe=async fallbackToken=>{
+                const payload={id:run.uploadId,mode:run.mode,...(fallbackToken?{fallback_token:fallbackToken}:{})};
+                return fetch('/audio/transcribe',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken,'X-Recording-Mime':type},body:JSON.stringify(payload),signal:run.controller.signal,cache:'no-store'});
+            };
+            let response=await transcribe();
             if(!current(run))return;
             let data;try{data=await response.json();}catch(_){throw Error('Transcription could not be confirmed. No automatic retry; quota may have been used.');}
             if(response.status===403 && typeof data?.audio_fallback==='string' && current(run) && !run.canceled){
-                body.append('fallback_token',data.audio_fallback);
-                response=await fetch('/audio/transcribe',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body,signal:run.controller.signal,cache:'no-store'});
+                response=await transcribe(data.audio_fallback);
                 if(!current(run))return;
                 try{data=await response.json();}catch(_){throw Error('Audio fallback outcome is unknown. No retry.');}
             }
+            if(!current(run))return;
             if(!response.ok)throw Error(data?.error || 'Transcription failed. No automatic retry.');
             if(typeof data?.text!=='string' || !data.text.trim() || data.text.length>32000 ||
                 data.model_used!==(run.mode==='accuracy'?'whisper-large-v3':'whisper-large-v3-turbo'))
@@ -98,7 +107,7 @@
             }
             sync();
         } catch(error) {
-            if(current(run)) {active=null;release(run);fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
+            if(current(run)) {active=null;release(run);if(run.uploadId)fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
         }
     }
     function finish() {

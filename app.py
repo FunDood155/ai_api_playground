@@ -92,6 +92,8 @@ from flask import (
 app = Flask(__name__)
 app.jinja_env.filters["activity_date"] = activity_date
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
+app.config["SUPABASE_URL"] = supabase_url or ""
+app.config["SUPABASE_PUBLISHABLE_KEY"] = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
 configure_security(app, os.getenv("APP_ENV", "development"))
@@ -262,7 +264,7 @@ install_prompt_assistance_routes(app, lambda: supabase, lambda: client, auxiliar
 install_prompt_automation_routes(app, lambda: supabase)
 install_support_routes(app, lambda: supabase)
 install_read_aloud(app, lambda: supabase, lambda: key_service.audio("speech", speech_client))
-install_voice_input(app, lambda: key_service.audio("transcription", transcription_client))
+install_voice_input(app, lambda: key_service.audio("transcription", transcription_client), supabase, supabase_url or "", os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
 
 
 def sidebar_view(source):

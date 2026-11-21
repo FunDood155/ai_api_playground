@@ -91,6 +91,43 @@ class WorkspaceService:
         if not isinstance(raw,bytes) or len(raw)>MAX_FILE or len(raw)!=row['size'] or digest(raw)!=row['sha256']:raise WorkspaceError('Stored file verification failed. No content was shared.',409)
         return raw
 
+    def create_upload(self,uid,name,project_id=None):
+        validate_name(name)
+        fid=str(uuid4())
+        key=f'{uid}/_pending/{fid}'
+        try:
+            signed=self.client.storage.from_(BUCKET).create_signed_upload_url(key)
+            token=signed.get('token') if isinstance(signed,dict) else getattr(signed,'token',None)
+            if not isinstance(token,str) or not token:raise ValueError
+            return {'id':fid,'token':token,'path':key,'mime':MIMES[validate_name(name)]}
+        except Exception:raise WorkspaceError('A secure upload could not be prepared. No file was stored.',503) from None
+
+    def complete_upload(self,uid,fid,name,project_id,nonce):
+        fid=opaque(fid);validate_name(name)
+        pid=opaque(project_id) if project_id else None
+        key=f'{uid}/_pending/{fid}'
+        try:
+            raw=self.client.storage.from_(BUCKET).download(key)
+            if not isinstance(raw,bytes) or not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)
+            return self.save_file(uid,raw,name,pid,nonce,mime=MIMES[validate_name(name)])
+        except WorkspaceError:raise
+        except Exception:raise WorkspaceError('Uploaded file could not be verified or finalized. Inspect workspace state before retrying.',503) from None
+        finally:
+            try:self.client.storage.from_(BUCKET).remove([key])
+            except Exception:pass
+    def signed_download_url(self,uid,row):
+        key=row.get('object_key','')
+        if not key.startswith(str(uid)+'/') or '..' in key:raise WorkspaceError('Invalid private object metadata.',409)
+        try:
+            result=self.client.storage.from_(BUCKET).create_signed_url(key,60,{'download':row['name']})
+            url=(result.get('signedURL') or result.get('signed_url') or result.get('url')) if isinstance(result,dict) else None
+            if not isinstance(url,str) or not url:raise ValueError
+            return url
+        except Exception:raise WorkspaceError('A secure download could not be prepared.',503) from None
+    def discard_upload(self,uid,fid):
+        fid=opaque(fid);key=f'{uid}/_pending/{fid}'
+        try:self.client.storage.from_(BUCKET).remove([key])
+        except Exception:raise WorkspaceError('Temporary upload cleanup could not be confirmed.',503) from None
     def save_file(self,uid,raw,name,project_id,nonce,source=None,mime=None):
         validate_name(name)
         if not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)

@@ -127,68 +127,76 @@ class VoiceGuardTests(TestCase):
 
 class VoiceUploadRoutes(TestCase):
     @classmethod
-    def setUpClass(cls):cls.module=load_test_app()
+    def setUpClass(cls):cls.module=load_test_app({'SUPABASE_PUBLISHABLE_KEY':'sb_publishable_test'})
 
     def setUp(self):
-        self.provider=self.module.transcription_client=Mock(configured=True)
+        self.provider=Mock(configured=True)
         self.provider.transcribe.return_value={'text':'A transcript','model_used':'whisper-large-v3-turbo'}
-        self.module.supabase=Mock();self.module.supabase.table.side_effect=AssertionError('Voice must not use DB')
-        self.module.client.reset_mock();self.reset_guard()
+        self.module.transcription_client=self.provider
+        self.module.supabase.storage.from_.return_value.create_signed_upload_url.return_value={'token':'signed-token'}
+        self.module.supabase.storage.from_.return_value.download.return_value=audio_wav()
+        self.module.supabase.storage.from_.return_value.remove.return_value={}
+        self.module.app.extensions['voice_input_guard'].entries.clear()
         self.user=self.client(1)
 
-    def reset_guard(self):self.module.app.extensions['voice_input_guard'].entries.clear()
     def client(self,uid):
         client=self.module.app.test_client()
         with client.session_transaction() as session:session.update(user_id=uid,username='Account '+str(uid),dashboard_csrf='test-token')
         return client
-    def post(self,data=None,client=None,token='test-token'):
-        return (client or self.user).post('/audio/transcribe',data=data if data is not None else {'mode':'auto','file':(io.BytesIO(audio_wav()),'browser.wav','audio/wav')},headers={'X-CSRF-Token':token})
 
-    def test_authenticated_upload_returns_only_transcript_and_never_touches_db_or_chat(self):
-        with patch('werkzeug.formparser.SpooledTemporaryFile',side_effect=AssertionError('No disk spool')):
-            result=self.post()
-        self.assertEqual(result.status_code,200,result.json);self.assertEqual(result.json,{'text':'A transcript','model_used':'whisper-large-v3-turbo'})
-        self.assertIn('no-store',result.headers['Cache-Control']);self.assertEqual(result.headers['Cross-Origin-Resource-Policy'],'same-origin')
+    def prepare(self,client=None,token='test-token'):
+        return (client or self.user).post('/audio/upload-url',json={'mode':'auto'},headers={'X-CSRF-Token':token})
+
+    def transcribe(self,plan,client=None,token='test-token',mime='audio/wav',extra=None):
+        data={'id':plan.json['id'],'mode':'auto',**(extra or {})}
+        return (client or self.user).post('/audio/transcribe',json=data,headers={'X-CSRF-Token':token,'X-Recording-Mime':mime})
+
+    def test_signed_upload_then_transcription_uses_private_storage_and_no_database(self):
+        plan=self.prepare()
+        self.assertEqual(plan.status_code,200,plan.json)
+        self.assertIn('/tarvx-voice-temp/',plan.json['upload_url'])
+        self.assertEqual(plan.json['publishable_key'], 'sb_publishable_test')
+        result=self.transcribe(plan)
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json,{'text':'A transcript','model_used':'whisper-large-v3-turbo'})
+        self.module.supabase.storage.from_.return_value.create_signed_upload_url.assert_called_once()
+        self.module.supabase.storage.from_.return_value.download.assert_called_once()
+        self.module.supabase.storage.from_.return_value.remove.assert_called_once()
+        self.module.supabase.table.assert_not_called()
+        self.module.supabase.rpc.assert_not_called()
         self.assertEqual(self.provider.transcribe.call_args.args,(audio_wav(),'audio/wav','auto'))
         self.assertEqual(self.module.app.request_class,MemoryAudioRequest)
-        self.module.supabase.table.assert_not_called();self.module.supabase.rpc.assert_not_called()
-        self.module.client.chats.create.assert_not_called();self.module.client.models.generate_content.assert_not_called()
 
-    def test_auth_and_header_csrf_reject_before_audio_parsing(self):
-        with patch.object(MemoryAudioRequest,'_get_file_stream',side_effect=AssertionError('Must not parse')):
-            self.assertEqual(self.post(client=self.module.app.test_client()).status_code,401)
-            for token in ('','bad','☃'):
-                self.assertEqual(self.post(token=token).status_code,403)
-        self.provider.transcribe.assert_not_called();self.assertEqual(self.user.get('/audio/transcribe').status_code,405)
+    def test_auth_csrf_and_invalid_upload_plans_reject(self):
+        anonymous=self.module.app.test_client()
+        self.assertEqual(self.prepare(client=anonymous).status_code,401)
+        self.assertEqual(self.prepare(token='bad').status_code,403)
+        for mode in ('other',None,[]):
+            result=self.user.post('/audio/upload-url',json={'mode':mode},headers={'X-CSRF-Token':'test-token'})
+            self.assertEqual(result.status_code,400)
+        self.provider.configured=False
+        self.assertEqual(self.prepare().status_code,503)
+        self.provider.configured=True
 
-    def test_exact_single_file_mode_and_no_context_or_arbitrary_model(self):
-        invalid=[{'mode':'other','file':(io.BytesIO(audio_wav()),'a.wav','audio/wav')},
-                 {'mode':'auto','conversation_id':'2','file':(io.BytesIO(audio_wav()),'a.wav','audio/wav')},
-                 {'mode':'auto'}, {'mode':'auto','file':(io.BytesIO(b'PRIVATE'),'x.webm','audio/webm')},
-                 MultiDict([('mode','auto'),('mode','fast'),('file',(io.BytesIO(audio_wav()),'x.wav','audio/wav'))]),
-                 MultiDict([('mode','auto'),('file',(io.BytesIO(audio_wav()),'a.wav','audio/wav')),('file',(io.BytesIO(audio_wav()),'b.wav','audio/wav'))])]
-        for data in invalid:
-            self.reset_guard();self.assertIn(self.post(data).status_code,(400,413,415))
-        self.provider.transcribe.assert_not_called();self.module.supabase.table.assert_not_called()
+    def test_transcription_auth_csrf_and_mime_validation(self):
+        plan=self.prepare()
+        self.assertEqual(self.transcribe(plan,client=self.module.app.test_client()).status_code,401)
+        self.assertEqual(self.transcribe(plan,token='bad').status_code,403)
+        result=self.transcribe(plan,mime='application/json')
+        self.assertEqual(result.status_code,415)
+        self.module.supabase.storage.from_.return_value.remove.assert_called()
 
-    def test_8mib_file_boundary_uses_memory_and_does_not_raise_other_upload_limits(self):
-        exact=audio_wav((MAX_AUDIO-44)//2);self.assertEqual(len(exact),MAX_AUDIO)
-        with patch('werkzeug.formparser.SpooledTemporaryFile',side_effect=AssertionError('No disk spool')):
-            self.assertEqual(self.post({'mode':'auto','file':(io.BytesIO(exact),'../ignored.wav','audio/wav')}).status_code,200)
-        self.assertEqual(self.module.app.config['MAX_CONTENT_LENGTH'],2*1024*1024)
-        self.provider.transcribe.reset_mock()
-        self.assertEqual(self.post({'mode':'auto','file':(io.BytesIO(exact+b'x'),'x.wav','audio/wav')}).status_code,413)
+    def test_storage_payload_size_and_unknown_recording_are_rejected_and_cleaned(self):
+        plan=self.prepare()
+        self.module.supabase.storage.from_.return_value.download.return_value=b'x'*(MAX_AUDIO+1)
+        result=self.transcribe(plan)
+        self.assertEqual(result.status_code,413)
+        self.module.supabase.storage.from_.return_value.remove.assert_called()
         self.provider.transcribe.assert_not_called()
 
-    def test_missing_key_throttle_and_errors_are_private_and_do_not_fallback(self):
-        self.provider.configured=False;self.assertEqual(self.post().status_code,503);self.provider.configured=True
-        self.provider.transcribe.side_effect=TranscriptionError('Quota reached',429)
-        result=self.post();self.assertEqual(result.status_code,429);self.assertEqual(result.headers['Retry-After'],'60')
-        self.provider.transcribe.side_effect=RuntimeError('PRIVATE AUDIO TRANSCRIPT KEY')
-        with self.assertNoLogs(self.module.app.logger,level='WARNING'):
-            result=self.post()
-        self.assertEqual(result.status_code,503);self.assertNotIn('PRIVATE',str(result.json))
-        self.reset_guard();self.provider.transcribe.side_effect=None
-        for _ in range(6):self.assertEqual(self.post().status_code,200)
-        count=self.provider.transcribe.call_count;self.assertEqual(self.post().status_code,429);self.assertEqual(self.provider.transcribe.call_count,count)
-        self.assertEqual(self.post(client=self.client(2)).status_code,200)
+    def test_cancel_endpoint_removes_only_current_users_recording(self):
+        plan=self.prepare()
+        result=self.user.post('/audio/discard',json={'id':plan.json['id']},headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(result.status_code,200,result.json)
+        self.module.supabase.storage.from_.return_value.remove.assert_called_once()
+        self.assertEqual(self.module.supabase.table.call_count,0)

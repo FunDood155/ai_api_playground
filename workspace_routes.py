@@ -3,7 +3,7 @@ from functools import wraps
 from io import BytesIO
 import json
 from uuid import uuid4
-from flask import current_app, g,request,session,jsonify,send_file
+from flask import current_app, g,request,session,jsonify,send_file,redirect
 from model_fallback import MODEL_CATALOG, resolve_model_attempts
 from response_regeneration import effective_query
 from read_aloud import owned_response
@@ -119,21 +119,51 @@ def install_workspaces(app,service,database,exporter):
 
     @app.post('/workspace/upload')
     @protected
-    def workspace_upload():
-        pid=opaque(request.form['project_id']) if request.form.get('project_id') else None
-        upload=request.files.get('file')
-        if not upload:raise WorkspaceError('Choose one supported local file.',400)
-        return jsonify(service().save_file(session['user_id'],upload.stream.read(MAX_FILE+1),upload.filename,pid,
-                       request.form.get('nonce'),mime=upload.mimetype))
+    def workspace_upload_legacy():
+        raise WorkspaceError('Use the signed direct-to-Storage upload flow.',410)
+
+    @app.post('/workspace/upload-url')
+    @protected
+    def workspace_upload_url():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload request.',400)
+        pid=opaque(data['project_id']) if data.get('project_id') else None
+        name=data.get('name');validate_name(name)
+        if not current_app.config.get('SUPABASE_PUBLISHABLE_KEY'):raise WorkspaceError('Direct Storage uploads are not configured.',503)
+        if pid:
+            projects=service().rpc(session['user_id'],'overview')['projects']
+            if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
+        result=service().create_upload(session['user_id'],name,pid)
+        result['upload_url']=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1/object/upload/sign/tarvx-workspaces/'+result['path']+'?token='+result['token']
+        result['publishable_key']=current_app.config['SUPABASE_PUBLISHABLE_KEY']
+        return jsonify(result)
+
+    @app.post('/workspace/upload-complete')
+    @protected
+    def workspace_upload_complete():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload completion.',400)
+        pid=opaque(data['project_id']) if data.get('project_id') else None
+        return jsonify(service().complete_upload(session['user_id'],data.get('id'),data.get('name'),pid,data.get('nonce')))
+    @app.post('/workspace/upload-abort')
+    @protected
+    def workspace_upload_abort():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise WorkspaceError('Invalid upload cancellation.',400)
+        service().discard_upload(session['user_id'],data.get('id'))
+        return jsonify(discarded=True)
 
     @app.get('/workspace/file/<uuid:file_id>')
     @protected
     def workspace_file(file_id):
-        row=service().file(session['user_id'],str(file_id));raw=service().bytes(session['user_id'],row)
+        row=service().file(session['user_id'],str(file_id))
         if request.args.get('preview')=='1':
+            raw=service().bytes(session['user_id'],row)
             data=inspect_file(raw,row['name'],row['mime'])
             return jsonify(name=row['name'],**data)
-        return send_file(BytesIO(raw),as_attachment=True,download_name=row['name'],mimetype='application/octet-stream',max_age=0)
+        target=service().signed_download_url(session['user_id'],row)
+        if not target.startswith('https://'):target=current_app.config['SUPABASE_URL'].rstrip('/')+'/storage/v1'+(target if target.startswith('/') else '/'+target)
+        return redirect(target,code=302)
 
     @app.post('/workspace/file/<uuid:file_id>/delete')
     @protected

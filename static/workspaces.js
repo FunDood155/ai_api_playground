@@ -291,7 +291,18 @@ $('workspace-memory-cancel').onclick=()=>{$('workspace-memory-editor').hidden=tr
 $('workspace-memory-save').onclick=()=>perform(async()=>{if(!memoryPlan)throw Error('Choose a memory scope first.');await action({action:'memory_save',...memoryPlan.scope,...(memoryPlan.entry?{id:memoryPlan.entry.id,version:memoryPlan.entry.version}:{}),title:$('workspace-memory-title').value,content:$('workspace-memory-content').value,nonce:nonce()});$('workspace-memory-editor').hidden=true;memoryPlan=null;await render();say('Memory saved in its selected scope.');});
 $('workspace-project-upload-add').onclick=()=>editUpload(pid());$('workspace-common-upload-add').onclick=()=>editUpload(null);
 $('workspace-upload-cancel').onclick=()=>{$('workspace-upload-editor').hidden=true;uploadPlan=undefined;};
-$('workspace-upload-save').onclick=()=>perform(async()=>{if(uploadPlan===undefined)throw Error('Choose a Dropbox destination first.');const file=$('workspace-upload').files[0];if(!file)throw Error('Choose one local file.');const body=new FormData();body.set('file',file);body.set('nonce',nonce());if(uploadPlan)body.set('project_id',uploadPlan);await api('/workspace/upload',body,true);$('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');});
+$('workspace-upload-save').onclick=()=>perform(async()=>{
+ if(uploadPlan===undefined)throw Error('Choose a Dropbox destination first.');
+ const file=$('workspace-upload').files[0];if(!file)throw Error('Choose one local file.');
+ if(!file.size||file.size>5*1024*1024)throw Error('Choose a nonempty file no larger than 5 MiB.');
+ const plan=await api('/workspace/upload-url',{name:file.name,project_id:uploadPlan||null});
+ try{
+  const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store'});
+  if(!response.ok)throw Error('Supabase Storage rejected the upload. No workspace item was created.');
+  await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:uploadPlan||null,nonce:nonce()});
+ }catch(error){await api('/workspace/upload-abort',{id:plan.id}).catch(()=>{});throw error;}
+ $('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');
+});
 $('workspace-response-dialog').addEventListener('close',()=>{if(!document.querySelector('dialog[open]'))(responseReturn?.isConnected?responseReturn:$('tools-toggle')).focus({preventScroll:true});});
 consentDialog.addEventListener('close',()=>{
  if(!consentDialog.open){review=null;syncConsent();}
