@@ -24,6 +24,7 @@ class WorkspaceTests(TestCase):
     @classmethod
     def setUpClass(cls):cls.module=load_test_app()
     def setUp(self):
+        self.module.app.config.update(SUPABASE_PUBLISHABLE_KEY='sb_publishable_test',SUPABASE_URL='https://offline.invalid')
         self.db=self.module.supabase=IsolationDatabase();self.db.role='anon'
         self.db.records['conversations']=[dict(id=i,user_id=i,title='Chat',created_at='2026-11-15T00:00:00Z',model_id=G,fallback_mode='off',fallback_models=[]) for i in (1,2)]
         self.db.records['messages']=[dict(id=1,conversation_id=1,role='user',status='completed',content='Past'),dict(id=2,conversation_id=1,role='ai',status=None,reply_to_message_id=1,content='# Exact ✓\n\n```py\nx=1\n```\n\n|a|b|\n|-|-|\n|1|2|',created_at='2026-11-15T00:00:00Z')]
