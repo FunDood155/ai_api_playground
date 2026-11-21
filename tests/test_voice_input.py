@@ -133,9 +133,13 @@ class VoiceUploadRoutes(TestCase):
         self.provider=Mock(configured=True)
         self.provider.transcribe.return_value={'text':'A transcript','model_used':'whisper-large-v3-turbo'}
         self.module.transcription_client=self.provider
-        self.module.supabase.storage.from_.return_value.create_signed_upload_url.return_value={'token':'signed-token'}
-        self.module.supabase.storage.from_.return_value.download.return_value=audio_wav()
-        self.module.supabase.storage.from_.return_value.remove.return_value={}
+        bucket=self.module.supabase.storage.from_.return_value
+        # The app module is shared by this class; reset per-test call history so
+        # prior signed uploads/discards cannot contaminate exact-call assertions.
+        bucket.reset_mock()
+        bucket.create_signed_upload_url.return_value={'token':'signed-token'}
+        bucket.download.return_value=audio_wav()
+        bucket.remove.return_value={}
         self.module.app.extensions['voice_input_guard'].entries.clear()
         self.user=self.client(1)
 
