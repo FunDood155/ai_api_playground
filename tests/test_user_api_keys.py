@@ -261,7 +261,11 @@ class KeyRouteTests(TestCase):
 
 class AudioAcknowledgementRoutes(TestCase):
     @classmethod
-    def setUpClass(cls):cls.module=load_test_app()
+    def setUpClass(cls):
+        cls.module=load_test_app({'SUPABASE_PUBLISHABLE_KEY':'sb_publishable_test'})
+        # The voice route retains this synthetic Storage client when the test
+        # swaps the database object for its isolated ExchangeDatabase fixture.
+        cls.voice_storage=cls.module.supabase
     def setUp(self):
         from exchange_fixture import ExchangeDatabase
         from read_aloud import digest
