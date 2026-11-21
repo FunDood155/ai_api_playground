@@ -92,45 +92,59 @@ storage; ordinary inserted draft text follows existing draft persistence.
 
 ## Backend bounds and privacy
 
-`POST /audio/transcribe` requires session authentication and a valid
-`X-CSRF-Token` header. It accepts exactly one multipart `file` and one `mode`.
-It accepts no transcript input, arbitrary model, URL, conversation ID or context.
-The route has **no database/conversation lookup or write** and invokes no chat,
-completion, regeneration, export or analytics operation.
+Voice recordings are uploaded directly from the browser to the private
+`tarvx-voice-temp` Supabase Storage bucket using a short-lived signed upload
+URL. The browser receives only the project's publishable key and the signed
+URL; the server-only Supabase credential is never sent to the browser.
 
-Only the transcription route permits a request of 8 MiB plus 64 KiB multipart
-allowance, with at most two parts. File bytes are separately bounded at 8 MiB.
-Its upload stream uses BytesIO, bypassing Werkzeug's disk spooling for this
-route only. Other endpoints retain their existing 2 MiB request limit and stream
-behavior. Auth/CSRF rejection happens before multipart parsing. There is no
-recording on disk, Supabase, persistent cache or browser storage.
+`POST /audio/upload-url` requires session authentication, a valid
+`X-CSRF-Token`, a valid selected mode and a configured transcription provider.
+It creates a random per-user object path and a short-lived signed upload
+credential. The browser uploads the recording directly to Storage rather than
+sending binary audio through the Flask Function.
+
+`POST /audio/transcribe` accepts a small JSON request containing the recording
+identifier, mode and optional one-time fallback token. It requires the same
+session and CSRF checks, retrieves the object server-to-server, validates its
+container/MIME and 8 MiB bound, then transcribes it in memory. The route does
+not accept multipart audio, transcript text, arbitrary model IDs, URLs,
+conversation IDs or context. It does not perform a database/conversation
+lookup or write.
+
+The fixed urllib transport posts bounded multipart data to
+`https://api.groq.com/openai/v1/audio/transcriptions`, with
+`response_format=json`, server-only `GROQ_API_KEY`,
+`User-Agent: TARVX/1.0`, no redirects/retries, a 60-second socket timeout and
+256 KiB response cap. Only valid nonempty Unicode text within the composer
+limit is returned with the requested `model_used`. Extra provider JSON, raw
+errors, credentials, filenames, audio and transcripts are not logged or
+persisted.
+
+The signed recording is removed after transcription, including rejected or
+failed attempts. `POST /audio/discard` lets the browser request cleanup after
+cancellation. A fallback-eligible recording is retained only while its
+single-use acknowledgement is pending; it remains bound to the authenticated
+account, audio fingerprint, selected mode and credential revision. Cancellation
+does not claim to stop an already-started upstream upload or refund provider
+quota. A browser/network disappearance can leave an orphaned temporary object;
+periodic orphan cleanup remains an operational follow-up, not a configured
+scheduled job.
 
 Browser-supported WebM/Opus, Ogg, MP4 or WAV is chosen via MediaRecorder's type
 support API; unsupported browsers fail clearly. The server allowlists these
 containers/MIMEs, checks signatures and available container structure, rejects
 empty/truncated/unsupported inputs where detectable, and assigns a fixed honest
-`recording.<extension>` upstream filename. These checks are not a codec decoder
-or proof that a container contains speech. Compressed duration is not reliably
-validated server-side: the 60-second client cap is not a security guarantee
-against malicious recordings; server size and request guards remain enforced.
-No file picker, MP3 import, streaming or audio stitching is provided.
-
-The fixed urllib transport posts bounded multipart data to
-`https://api.groq.com/openai/v1/audio/transcriptions`, with `response_format=json`,
-server-only `GROQ_API_KEY`, `User-Agent: TARVX/1.0`, no redirects/retries,
-a 60-second socket timeout and 256 KiB response cap. Only valid nonempty Unicode
-text within the composer limit is returned with the requested `model_used`.
-Extra provider JSON, raw errors, credentials, filenames, audio and transcripts
-are not logged or persisted. Empty speech, permissions/model access, upload
-size/type, quota/rejection and unknown transport/response failures have safe
-messages. The browser never resends uncertain uploads.
+`recording.<extension>` upstream filename. These checks are not a codec
+decoder or proof that a container contains speech. Compressed duration is not
+reliably validated server-side: the 60-second client cap is not a security
+guarantee against malicious recordings; server size and request guards remain
+enforced. No file picker, MP3 import, streaming or audio stitching is provided.
 
 Responses are private/no-store, nosniff and same-origin. A **per-process** guard
-allows six upload attempts/minute/account, one active/account and four active
-globally, with bounded bookkeeping. It is not a distributed account limit or
-provider quota guarantee. No deployment or multi-process infrastructure changes
-are made. Canceling a browser request may leave its server guard busy until the
-bounded upstream operation finishes.
+allows six transcription attempts/minute/account, one active/account and four
+active globally, with bounded bookkeeping. It is not a distributed account
+limit or provider quota guarantee. Canceling a browser request may leave its
+server guard busy until the bounded upstream operation finishes.
 
 ## Local acceptance still required
 
