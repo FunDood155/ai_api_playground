@@ -11,9 +11,25 @@ class WorkspaceFixture:
     def __init__(self,db):
         self.db=db;self.role='service_role';self.private=True;self.schema=True
         self.projects={};self.members={};self.memories={};self.files={};self.grants={};self.objects={};self.lock=RLock();self.calls=[];self.storage_calls=[]
-        self.upload_failure=False;self.delete_failure=False;self.storage=self;self.expired=False
+        self.upload_failure=False;self.delete_failure=False;self.storage=self;self.expired=False;self.upload_tokens={};self.signed_downloads={}
     def get_bucket(self,name):return {'public':not self.private,'file_size_limit':MAX_FILE}
     def from_(self,name):return self
+    def create_signed_upload_url(self,key):
+        self.storage_calls.append(('signed_upload_url',key))
+        token=str(uuid4());self.upload_tokens[token]=key
+        return {'token':token}
+    def accept_signed_upload(self,token,raw):
+        key=self.upload_tokens[token]
+        self.storage_calls.append(('signed_upload',key))
+        self.objects[key]=raw
+    def create_signed_url(self,key,expires,options):
+        self.storage_calls.append(('signed_download_url',key,expires,deepcopy(options)))
+        url='https://storage.invalid/object/sign/tarvx-workspaces/'+key+'?token='+str(uuid4())
+        self.signed_downloads[url]=key
+        return {'signedURL':url}
+    def read_signed_download(self,url):
+        key=self.signed_downloads[url]
+        return self.objects[key]
     def upload(self,key,raw,options):
         self.storage_calls.append(('upload',key));assert options['upsert']=='false';assert key not in self.objects
         self.objects[key]=raw
