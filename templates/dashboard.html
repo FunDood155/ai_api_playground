@@ -424,7 +424,7 @@
         <div><h2>Profile & Preferences</h2></div>
     </div>
     {% if not profile_ready %}
-    <div class="notice error" role="alert">Profile editing requires the new SQL migration. Run <code>migrations/20261020_dashboard_profile.sql</code> in the Supabase SQL Editor, then refresh this page. Existing chat features are unaffected.</div>
+    <div class="notice error" role="alert">Profile editing requires the new SQL migration. Run <code>database/20261020_dashboard_profile.sql</code> in the Supabase SQL Editor, then refresh this page. Existing chat features are unaffected.</div>
     {% endif %}
     <section class="panel profile-account-panel" id="profile-account">
         <div class="profile-identity-head">

@@ -4,7 +4,7 @@ from copy import deepcopy
 from io import BytesIO
 import unittest
 from PIL import Image
-from dashboard_profile import process_avatar
+from backend.dashboard_profile import process_avatar
 import test_security as fixture
 
 

@@ -8,9 +8,9 @@ from unittest import TestCase
 from unittest.mock import Mock
 from uuid import uuid4
 
-from personalization import (safe_personalization, personalization_ready, validate_greetings,
+from backend.personalization import (safe_personalization, personalization_ready, validate_greetings,
                              validate_tone, tone_instruction)
-from dashboard_profile import profile_ready
+from backend.dashboard_profile import profile_ready
 from support import load_test_app
 from test_themes import Database
 import test_exchange_edits as exchanges
@@ -50,7 +50,7 @@ class PersonalizationValidationTests(TestCase):
 
     def test_migration_is_additive_and_not_runtime_executed(self):
         root = Path(__file__).resolve().parents[1]
-        sql = (root / "migrations/20261113174650_welcome_tones.sql").read_text()
+        sql = (root / "database/20261113174650_welcome_tones.sql").read_text()
         self.assertIn("ADD COLUMN IF NOT EXISTS welcome_messages", sql)
         self.assertIn("DEFAULT 'balanced'", sql)
         self.assertIn("jsonb_array_length", sql)

@@ -1,7 +1,7 @@
 <section class="panel" id="profile-personalization">
     <h3>Personalization</h3>
     {% if not personalization_ready %}
-    <p class="notice error" role="status">Welcome messages and tones need the personalization SQL migration. Apply <code>migrations/20261113174650_welcome_tones.sql</code>, then refresh. Your existing preferences remain available.</p>
+    <p class="notice error" role="status">Welcome messages and tones need the personalization SQL migration. Apply <code>database/20261113174650_welcome_tones.sql</code>, then refresh. Your existing preferences remain available.</p>
     {% endif %}
     <div id="personalization-controls" data-ready="{{ 'true' if personalization_ready else 'false' }}">
         <fieldset disabled>

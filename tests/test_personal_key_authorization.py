@@ -4,12 +4,12 @@ from types import SimpleNamespace as NS
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from google.genai.errors import APIError
-from groq_provider import GroqHTTPError
-from personal_key_authorization import authorize, AuthorizationError, AuthorizationLimiter, verified_response, PROMPT
-from user_api_keys import encrypt_key, encrypt_authorized_key, credential_envelope, KeySettingsError, master_cipher
+from backend.groq_provider import GroqHTTPError
+from backend.personal_key_authorization import authorize, AuthorizationError, AuthorizationLimiter, verified_response, PROMPT
+from backend.user_api_keys import encrypt_key, encrypt_authorized_key, credential_envelope, KeySettingsError, master_cipher
 from key_fixture import authorization_client
 from test_user_api_keys import service, mutate, KEY, MASTER
-from model_fallback import AUTO_BACKUP_ORDER, model_provider, friendly_model_error
+from backend.model_fallback import AUTO_BACKUP_ORDER, model_provider, friendly_model_error
 
 class AuthorizationTests(TestCase):
     def test_each_provider_uses_only_own_first_priority_model_and_synthetic_prompt(self):
@@ -121,7 +121,7 @@ class AuthorizationTests(TestCase):
         with limiter.claim(2):pass
 
     def test_gemini_structured_invalid_key_targets_personal_chat_only(self):
-        from model_fallback import run_model_fallback, ModelAttemptsFailed
+        from backend.model_fallback import run_model_fallback, ModelAttemptsFailed
         error=APIError(400,{'error':{'details':[{'@type':'type.googleapis.com/google.rpc.ErrorInfo','reason':'API_KEY_INVALID'}]}})
         model=next(m for m in AUTO_BACKUP_ORDER if model_provider(m)=='gemini')
         invoke=Mock(side_effect=error)
@@ -139,10 +139,10 @@ class AuthorizationTests(TestCase):
         from io import BytesIO
         import json
         from urllib.error import HTTPError
-        from provider_error_policy import http_error_flags
-        from groq_provider import GroqProvider
-        from openrouter_provider import OpenRouterProvider
-        from model_fallback import OPENROUTER_API_MODELS, GROQ_API_MODELS
+        from backend.provider_error_policy import http_error_flags
+        from backend.groq_provider import GroqProvider
+        from backend.openrouter_provider import OpenRouterProvider
+        from backend.model_fallback import OPENROUTER_API_MODELS, GROQ_API_MODELS
         for provider,adapter,mapping in [('groq',GroqProvider,GROQ_API_MODELS),('openrouter',OpenRouterProvider,OPENROUTER_API_MODELS)]:
             first=next(m for m in AUTO_BACKUP_ORDER if model_provider(m)==provider)
             for change in ({},{'refusal':'Denied'},{'function_call':{'name':'tool'}},{'tool_calls':[{'id':'tool'}]}):
@@ -150,7 +150,7 @@ class AuthorizationTests(TestCase):
                 response=Mock(status=200);response.read.return_value=json.dumps(dict(model=mapping[first],choices=[dict(finish_reason='stop',message=message)])).encode()
                 response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
                 opener=Mock();opener.open.return_value=response
-                with patch(provider+'_provider.build_opener',return_value=opener):
+                with patch(f'backend.{provider}_provider.build_opener',return_value=opener):
                     if change:
                         with self.assertRaises(AuthorizationError):authorize(provider,KEY,lambda *_:adapter(KEY))
                     else:self.assertEqual(authorize(provider,KEY,lambda *_:adapter(KEY)),first)
@@ -165,7 +165,7 @@ class AuthorizationTests(TestCase):
 
     def test_gemini_sdk_transport_caps_body_rejects_redirects_and_uses_submitted_key(self):
         import httpx,json
-        from personal_key_authorization import AuthorizationTransport, MAX_GEMINI_RESPONSE_BYTES, gemini_authorization_client
+        from backend.personal_key_authorization import AuthorizationTransport, MAX_GEMINI_RESPONSE_BYTES, gemini_authorization_client
         model=next(m for m in AUTO_BACKUP_ORDER if model_provider(m)=='gemini')
         valid=dict(modelVersion=model,candidates=[dict(finishReason='STOP',content=dict(role='model',parts=[dict(text='TARVX_OK')]))])
         for mode in ('valid','oversize','redirect','compressed','error'):
@@ -181,7 +181,7 @@ class AuthorizationTests(TestCase):
                 if mode=='error':return httpx.Response(401,json={'error':{'code':401,'message':'PRIVATE'}})
                 return httpx.Response(200,json=valid)
             transport=AuthorizationTransport(httpx.MockTransport(handler))
-            with patch('personal_key_authorization.AuthorizationTransport',return_value=transport):
+            with patch('backend.personal_key_authorization.AuthorizationTransport',return_value=transport):
                 if mode=='valid':self.assertEqual(authorize('gemini',KEY,lambda p,k:gemini_authorization_client(k)),model)
                 else:
                     with self.assertRaises(AuthorizationError):authorize('gemini',KEY,lambda p,k:gemini_authorization_client(k))

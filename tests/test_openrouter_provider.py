@@ -8,10 +8,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
-from openrouter_provider import OpenRouterProvider, OpenRouterHTTPError, OpenRouterUnknownOutcome, NoRedirects, DEFAULT_MODEL, ENDPOINT, MAX_RESPONSE_BYTES
-from model_fallback import (MODEL_CATALOG, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER,
+from backend.openrouter_provider import OpenRouterProvider, OpenRouterHTTPError, OpenRouterUnknownOutcome, NoRedirects, DEFAULT_MODEL, ENDPOINT, MAX_RESPONSE_BYTES
+from backend.model_fallback import (MODEL_CATALOG, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER,
     resolve_model_attempts, normalize_backup_models, run_model_fallback)
-from conversation_history import load_groq_history
+from backend.conversation_history import load_groq_history
 from support import load_test_app
 from test_authorization import IsolationDatabase
 from exchange_fixture import ExchangeDatabase
@@ -33,7 +33,7 @@ class OpenRouterAdapterTests(TestCase):
 
     def test_fixed_single_request_correct_roles_tone_no_reasoning_and_scalar_usage(self):
         opener=self.setup_transport(response_body())
-        with patch('openrouter_provider.build_opener',return_value=opener):
+        with patch('backend.openrouter_provider.build_opener',return_value=opener):
             result=OpenRouterProvider('offline-openrouter-test-key').generate([{'role':'user','content':'Past'},{'role':'assistant','content':'Reply'}],'Next','Friendly tone')
         self.assertEqual(opener.open.call_count,1)
         req=opener.open.call_args.args[0];data=json.loads(req.data)
@@ -56,7 +56,7 @@ class OpenRouterAdapterTests(TestCase):
         for internal,api in OPENROUTER_API_MODELS.items():
             with self.subTest(model=internal):
                 opener=self.setup_transport(dict(response_body(),model=api))
-                with patch('openrouter_provider.build_opener',return_value=opener) as factory:
+                with patch('backend.openrouter_provider.build_opener',return_value=opener) as factory:
                     result=OpenRouterProvider('offline-openrouter-test-key').chat([], 'Tone',model_id=internal).send_message('Prompt')
                 self.assertEqual(opener.open.call_count,1);self.assertIsInstance(factory.call_args.args[0],NoRedirects)
                 req=opener.open.call_args.args[0];body=json.loads(req.data)
@@ -75,7 +75,7 @@ class OpenRouterAdapterTests(TestCase):
 
     def test_unsupported_model_never_constructs_transport(self):
         for model in ['openai/gpt-oss-120b','openrouter:other','openrouter/free','openrouter:baidu/ernie-5.5-flash-preview','baidu/ernie-5.5-flash-preview:free','openrouter:qwen/qwen3-32b',None,[],{},'gemini-3.6-flash']:
-            with patch('openrouter_provider.build_opener') as transport:
+            with patch('backend.openrouter_provider.build_opener') as transport:
                 with self.assertRaises(ValueError):OpenRouterProvider('offline').generate([],'Prompt',model_id=model)
                 with self.assertRaises(ValueError):OpenRouterProvider('offline').chat([],model_id=model)
                 transport.assert_not_called()
@@ -86,7 +86,7 @@ class OpenRouterAdapterTests(TestCase):
                                      ('<THINK>PRIVATE',api),('PRIVATE</think>Answer',api)]:
                 data=response_body();data['model']=returned;data['choices'][0]['message']['content']=content
                 opener=self.setup_transport(data)
-                with patch('openrouter_provider.build_opener',return_value=opener):
+                with patch('backend.openrouter_provider.build_opener',return_value=opener):
                     with self.assertRaises(OpenRouterUnknownOutcome):OpenRouterProvider('offline').generate([],'Prompt',model_id=internal)
                 self.assertEqual(opener.open.call_count,1)
         self.assertEqual(run_model_fallback(list(OPENROUTER_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(OPENROUTER_API_MODELS)))
@@ -96,7 +96,7 @@ class OpenRouterAdapterTests(TestCase):
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in OPENROUTER_API_MODELS if mid!=internal]),[internal]+[mid for mid in OPENROUTER_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
-        with patch('openrouter_provider.build_opener') as transport:
+        with patch('backend.openrouter_provider.build_opener') as transport:
             provider=OpenRouterProvider(None);self.assertFalse(provider.configured)
             with self.assertRaises(ValueError):provider.generate([],'hello')
             transport.assert_not_called()
@@ -104,21 +104,21 @@ class OpenRouterAdapterTests(TestCase):
     def test_http_failures_are_one_attempt_and_never_echo_payloads(self):
         for code in [400,401,402,403,404,422,429,500,502,503,504,599]:
             opener=Mock();opener.open.side_effect=HTTPError(ENDPOINT,code,'PRIVATE KEY OR BODY',{},io.BytesIO(b'SECRET'))
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 with self.assertRaises(OpenRouterHTTPError) as caught:OpenRouterProvider('offline-test').generate([],'hello')
             self.assertEqual(caught.exception.code,code);self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
 
     def test_transport_parse_and_unexpected_model_or_role_are_unknown_not_replayed(self):
         for failure in [TimeoutError('PRIVATE'),URLError('PRIVATE'),HTTPError(ENDPOINT,307,'PRIVATE',{},io.BytesIO())]:
             opener=Mock();opener.open.side_effect=failure
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 with self.assertRaises(OpenRouterUnknownOutcome) as caught:OpenRouterProvider('offline-test').generate([],'hello')
             self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
         cases=[{},[],dict(response_body(),model='other-model'),dict(response_body(),choices=[]),
                dict(response_body(),choices=[{'message':{'role':'user','content':'bad'},'finish_reason':'stop'}])]
         for data in cases:
             opener=self.setup_transport(data)
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 with self.assertRaises(OpenRouterUnknownOutcome):OpenRouterProvider('offline-test').generate([],'hello')
             self.assertEqual(opener.open.call_count,1)
 
@@ -126,7 +126,7 @@ class OpenRouterAdapterTests(TestCase):
         data=response_body();data['choices'][0]['message'].update(content='Tool output',tool_calls=[{'arguments':'PRIVATE'}])
         data['usage']={'prompt_tokens':True,'completion_tokens':-1,'total_tokens':'99'}
         opener=self.setup_transport(data)
-        with patch('openrouter_provider.build_opener',return_value=opener):result=OpenRouterProvider('offline-test').generate([],'hello')
+        with patch('backend.openrouter_provider.build_opener',return_value=opener):result=OpenRouterProvider('offline-test').generate([],'hello')
         self.assertEqual(result.text,'');self.assertEqual(vars(result.usage_metadata),{})
         self.assertFalse(hasattr(result,'reasoning'));self.assertFalse(hasattr(result,'tool_calls'))
 
@@ -287,7 +287,7 @@ class OpenRouterRoutes(TestCase):
                 self.db.records['messages']=[]
                 data=response_body();data['model']=returned;data['choices'][0]['message']['content']=content
                 opener=OpenRouterAdapterTests().setup_transport(data)
-                with patch('openrouter_provider.build_opener',return_value=opener):
+                with patch('backend.openrouter_provider.build_opener',return_value=opener):
                     result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Hello'))
                 self.assertEqual(result.json['outcome'],'unknown');self.assertFalse(result.json['retry_allowed'])
                 self.assertNotIn('PRIVATE',str(result.json));self.assertEqual(opener.open.call_count,1)
@@ -301,7 +301,7 @@ class OpenRouterRoutes(TestCase):
             self.assertEqual(self.select_model(internal).status_code,200)
             for turn in range(2):
                 opener=OpenRouterAdapterTests().setup_transport(dict(response_body(),model=api))
-                with patch('openrouter_provider.build_opener',return_value=opener):
+                with patch('backend.openrouter_provider.build_opener',return_value=opener):
                     result=self.post(data=dict(conversation_id='1',model_id=internal,prompt='Next '+api,confirmed_models=[internal,'gemini-3.8-flash','gemini-3.5-flash-lite']))
                 self.assertEqual(result.status_code,200,result.json);self.assertEqual(opener.open.call_count,1)
                 body=json.loads(opener.open.call_args.args[0].data);self.assertEqual(body['model'],api)
@@ -331,7 +331,7 @@ class OpenRouterRoutes(TestCase):
         for internal,api in OPENROUTER_API_MODELS.items():
             opener=OpenRouterAdapterTests().setup_transport(dict(response_body(),model=api))
             self.db.records['users'][0].update(response_tone='friendly',welcome_messages=[])
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 response=self.post(data=dict(conversation_id='',model_id=internal,prompt='Fresh prompt',fallback_mode='off',model='paid/override',provider='other'))
             self.assertEqual(response.status_code,200,response.json)
             self.assertEqual(opener.open.call_count,1)
@@ -347,7 +347,7 @@ class OpenRouterRoutes(TestCase):
 
     def test_paid_raw_router_and_forged_models_or_backups_cannot_create_request(self):
         before=deepcopy(self.db.records)
-        with patch('openrouter_provider.build_opener') as transport:
+        with patch('backend.openrouter_provider.build_opener') as transport:
             for internal,api in OPENROUTER_API_MODELS.items():
                 for model in (api,api.removesuffix(':free'),'openrouter:'+api.removesuffix(':free'),'openrouter/free','openrouter:unknown:free'):
                     self.assertEqual(self.post(data=dict(conversation_id='',model_id=model,prompt='Test',fallback_mode='off')).status_code,409)
@@ -355,7 +355,7 @@ class OpenRouterRoutes(TestCase):
                 self.assertEqual(self.post(data=dict(conversation_id='',model_id=internal,prompt='Test',fallback_mode='off',backup_models=DEFAULT_GEMINI_MODEL)).status_code,409)
             transport.assert_not_called()
         self.assertEqual(self.db.records,before)
-        from model_fallback import GROQ_MODEL
+        from backend.model_fallback import GROQ_MODEL
         invoked=Mock()
         for models in ([DEFAULT_MODEL,DEFAULT_MODEL],['unknown',GROQ_MODEL],list(OPENROUTER_API_MODELS)+[GROQ_MODEL]):
             with self.assertRaises(ValueError):run_model_fallback(models,invoked)
@@ -377,12 +377,12 @@ class OpenRouterEnvelopeTests(TestCase):
         for internal,api in OPENROUTER_API_MODELS.items():
             for returned in (api,api.removesuffix(':free')):
                 opener=self.setup_transport(dict(response_body(),model=returned))
-                with patch('openrouter_provider.build_opener',return_value=opener):
+                with patch('backend.openrouter_provider.build_opener',return_value=opener):
                     result=OpenRouterProvider('offline').generate([],'Prompt',model_id=internal)
                 self.assertEqual(result.text,'Safe final text');self.assertEqual(result.model_version,returned)
             for returned in ('other/'+api.split('/')[-1],api+':nitro',api.upper(),'openrouter/free'):
                 opener=self.setup_transport(dict(response_body(),model=returned))
-                with patch('openrouter_provider.build_opener',return_value=opener):
+                with patch('backend.openrouter_provider.build_opener',return_value=opener):
                     with self.assertRaises(OpenRouterUnknownOutcome):OpenRouterProvider('offline').generate([],'Prompt',model_id=internal)
                 self.assertEqual(opener.open.call_count,1)
 
@@ -390,7 +390,7 @@ class OpenRouterEnvelopeTests(TestCase):
         for raw in (b'x'*(MAX_RESPONSE_BYTES+1),b'{invalid',b'null',b'[]',b'{"error":{"code":429,"message":"PRIVATE"}}'):
             opener=self.setup_transport(response_body());reply=opener.open.return_value
             reply.read.return_value=raw
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 with self.assertRaises(OpenRouterUnknownOutcome) as caught:OpenRouterProvider('offline').generate([],'Prompt')
             self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
             reply.read.assert_called_once_with(MAX_RESPONSE_BYTES+1)
@@ -404,7 +404,7 @@ class OpenRouterEnvelopeTests(TestCase):
             ('stop',{'content':'\x00PRIVATE'},True),('stop',{'content':'<think>PRIVATE</think>'},True)]:
             data=response_body();data['choices']=[{'finish_reason':finish,'message':{'role':'assistant',**message}}]
             opener=self.setup_transport(data)
-            with patch('openrouter_provider.build_opener',return_value=opener):
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):
                 if unknown:
                     with self.assertRaises(OpenRouterUnknownOutcome):OpenRouterProvider('offline').generate([],'Prompt')
                 else:
@@ -417,6 +417,6 @@ class OpenRouterEnvelopeTests(TestCase):
         for usage in (None,[],{'prompt_tokens':True,'completion_tokens':-1,'total_tokens':'12'},
                       {'prompt_tokens':2,'completion_tokens':3.5,'total_tokens':{'nested':99}}):
             opener=self.setup_transport(dict(response_body(),usage=usage))
-            with patch('openrouter_provider.build_opener',return_value=opener):result=OpenRouterProvider('offline').generate([],'Prompt')
+            with patch('backend.openrouter_provider.build_opener',return_value=opener):result=OpenRouterProvider('offline').generate([],'Prompt')
             self.assertEqual(vars(result.usage_metadata),{'prompt_token_count':2} if isinstance(usage,dict) and usage.get('prompt_tokens')==2 else {})
 

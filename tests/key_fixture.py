@@ -54,8 +54,8 @@ class KeyDatabase:
 def authorization_client(provider, key):
     """Synthetic complete confirmation; never reads real credentials or network."""
     from unittest.mock import Mock
-    from model_fallback import GROQ_API_MODELS, OPENROUTER_API_MODELS
-    from personal_key_authorization import CONFIRMATION
+    from backend.model_fallback import GROQ_API_MODELS, OPENROUTER_API_MODELS
+    from backend.personal_key_authorization import CONFIRMATION
     client=Mock(configured=True)
     def response(model):
         return SimpleNamespace(text=CONFIRMATION, model_version=GROQ_API_MODELS.get(model,OPENROUTER_API_MODELS.get(model,model)),

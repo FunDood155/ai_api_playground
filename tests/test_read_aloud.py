@@ -12,9 +12,9 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from groq_speech import GroqSpeech, SpeechError, ENDPOINT, MODEL, MAX_AUDIO_BYTES, valid_wav, normalize_wav
-from groq_provider import NoRedirects
-from read_aloud import speech_chunks, digest, PlaybackPlans
+from backend.groq_speech import GroqSpeech, SpeechError, ENDPOINT, MODEL, MAX_AUDIO_BYTES, valid_wav, normalize_wav
+from backend.groq_provider import NoRedirects
+from backend.read_aloud import speech_chunks, digest, PlaybackPlans
 from support import load_test_app
 from exchange_fixture import ExchangeDatabase
 
@@ -53,7 +53,7 @@ def transport(data=None, mime='audio/wav', status=200):
 class SpeechTransportTests(TestCase):
     def test_one_fixed_request_headers_and_valid_pcm_wav(self):
         opener=transport()
-        with patch('groq_speech.build_opener',return_value=opener) as factory:
+        with patch('backend.groq_speech.build_opener',return_value=opener) as factory:
             self.assertEqual(GroqSpeech('synthetic-speech-only').generate('Hello.'),wav_bytes())
         self.assertIsInstance(factory.call_args.args[0],NoRedirects)
         self.assertEqual(opener.open.call_count,1);req=opener.open.call_args.args[0]
@@ -64,7 +64,7 @@ class SpeechTransportTests(TestCase):
         self.assertEqual(opener.open.return_value.read.call_args.args,(MAX_AUDIO_BYTES+1,))
 
     def test_missing_key_and_bad_input_never_send(self):
-        with patch('groq_speech.build_opener') as outbound:
+        with patch('backend.groq_speech.build_opener') as outbound:
             with self.assertRaises(SpeechError):GroqSpeech(None).generate('Hello')
             for text in ('', ' '*20, 'a'*201, None):
                 with self.assertRaises(SpeechError):GroqSpeech('synthetic').generate(text)
@@ -73,7 +73,7 @@ class SpeechTransportTests(TestCase):
     def test_provider_rejections_are_safe_single_attempts(self):
         for code in (400,401,403,404,422,429,500,502,503,504,302,307):
             opener=Mock();opener.open.side_effect=HTTPError(ENDPOINT,code,'PRIVATE KEY AND BODY',{},io.BytesIO(b'PRIVATE'))
-            with patch('groq_speech.build_opener',return_value=opener):
+            with patch('backend.groq_speech.build_opener',return_value=opener):
                 with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
             self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
             self.assertEqual(caught.exception.outcome,'unknown' if code in (504,302,307) else 'rejected')
@@ -81,12 +81,12 @@ class SpeechTransportTests(TestCase):
     def test_ambiguous_transports_and_invalid_audio_never_retry(self):
         for error in (TimeoutError('PRIVATE'),URLError('PRIVATE')):
             opener=Mock();opener.open.side_effect=error
-            with patch('groq_speech.build_opener',return_value=opener):
+            with patch('backend.groq_speech.build_opener',return_value=opener):
                 with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertNotIn('PRIVATE',str(caught.exception));self.assertEqual(opener.open.call_count,1)
         for data,mime,status in [(b'not audio','audio/wav',200),(wav_bytes(),'text/html',200),(b'x'*(MAX_AUDIO_BYTES+1),'audio/wav',200),(wav_bytes()[:-2],'audio/wav',200),(wav_bytes(),'audio/wav',201)]:
             opener=transport(data,mime,status)
-            with patch('groq_speech.build_opener',return_value=opener):
+            with patch('backend.groq_speech.build_opener',return_value=opener):
                 with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
         self.assertFalse(valid_wav(b'RIFF'+b'\0'*100))
@@ -128,7 +128,7 @@ class WavCompatibilityTests(TestCase):
 
     def test_mocked_200_returns_normalized_wav_in_one_unchanged_request(self):
         opener=transport(synthetic_wav(unknown=True,before=riff_chunk(b'JUNK',b'abc')))
-        with patch('groq_speech.build_opener',return_value=opener) as factory:
+        with patch('backend.groq_speech.build_opener',return_value=opener) as factory:
             audio=GroqSpeech('synthetic-speech-only').generate('Hello.')
         self.assertEqual(audio,synthetic_wav(before=riff_chunk(b'JUNK',b'abc')))
         self.assertEqual(opener.open.call_count,1);self.assertIsInstance(factory.call_args.args[0],NoRedirects)
@@ -160,7 +160,7 @@ class WavCompatibilityTests(TestCase):
             self.assertFalse(valid_wav(data))
             with self.assertRaises(ValueError):normalize_wav(data)
             opener=transport(data)
-            with patch('groq_speech.build_opener',return_value=opener):
+            with patch('backend.groq_speech.build_opener',return_value=opener):
                 with self.assertRaises(SpeechError) as caught:GroqSpeech('synthetic').generate('Hello')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
 

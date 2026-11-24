@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 import test_security as fixture
-from model_fallback import ModelAttemptsFailed
+from backend.model_fallback import ModelAttemptsFailed
 
 class ReliabilityTests(unittest.TestCase):
     setUpClass=classmethod(fixture.SecurityRouteTests.setUpClass.__func__)

@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 import unittest
 from unittest.mock import patch
 
-from dashboard_activity import activity_months
-from dashboard_metrics import build_dashboard, window_from_args
+from backend.dashboard_activity import activity_months
+from backend.dashboard_metrics import build_dashboard, window_from_args
 from test_themes import Database, load_test_app
 
 
@@ -216,7 +216,7 @@ class ActivityPageTests(unittest.TestCase):
 
 class ActivityDateDisplayTests(unittest.TestCase):
     def test_utc_days_and_iso_week_boundaries(self):
-        from dashboard_metrics import activity_date
+        from backend.dashboard_metrics import activity_date
         for raw, label in [
             ("2026-10-15", "Thu, 15 Oct 2026"),
             ("2026-W42", "12–18 Oct 2026"),

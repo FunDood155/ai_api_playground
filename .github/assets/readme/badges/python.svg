@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="28" viewBox="0 0 112 28">
+  <rect x=".5" y=".5" width="111" height="27" rx="6.5" fill="#142a40" stroke="#a7d4ff" stroke-opacity=".48"/>
+  <circle cx="12" cy="14" r="3" fill="#a7d4ff"/>
+  <text x="22" y="18" fill="#a7d4ff" font-family="sans-serif" font-size="11" font-weight="600">Python 3.12</text>
+</svg>

@@ -4,7 +4,7 @@ from datetime import datetime,timezone
 from threading import RLock
 from types import SimpleNamespace
 from uuid import uuid4
-from workspace_extract import MAX_FILE
+from backend.workspace_extract import MAX_FILE
 
 
 class WorkspaceFixture:

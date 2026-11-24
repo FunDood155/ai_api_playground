@@ -344,7 +344,7 @@ class ExchangeEditTests(TestCase):
 
     def test_hidden_edit_children_are_excluded_and_rejected(self):
         from copy import deepcopy
-        from response_regeneration import exchange_rows, version_rows
+        from backend.response_regeneration import exchange_rows, version_rows
         pid, aid=self.send("base")
         rid=str(uuid4())
         self.assertEqual(self.edit(pid,"hidden edit",rid=rid).status_code,200)
@@ -420,7 +420,7 @@ class ExchangeEditTests(TestCase):
 
     def test_new_delete_migration_keeps_signature_scope_and_transaction_guards(self):
         from pathlib import Path
-        sql=(Path(__file__).resolve().parents[1]/'migrations/20261113_delete_empty_conversation_after_exchange.sql').read_text()
+        sql=(Path(__file__).resolve().parents[1]/'database/20261113_delete_empty_conversation_after_exchange.sql').read_text()
         self.assertIn('CREATE OR REPLACE FUNCTION public.tarvx_regen_delete_exchange(uid bigint,cid bigint,pid bigint) RETURNS jsonb',sql)
         self.assertIn("current_setting('transaction_isolation') <> 'read committed'",sql)
         self.assertLess(sql.index("PERFORM public.tarvx_regen_lock('chat',cid)"),sql.index('FOR UPDATE'))

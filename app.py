@@ -2,50 +2,50 @@ import os
 import json
 import csv
 import secrets
-import new_chat_recovery
-from chat_recovery_readiness import install_chat_recovery_readiness
-from workspace_service import WorkspaceService, WorkspaceError
-from workspace_routes import install_workspaces
-from global_routing import GlobalRouting, RoutingError, install_global_routing
-from groq_provider import GroqProvider
-from openrouter_provider import OpenRouterProvider
-from groq_speech import GroqSpeech
-from read_aloud import install_read_aloud
-from groq_transcription import GroqTranscription
-from voice_input import VOICE_MODE_COLUMN, install_voice_input, valid_voice_mode, voice_preference
-from feedback_support import install_support_routes
-from walkthrough import install_walkthrough_routes, tour_preferences
-from prompt_assistance import install_prompt_assistance_routes
-from prompt_automation import install_prompt_automation_routes, transient_repeat_failure
-from personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
+from backend import new_chat_recovery
+from backend.chat_recovery_readiness import install_chat_recovery_readiness
+from backend.workspace_service import WorkspaceService, WorkspaceError
+from backend.workspace_routes import install_workspaces
+from backend.global_routing import GlobalRouting, RoutingError, install_global_routing
+from backend.groq_provider import GroqProvider
+from backend.openrouter_provider import OpenRouterProvider
+from backend.groq_speech import GroqSpeech
+from backend.read_aloud import install_read_aloud
+from backend.groq_transcription import GroqTranscription
+from backend.voice_input import VOICE_MODE_COLUMN, install_voice_input, valid_voice_mode, voice_preference
+from backend.feedback_support import install_support_routes
+from backend.walkthrough import install_walkthrough_routes, tour_preferences
+from backend.prompt_assistance import install_prompt_assistance_routes
+from backend.prompt_automation import install_prompt_automation_routes, transient_repeat_failure
+from backend.personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
-from security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
-from dashboard_metrics import activity_date, load_user_history, window_from_args, build_dashboard
-from dashboard_activity import activity_months
-from admin_dashboard import authorized_account, load_admin
-from conversation_export import (
+from backend.security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
+from backend.dashboard_metrics import activity_date, load_user_history, window_from_args, build_dashboard
+from backend.dashboard_activity import activity_months
+from backend.admin_dashboard import authorized_account, load_admin
+from backend.conversation_export import (
     build_dated_export_groups, build_export_filename, build_export_groups,
     filter_duplicate_failed_messages, filter_successful_messages,
     build_export_payload, build_export_previews, format_export_transcript,
     InvalidExportSelection, load_export_messages, parse_date_range, select_export_groups,
 )
-from conversation_history import load_chat_page_history, load_provider_history, load_groq_history
-from response_regeneration import (
+from backend.conversation_history import load_chat_page_history, load_provider_history, load_groq_history
+from backend.response_regeneration import (
     effective_query, exchange_rows, expand_complete_history, install_regeneration_routes, read_versions,
     regeneration_usage, selected_exchange, version_rows,
 )
-from conversation_titles import (
+from backend.conversation_titles import (
     fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, TitleAttempts, TITLE_LOG,
 )
-from dashboard_profile import (
+from backend.dashboard_profile import (
     PRESET_AVATARS, get_account, profile_ready, safe_preferences,
     validate_preferences, avatar_updates, profile_save_message, THEMES, DEFAULT_APPEARANCE, validate_appearance,
 )
 from datetime import datetime
 from io import BytesIO
-from pdf_export import create_conversation_pdf
-from model_fallback import (
+from backend.pdf_export import create_conversation_pdf
+from backend.model_fallback import (
     DEFAULT_GEMINI_MODEL, MODEL_CATALOG, AUTO_BACKUP_ORDER, FALLBACK_MODES, model_provider,
     normalize_backup_models, resolve_model_attempts as catalog_model_attempts,
     run_model_fallback, ModelAttemptsFailed,
@@ -170,7 +170,7 @@ def unknown_chat_outcome(conversation_id, title, is_new):
     }), 503
 
 
-from user_api_keys import UserKeyService, KeySettingsError, install_user_keys, consent_prompt
+from backend.user_api_keys import UserKeyService, KeySettingsError, install_user_keys, consent_prompt
 
 key_service = UserKeyService(lambda: supabase,
     lambda: {'gemini': client, 'groq': groq_client, 'openrouter': openrouter_client},
@@ -414,7 +414,7 @@ def home():
         if grant_id:
             try:
                 workspace_service.require_ready()
-                from workspace_service import opaque
+                from backend.workspace_service import opaque
                 consumed_grant = workspace_service.rpc(session["user_id"], "grant_consume", id=opaque(grant_id))
             except WorkspaceError as error:
                 return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
@@ -1652,7 +1652,7 @@ install_workspaces(app, lambda: workspace_service, lambda: supabase, lambda cid:
 if __name__ == "__main__":
     if app.config["APP_ENV"] == "production":
         raise RuntimeError("Use a production WSGI server; the development server is disabled in production.")
-    from terminal_logging import SafeDevelopmentRequestHandler, setup_development_logging
+    from backend.terminal_logging import SafeDevelopmentRequestHandler, setup_development_logging
     # Initialize Supabase's lazy service transport before accepting worker threads.
     # Authentication remains Flask-session based; never mutate shared SDK auth.
     _ = supabase.postgrest

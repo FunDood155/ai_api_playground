@@ -5,7 +5,7 @@ No credentials are loaded; SDK clients are replaced before importing app.py.
 from types import SimpleNamespace
 import unittest
 
-from dashboard_profile import APPEARANCES, safe_preferences, validate_appearance
+from backend.dashboard_profile import APPEARANCES, safe_preferences, validate_appearance
 
 from support import load_test_app
 

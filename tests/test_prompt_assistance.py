@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from prompt_assistance import REWRITE_INSTRUCTION
+from backend.prompt_assistance import REWRITE_INSTRUCTION
 from support import load_test_app
 from test_security import SecurityDatabase
 
@@ -124,7 +124,7 @@ class PromptAssistanceTests(TestCase):
         self.unchanged()
 
     def test_six_entry_chat_plan_still_uses_one_independent_auxiliary_call(self):
-        from model_fallback import AUTO_BACKUP_ORDER
+        from backend.model_fallback import AUTO_BACKUP_ORDER
         from unittest.mock import patch
         body=self.body();body.update(fallback_mode='custom',backup_models=list(AUTO_BACKUP_ORDER[:5]))
         with patch.object(self.module.key_service,'app_available',return_value=True),patch.object(self.module.groq_client,'generate',return_value=SimpleNamespace(text='One improved draft')) as outgoing:

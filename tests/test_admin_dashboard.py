@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from admin_dashboard import (authorized_account, load_admin, activity_rows,
+from backend.admin_dashboard import (authorized_account, load_admin, activity_rows,
                              read_metadata, safe_diagnostics, page_number)
 from support import load_test_app
 
@@ -274,7 +274,7 @@ class AdminDataTests(unittest.TestCase):
             result = original(query)
             if query.start: result.count += 1
             return result
-        with patch('admin_dashboard.FETCH_SIZE', 2), patch.object(AdminQuery, 'execute', changed):
+        with patch('backend.admin_dashboard.FETCH_SIZE', 2), patch.object(AdminQuery, 'execute', changed):
             self.assertEqual(self.load(), {'available': False})
     def test_multi_page_metadata_read_no_n_plus_one(self):
         self.db.records['users'] = [dict(id=i, username=str(i)) for i in range(1001)]

@@ -291,7 +291,7 @@
                 ? "Your session expired. Log in again to save tour progress. You can close this tour."
                 : config.tour.ready
                 ? "Tour progress could not be confirmed. You can continue chatting and reopen the tour from Help & About."
-                : "Tour progress is unavailable until migrations/20261113180926_first_time_walkthrough.sql is applied. You can still explore and keep using chat.";
+                : "Tour progress is unavailable until database/20261113180926_first_time_walkthrough.sql is applied. You can still explore and keep using chat.";
             return false;
         } finally {
             working = false;

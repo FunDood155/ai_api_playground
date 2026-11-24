@@ -21,7 +21,7 @@ class BrowserQuery(SearchQuery):
         if self.name == "users" and getattr(self.db, "tour_migrated", False):
             values = {"tour_status": "pending", **values}
         if self.name == "conversations" and getattr(self.db, "tools_migrated", False):
-            from prompt_automation import default_tools
+            from backend.prompt_automation import default_tools
             values = {"prompt_tools": default_tools(), **values}
         if self.name == "conversations":
             values = {"is_pinned": False, "is_archived": False, **values}
@@ -77,7 +77,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
         db.records["messages"][1]["reply_to_message_id"] = 1
     if automation:
-        from prompt_automation import default_tools
+        from backend.prompt_automation import default_tools
         db.tools_migrated = True
         db.records['tarvx_global_prompt_tools'] = []
         for row in db.records['conversations']:
@@ -178,7 +178,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         from copy import deepcopy
         from threading import Event
         from test_read_aloud import wav_bytes
-        from groq_speech import SpeechError
+        from backend.groq_speech import SpeechError
         speech_calls=[];speech_release=Event();speech_release.set();speech_waiting=Event()
         speech_mode='reset'
         initial_messages=deepcopy(db.records['messages'])
@@ -212,7 +212,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
 
     if voice:
         from threading import Event
-        from groq_transcription import TranscriptionError, MODELS
+        from backend.groq_transcription import TranscriptionError, MODELS
         voice_calls=[];voice_release=Event();voice_release.set();voice_waiting=Event()
         voice_mode='reset'
         from copy import deepcopy
@@ -305,14 +305,14 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     chat.send_message.return_value = SimpleNamespace(text='Synthetic **browser reply**',model_version='offline',usage_metadata=None)
     module.client.chats.create.return_value = chat
     def generate_content(**kwargs):
-        from prompt_assistance import REWRITE_INSTRUCTION
+        from backend.prompt_assistance import REWRITE_INSTRUCTION
         if getattr(kwargs.get('config'), 'system_instruction', None) == REWRITE_INSTRUCTION:
             return SimpleNamespace(text='Explain clearly, preserving the original requirements: ' + kwargs['contents'])
         return SimpleNamespace(text='Synthetic Browser Chat Title')
     module.client.models.generate_content.side_effect = generate_content
     if mixed:
         from flask import request, jsonify
-        from model_fallback import MODEL_CATALOG
+        from backend.model_fallback import MODEL_CATALOG
         from copy import deepcopy
         calls, failures = [], {}
         initial_messages = deepcopy(db.records['messages'])
@@ -336,14 +336,14 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('reset'):
                 calls.clear();failures.clear();db.records['messages']=deepcopy(initial_messages)
                 db.records['conversations']=[dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
-                from prompt_automation import default_tools
+                from backend.prompt_automation import default_tools
                 db.records['conversations'][0]['prompt_tools']=default_tools()
                 db.records['users'][0].update(default_model_id='gemini-3.6-flash',default_fallback_mode='off',default_fallback_models=[],default_fallback_max_attempts=3,model_routing_revision=db.records['users'][0]['model_routing_revision']+1)
             if 'failures' in data:failures.update(data['failures'])
             if data.get('clear_calls'):calls.clear()
             return jsonify(calls=calls,models=list(MODEL_CATALOG))
     if workspaces:
-        from workspace_service import WorkspaceService
+        from backend.workspace_service import WorkspaceService
         from workspace_fixture import WorkspaceFixture
         from copy import deepcopy
         fixture=WorkspaceFixture(db)
@@ -375,9 +375,9 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if api_keys:
         import base64
         from key_fixture import KeyDatabase, authorization_client
-        from personal_key_authorization import PROMPT, AuthorizationLimiter
-        from groq_provider import GroqHTTPError
-        from user_api_keys import encrypt_key
+        from backend.personal_key_authorization import PROMPT, AuthorizationLimiter
+        from backend.groq_provider import GroqHTTPError
+        from backend.user_api_keys import encrypt_key
         keys=KeyDatabase()
         module.key_service.database=lambda:keys
         module.key_service.environment={'TARVX_API_KEY_MASTER_KEY':base64.urlsafe_b64encode(b'test'*8).decode(),'TARVX_API_KEYS_ACTIVATED':'1'}

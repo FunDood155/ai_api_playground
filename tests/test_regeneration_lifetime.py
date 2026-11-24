@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
-from regeneration_lifetime import RegenerationLifetime, OperationStopped
+from backend.regeneration_lifetime import RegenerationLifetime, OperationStopped
 from regeneration_fixture import RegenerationDatabase
 from support import load_test_app
 import test_response_regeneration as legacy
@@ -295,7 +295,7 @@ class LifetimeSqlReviewTests(TestCase):
         with self.assertRaises(ValueError): postgres_race_cases('production',1,2)
 
     def test_unapplied_migration_contains_owner_fences_legacy_gate_and_restricted_permissions(self):
-        files=list((Path(__file__).parents[1]/'migrations').glob('*_regeneration_operation_lifetime_safety.sql'))
+        files=list((Path(__file__).parents[1]/'database').glob('*_regeneration_operation_lifetime_safety.sql'))
         self.assertEqual(len(files),1);sql=files[0].read_text()
         for token in ('ENABLE ROW LEVEL SECURITY','SECURITY INVOKER','FROM PUBLIC,anon,authenticated',
                       "tarvx_regen_lock('user',uid)","tarvx_regen_lock('chat',cid)",

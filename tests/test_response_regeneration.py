@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 from uuid import uuid4
 
+from backend.model_fallback import AUTO_BACKUP_ORDER
 from regeneration_fixture import RegenerationDatabase
 from support import load_test_app, routing_fields
 from test_authorization import IsolationDatabase
@@ -279,7 +280,7 @@ class MultiProviderRegenerationTests(TestCase):
             dict(id=21,conversation_id=1,role='ai',status=None,content='Original answer',reply_to_message_id=20),
             dict(id=30,conversation_id=3,role='user',status='completed',content='FOREIGN'),
             dict(id=31,conversation_id=3,role='ai',status=None,content='SECRET',reply_to_message_id=30)]
-        self.models = list(__import__('model_fallback').AUTO_BACKUP_ORDER)
+        self.models = list(AUTO_BACKUP_ORDER)
 
     def configure(self, order=None, mode='custom', cap=3):
         order=order or self.models[:cap]
@@ -330,7 +331,7 @@ class MultiProviderRegenerationTests(TestCase):
 
     def test_custom_all_provider_orders_and_success_at_every_position(self):
         from itertools import permutations
-        from model_fallback import model_provider
+        from backend.model_fallback import model_provider
         representatives=[next(m for m in self.models if model_provider(m)==p) for p in ('gemini','groq','openrouter')]
         for editing in (False,True):
             for order in permutations(representatives):
@@ -424,14 +425,14 @@ class MultiProviderRegenerationTests(TestCase):
         self.assertEqual(self.db.records['messages'][3]['content'],'Original answer')
 
     def test_history_cutoff_paging_effective_edits_and_future_rows(self):
-        from conversation_history import load_groq_history,load_provider_history
+        from backend.conversation_history import load_groq_history,load_provider_history
         from unittest.mock import patch
         self.configure([self.models[0]],mode='off')
         # Target is the second exchange; completed later rows must never enter its context.
         self.db.records['messages'] += [
             dict(id=40,conversation_id=1,role='user',status='completed',content='FUTURE'),
             dict(id=41,conversation_id=1,role='ai',status=None,content='LATER ANSWER',reply_to_message_id=40)]
-        with patch('conversation_history.PAGE_SIZE',1):
+        with patch('backend.conversation_history.PAGE_SIZE',1):
             actual=load_groq_history(self.db,1,1,before_id=20)
             self.assertEqual(actual,[{'role':'user','content':'Earlier'},{'role':'assistant','content':'Earlier answer'}])
             gemini=load_provider_history(self.db,1,1,self.module.types,before_id=20)
@@ -440,7 +441,7 @@ class MultiProviderRegenerationTests(TestCase):
 
     def test_personal_credentials_are_used_for_both_operations_without_tarvx_fallback(self):
         from test_user_api_keys import service,mutate,KEY
-        from model_fallback import model_provider
+        from backend.model_fallback import model_provider
         for editing in (False,True):
             for provider in ('gemini','groq','openrouter'):
                 self.setUp();keys,_,_=service()

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from security_controls import LoginThrottle, RegistrationThrottle, configure_security
+from backend.security_controls import LoginThrottle, RegistrationThrottle, configure_security
 from test_themes import load_test_app
 from test_conversation_titles import TitleDatabase, TitleQuery
 

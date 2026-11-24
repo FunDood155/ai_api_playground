@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="103" viewBox="-5 -0.5 230 103">
+<rect x=".75" y="4.75" width="218.5" height="92.5" rx="15" fill="none" stroke="#656565" stroke-width="1"/>
+<g transform="translate(94 13) scale(1.3333)"><rect width="24" height="24" rx="6" fill="none" stroke="#656565" stroke-width=".7"/><g fill="none" stroke="#c7c7c7" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h5l5-5h5m-6 9l1 1h5m-3-13l3 3-3 3m0 4l3 3-3 3"/></g></g>
+<text x="110" y="67" fill="#ededed" font-family="sans-serif" font-size="18" font-weight="700" text-anchor="middle">OpenRouter</text>
+<text x="110" y="87" fill="#aaaaaa" font-family="sans-serif" font-size="14" font-weight="400" text-anchor="middle">Curated text</text>
+</svg>

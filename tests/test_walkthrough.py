@@ -6,7 +6,7 @@ import re
 from unittest import TestCase
 from unittest.mock import Mock
 
-from walkthrough import tour_preferences
+from backend.walkthrough import tour_preferences
 from support import load_test_app
 from test_security import SecurityDatabase
 
@@ -153,7 +153,7 @@ class WalkthroughTests(TestCase):
         self.module.client.models.generate_content.assert_not_called()
 
     def test_migration_preserves_legacy_null_and_avoids_feature6(self):
-        sql = (Path(__file__).resolve().parents[1] / 'migrations/20261113180926_first_time_walkthrough.sql').read_text()
+        sql = (Path(__file__).resolve().parents[1] / 'database/20261113180926_first_time_walkthrough.sql').read_text()
         self.assertIn('ADD COLUMN IF NOT EXISTS tour_status text;', sql)
         self.assertLess(sql.index('ADD COLUMN'), sql.index("SET DEFAULT 'pending'"))
         for unrelated in ('welcome_messages', 'response_tone', 'SECURITY DEFINER', 'UPDATE public.users'):

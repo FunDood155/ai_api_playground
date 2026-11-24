@@ -6,11 +6,11 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from model_fallback import (AUTO_BACKUP_ORDER,MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
+from backend.model_fallback import (AUTO_BACKUP_ORDER,MODEL_CATALOG, GROQ_MODEL, OPENROUTER_API_MODELS, DEFAULT_GEMINI_MODEL,
     normalize_backup_models, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed, ModelUnavailable,
     friendly_model_error, model_provider)
-from groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome
-from openrouter_provider import OpenRouterProvider, OpenRouterHTTPError, OpenRouterUnknownOutcome
+from backend.groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome
+from backend.openrouter_provider import OpenRouterProvider, OpenRouterHTTPError, OpenRouterUnknownOutcome
 import test_groq_provider as legacy
 from support import load_test_app
 

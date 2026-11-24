@@ -11,12 +11,12 @@ from uuid import uuid4
 
 from support import load_test_app, routing_fields
 from test_authorization import IsolationDatabase
-from workspace_service import WorkspaceService,WorkspaceError,digest
-from workspace_extract import inspect_file,MAX_FILE
+from backend.workspace_service import WorkspaceService,WorkspaceError,digest
+from backend.workspace_extract import inspect_file,MAX_FILE
 from workspace_fixture import WorkspaceFixture
-from model_fallback import DEFAULT_GEMINI_MODEL,GROQ_MODEL,OPENROUTER_API_MODELS
-from groq_provider import GroqProvider
-from openrouter_provider import OpenRouterProvider
+from backend.model_fallback import DEFAULT_GEMINI_MODEL,GROQ_MODEL,OPENROUTER_API_MODELS
+from backend.groq_provider import GroqProvider
+from backend.openrouter_provider import OpenRouterProvider
 
 G=DEFAULT_GEMINI_MODEL;Q=GROQ_MODEL;O=next(iter(OPENROUTER_API_MODELS))
 
@@ -316,7 +316,7 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.ws.memories[mid]['content'],'Other user')
 
     def test_six_recipient_file_consent_and_routing_revision_binding(self):
-        from model_fallback import AUTO_BACKUP_ORDER
+        from backend.model_fallback import AUTO_BACKUP_ORDER
         order=[G]+[m for m in AUTO_BACKUP_ORDER if m!=G][:5]
         self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='custom',default_fallback_models=order[1:],default_fallback_max_attempts=6)
         fid=self.file();token=self.grant(fid,order=order).json['grant'];calls=[]; before=len(self.db.records['messages'])
@@ -340,7 +340,7 @@ class WorkspaceTests(TestCase):
         self.assertTrue(self.ws.grants[token]['used'])
 
     def test_automatic_six_file_recipients_match_effective_primary_and_never_gemini(self):
-        from model_fallback import AUTO_BACKUP_ORDER
+        from backend.model_fallback import AUTO_BACKUP_ORDER
         order=list(AUTO_BACKUP_ORDER[:6])
         self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='auto',default_fallback_models=[],default_fallback_max_attempts=6)
         fid=self.file()

@@ -2,8 +2,8 @@
 from copy import deepcopy
 from threading import Event
 from types import SimpleNamespace
-from openrouter_provider import OpenRouterHTTPError, OpenRouterUnknownOutcome, OpenRouterProvider
-from openrouter_provider import DEFAULT_MODEL
+from backend.openrouter_provider import OpenRouterHTTPError, OpenRouterUnknownOutcome, OpenRouterProvider
+from backend.openrouter_provider import DEFAULT_MODEL
 
 
 class FakeOpenRouter:

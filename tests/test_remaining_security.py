@@ -61,7 +61,7 @@ class RemainingSecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code,413); self.assertEqual(self.db.queries,[])
 
     def test_upload_type_size_and_image_reencoding(self):
-        from dashboard_profile import process_avatar
+        from backend.dashboard_profile import process_avatar
         from werkzeug.datastructures import FileStorage
         from io import BytesIO
         from PIL import Image
@@ -95,7 +95,7 @@ class RemainingSecurityTests(unittest.TestCase):
             self.assertIn(b"'  =SUM",response.data); self.assertIn(b"'\t=1",response.data)
 
     def test_pdf_links_and_hostile_text(self):
-        from pdf_export import inline_markdown, create_conversation_pdf
+        from backend.pdf_export import inline_markdown, create_conversation_pdf
         for url in ['javascript:alert(1)','file:///etc/passwd','data:text/html,bad']:
             self.assertNotIn('<link ',inline_markdown('[click]('+url+')'))
         text='<script>alert(1)</script> **safe** [ok](https://example.com)'
@@ -110,7 +110,7 @@ class RemainingSecurityTests(unittest.TestCase):
         self.assertNotIn('Strict-Transport-Security',response.headers)
         self.assertNotIn('; Secure',response.headers.get('Set-Cookie',''))
         from flask import Flask
-        from security_controls import configure_security
+        from backend.security_controls import configure_security
         app=Flask('prod-headers'); app.secret_key='offline-only'; configure_security(app,'production')
         @app.route('/')
         def root(): return 'ok'

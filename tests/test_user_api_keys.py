@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from key_fixture import KeyDatabase, authorization_client
-from model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, model_provider, resolve_model_attempts
-from user_api_keys import (UserKeyService, KeySettingsError, master_cipher, encrypt_key,
+from backend.model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, model_provider, resolve_model_attempts
+from backend.user_api_keys import (UserKeyService, KeySettingsError, master_cipher, encrypt_key,
     decrypt_key, consent_prompt)
-from groq_audio_access import AudioAction, AudioAccessDenied, AudioFallbackAvailable, permission_denied
+from backend.groq_audio_access import AudioAction, AudioAccessDenied, AudioFallbackAvailable, permission_denied
 from support import load_test_app
 
 MASTER=base64.urlsafe_b64encode(b'test'*8).decode()
@@ -265,7 +265,7 @@ class AudioAcknowledgementRoutes(TestCase):
         cls.voice_storage=cls.module.supabase
     def setUp(self):
         from exchange_fixture import ExchangeDatabase
-        from read_aloud import digest
+        from backend.read_aloud import digest
         self.s,self.keys,_=service()
         mutate(self.s,'groq','authorize',key=KEY);mutate(self.s,'groq','mode',mode='personal')
         self.module.key_service.database=self.s.database;self.module.key_service.environment=self.s.environment
@@ -301,7 +301,7 @@ class AudioAcknowledgementRoutes(TestCase):
         if token is not None:data['fallback_token']=token
         return self.user.post('/audio/transcribe',json=data,headers={'X-CSRF-Token':'test-token','X-Recording-Mime':'audio/wav'})
     def test_tts_denial_has_no_app_call_until_ack_and_chunk_is_single_use(self):
-        with patch('user_api_keys.GroqSpeech',return_value=self.personal):
+        with patch('backend.user_api_keys.GroqSpeech',return_value=self.personal):
             plan=self.speech(self.base);self.assertEqual(plan.status_code,200)
             chunk=dict(self.base,playback_id=plan.json['playback_id'],chunk_index=0)
             denied=self.speech(chunk);self.assertEqual(denied.status_code,403);self.assertIs(denied.json['audio_fallback'],True)
@@ -310,14 +310,14 @@ class AudioAcknowledgementRoutes(TestCase):
             self.assertEqual(self.speech(dict(chunk,app_fallback=True)).status_code,409)
         self.personal.generate.assert_called_once();self.app_speech.generate.assert_called_once()
     def test_tts_key_change_rejects_ack_and_denial_cannot_resume_with_regular_chunk(self):
-        with patch('user_api_keys.GroqSpeech',return_value=self.personal):
+        with patch('backend.user_api_keys.GroqSpeech',return_value=self.personal):
             plan=self.speech(self.base);chunk=dict(self.base,playback_id=plan.json['playback_id'],chunk_index=0)
             self.assertEqual(self.speech(chunk).status_code,403)
             mutate(self.s,'groq','authorize',key=KEY+'-changed')
             self.assertEqual(self.speech(dict(chunk,app_fallback=True)).status_code,409)
         self.app_speech.generate.assert_not_called()
     def test_stt_fallback_token_binds_upload_revision_owner_and_consumes_once(self):
-        with patch('user_api_keys.GroqTranscription',return_value=self.personal):
+        with patch('backend.user_api_keys.GroqTranscription',return_value=self.personal):
             denied=self.voice();self.assertEqual(denied.status_code,403);token=denied.json['audio_fallback']
             self.app_voice.transcribe.assert_not_called()
             self.assertEqual(self.voice(token).status_code,200)
@@ -325,7 +325,7 @@ class AudioAcknowledgementRoutes(TestCase):
         self.personal.transcribe.assert_called_once();self.app_voice.transcribe.assert_called_once()
     def test_stt_changed_audio_or_settings_cannot_use_fallback(self):
         from test_voice_input import audio_wav
-        with patch('user_api_keys.GroqTranscription',return_value=self.personal):
+        with patch('backend.user_api_keys.GroqTranscription',return_value=self.personal):
             denied=self.voice();self.assertEqual(self.voice(denied.json['audio_fallback'],audio_wav(200)).status_code,409)
             denied=self.voice();mutate(self.s,'groq','authorize',key=KEY+'-changed')
             self.assertEqual(self.voice(denied.json['audio_fallback']).status_code,409)
@@ -380,7 +380,7 @@ class OwnerRoutingIntegration(TestCase):
 
     def test_file_consent_cannot_survive_credential_change_even_when_model_order_matches(self):
         from uuid import uuid4
-        from workspace_service import WorkspaceService
+        from backend.workspace_service import WorkspaceService
         from workspace_fixture import WorkspaceFixture
         fixture=WorkspaceFixture(self.db)
         self.module.workspace_service=WorkspaceService(True,fixture)

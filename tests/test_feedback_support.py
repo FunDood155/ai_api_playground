@@ -8,7 +8,7 @@ from postgrest.exceptions import APIError
 from support import load_test_app
 from support_fixture import attach_support_store
 from test_security import SecurityDatabase
-from feedback_support import browser_info
+from backend.feedback_support import browser_info
 
 
 class SupportTests(TestCase):

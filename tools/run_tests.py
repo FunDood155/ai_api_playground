@@ -1,4 +1,4 @@
-"""Portable offline unittest entry point; never collects root test_gemini.py."""
+"""Portable offline unittest entry point for the tests/ directory."""
 import argparse
 from contextlib import ExitStack
 from pathlib import Path
@@ -27,7 +27,7 @@ def main(argv=None):
     parser.add_argument('--quick', action='store_true', help='Run focused reliability/infrastructure tests')
     parser.add_argument('--repeat', type=int, default=1, choices=range(1, 6), metavar='1..5')
     args = parser.parse_args(argv)
-    for name in ('app.py', 'model_fallback.py', 'security_controls.py'):
+    for name in ('app.py', 'backend/model_fallback.py', 'backend/security_controls.py'):
         compile((ROOT / name).read_text(encoding='utf-8'), name, 'exec')
     patterns = QUICK if args.quick else ('test_*.py',)
     with ExitStack() as guard:

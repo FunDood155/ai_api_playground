@@ -2,8 +2,8 @@
 from copy import deepcopy
 from threading import Event
 from types import SimpleNamespace
-from groq_provider import GroqHTTPError, GroqUnknownOutcome, GroqProvider
-from model_fallback import GROQ_MODEL
+from backend.groq_provider import GroqHTTPError, GroqUnknownOutcome, GroqProvider
+from backend.model_fallback import GROQ_MODEL
 
 
 class FakeGroq:

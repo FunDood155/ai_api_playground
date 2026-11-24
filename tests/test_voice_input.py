@@ -7,10 +7,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from werkzeug.datastructures import MultiDict
-from groq_transcription import (GroqTranscription, TranscriptionError, MODELS, ENDPOINT,
+from backend.groq_transcription import (GroqTranscription, TranscriptionError, MODELS, ENDPOINT,
                                 MAX_AUDIO, MAX_RESPONSE, audio_format)
-from groq_provider import NoRedirects
-from voice_input import UploadGuard, MemoryAudioRequest
+from backend.groq_provider import NoRedirects
+from backend.voice_input import UploadGuard, MemoryAudioRequest
 from support import load_test_app
 
 
@@ -46,7 +46,7 @@ class WhisperTransport(TestCase):
         self.assertEqual(MODELS,{'auto':'whisper-large-v3-turbo','fast':'whisper-large-v3-turbo','accuracy':'whisper-large-v3'})
         for mode,model in MODELS.items():
             opener=transport({'text':'வணக்கம் <b>voice</b>'})
-            with patch('groq_transcription.build_opener',return_value=opener) as factory:
+            with patch('backend.groq_transcription.build_opener',return_value=opener) as factory:
                 result=GroqTranscription('synthetic-whisper').transcribe(audio_wav(),'audio/wav',mode)
             self.assertEqual(result,dict(text='வணக்கம் <b>voice</b>',model_used=model))
             self.assertEqual(opener.open.call_count,1);self.assertIsInstance(factory.call_args.args[0],NoRedirects)
@@ -67,12 +67,12 @@ class WhisperTransport(TestCase):
             self.assertEqual(audio_format(data,mime),ext)
             self.assertEqual(GroqTranscription('synthetic').configured,True)
         for data,mime in [(b'','audio/wav'),(b'PRIVATE','audio/webm'),(audio_wav()[:-1],'audio/wav'),(ogg()[:-1],'audio/ogg'),(mp4()[:-1],'audio/mp4'),(webm().replace(b'\x1fC\xb6u',b'xxxx'),'audio/webm'),(audio_wav(),'application/json')]:
-            with patch('groq_transcription.build_opener') as outbound:
+            with patch('backend.groq_transcription.build_opener') as outbound:
                 with self.assertRaises(TranscriptionError):GroqTranscription('synthetic').transcribe(data,mime,'auto')
                 outbound.assert_not_called()
 
     def test_bad_mode_missing_key_oversized_audio_never_send(self):
-        with patch('groq_transcription.build_opener') as outbound:
+        with patch('backend.groq_transcription.build_opener') as outbound:
             for mode in ('whisper-large-v3','other',None,[]):
                 with self.assertRaises(TranscriptionError):GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav',mode)
             with self.assertRaises(TranscriptionError):GroqTranscription(None).transcribe(audio_wav(),'audio/wav','auto')
@@ -82,7 +82,7 @@ class WhisperTransport(TestCase):
     def test_http_errors_are_differentiated_private_and_never_retried(self):
         for code in (400,401,403,404,413,415,422,429,500,502,503,504,302,307):
             opener=Mock();opener.open.side_effect=HTTPError(ENDPOINT,code,'PRIVATE SECRET',{},io.BytesIO(b'PRIVATE AUDIO'))
-            with patch('groq_transcription.build_opener',return_value=opener):
+            with patch('backend.groq_transcription.build_opener',return_value=opener):
                 with self.assertRaises(TranscriptionError) as caught:GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav','auto')
             self.assertEqual(opener.open.call_count,1);self.assertNotIn('PRIVATE',str(caught.exception))
             self.assertEqual(caught.exception.outcome,'unknown' if code in (504,302,307) else 'rejected')
@@ -91,20 +91,20 @@ class WhisperTransport(TestCase):
     def test_invalid_responses_silence_unicode_limits_and_transport_uncertainty(self):
         for result in ({},[],{'text':None},{'text':{}},{'text':'x'*32001},{'text':'x\0PRIVATE'},{'text':'\ud800'}, {'text':'🙂'*16001}):
             opener=transport(result)
-            with patch('groq_transcription.build_opener',return_value=opener):
+            with patch('backend.groq_transcription.build_opener',return_value=opener):
                 with self.assertRaises(TranscriptionError) as caught:GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav','accuracy')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertNotIn('PRIVATE',str(caught.exception))
         for result in ({'text':''},{'text':'  \n '}):
-            with patch('groq_transcription.build_opener',return_value=transport(result)):
+            with patch('backend.groq_transcription.build_opener',return_value=transport(result)):
                 with self.assertRaises(TranscriptionError) as caught:GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav','fast')
             self.assertEqual(caught.exception.status,422)
         for opener in [transport(raw=b'not JSON'),transport(raw=b'x'*(MAX_RESPONSE+1)),transport(mime='text/html')]:
-            with patch('groq_transcription.build_opener',return_value=opener):
+            with patch('backend.groq_transcription.build_opener',return_value=opener):
                 with self.assertRaises(TranscriptionError):GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav','auto')
             self.assertEqual(opener.open.call_count,1)
         for error in (TimeoutError('PRIVATE'),URLError('PRIVATE')):
             opener=Mock();opener.open.side_effect=error
-            with patch('groq_transcription.build_opener',return_value=opener):
+            with patch('backend.groq_transcription.build_opener',return_value=opener):
                 with self.assertRaises(TranscriptionError) as caught:GroqTranscription('synthetic').transcribe(audio_wav(),'audio/wav','auto')
             self.assertEqual(caught.exception.outcome,'unknown');self.assertEqual(opener.open.call_count,1)
 
@@ -112,7 +112,7 @@ class WhisperTransport(TestCase):
 class VoiceGuardTests(TestCase):
     def test_active_global_user_limit_expiry_and_independent_accounts(self):
         guard=UploadGuard()
-        with patch('voice_input.monotonic',return_value=100) as clock:
+        with patch('backend.voice_input.monotonic',return_value=100) as clock:
             guard.claim(1)
             with self.assertRaises(TranscriptionError) as caught:guard.claim(1)
             self.assertEqual(caught.exception.status,409);guard.finish(1)

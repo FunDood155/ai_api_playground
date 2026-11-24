@@ -7,7 +7,7 @@ import unittest
 
 from test_security import SecurityDatabase, SecurityQuery
 import test_security as fixture
-import new_chat_recovery as receipt
+from backend import new_chat_recovery as receipt
 
 RID = 'f78044a0-09a4-4bbe-b047-0f9ea8bda59b'
 
@@ -217,7 +217,7 @@ class ReceiptTests(unittest.TestCase):
             self.assertNotEqual(query.fields, '*')
 
     def test_additive_manual_migration_preserves_existing_contracts(self):
-        sql = (Path(__file__).resolve().parents[1]/'migrations/20261118004500_new_chat_request_receipt.sql').read_text()
+        sql = (Path(__file__).resolve().parents[1]/'database/20261118004500_new_chat_request_receipt.sql').read_text()
         for required in ('BEGIN;', 'COMMIT;', 'new_chat_request_prompt_id bigint', 'CREATE UNIQUE INDEX', '(user_id, new_chat_request_id)', 'WHERE new_chat_request_id IS NOT NULL'):
             self.assertIn(required, sql)
         for forbidden in ('DROP ', 'GRANT ', 'DELETE ', 'TRUNCATE ', 'REFERENCES ', 'UPDATE public.'):

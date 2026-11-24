@@ -5,7 +5,7 @@ These tests never contact Gemini or Supabase and never use API keys.
 import unittest
 from types import SimpleNamespace
 
-from model_fallback import (
+from backend.model_fallback import (
     DEFAULT_GEMINI_MODEL, AUTO_BACKUP_ORDER, model_provider,
     MAX_MODEL_ATTEMPTS,
     ModelAttemptsFailed,

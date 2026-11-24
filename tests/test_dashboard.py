@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 from io import BytesIO
 import unittest
 
-from dashboard_metrics import (
+from backend.dashboard_metrics import (
     build_dashboard, window_from_args, load_user_history, utc_datetime,
 )
-from dashboard_profile import safe_preferences, validate_preferences, process_avatar, avatar_updates, profile_save_message
+from backend.dashboard_profile import safe_preferences, validate_preferences, process_avatar, avatar_updates, profile_save_message
 
 
 NOW = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)

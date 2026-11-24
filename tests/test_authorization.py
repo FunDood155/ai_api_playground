@@ -3,10 +3,10 @@ from copy import deepcopy
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from conversation_titles import issue_title_ticket, TitleAttempts
+from backend.conversation_titles import issue_title_ticket, TitleAttempts
 import test_security as security_fixture
 from test_security import SecurityDatabase, SecurityQuery
-from dashboard_metrics import load_user_history
+from backend.dashboard_metrics import load_user_history
 
 class SearchQuery(SecurityQuery):
     def ilike(self, key, pattern):

@@ -14,7 +14,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf._page import PageObject
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject
 from reportlab.pdfgen import canvas
-from workspace_extract import inspect_file, parse, MAX_TEXT
+from backend.workspace_extract import inspect_file, parse, MAX_TEXT
 
 
 def pdf_document(first='Ordinary text', unsafe=None):
@@ -59,7 +59,7 @@ class PdfSafetyTests(TestCase):
 class StoragePolicyContractTests(TestCase):
     @classmethod
     def setUpClass(cls):
-        migration=Path(__file__).resolve().parents[1]/'migrations/20261115165135_memory_projects.sql'
+        migration=Path(__file__).resolve().parents[1]/'database/20261115165135_memory_projects.sql'
         sql=migration.read_text(encoding='utf-8')
         clause='SELECT 1 FROM pg_catalog.pg_policy p'+sql.split('SELECT 1 FROM pg_catalog.pg_policy p',1)[1].split('\n )\n AND',1)[0]
         # Only catalog naming, regclass resolution and ANY-array membership are

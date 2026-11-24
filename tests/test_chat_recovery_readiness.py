@@ -5,7 +5,7 @@ from unittest.mock import Mock, call
 
 from flask import Flask
 
-from chat_recovery_readiness import install_chat_recovery_readiness
+from backend.chat_recovery_readiness import install_chat_recovery_readiness
 
 
 class RecoveryReadinessTests(unittest.TestCase):

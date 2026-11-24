@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from terminal_logging import DevelopmentFormatter, setup_development_logging, _SOURCES
+from backend.terminal_logging import DevelopmentFormatter, setup_development_logging, _SOURCES
 
 
 class TTY(io.StringIO):
@@ -44,7 +44,7 @@ class TerminalLoggingTests(unittest.TestCase):
         line = self.output.getvalue().splitlines()[-1]
         self.assertRegex(line, r'^\d{2}:\d{2}:\d{2}  WARNING  \[CHAT\]')
         self.assertNotIn('\033', line)
-        with patch('terminal_logging.time.localtime', return_value=(2026, 1, 1, 14, 5, 21, 0, 1, 0)):
+        with patch('backend.terminal_logging.time.localtime', return_value=(2026, 1, 1, 14, 5, 21, 0, 1, 0)):
             self.assertTrue(DevelopmentFormatter().format(logging.makeLogRecord({'msg':'safe','levelno':logging.INFO})).startswith('14:05:21'))
 
     def test_categories_and_confirmed_success(self):
@@ -61,7 +61,7 @@ class TerminalLoggingTests(unittest.TestCase):
         self.assertEqual(output.count('SUCCESS'), 1)
 
     def test_colors_no_color_and_redirects(self):
-        with patch.dict(os.environ, {'TERM':'xterm'}, clear=True), patch('terminal_logging.os.name', 'posix'):
+        with patch.dict(os.environ, {'TERM':'xterm'}, clear=True), patch('backend.terminal_logging.os.name', 'posix'):
             tty = TTY()
             self.setup(tty)
             self.app_logger.warning('Chat outcome could not be confirmed')
@@ -80,7 +80,7 @@ class TerminalLoggingTests(unittest.TestCase):
             self.assertIn('\033['+color+'m',DevelopmentFormatter(True).format(record))
 
     def test_git_bash_color_support_and_safe_fallbacks(self):
-        with patch('terminal_logging.os.name', 'nt'), patch.dict(
+        with patch('backend.terminal_logging.os.name', 'nt'), patch.dict(
             os.environ, {'MSYSTEM': 'MINGW64', 'TERM': 'xterm'}, clear=True
         ):
             colored = TTY()
@@ -98,7 +98,7 @@ class TerminalLoggingTests(unittest.TestCase):
             self.assertNotIn('\033', redirected.getvalue())
 
     def test_windows_console_failure_falls_back(self):
-        with patch('terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True):
+        with patch('backend.terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True):
             out = TTY();self.setup(out);self.app_logger.warning('private')
             self.assertNotIn('\033', out.getvalue())
 
@@ -113,7 +113,7 @@ class TerminalLoggingTests(unittest.TestCase):
             mode._obj.value = 4
             return 1
         kernel = SimpleNamespace(GetConsoleMode=Mock(side_effect=get_mode))
-        with patch('terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True), \
+        with patch('backend.terminal_logging.os.name','nt'), patch.dict(os.environ,{},clear=True), \
              patch.dict(sys.modules,{'msvcrt':SimpleNamespace(get_osfhandle=lambda fd:1234567890123)}), \
              patch.object(ctypes,'windll',SimpleNamespace(kernel32=kernel),create=True):
             out=Console();self.setup(out);self.app_logger.warning('Message search failed')
@@ -189,7 +189,7 @@ class TerminalLoggingTests(unittest.TestCase):
         self.assertNotIn('SUCCESS',output)
 
     def test_request_handler_logs_only_status_without_reading_request_path(self):
-        from terminal_logging import SafeDevelopmentRequestHandler
+        from backend.terminal_logging import SafeDevelopmentRequestHandler
         self.setup()
         handler=object.__new__(SafeDevelopmentRequestHandler)
         # log_request deliberately does not require self.path/requestline.
@@ -203,7 +203,7 @@ class TerminalLoggingTests(unittest.TestCase):
 
     def test_development_entrypoint_is_threaded_loopback_without_reload(self):
         with patch('dotenv.load_dotenv'), patch('google.genai.Client'), patch('supabase.create_client'), \
-             patch('flask.Flask.run') as run, patch('terminal_logging.setup_development_logging'), \
+             patch('flask.Flask.run') as run, patch('backend.terminal_logging.setup_development_logging'), \
              patch.dict(os.environ, {'APP_ENV':'testing','FLASK_SECRET_KEY':'offline-test-only',
                     'GEMINI_API_KEY':'offline','SUPABASE_URL':'https://offline.invalid','SUPABASE_KEY':'offline'}, clear=True):
             runpy.run_path(str(Path(__file__).resolve().parents[1]/'app.py'),run_name='__main__')
@@ -229,12 +229,12 @@ class TerminalLoggingTests(unittest.TestCase):
 
     def test_module_import_has_no_logging_side_effects(self):
         root=logging.getLogger();before=(root.handlers[:],root.filters[:],root.level)
-        runpy.run_path(str(Path(__file__).resolve().parents[1]/'terminal_logging.py'))
+        runpy.run_path(str(Path(__file__).resolve().parents[1]/'backend/terminal_logging.py'))
         self.assertEqual(before,(root.handlers[:],root.filters[:],root.level))
 
     def test_wsgi_app_import_does_not_initialize_development_logging(self):
         from support import load_test_app
-        with patch('terminal_logging.setup_development_logging') as setup:
+        with patch('backend.terminal_logging.setup_development_logging') as setup:
             module=load_test_app()
         setup.assert_not_called()
         self.assertFalse(any(isinstance(f,logging.Filter) and type(f).__name__=='_DevelopmentRoute' for f in module.app.logger.filters))

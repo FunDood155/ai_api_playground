@@ -4,7 +4,7 @@ Run: python -m unittest discover -s tests -v
 """
 import unittest
 
-from pdf_export import create_conversation_pdf
+from backend.pdf_export import create_conversation_pdf
 
 
 class ModelBadgePDFTests(unittest.TestCase):

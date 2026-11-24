@@ -4,8 +4,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 from itertools import permutations
-from global_routing import GlobalRouting, RoutingError
-from model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed
+from backend.global_routing import GlobalRouting, RoutingError
+from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed
 from test_conversation_titles import TitleDatabase
 from support import load_test_app,routing_fields
 
@@ -242,7 +242,7 @@ class AutomaticHttp(TestCase):
 class GlobalMigrationReview(TestCase):
     def test_additive_schema_and_exact_recipient_constraint_only(self):
         from pathlib import Path
-        sql=(Path(__file__).parents[1]/'migrations/20261117235500_global_fallback.sql').read_text()
+        sql=(Path(__file__).parents[1]/'database/20261117235500_global_fallback.sql').read_text()
         for required in ('BEGIN;', 'COMMIT;', "lock_timeout='5s'", 'default_fallback_max_attempts smallint', 'model_routing_revision bigint', 'IN (3,6)', 'convalidated', 'pg_get_constraintdef', 'BETWEEN 1 AND 6'):
             self.assertIn(required,sql)
         for forbidden in ('DELETE FROM','TRUNCATE','DROP TABLE','GRANT ','DISABLE ROW LEVEL','UPDATE public.conversations','CREATE OR REPLACE FUNCTION'):
@@ -283,7 +283,7 @@ class GlobalInFlight(TestCase):
     setUpClass=GlobalHttp.__dict__["setUpClass"]
     setUp=GlobalHttp.setUp
     def test_changed_route_stops_next_attempt_without_second_dispatch(self):
-        from model_fallback import DEFAULT_GEMINI_MODEL
+        from backend.model_fallback import DEFAULT_GEMINI_MODEL
         self.db.records['conversations']=[dict(id=1,user_id=1,title='Owned',created_at='2026-11-17T00:00:00Z')]
         self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=['gemini-3.8-flash'])
         calls=[]

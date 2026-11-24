@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from conversation_titles import (
+from backend.conversation_titles import (
     TitleAttempts, fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, validate_title,
 )
-from dashboard_metrics import build_dashboard, window_from_args
+from backend.dashboard_metrics import build_dashboard, window_from_args
 from test_themes import Database, check_regeneration_relation, load_test_app
 
 

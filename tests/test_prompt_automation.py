@@ -4,8 +4,8 @@ from unittest import TestCase
 from unittest.mock import patch, Mock
 from support import routing_fields
 from types import SimpleNamespace
-from prompt_automation import default_tools, validate_tools, transient_repeat_failure
-from model_fallback import ModelAttemptsFailed
+from backend.prompt_automation import default_tools, validate_tools, transient_repeat_failure
+from backend.model_fallback import ModelAttemptsFailed
 from support import load_test_app
 from test_security import SecurityDatabase
 
