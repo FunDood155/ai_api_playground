@@ -279,6 +279,8 @@ main(async ({scenario, open, base}) => {
     const composer=page.locator('#prompt-input');
     await composer.fill('Immediate cancellation fixture');
     await composer.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.ai-message').length === 2 &&
+      !window.tarvxConversationSendGuard.blocked('1'));
     const user=page.locator('.user-message').last(), reply=page.locator('.ai-message').last();
     await user.getByRole('button',{name:editName}).waitFor();
     const original=await user.locator(':scope > p').textContent();

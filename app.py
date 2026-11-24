@@ -1546,7 +1546,7 @@ def register():
             return blocked
         invite = app.config["TARVX_REGISTRATION_INVITE"]
         supplied = request.form.get("invite", "")
-        if invite is not None or app.config["APP_ENV"] == "production":
+        if invite is not None:
             if not invite:
                 return render_template("register.html", error="Registration is currently closed."), 403
             if len(supplied) > 256 or not secrets.compare_digest(supplied.encode(), invite.encode()):

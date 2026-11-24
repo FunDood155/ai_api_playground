@@ -1,7 +1,7 @@
 /* MODEL_03: missing identity must never be guessed from saved history. Offline fakes only. */
 'use strict';
 const assert=require('node:assert/strict');
-require('./groq_provider.cjs')({run:async({scenario,login,base})=>{
+require('./groq_provider.cjs')({regeneration:true,run:async({scenario,login,base})=>{
   async function open(page){await login(page,true);}
   async function checkHint(page){
     const hint=page.locator('.existing-recovery-status[role="status"]');

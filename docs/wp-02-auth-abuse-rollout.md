@@ -24,8 +24,8 @@ Automatic confirms the full compatible Groq/OpenRouter candidate order, then dis
 
 | Name | Purpose |
 | --- | --- |
-| `TARVX_REGISTRATION_INVITE` | Optional high-entropy shared invitation distributed privately to invited testers. Leave unset to close hosted registration. Existing users can still sign in. |
-| `TARVX_SHARED_ATTEMPT_LIMITS` | Optional JSON object keyed by `gemini`, `groq`, or their individual model IDs as shown in the catalog. Each entry accepts positive `rpm` and/or `rpd` integers. Values override the corresponding Groq public-model defaults or set Gemini limits. OpenRouter limits are fixed by policy. |
+| `TARVX_REGISTRATION_INVITE` | Leave unset for open registration in local development and Production. A nonempty value requires that invitation code. An explicitly empty value closes registration. Existing users can still sign in. |
+| `TARVX_SHARED_ATTEMPT_LIMITS` | Leave unset to retain TARVX's built-in limits. Optional JSON overrides can set Groq or Gemini provider or model ceilings using positive `rpm` and/or `rpd` integers. OpenRouter limits are fixed by policy. |
 | `TARVX_ADMIN_USER_IDS` / `TARVX_ADMIN_USER_ID` | Existing server-side authorization. The plural allowlist is authoritative when set. |
 | `TARVX_REGEN_LIFETIME_ENABLED` | Existing regeneration lifecycle gate. Verify the prerequisite migration and install the WP-02 lifecycle changes before enabling mixed-provider regeneration. |
 | `SUPABASE_URL`, `SUPABASE_KEY`, `FLASK_SECRET_KEY` | Existing backend configuration. Verify the Supabase credential is server-only and has the existing service-role access. The Flask secret must be stable across instances so auth admission buckets agree. |
@@ -33,11 +33,11 @@ Automatic confirms the full compatible Groq/OpenRouter candidate order, then dis
 
 ## Release order
 
-1. Confirm that Preview has an isolated Supabase project and test-only credentials before considering a Preview deployment. Verify the connected app's provider account and project caps in the provider consoles. Decide whether to open invited registration.
+1. Keep Preview application traffic blocked and open registration in local development and Production by leaving the optional invitation variable unset. See the [pre-release gates](wp-06-final-verification.md#release-gates) for deployed runtime and provider cap checks.
 2. Verify the existing new-chat receipt and regeneration lifecycle prerequisites, including `20261118004500_new_chat_request_receipt.sql` and `20261118091255_regeneration_operation_lifetime_safety.sql`. Check actual schema and RPC definitions as well as the migration ledger.
 3. With isolated verification complete and authorization to change the target database, apply `20261124000100_authentication_abuse_protection.sql`, then `20261124000200_quota_aware_regeneration.sql`. They are separate transactions. Verify RLS, service-role RPC access, and absent browser grants. Keep the current application running if either step fails.
 4. Release the new app only after both migrations are verified. Tell testers to sign in once again because older cookies lack a session version. A password change then raises that account's version and refreshes the current cookie. Other signed cookies for the account expire on their next protected request.
-5. Verify invitation registration, existing login, password change, shared and personal models, admin access, chat recovery and a quota-blocked fallback using synthetic accounts and isolated services. Inspect aggregate admission and error rates without logging secrets, identifiers, or request text.
+5. Verify open registration and existing login after deployment. Observe shared and personal routing and recovery in ordinary use. Inspect aggregate admission and error rates while keeping secrets, identifiers, and request text out of logs.
 
 ## Rollback
 

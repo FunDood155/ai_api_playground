@@ -6,7 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from flask import Flask
-from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from backend.abuse_protection import AuthAdmission, QuotaBlocked, SharedUsage, blocked_models
 from backend.model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, ModelAttemptsFailed, model_provider, run_model_fallback
@@ -131,20 +131,56 @@ class AccountProtectionTests(TestCase):
             fields['csrf_token'] = cookie['dashboard_csrf']
         return self.client.post('/' + route, data=fields)
 
-    def test_hosted_defaults_secure_and_registration_closed(self):
+    def test_hosted_defaults_secure_and_registration_open(self):
         self.assertEqual(self.hosted.app.config['APP_ENV'], 'production')
         self.assertTrue(self.hosted.app.config['SESSION_COOKIE_SECURE'])
         self.assertFalse(self.hosted.app.debug)
         self.assertIsNone(self.hosted.app.config['TARVX_REGISTRATION_INVITE'])
-        self.hosted.auth_admission.admit = lambda kind, name: None
+        db = TitleDatabase()
         client = self.hosted.app.test_client()
-        client.get('/register', base_url='https://localhost')
+        base = 'https://localhost'
+        registration = client.get('/register', base_url=base)
+        self.assertNotIn(b'Invitation code', registration.data)
+        self.assertNotIn(b'name="invite"', registration.data)
+        self.assertIn('Secure', registration.headers['Set-Cookie'])
         with client.session_transaction() as cookie:
             csrf = cookie['dashboard_csrf']
-        self.assertEqual(client.post('/register', data={'csrf_token': csrf}, base_url='https://localhost').status_code, 403)
+        fields = dict(csrf_token=csrf, username='Fixture Hosted', password='fixture-password')
+        initial = len(db.records['users'])
+        with patch.object(self.hosted, 'supabase', db), patch.object(
+            self.hosted.auth_admission, 'admit', side_effect=[65, ConnectionError(), None, None]
+        ) as admit:
+            self.assertEqual(client.post('/register', data={**fields, 'csrf_token': 'invalid'}, base_url=base).status_code, 403)
+            limited = client.post('/register', data=fields, base_url=base)
+            self.assertEqual((limited.status_code, limited.headers['Retry-After']), (429, '65'))
+            self.assertEqual(client.post('/register', data=fields, base_url=base).status_code, 503)
+            self.assertEqual(len(db.records['users']), initial)
+            registered = client.post('/register', data=fields, base_url=base)
+            self.assertEqual((registered.status_code, registered.location), (302, '/login'))
+            self.assertEqual(len(db.records['users']), initial + 1)
+            account = db.records['users'][-1]
+            self.assertTrue(check_password_hash(account['password_hash'], fields['password']))
+            account['session_version'] = 1  # Mock the live users column default.
+            logged_in = client.post('/login', data=fields, base_url=base)
+            self.assertEqual(logged_in.status_code, 302)
+            self.assertIn('Secure', logged_in.headers['Set-Cookie'])
+            with client.session_transaction() as cookie:
+                self.assertEqual(cookie['session_version'], 1)
+                self.assertNotEqual(cookie['dashboard_csrf'], csrf)
+            self.assertEqual(admit.call_count, 4)
+
+    def test_explicitly_empty_invite_closes_registration(self):
+        self.module.app.config['TARVX_REGISTRATION_INVITE'] = ''
+        self.addCleanup(self.module.app.config.__setitem__, 'TARVX_REGISTRATION_INVITE', 'synthetic-invite')
+        self.assertIn(b'Registration is currently closed.', self.client.get('/register').data)
+        initial = len(self.db.records['users'])
+        reply = self.post_auth('register', username='Fixture Closed', password='fixture-password')
+        self.assertEqual(reply.status_code, 403)
+        self.assertEqual(len(self.db.records['users']), initial)
 
     def test_valid_invalid_missing_invite_and_retry_header(self):
         user = dict(username='Fixture Invitee', password='fixture-password')
+        self.assertIn(b'name="invite"', self.client.get('/register').data)
         initial = len(self.db.records['users'])
         self.assertEqual(self.post_auth('register', **user).status_code, 403)
         self.assertEqual(self.post_auth('register', **user, invite='wrong').status_code, 403)

@@ -19,6 +19,9 @@
             {% if error %}
                 <p class="auth-error" role="alert">{{ error }}</p>
             {% endif %}
+            {% if config.TARVX_REGISTRATION_INVITE == '' %}
+                {% if not error %}<p class="auth-error">Registration is currently closed.</p>{% endif %}
+            {% else %}
             <form method="POST" class="auth-form" data-pending-label="Creating account…">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="auth-field">
@@ -37,7 +40,7 @@
                     </div>
                     <p class="auth-password-hint" id="auth-password-hint"><svg class="" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 4-8 9-8 9s-8-5-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg>At least 8 characters</p>
                 </div>
-                {% if config.TARVX_REGISTRATION_INVITE is not none or config.APP_ENV == 'production' %}
+                {% if config.TARVX_REGISTRATION_INVITE %}
                 <div class="auth-field">
                     <label for="auth-invite">Invitation code</label>
                     <div class="auth-input-wrap">
@@ -50,6 +53,7 @@
                     <span class="auth-submit-label">Create account</span><svg class="auth-submit-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
                 </button>
             </form>
+            {% endif %}
             <p class="auth-switch">
                 Already have an account?
                 <a href="{{ url_for('login') }}">Log in</a>
