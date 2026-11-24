@@ -60,6 +60,8 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 return SimpleNamespace(execute=lambda:SimpleNamespace(data=protocol.call(name.removeprefix('tarvx_regen_'), **params)))
             return original_rpc(name, params)
         db.rpc = protected_rpc
+    for account in db.records['users']:
+        account.setdefault('session_version', 1)
     db.records['users'][0]['password_hash'] = generate_password_hash('offline-browser-only')
     if voice or personalization:
         for account in db.records['users']:

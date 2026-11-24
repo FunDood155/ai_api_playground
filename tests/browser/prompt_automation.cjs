@@ -67,7 +67,9 @@ async function main() {
       await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({outcome:'saved',conversation_id:1,user_message_id:String(Date.now()),ai_message:'Saved synthetic reply',...extra})});
     }
     async function failedReply(route,safe=true) {
-      await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({outcome:'failed',conversation_id:1,user_message_id:String(Date.now()),user_message:'Next',retry_allowed:true,auto_retry_safe:safe,error:'Temporary synthetic failure'})});
+      await route.fulfill({status:503,json:{outcome:'failed',conversation_id:1,user_message_id:String(Date.now()),
+        user_message:'Next',retry_allowed:true,auto_retry_safe:safe,
+        automation_retry_ticket:safe?'fixture-retry-ticket':null,error:'Temporary synthetic failure'}});
     }
     async function mockPosts(page,handler) {
       const posts=[];
@@ -269,6 +271,8 @@ async function main() {
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Retrying');assert.equal(posts.length,1);
       await page.clock.fastForward(29000);assert.equal(posts.length,1);await page.clock.fastForward(1000);
       await statusIs(page,second==='saved'?'Finished':'Error');assert.equal(posts.length,2);
+      assert.match(posts[0].postData(), /name="chat_dispatch_id"/);
+      assert.match(posts[1].postData(), /name="automation_retry_ticket"\r\n\r\nfixture-retry-ticket/);
       assert.equal(await page.locator('.status-failed').count(),second==='saved'?1:2);
     });
     await scenario('Stop cancels retry countdown without another send',async page=>{

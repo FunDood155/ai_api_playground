@@ -145,7 +145,8 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#prompt-input').value==='');
       assert.equal(await page.evaluate(()=>window.syntheticDocumentMarker),'same-document');
       assert.equal(await page.locator('.empty-state').count(),0);
-      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
+      assert.ok((await page.locator('#prompt-input').boundingBox()).y <
+                (await page.locator('.composer-control-row').boundingBox()).y);
       assert.equal(await page.locator('#model-info-toggle').isVisible(),true);
       assert.equal(await page.locator('#model-description').isVisible(),true);
       assert.equal(await page.locator('.composer-hint').isVisible(),false);
@@ -490,7 +491,8 @@ async function main() {
       assert.equal(await page.locator('.composer-hint').isVisible(),false);
       assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'grid');
       assert.notEqual(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
-      assert.equal(await page.locator('#prompt-input').evaluate(e=>e.parentElement.firstElementChild===e),true);
+      assert.ok((await page.locator('#prompt-input').boundingBox()).y <
+                (await page.locator('.composer-control-row').boundingBox()).y);
       assert.equal(await page.locator('#fallback-settings-toggle').count(),0);
     });
     await scenario('four smart starter snippets select placeholders and preserve drafts without sending',async(page,context)=>{

@@ -187,6 +187,7 @@ class RoutingQuotaTests(TestCase):
         self.models = list(AUTO_BACKUP_ORDER)
         self.calls = []
         self.failures = set()
+        self.failure_code = 429
         for mock in (patch.object(self.module.key_service, 'app_available', return_value=True),
                      patch.object(self.module, 'create_conversation_chat', side_effect=self.chat)):
             mock.start()
@@ -197,7 +198,7 @@ class RoutingQuotaTests(TestCase):
             self.calls.append(model)
             if model in self.failures:
                 error = RuntimeError()
-                error.code = 429
+                error.code = self.failure_code
                 raise error
             return SimpleNamespace(text='Synthetic reply', usage_metadata=None)
         return SimpleNamespace(send_message=send)
@@ -273,6 +274,32 @@ class RoutingQuotaTests(TestCase):
         self.assertEqual([data['p_model'] for data in admissions], order)
         self.assertEqual(len({data['p_operation'] for data in admissions}), 1)
         self.assertNotIn('quota', reply.json)
+
+    def test_auto_repeat_retry_ticket_reuses_logical_operation_and_rejects_changed_prompt(self):
+        gemini = next(model for model in self.models if model_provider(model) == 'gemini')
+        self.route(gemini, 'off')
+        self.db.records['conversations'].append(dict(id=1, user_id=1, title='Synthetic chat'))
+        self.failures = {gemini}
+        self.failure_code = 503
+        first = self.send(conversation_id=1, send_source='auto', chat_dispatch_id=str(uuid4()))
+        self.assertEqual(first.status_code, 503, first.json)
+        ticket = first.json['automation_retry_ticket']
+        self.assertIsInstance(ticket, str)
+
+        invalid = self.user.post('/', data=dict(
+            routing_fields(self.module), csrf_token='token', prompt='Different prompt',
+            conversation_id=1, send_source='auto', automation_retry_ticket=ticket,
+        ))
+        self.assertEqual(invalid.status_code, 409, invalid.json)
+        self.assertEqual(self.calls, [gemini])
+
+        retry = self.send(conversation_id=1, send_source='auto', automation_retry_ticket=ticket)
+        self.assertEqual(retry.status_code, 503, retry.json)
+        self.assertIsNone(retry.json['automation_retry_ticket'])
+        self.assertEqual(self.calls, [gemini, gemini])
+        admissions = [params for name, params in self.usage.calls if name == 'tarvx_ai_admit']
+        self.assertEqual([item['p_attempt'] for item in admissions], [gemini, 'retry:' + gemini])
+        self.assertEqual(admissions[0]['p_operation'], admissions[1]['p_operation'])
 
     def test_unconfigured_expansion_cannot_extend_the_call_cap(self):
         observed = []

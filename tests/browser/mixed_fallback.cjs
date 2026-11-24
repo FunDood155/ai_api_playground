@@ -174,6 +174,30 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.waitForFunction(() => !document.querySelector('#model-selector option:checked').disabled);
     assert.equal(await page.locator('#model-selector').inputValue(), routerModels[0]);
   });
+  await scenario('stale availability preserves the first-send draft on server quota rejection', async page => {
+    await open(page);
+    const routerModels = AUTO.filter(id => id.startsWith('openrouter:'));
+    await configure(page, routerModels);
+    await page.route('**/models/availability?quota_only=1', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({response, json: {...data, availability: {}}});
+    });
+    await control(page, {quota: Object.fromEntries(routerModels.map(id => [id, 'openrouter_app']))});
+    await page.goto(base+'/');
+    const draft = 'Keep this quota-blocked first send';
+    await page.locator('#prompt-input').fill(draft);
+    const rejected = page.waitForResponse(response => response.url() === base+'/' && response.request().method() === 'POST');
+    await page.locator('#send-button').click();
+    const response = await rejected;
+    assert.equal(response.status(), 429);
+    assert.equal((await response.json()).quota.reason, 'openrouter_app');
+    await page.locator('.error-message').filter({hasText: /app-wide daily quota/}).waitFor();
+    assert.equal(await page.locator('#prompt-input').inputValue(), draft);
+    assert.equal(await page.locator('#conversation-id').inputValue(), '');
+    assert.equal(await page.locator('.ai-message, .retry-button, .recovery-notice').count(), 0);
+    assert.deepEqual((await control(page)).calls, []);
+  });
   await scenario('composer only stages primary; one exact global Save and no second confirmation',async page=>{
     await open(page);await configure(page,[],3,'auto');await page.locator('#prompt-input').fill('Keep this draft');
     const posts=[];page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/models/settings')posts.push(r.postDataJSON());});
@@ -309,7 +333,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.locator('#fallback-provider-details > summary').focus();await page.keyboard.press('Enter');
     assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),true);
     const policy=await page.locator('#fallback-provider-details').innerText();
-    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','upstream','NVIDIA logging','Avoid confidential','Six attempts','Availability does not confirm quota'])assert(policy.includes(text),text);
+    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','upstream','NVIDIA logging','Avoid confidential','Six attempts','Provider capacity can differ from TARVX availability'])assert(policy.includes(text),text);
     assert.equal((policy.match(/NVIDIA logging/g)||[]).length,1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const box=await page.locator('#tools-sidebar').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
@@ -330,6 +354,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       else {assert(bounds[3].y>=bounds[2].bottom);assert(bounds[4].width>=44&&bounds[4].height>=44);}
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog',{name:'Unsaved model settings'})
+      .getByRole('button',{name:'Discard changes',exact:true}).click();
+    await page.locator('#tools-sidebar').waitFor({state:'hidden'});
   },{viewport:{width,height:844}});
 }}).then(code=>{process.exitCode=code;}).catch(e=>{console.error(e);process.exitCode=1;});
