@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from admin_dashboard import (authorized_account, load_admin, activity_rows,
                              read_metadata, safe_diagnostics, page_number)
@@ -106,6 +106,53 @@ class AdminAuthorizationTests(unittest.TestCase):
     def test_authorization_query_failure_is_closed(self):
         self.db.fail.add('users')
         self.assertIsNone(authorized_account(self.db, ADMIN_ID, str(ADMIN_ID)))
+
+
+class PluralAdminAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.db = AdminDatabase()
+        self.configured_ids = f' {ADMIN_ID}, 7202 , {ADMIN_ID} '
+
+    def authorize(self, session_id=ADMIN_ID):
+        return authorized_account(self.db, session_id, str(ADMIN_ID), self.configured_ids)
+
+    def test_two_existing_ids_use_authoritative_usernames(self):
+        self.assertEqual(self.authorize()['username'], 'dk')
+        self.assertEqual(self.authorize(7202)['username'], 'Account 2')
+        self.assertEqual(len(self.db.queries), 2)
+        self.assertTrue(all(q.table == 'users' and q.maximum == 2 for q in self.db.queries))
+
+    def test_invalid_plural_does_not_fall_back_or_query(self):
+        for invalid in ('', ' ', f',{ADMIN_ID}', f'{ADMIN_ID},', f'{ADMIN_ID}, ,7202',
+                        f'{ADMIN_ID},0', f'{ADMIN_ID},-1', f'{ADMIN_ID},+1', f'{ADMIN_ID},1.0',
+                        f'{ADMIN_ID},１２', f'{ADMIN_ID},{2**63}', f'{ADMIN_ID},bad', []):
+            with self.subTest(invalid=invalid):
+                self.configured_ids = invalid
+                self.assertIsNone(self.authorize())
+        self.assertEqual(self.db.queries, [])
+
+    def test_bounds_and_invalid_session_ids(self):
+        largest_id = 2**63 - 1
+        self.db.records['users'].append(dict(id=largest_id, username='Synthetic boundary'))
+        self.configured_ids += f', 000{largest_id}'
+        for invalid in (True, str(ADMIN_ID), float(ADMIN_ID), None, [], 0, -1, 9999, 2**63):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(self.authorize(invalid))
+        self.assertEqual(self.db.queries, [])
+        self.assertEqual(self.authorize(largest_id)['id'], largest_id)
+
+    def test_missing_ambiguous_malformed_and_mismatched_lookup(self):
+        row = dict(id=ADMIN_ID, username='dk')
+        for rows in ([], [row, row], None, [None], [dict(username='dk')], [dict(row, id=7202)],
+                     [dict(row, id=str(ADMIN_ID))]):
+            with self.subTest(rows=rows):
+                db = Mock()
+                db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value = (
+                    SimpleNamespace(data=rows)
+                )
+                self.assertIsNone(authorized_account(db, ADMIN_ID, None, self.configured_ids))
+        self.db.fail.add('users')
+        self.assertIsNone(self.authorize())
 
 
 class AdminDataTests(unittest.TestCase):
@@ -312,6 +359,7 @@ class AdminRouteTests(unittest.TestCase):
     def setUp(self):
         self.db = AdminDatabase(); self.module.supabase = self.db
         self.module.app.config['TARVX_ADMIN_USER_ID'] = str(ADMIN_ID)
+        self.module.app.config.pop('TARVX_ADMIN_USER_IDS', None)
         self.client = self.make_client(ADMIN_ID, 'forged-not-dk')
     def make_client(self, uid, username='dk'):
         client = self.module.app.test_client()
@@ -340,6 +388,44 @@ class AdminRouteTests(unittest.TestCase):
                 self.assertNotIn(b'admin-chart-data', response.data)
                 self.assertEqual(self.db.queries, [])
                 self.assertIn('no-store', response.headers['Cache-Control'])
+    def test_plural_setting_loaded_from_environment(self):
+        for value in ('', f'{ADMIN_ID},7202'):
+            with self.subTest(value=value):
+                module = load_test_app({'TARVX_ADMIN_USER_IDS': value})
+                self.assertEqual(module.app.config['TARVX_ADMIN_USER_IDS'], value)
+
+    def test_plural_tab_visibility_direct_access_and_removal(self):
+        config = self.module.app.config
+        config['TARVX_ADMIN_USER_IDS'] = f'{ADMIN_ID}, 7202'
+        paths = ('/dashboard?tab=profile', '/dashboard?tab=admin')
+        self.db.records['users'].append(dict(id=7303, username='Ordinary account'))
+        second = self.make_client(7202, 'forged-username')
+        for client in (self.client, second):
+            profile, admin = [client.get(path) for path in paths]
+            self.assertEqual(profile.status_code, 200)
+            self.assertIn(b'tab=admin', profile.data)
+            self.assertEqual(admin.status_code, 200)
+            self.assertIn(b'Admin Control Panel', admin.data)
+            for secret in (b'NEVER_', b'PRIVATE_', b'FULL_RAW_UA'):
+                self.assertNotIn(secret, admin.data)
+
+        ordinary = self.make_client(7303, 'dk')
+        profile = ordinary.get(paths[0])
+        self.assertEqual(profile.status_code, 200)
+        self.assertNotIn(b'tab=admin', profile.data)
+        self.assertEqual(ordinary.get(paths[1]).status_code, 403)
+
+        config['TARVX_ADMIN_USER_IDS'] = str(ADMIN_ID)
+        self.assertNotIn(b'tab=admin', second.get(paths[0]).data)
+        self.assertEqual(second.get(paths[1]).status_code, 403)
+        self.assertEqual(self.client.get(paths[1]).status_code, 200)
+        for invalid in ('', f'{ADMIN_ID},bad'):
+            config['TARVX_ADMIN_USER_IDS'] = invalid
+            self.db.queries.clear()
+            self.assertEqual(self.client.get(paths[1]).status_code, 403)
+            self.assertEqual(self.db.queries, [])
+        self.assertEqual(self.module.app.test_client().get(paths[1]).location, '/login')
+
     def test_missing_wrong_config_renamed_deleted_and_auth_failure_403(self):
         for value in (None, '', 'bad', '7202'):
             self.module.app.config['TARVX_ADMIN_USER_ID'] = value

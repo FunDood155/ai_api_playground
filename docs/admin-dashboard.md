@@ -7,20 +7,31 @@ is introduced. Existing backend SELECT permissions are used without changes.
 
 ## Private operator activation
 
-After reviewing the implementation, privately configure `TARVX_ADMIN_USER_ID`
-with the stable numeric `users.id` of the existing exact-case username `dk`.
-Do not commit the ID, print credentials, or share `.env`. Work did not retrieve
-that account's ID or inspect credentials. Restart the local Flask process after
-operator configuration. Until configured, the feature fails closed for everyone.
+Keep the existing private `TARVX_ADMIN_USER_ID` during the code rollout.
+When the plural setting is absent, the singular setting still requires the
+stable numeric `users.id` of the account whose database username is exactly `dk`.
 
-Every Dashboard request independently checks the configured positive numeric ID,
-the authenticated numeric session ID, and a fresh database `users` row with the
-same numeric ID and username exactly `dk`. Session usernames, profile display
-names and URL arguments grant no privileges. Missing/invalid configuration,
-renames, deleted/ambiguous accounts and authorization query failures hide Admin;
-direct Admin requests (including case variants) return 403. Anonymous requests
-retain the login redirect. Admin's account projection never requests a password
-hash. Ordinary profile/authentication behavior is unchanged.
+After the updated code is released separately, privately add
+`TARVX_ADMIN_USER_IDS` with the comma-separated, verified `users.id` values of
+the intended administrators and redeploy. Restart the Flask process when
+changing local configuration. IDs must be positive ASCII decimal integers in
+the signed 64-bit range. Surrounding whitespace is trimmed and duplicates
+count once. A configured plural setting takes precedence even when blank.
+A blank value or any invalid or empty token denies all Admin access.
+Keep the setting absent to use legacy mode. Keep all real IDs private.
+
+Every Dashboard request independently checks the authenticated integer session
+ID against the active configuration and requires exactly one fresh database
+`users` row with the matching integer ID. In plural mode the configured IDs
+define access regardless of username. Removing an ID from the active list
+revokes its access on the next request. Session usernames, display names and
+URL arguments grant no privileges. Failed or ambiguous lookups hide the Admin
+tab and return 403 for direct Admin requests. Anonymous requests retain the
+login redirect. The Admin identity query omits password hashes.
+
+After redeployment, sign in as each intended administrator and verify the Admin
+tab and dashboard open. Sign in as an ordinary user and verify the tab is
+hidden and `/dashboard?tab=admin` returns 403.
 
 Admin HTML is private/no-store with Pragma no-cache, Expires 0 and Vary Cookie.
 The existing theme script reloads pages restored from back/forward cache to

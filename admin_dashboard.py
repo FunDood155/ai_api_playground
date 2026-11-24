@@ -34,18 +34,38 @@ def positive_id(value):
     return None
 
 
-def authorized_account(db, session_id, configured_id):
-    """Never trust session username; no broad query on a failed identity check."""
-    configured = positive_id(configured_id)
-    if type(session_id) is not int or configured is None or session_id != configured:
+def admin_allowlist(value):
+    if not isinstance(value, str):
+        return set()
+    ids = set()
+    for token in value.split(','):
+        token = token.strip()
+        if not token.isascii() or not token.isdecimal():
+            return set()
+        user_id = positive_id(token.lstrip('0'))
+        if user_id is None:
+            return set()
+        ids.add(user_id)
+    return ids
+
+
+def authorized_account(db, session_id, configured_id, configured_ids=None):
+    """Check private configuration and the current database identity."""
+    if type(session_id) is not int:
+        return None
+    legacy = configured_ids is None
+    if legacy:
+        if session_id != positive_id(configured_id):
+            return None
+    elif session_id not in admin_allowlist(configured_ids):
         return None
     try:
         rows = db.table('users').select(
             'id,username,display_name,created_at,appearance'
-        ).eq('id', configured).limit(2).execute().data
-        if (not isinstance(rows, list) or len(rows) != 1 or
-                type(rows[0].get('id')) is not int or rows[0]['id'] != configured or
-                rows[0].get('username') != 'dk'):
+        ).eq('id', session_id).limit(2).execute().data
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or
+                type(rows[0].get('id')) is not int or rows[0]['id'] != session_id or
+                (legacy and rows[0].get('username') != 'dk')):
             return None
         return rows[0]
     except Exception:

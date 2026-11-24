@@ -105,6 +105,7 @@ if app.config["AI_COMPLETION_RPC"] not in {
     raise RuntimeError("AI_COMPLETION_RPC must name the legacy or prepared v2 completion RPC.")
 # Private operator configuration; never derive an admin from a username alone.
 app.config["TARVX_ADMIN_USER_ID"] = os.getenv("TARVX_ADMIN_USER_ID")
+app.config["TARVX_ADMIN_USER_IDS"] = os.getenv("TARVX_ADMIN_USER_IDS")
 login_throttle = LoginThrottle()
 registration_throttle = RegistrationThrottle()
 # Verify a password hash for unknown users too, without real credentials.
@@ -1082,7 +1083,10 @@ def dashboard():
     if "user_id" not in session:
         return redirect(url_for("login"))
 
-    admin_account = authorized_account(supabase, session["user_id"], app.config.get("TARVX_ADMIN_USER_ID"))
+    admin_account = authorized_account(
+        supabase, session["user_id"], app.config.get("TARVX_ADMIN_USER_ID"),
+        configured_ids=app.config.get("TARVX_ADMIN_USER_IDS"),
+    )
     requested_tab = request.args.get("tab", "overview").strip().lower()
     if requested_tab == "admin" and admin_account is None:
         abort(403)
