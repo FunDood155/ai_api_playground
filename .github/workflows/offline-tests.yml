@@ -18,6 +18,7 @@ jobs:
       - name: Install existing application dependencies
         run: |
           python3.12 -m venv .test-venv
+          .test-venv/bin/python -m pip install --upgrade pip==26.3
           .test-venv/bin/python -m pip install -r requirements.txt
           .test-venv/bin/python -m pip check
       - name: Run offline tests twice
