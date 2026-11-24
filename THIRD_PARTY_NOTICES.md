@@ -1,6 +1,8 @@
 # Third-party notices
 
-TARVX’s intended MIT release applies to code the project is authorized to license. Third-party packages, artwork and brand marks retain their applicable terms. The proposed TARVX license awaits owner confirmation.
+TARVX’s intended MIT release applies to code the project is authorized to license. Third-party packages, artwork and brand marks retain their applicable terms. See the [MIT license](LICENSE) for TARVX-owned code.
+
+TARVX is an independent educational project. References to third-party services are for descriptive purposes only and do not imply affiliation or endorsement. All respective trademarks belong to their owners.
 
 | Component | Use and license evidence |
 | --- | --- |

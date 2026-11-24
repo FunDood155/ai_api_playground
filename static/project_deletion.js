@@ -61,6 +61,16 @@ async function open(project,invoker){
 }
 choice.addEventListener('change',render);
 choice.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault();});
+dialog.addEventListener('keydown',event=>{
+ if(event.key!=='Tab'||!dialog.open)return;
+ const controls=[choice,cancel,confirm].filter(control=>!control.disabled&&visible(control));
+ const first=controls[0],last=controls.at(-1);
+ if(!first){event.preventDefault();return;}
+ if(!controls.includes(document.activeElement)||(event.shiftKey?document.activeElement===first:document.activeElement===last)){
+  event.preventDefault();
+  (event.shiftKey?last:first).focus({preventScroll:true});
+ }
+});
 form.addEventListener('submit',async event=>{
  event.preventDefault();if(working||!operation)return;
  if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive){

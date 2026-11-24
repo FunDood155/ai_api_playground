@@ -30,6 +30,22 @@ def install():
     db = ExchangeDatabase()
     db.postgrest = object()  # The fake has no lazy HTTP transport.
     db.records["users"][0]["password_hash"] = generate_password_hash("offline-browser-only")
+    db.records["users"][0]["session_version"] = 1
+    from support import LegacyKeyDatabase, PermissiveUsageDatabase
+    quotas = PermissiveUsageDatabase()
+    original_rpc = db.rpc
+
+    def rpc(name, params):
+        if name == 'tarvx_auth_admit':
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={'allowed': True}))
+        if name.startswith('tarvx_ai_'):
+            return quotas.rpc(name, params)
+        return original_rpc(name, params)
+
+    db.rpc = rpc
+    original_table = db.table
+    legacy_keys = LegacyKeyDatabase()
+    db.table = lambda name: legacy_keys.table(name) if name == 'tarvx_provider_keys' else original_table(name)
     db.records["conversations"] = [
         dict(id=cid,user_id=1,title="Synthetic startup",model_id="gemini-3.6-flash",
              fallback_mode="off",fallback_models=[],created_at="2026-11-13T00:00:00Z",
@@ -168,11 +184,16 @@ def main():
             cookie=headers["Set-Cookie"].split(";",1)[0]
             _,body,_,_=http("GET","/?conversation_id=1",cookie=cookie)
             token=re.search(rb'name="csrf_token"\s+value="([^"]+)"',body).group(1).decode()
+            key_revision = re.search(rb'"keySettingsRevision"\s*:\s*"([^"]+)"',body).group(1).decode()
+            routing = dict(routing_revision=1, credential_revision=key_revision,
+                           confirmed_models='gemini-3.6-flash')
             from concurrent.futures import ThreadPoolExecutor
             rid=str(uuid4())
             with ThreadPoolExecutor(1) as pool:
                 edit=pool.submit(http,"POST","/conversation/1/regeneration/edit",dict(
-                    prompt_id="1",prompt="Synthetic edit",revision_id=None,request_id=rid),cookie,token)
+                    prompt_id="1",prompt="Synthetic edit",revision_id=None,request_id=rid,
+                    routing_revision=1,credential_revision=key_revision,
+                    confirmed_models=["gemini-3.6-flash"]),cookie,token)
                 wait("provider_waiting")
                 code,data,_,status_ms=http("GET","/conversation/1/regeneration",cookie=cookie,token=token)
                 check(code==200 and json.loads(data)["active"]["state"]=="running")
@@ -182,10 +203,10 @@ def main():
                 check(code==200 and json.loads(data)["state"]=="discarded")
                 check(cancel_ms<1000 and not edit.done())
                 code,data,_,_=http("POST","/",urlencode(dict(conversation_id="1",prompt="Synthetic blocked",
-                    csrf_token=token,model_id="gemini-3.6-flash")),cookie)
+                    csrf_token=token,model_id="gemini-3.6-flash",**routing)),cookie)
                 check(code==409 and json.loads(data)["error_code"]=="request_in_progress")
                 code,_,_,_=http("POST","/",urlencode(dict(conversation_id="2",prompt="Synthetic other chat",
-                    csrf_token=token,model_id="gemini-3.6-flash")),cookie)
+                    csrf_token=token,model_id="gemini-3.6-flash",**routing)),cookie)
                 check(code==200 and not edit.done())
                 child.stdin.write("release\n");child.stdin.flush()
                 check(json.loads(edit.result()[1])["state"]=="superseded")
