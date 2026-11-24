@@ -8,6 +8,7 @@
 
 ## Vercel build and static assets
 
+
 Vercel serves deployable static files from the configured `public/` output directory. Flask continues to use its existing root-level `static/` directory during local development.
 
 The configured build command runs:
