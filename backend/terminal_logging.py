@@ -1,4 +1,4 @@
-"""Private-data-safe console presentation, enabled only by the dev entry point."""
+"""Private-data-safe diagnostics for the hosted worker and dev server."""
 import logging
 import os
 import sys
@@ -13,6 +13,11 @@ _EVENTS = {
     'Message search failed': ('DATABASE', 'Message search failed'),
     'Unable to load selectable messages': ('DATABASE', 'Unable to load selectable messages'),
     'Unable to check model metadata': ('GEMINI', 'Unable to check model metadata'),
+    'Shared generation lease release was unavailable.': ('DATABASE', 'Shared generation lease release unavailable'),
+    'Chat recovery readiness read failed': ('DATABASE', 'Chat recovery readiness read failed'),
+    'Conversation state update could not be confirmed': ('DATABASE', 'Conversation state update could not be confirmed'),
+    'Temporary voice upload cleanup could not be confirmed': ('STORAGE', 'Temporary voice upload cleanup could not be confirmed'),
+    'Temporary workspace upload cleanup could not be confirmed': ('STORAGE', 'Temporary workspace upload cleanup could not be confirmed'),
     'Shutting down...': ('SERVER', 'Development server stopping'),
     '[AI Title] Empty model response': ('AI Title', 'Empty model response'),
     '[AI Title] Valid AI title generated': ('AI Title', 'Valid AI title generated'),
@@ -131,6 +136,21 @@ class _SafeHandler(logging.StreamHandler):
         # logging's default error reporter dumps the original message/arguments.
         # A broken output stream must never expose them through that fallback.
         pass
+
+
+def setup_hosted_logging(stream=None):
+    """Use a warning-only allowlist formatter for the dedicated Vercel worker."""
+    root = logging.getLogger()
+    handler = _SafeHandler(sys.stderr if stream is None else stream)
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(DevelopmentFormatter())
+    for existing in root.handlers[:]:
+        root.removeHandler(existing)
+    root.addHandler(handler)
+    # Suppress outbound HTTP access logs, which may contain signed URL queries.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    return handler
 
 
 class _DevelopmentRoute(logging.Filter):

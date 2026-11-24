@@ -26,6 +26,7 @@ def load_test_app(environment=None, *, abuse_controls=False):
     }
     values.update(environment or {})
     with patch('dotenv.load_dotenv'), patch('google.genai.Client'), \
+         patch('backend.terminal_logging.setup_hosted_logging'), \
          patch('supabase.create_client'), patch.dict(os.environ, values, clear=True):
         spec.loader.exec_module(module)
     module.app.template_folder = str(path.parent / 'templates')

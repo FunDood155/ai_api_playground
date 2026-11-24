@@ -239,9 +239,10 @@ main(async({scenario,open,base})=>{
     await start(page);await finish(page);assert.equal(requests,2);assert.equal(await page.locator('#prompt-input').inputValue(),'Fallback transcript');
   });
   await scenario('Cancel before definitive audio rejection cannot acknowledge fallback',async(page,context)=>{
-    await setup(page,context);let requests=0,release,arrive;const arrived=new Promise(r=>arrive=r),gate=new Promise(r=>release=r);
+    await setup(page,context);let requests=0,discards=0,release,arrive;const arrived=new Promise(r=>arrive=r),gate=new Promise(r=>release=r);
+    page.on('request',request=>{if(request.url()===base+'/audio/discard')discards++;});
     await page.route('**/audio/transcribe',async route=>{requests++;arrive();await gate;await route.fulfill({status:403,json:{audio_fallback:'synthetic-action-token'}}).catch(()=>{});});
-    await start(page);await page.locator('#voice-stop').click();await arrived;await page.locator('#voice-cancel').click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal(await page.locator('#prompt-input').inputValue(),'');
+    await start(page);await page.locator('#voice-stop').click();await arrived;await page.locator('#voice-cancel').click();release();await page.waitForTimeout(100);assert.equal(requests,1);assert.equal(discards,0);assert.equal(await page.locator('#prompt-input').inputValue(),'');
   });
   for(const [mode,model] of [['auto','whisper-large-v3-turbo'],['fast','whisper-large-v3-turbo'],['accuracy','whisper-large-v3']])await scenario(mode+' recording appends editable text, saves draft and never sends chat automatically',async(page,context)=>{
     await setup(page,context);await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();

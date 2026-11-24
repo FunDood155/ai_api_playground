@@ -1,6 +1,7 @@
 """Optional privileged workspace boundary. Flask ownership is always authoritative."""
 import hashlib
 import json
+import logging
 from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 import httpx
@@ -119,7 +120,7 @@ class WorkspaceService:
         except Exception:raise WorkspaceError('Uploaded file could not be verified or finalized. Inspect workspace state before retrying.',503) from None
         finally:
             try:self.client.storage.from_(BUCKET).remove([key])
-            except Exception:pass
+            except Exception:logging.getLogger(__name__).warning('Temporary workspace upload cleanup could not be confirmed')
     def signed_download_url(self,uid,row):
         key=row.get('object_key','')
         if not key.startswith(str(uid)+'/') or '..' in key:raise WorkspaceError('Invalid private object metadata.',409)

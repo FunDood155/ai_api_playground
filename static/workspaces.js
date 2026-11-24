@@ -296,11 +296,13 @@ $('workspace-upload-save').onclick=()=>perform(async()=>{
  const file=$('workspace-upload').files[0];if(!file)throw Error('Choose one local file.');
  if(!file.size||file.size>5*1024*1024)throw Error('Choose a nonempty file no larger than 5 MiB.');
  const plan=await api('/workspace/upload-url',{name:file.name,project_id:uploadPlan||null});
+ let completionSubmitted=false;
  try{
   const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store'});
   if(!response.ok)throw Error('Supabase Storage rejected the upload. No workspace item was created.');
+  completionSubmitted=true;
   await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:uploadPlan||null,nonce:nonce()});
- }catch(error){await api('/workspace/upload-abort',{id:plan.id}).catch(()=>{});throw error;}
+ }catch(error){if(!completionSubmitted)await api('/workspace/upload-abort',{id:plan.id}).catch(()=>{});throw error;}
  $('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');
 });
 $('workspace-response-dialog').addEventListener('close',()=>{if(!document.querySelector('dialog[open]'))(responseReturn?.isConnected?responseReturn:$('tools-toggle')).focus({preventScroll:true});});

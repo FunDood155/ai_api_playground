@@ -139,6 +139,7 @@ class VoiceUploadRoutes(TestCase):
         bucket.reset_mock()
         bucket.create_signed_upload_url.return_value={'token':'signed-token'}
         bucket.download.return_value=audio_wav()
+        bucket.remove.side_effect=None
         bucket.remove.return_value={}
         self.module.app.extensions['voice_input_guard'].entries.clear()
         self.user=self.client(1)
@@ -204,3 +205,32 @@ class VoiceUploadRoutes(TestCase):
         self.assertEqual(result.status_code,200,result.json)
         self.module.supabase.storage.from_.return_value.remove.assert_called_once()
         self.assertEqual(self.module.supabase.table.call_count,0)
+
+    def test_busy_transcription_and_cancel_do_not_remove_active_object(self):
+        plan=self.prepare()
+        bucket=self.module.supabase.storage.from_.return_value
+        guard=self.module.app.extensions['voice_input_guard']
+        guard.claim(1)
+        try:
+            self.assertEqual(self.transcribe(plan).status_code,409)
+            self.assertEqual(self.user.post('/audio/discard',json={'id':plan.json['id']},
+                                           headers={'X-CSRF-Token':'test-token'}).status_code,409)
+            bucket.remove.assert_not_called()
+        finally:
+            guard.finish(1)
+        self.assertEqual(self.transcribe(plan).status_code,200)
+        bucket.remove.assert_called_once()
+
+    def test_discard_reports_uncertainty_without_storage_details(self):
+        plan=self.prepare()
+        bucket=self.module.supabase.storage.from_.return_value
+        bucket.remove.side_effect=RuntimeError('private-signed-url')
+        with self.assertLogs(self.module.app.logger, level='WARNING') as captured:
+            reply=self.user.post('/audio/discard',json={'id':plan.json['id']},
+                                 headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(reply.status_code,503)
+        self.assertNotIn('private-signed-url',reply.get_data(as_text=True))
+        self.assertNotIn('private-signed-url',' '.join(captured.output))
+        bucket.remove.side_effect=None
+        self.assertEqual(self.user.post('/audio/discard',json={'id':plan.json['id']},
+                                       headers={'X-CSRF-Token':'test-token'}).status_code,200)

@@ -27,6 +27,7 @@ async function main(exchangeScenarios, options={}) {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER)) return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
       try {

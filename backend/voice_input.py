@@ -7,7 +7,7 @@ from collections import OrderedDict
 from threading import Lock, BoundedSemaphore
 from time import monotonic
 from backend.abuse_protection import QuotaBlocked
-from flask import Request, request, session, jsonify
+from flask import Request, current_app, request, session, jsonify
 from werkzeug.exceptions import BadRequest
 from backend.groq_transcription import MAX_AUDIO, MODELS, TranscriptionError, audio_format
 from backend.security_controls import valid_csrf
@@ -34,13 +34,15 @@ class UploadGuard:
     """Per-process only: six attempts/minute/account, one active/account, four global."""
     def __init__(self):
         self.entries = OrderedDict(); self.lock = Lock(); self.slots = BoundedSemaphore(4)
+        self.discarding = set()
 
     def claim(self, uid):
         with self.lock:
             now = monotonic()
             self.entries = OrderedDict((u,e) for u,e in self.entries.items() if e['busy'] or e['until']>now)
             entry = self.entries.get(uid)
-            if entry and entry['busy']: raise TranscriptionError('A transcription is still finishing. Please wait.',409)
+            if uid in self.discarding or (entry and entry['busy']):
+                raise TranscriptionError('A recording is still being processed. Please wait.',409)
             if entry and entry['count']>=6: raise TranscriptionError('Voice input limit reached. Please wait a minute.',429)
             if not entry and len(self.entries)>=512: raise TranscriptionError('Voice input is busy. Please try later.',503)
             if not self.slots.acquire(blocking=False): raise TranscriptionError('Voice input is busy. Please try later.',503)
@@ -51,6 +53,20 @@ class UploadGuard:
     def finish(self, uid):
         with self.lock:
             self.entries[uid]['busy'] = False; self.slots.release()
+
+    def discard(self, uid, operation):
+        with self.lock:
+            if uid in self.discarding or self.entries.get(uid, {}).get('busy'):
+                raise TranscriptionError('A recording is still being processed. Please wait.', 409)
+            if not self.slots.acquire(blocking=False):
+                raise TranscriptionError('Voice input is busy. Please try later.', 503)
+            self.discarding.add(uid)
+        try:
+            return operation()
+        finally:
+            with self.lock:
+                self.discarding.remove(uid)
+                self.slots.release()
 
 
 def install_voice_input(app, provider, storage, supabase_url, publishable_key):
@@ -64,8 +80,12 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         return fid, f'{uid}/{fid}'
 
     def remove(key):
-        try: storage.storage.from_('tarvx-voice-temp').remove([key])
-        except Exception: pass
+        try:
+            storage.storage.from_('tarvx-voice-temp').remove([key])
+            return True
+        except Exception:
+            current_app.logger.warning('Temporary voice upload cleanup could not be confirmed')
+            return False
 
     @app.after_request
     def private_transcription(response):
@@ -105,7 +125,9 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         data=request.get_json(silent=True)
         if not isinstance(data,dict) or set(data)!={'id'}:return jsonify(error='Invalid recording identifier.'),400
         try:
-            _,key=private_key(session['user_id'],data['id']);remove(key)
+            uid=session['user_id'];_,key=private_key(uid,data['id'])
+            if not guard.discard(uid, lambda: remove(key)):
+                return jsonify(error='Temporary recording cleanup could not be confirmed.'),503
             return jsonify(discarded=True)
         except TranscriptionError as error:return jsonify(error=str(error)),error.status
 
@@ -122,10 +144,10 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         uid=session['user_id'];key=None;claimed=False;keep_upload=False;selected_provider=None
         try:
             _,key=private_key(uid,data['id'])
+            guard.claim(uid);claimed=True
             selected_provider=provider()
             if not selected_provider.configured:
                 raise TranscriptionError('Voice input is not configured. Set GROQ_API_KEY privately and restart.',503)
-            guard.claim(uid);claimed=True
             try:raw=storage.storage.from_('tarvx-voice-temp').download(key)
             except Exception:raise TranscriptionError('Uploaded recording could not be retrieved. Record again.',503) from None
             if not isinstance(raw,bytes) or len(raw)>MAX_AUDIO:
@@ -167,5 +189,6 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         except Exception:
             return jsonify(error='Transcription could not be confirmed. No automatic retry was made.',outcome='unknown'),503
         finally:
-            if key and not keep_upload:remove(key)
-            if claimed:guard.finish(uid)
+            if claimed:
+                if not keep_upload:remove(key)
+                guard.finish(uid)

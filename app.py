@@ -22,7 +22,8 @@ from backend.prompt_assistance import install_prompt_assistance_routes
 from backend.prompt_automation import install_prompt_automation_routes, transient_repeat_failure
 from backend.personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
-from backend.security_controls import configure_security, ensure_csrf_token
+from backend.security_controls import configure_security, ensure_csrf_token, validate_hosted_config
+from backend.terminal_logging import setup_hosted_logging
 from backend.abuse_protection import (
     AuthAdmission, QuotaBlocked, SharedUsage, blocked_models, model_dispatch,
     rejected_first_send, session_version, usage_request,
@@ -61,7 +62,13 @@ from backend.model_fallback import (
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from dotenv import load_dotenv
-load_dotenv()
+vercel_environment = os.getenv("VERCEL_ENV")
+hosted = os.getenv("VERCEL") == "1" or vercel_environment in {"production", "preview"}
+if hosted:
+    setup_hosted_logging()
+    validate_hosted_config(os.environ)
+else:
+    load_dotenv()
 
 # Gemini client configuration
 from google import genai
@@ -103,8 +110,8 @@ app.config["SUPABASE_URL"] = supabase_url or ""
 app.config["SUPABASE_PUBLISHABLE_KEY"] = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
-hosted = os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") in {"production", "preview"}
-configure_security(app, "production" if hosted else os.getenv("APP_ENV", "development"))
+configure_security(app, "production" if hosted else os.getenv("APP_ENV", "development"),
+                   preview=vercel_environment == "preview")
 app.config["TARVX_REGISTRATION_INVITE"] = os.getenv("TARVX_REGISTRATION_INVITE")
 auth_admission = AuthAdmission(lambda: supabase, app.secret_key, hosted)
 def session_is_current(uid, version):

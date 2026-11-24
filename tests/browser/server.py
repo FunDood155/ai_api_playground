@@ -40,7 +40,12 @@ class QuietHandler(WSGIRequestHandler):
 
 def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False):
     protected = (regeneration or exchanges or final_regressions) and (groq or openrouter)
-    module = load_test_app({'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else None)
+    environment = {'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else {}
+    if voice or workspaces:
+        environment['SUPABASE_PUBLISHABLE_KEY'] = 'offline-publishable-fixture'
+    module = load_test_app(environment)
+    sdk = module.supabase
+    signed_stores = {}
     if exchanges or final_regressions:
         from exchange_fixture import ExchangeDatabase
         db = ExchangeDatabase()
@@ -215,6 +220,9 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if voice:
         from threading import Event
         from backend.groq_transcription import TranscriptionError, MODELS
+        from workspace_fixture import WorkspaceFixture
+        voice_store = signed_stores['tarvx-voice-temp'] = WorkspaceFixture(db)
+        sdk.storage = voice_store
         voice_calls=[];voice_release=Event();voice_release.set();voice_waiting=Event()
         voice_mode='reset'
         from copy import deepcopy
@@ -248,6 +256,8 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 voice_mode=mode
                 if mode=='reset':
                     voice_calls.clear();fake_voice.configured=True;voice_release.set()
+                    voice_store.objects.clear()
+                    voice_store.upload_tokens.clear()
                     for account in db.records['users']:
                         account['voice_transcription_mode'] = 'auto'
                     db.records['messages']=deepcopy(initial_voice_messages);db.records['conversations']=deepcopy(initial_voice_conversations);db.claims.clear()
@@ -359,6 +369,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         from workspace_fixture import WorkspaceFixture
         from copy import deepcopy
         fixture=WorkspaceFixture(db)
+        signed_stores['tarvx-workspaces'] = fixture
         module.workspace_service=WorkspaceService(True,fixture)
         initial=deepcopy(db.records)
         @module.app.post('/__test__/workspace')
@@ -368,6 +379,8 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('mode')=='reset':
                 db.records=deepcopy(initial);fixture.projects.clear();fixture.members.clear();fixture.memories.clear();fixture.files.clear();fixture.grants.clear();fixture.objects.clear();fixture.private=True;fixture.schema=True;fixture.role='service_role';module.workspace_service.enabled=True
                 module.client.chats.create.reset_mock()
+                fixture.upload_tokens.clear()
+                fixture.signed_downloads.clear()
             if data.get('mode')=='sidebar_seed':
                 db.records['users'][1]['password_hash']=generate_password_hash('offline-browser-only')
                 from uuid import UUID
@@ -384,6 +397,48 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('mode')=='missing':fixture.schema=False
             history=str(module.client.chats.create.call_args.kwargs.get('history',[])) if module.client.chats.create.call_args else ''
             return jsonify(files=list(fixture.files.values()),memories=list(fixture.memories.values()),projects=list(fixture.projects.values()),history=history,grants=list(fixture.grants.values()))
+    if signed_stores:
+        from io import BytesIO
+        from flask import Flask
+        from werkzeug.middleware.dispatcher import DispatcherMiddleware
+        storage_fixture_app = Flask('synthetic-storage')
+        prefix = '/__test__/storage'
+        module.app.wsgi_app = DispatcherMiddleware(module.app.wsgi_app, {prefix: storage_fixture_app})
+
+        @module.app.after_request
+        def loopback_signed_transfers(response):
+            from flask import request
+            if request.endpoint in {'audio_upload_url', 'workspace_upload_url'} and response.status_code == 200:
+                plan = response.get_json()
+                plan['upload_url'] = request.host_url.rstrip('/') + prefix + plan['upload_url'].removeprefix('https://offline.invalid')
+                response.set_data(module.app.json.dumps(plan))
+            location = response.headers.get('Location', '')
+            if request.endpoint == 'workspace_file' and location.startswith('https://storage.invalid/'):
+                response.headers['Location'] = request.host_url.rstrip('/') + prefix + location.removeprefix('https://storage.invalid')
+            return response
+
+        @storage_fixture_app.put('/storage/v1/object/upload/sign/<bucket>/<path:key>')
+        def fixture_signed_upload(bucket, key):
+            from flask import request
+            store = signed_stores.get(bucket)
+            token = request.args.get('token')
+            if (store is None or store.upload_tokens.get(token) != key
+                    or request.headers.get('apikey') != 'offline-publishable-fixture'):
+                return '', 403
+            if key in store.objects:
+                return '', 409
+            store.accept_signed_upload(token, request.get_data())
+            return '', 201
+
+        @storage_fixture_app.get('/object/sign/tarvx-workspaces/<path:key>')
+        def fixture_signed_download(key):
+            from flask import request, send_file
+            store = signed_stores.get('tarvx-workspaces')
+            target = 'https://storage.invalid' + request.full_path
+            if store is None or store.signed_downloads.get(target) != key:
+                return '', 403
+            filename = next((row['name'] for row in store.files.values() if row['object_key'] == key), 'fixture-file')
+            return send_file(BytesIO(store.read_signed_download(target)), download_name=filename, as_attachment=True)
     if api_keys:
         import base64
         from key_fixture import KeyDatabase, authorization_client

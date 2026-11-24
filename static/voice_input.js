@@ -50,9 +50,14 @@
         run.stream?.getTracks().forEach(track=>track.stop());run.stream=null;
         window.tarvxVoiceRecording=false;
     }
+    function discardPendingUpload(run) {
+        if (!run.uploadId || run.transcriptionSubmitted) return;
+        fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},
+            body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});
+    }
     function discardCapture(message='Voice input canceled. Recording discarded.',exceptional=false) {
         const run=active;if(!run)return;
-        active=null;serial++;run.canceled=true;release(run);run.controller?.abort();if(run.uploadId)fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});
+        active=null;serial++;run.canceled=true;release(run);run.controller?.abort();discardPendingUpload(run);
         if(run.recorder && run.recorder.state!=='inactive') { try{run.recorder.stop();}catch(_){} }
         run.chunks=[];say(message,exceptional);sync();
     }
@@ -80,7 +85,9 @@
             run.uploadId=plan.id;
             const uploaded=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':type,'apikey':plan.publishable_key},body:blob,signal:run.controller.signal,cache:'no-store'});
             if(!uploaded.ok)throw Error('Supabase Storage rejected the recording. No transcription was started.');
+            if(!current(run))return;
             const transcribe=async fallbackToken=>{
+                run.transcriptionSubmitted=true;
                 const payload={id:run.uploadId,mode:run.mode,...(fallbackToken?{fallback_token:fallbackToken}:{})};
                 return fetch('/audio/transcribe',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken,'X-Recording-Mime':type},body:JSON.stringify(payload),signal:run.controller.signal,cache:'no-store'});
             };
@@ -107,7 +114,7 @@
             }
             sync();
         } catch(error) {
-            if(current(run)) {active=null;release(run);if(run.uploadId)fetch('/audio/discard',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({id:run.uploadId}),keepalive:true,cache:'no-store'}).catch(()=>{});fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
+            if(current(run)) {active=null;release(run);discardPendingUpload(run);fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
         }
     }
     function finish() {
