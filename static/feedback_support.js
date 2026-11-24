@@ -3,6 +3,7 @@
     const $=id=>document.getElementById(id), config=JSON.parse($('support-config').textContent);
     const form=$('support-form'), context=config.context, button=$('support-submit');
     const success=$('support-success-dialog');
+    const closeSuccess=$('support-success-close'), doneSuccess=$('support-success-done');
     let kind='error', busy=false, saved=false, refreshing=false;
     // A fresh authenticated GET creates a new server-signed nonce. Never reset
     // locally while retaining the submitted token or replay a context POST.
@@ -11,8 +12,16 @@
         refreshing=true;
         window.location.replace(form.dataset.freshUrl);
     });
-    $('support-success-done').addEventListener('click',()=>success.close());
-    $('support-success-close').addEventListener('click',()=>success.close());
+    doneSuccess.addEventListener('click',()=>success.close());
+    closeSuccess.addEventListener('click',()=>success.close());
+    success.addEventListener('keydown',event=>{
+        if(event.key!=='Tab') return;
+        const first=closeSuccess, last=doneSuccess;
+        if(document.activeElement===(event.shiftKey?first:last)) {
+            event.preventDefault();
+            (event.shiftKey?last:first).focus();
+        }
+    });
     function body() {
         return {kind,title:$('support-title').value.trim(),details:$('support-details').value.trim(),
             feature:kind==='error'?$('support-feature').value:null,
@@ -60,7 +69,7 @@
             if(!response.ok) throw Object.assign(new Error(),{publicMessage:typeof result.error==='string'&&result.error.length<=512?result.error:'Submission could not be confirmed.'});
             if(typeof result.reference!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.reference)) throw new Error('Submission could not be confirmed.');
             saved=true;$('support-success').textContent='Saved. Reference: '+result.reference+'.';
-            success.showModal();$('support-success-done').focus();
+            success.showModal();doneSuccess.focus();
         } catch(error) {
             $('support-error').textContent=error.name==='AbortError'?'Saving could not be confirmed. Your text is kept. Retrying this unchanged form uses the same submission reference if it already saved.':
                 error instanceof TypeError?'Connection interrupted. Saving could not be confirmed. Your text is kept; retrying this unchanged form will not create a duplicate.':error.publicMessage||'Saving could not be confirmed. Your text is kept; retry this unchanged form to verify without duplicating it.';

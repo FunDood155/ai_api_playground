@@ -3919,6 +3919,8 @@ if (
     document.addEventListener("keydown", function (event) {
         if (
             event.key === "Escape" &&
+            !event.defaultPrevented &&
+            !document.querySelector("dialog[open]") &&
             document.body.classList.contains("sidebar-open")
         ) {
             closeMobileSidebar();

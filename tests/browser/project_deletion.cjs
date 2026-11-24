@@ -190,8 +190,9 @@ for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])fo
  const checked=await d.boundingBox();assert(checked.x>=0&&checked.x+checked.width<=width+1);assert(await d.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
  if(process.env.PROJECT_DELETE_SCREENSHOT_DIR)await page.screenshot({path:process.env.PROJECT_DELETE_SCREENSHOT_DIR+'/'+theme+'-'+width+'.png'});
  for(let i=0;i<6;i++){await page.keyboard.press('Tab');assert(await d.evaluate(n=>n.contains(document.activeElement)));}
- await page.keyboard.press('Escape');assert.equal(await d.isVisible(),false);
- assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('sidebar-project-more')),true);
+ for(let i=0;i<6;i++){await page.keyboard.press('Shift+Tab');assert(await d.evaluate(n=>n.contains(document.activeElement)));}
+ await page.keyboard.press('Escape');await d.waitFor({state:'hidden'});
+ await page.waitForFunction(()=>document.activeElement.classList.contains('sidebar-project-more'));
  await launch(page);await page.waitForFunction(()=>!document.querySelector('#project-delete-submit').disabled);assert.equal(await page.locator('#project-delete-chats').isChecked(),false);await page.locator('#project-delete-cancel').click();
 },{viewport:{width,height:850},...(width<700?{isMobile:true,hasTouch:true}:{})});
 await scenario('long quoted HTML-like Unicode name wraps and narrow dialog scrolls',async page=>{

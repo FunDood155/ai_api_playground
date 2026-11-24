@@ -156,7 +156,9 @@ async function main() {
       const first=await page.locator('#support-success').textContent();
       assert.equal(await page.locator('#support-success-done').isEnabled(),true);
       assert.equal(await page.locator('#support-success-close').isEnabled(),true);
-      await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#support-success-dialog')),true);
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'support-success-done');
+      await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'support-success-close');
+      await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),'support-success-done');
       await page.locator('#support-form').evaluate(n=>n.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true})));
       assert.equal(submitted.length,1);
       const navigating=page.waitForNavigation({waitUntil:'domcontentloaded'});
