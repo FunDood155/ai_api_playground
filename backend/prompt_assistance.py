@@ -1,6 +1,7 @@
 """Stateless, owned prompt rewriting. Never writes chat or account records."""
 import json
 
+from backend.abuse_protection import QuotaBlocked
 from flask import jsonify, request, session
 from google.genai import types
 
@@ -102,6 +103,8 @@ def install_prompt_assistance_routes(app, database, provider, auxiliary=None, ro
                 candidate = candidate_text(response)
             except ValueError:
                 return jsonify(error='Prompt improvement returned an unusable response. Your draft is unchanged.'), 502
+        except QuotaBlocked as error:
+            return error.response()
         except ModelAttemptsFailed as error:
             message, code = friendly_model_error(error)
             return jsonify(error=message + ' Your draft is unchanged.'), code

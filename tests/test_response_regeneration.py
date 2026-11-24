@@ -324,10 +324,24 @@ class MultiProviderRegenerationTests(TestCase):
         for cap in (3,6):
             for editing in (False,True):
                 with self.subTest(cap=cap,editing=editing):
-                    self.setUp();order=self.configure(mode='auto',cap=cap)
+                    self.setUp();order=self.configure(mode='auto',cap=cap)[:cap]
                     self.failures={m:self.failure(429) for m in order[:-1]}
                     self.assert_saved(self.post(editing),order,editing)
                     self.assertTrue(all(not m.startswith('gemini') for m in order))
+
+    def test_quota_skips_preserve_regeneration_order_and_attempt_trail(self):
+        from support import PermissiveUsageDatabase
+        for editing in (False, True):
+            with self.subTest(editing=editing):
+                self.setUp()
+                order = self.configure(mode='auto', cap=3)
+                quota = PermissiveUsageDatabase()
+                quota.blocked[order[1]] = 'openrouter_user'
+                self.module.app.extensions['shared_usage'].database = lambda: quota
+                self.failures = {order[0]: self.failure(429), order[2]: self.failure(503)}
+                self.assert_saved(self.post(editing), [order[0], order[2], order[3]], editing)
+                self.assertEqual([fields['model'] for name, fields in self.protocol.calls
+                                  if name == 'lifetime_step' and fields['phase'] == 'skip'], [order[1]])
 
     def test_custom_all_provider_orders_and_success_at_every_position(self):
         from itertools import permutations

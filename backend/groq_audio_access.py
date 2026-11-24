@@ -1,5 +1,6 @@
 """Only documented definitive model permission denials permit audio substitution."""
 import json
+from contextlib import nullcontext
 
 
 class AudioAccessDenied(Exception):
@@ -27,9 +28,10 @@ class AudioFallbackAvailable(Exception):
 
 class AudioAction:
     """One source selection/budget per explicit upload or entire playback plan."""
-    def __init__(self, primary, app, personal, revision):
+    def __init__(self, primary, app, personal, revision, admit=None):
         self.primary, self.app, self.personal = primary, app, personal
         self.revision = revision
+        self.admit = admit
         self.fallback_used = False
         self.fallback_ready = False
 
@@ -45,8 +47,11 @@ class AudioAction:
         self.primary = self.app
 
     def _call(self, operation, *args):
+        admission = (self.admit(operation, args, self.personal and not self.fallback_used)
+                     if self.admit else nullcontext())
         try:
-            return getattr(self.primary, operation)(*args)
+            with admission:
+                return getattr(self.primary, operation)(*args)
         except AudioAccessDenied:
             if not self.personal or self.fallback_used or not self.app.configured:
                 raise

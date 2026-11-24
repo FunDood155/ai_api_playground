@@ -6,6 +6,7 @@ from backend.groq_audio_access import AudioAccessDenied, AudioFallbackAvailable
 from collections import OrderedDict
 from threading import Lock, BoundedSemaphore
 from time import monotonic
+from backend.abuse_protection import QuotaBlocked
 from flask import Request, request, session, jsonify
 from werkzeug.exceptions import BadRequest
 from backend.groq_transcription import MAX_AUDIO, MODELS, TranscriptionError, audio_format
@@ -145,6 +146,8 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
             else:
                 with guard.lock:guard.entries[uid].pop('fallback',None)
             return jsonify(selected_provider.transcribe(raw,mime,data['mode']))
+        except QuotaBlocked as error:
+            return error.response()
         except AudioFallbackAvailable:
             token=secrets.token_urlsafe(24)
             with guard.lock:

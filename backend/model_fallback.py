@@ -139,7 +139,7 @@ def normalize_backup_models(primary, raw_models, max_attempts=3):
     return list(raw_models)
 
 
-def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3):
+def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3, *, full_automatic=False):
     """Resolve the entire route. Auto chooses its own non-Gemini primary."""
     validate_attempt_limit(max_attempts)
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
@@ -151,7 +151,9 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
     if fallback_mode == "auto":
         order = [model for model in AUTO_BACKUP_ORDER
                  if model in allowed and model_provider(model) != "gemini"
-                 and MODEL_CATALOG[model]["free_tier"]][:max_attempts]
+                 and MODEL_CATALOG[model]["free_tier"]]
+        if not full_automatic:
+            order = order[:max_attempts]
         if not order:
             raise ValueError("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or save a Custom/Off plan. Automatic never uses Gemini.")
         return order
@@ -166,6 +168,10 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
         if not backups:
             raise ValueError("Custom fallback requires at least one backup. Review fallback settings.")
     return [primary] + backups[:max_attempts - 1]
+
+
+class ModelAttemptSkipped(Exception):
+    """The candidate was blocked before dispatch."""
 
 
 class ModelUnavailable(Exception):
@@ -189,7 +195,7 @@ def _api_code(exc):
         return None
 
 
-def run_model_fallback(model_ids, invoke, max_attempts=3):
+def run_model_fallback(model_ids, invoke, max_attempts=3, *, skipped=None):
     """Try distinct models until one returns text, or stop on an unsafe error.
 
     invoke(model_id) returns text and optional usage metadata. Unexpected Python
@@ -197,7 +203,7 @@ def run_model_fallback(model_ids, invoke, max_attempts=3):
     The SDK's internal HTTP retries must be disabled separately.
     """
     validate_attempt_limit(max_attempts)
-    if (not isinstance(model_ids, list) or not 1 <= len(model_ids) <= max_attempts
+    if (not isinstance(model_ids, list) or not 1 <= len(model_ids) <= (max_attempts if skipped is None else len(MODEL_CATALOG))
             or any(not isinstance(model, str) or model not in MODEL_CATALOG for model in model_ids)
             or len(set(model_ids)) != len(model_ids)):
         raise ValueError("Choose distinct supported text models within the selected attempt limit.")
@@ -206,6 +212,11 @@ def run_model_fallback(model_ids, invoke, max_attempts=3):
         start = perf_counter()
         try:
             response = invoke(model_id)
+        except ModelAttemptSkipped as exc:
+            if skipped is None:
+                raise
+            skipped.append((model_id, exc))
+            continue
         except Exception as exc:
             code = _api_code(exc)
             if code is None:
@@ -221,7 +232,7 @@ def run_model_fallback(model_ids, invoke, max_attempts=3):
             if isinstance(exc, ModelUnavailable):
                 attempts[-1]["result"] = "unavailable"
                 raise ModelAttemptsFailed(code, attempts, "provider_unavailable") from None
-            if code not in FALLBACK_API_CODES or index == len(model_ids) - 1:
+            if code not in FALLBACK_API_CODES or len(attempts) == max_attempts or index == len(model_ids) - 1:
                 raise ModelAttemptsFailed(code, attempts) from exc
             continue
 
@@ -244,7 +255,9 @@ def run_model_fallback(model_ids, invoke, max_attempts=3):
         })
         return response, model_id, attempts
 
-    raise ModelAttemptsFailed(503, attempts)
+    if not attempts and skipped:
+        raise skipped[0][1]
+    raise ModelAttemptsFailed(attempts[-1]["status_code"] if attempts else 503, attempts)
 
 
 def safe_usage_metadata(response):

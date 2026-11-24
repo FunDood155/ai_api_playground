@@ -2,6 +2,9 @@ import os
 import json
 import csv
 import secrets
+from hashlib import sha256
+from uuid import NAMESPACE_URL, uuid5
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from backend import new_chat_recovery
 from backend.chat_recovery_readiness import install_chat_recovery_readiness
 from backend.workspace_service import WorkspaceService, WorkspaceError
@@ -19,7 +22,11 @@ from backend.prompt_assistance import install_prompt_assistance_routes
 from backend.prompt_automation import install_prompt_automation_routes, transient_repeat_failure
 from backend.personalization import (DEFAULT_WELCOME, TONES, personalization_ready, safe_personalization,
                              validate_greetings, validate_tone, tone_instruction)
-from backend.security_controls import configure_security, ensure_csrf_token, LoginThrottle, RegistrationThrottle
+from backend.security_controls import configure_security, ensure_csrf_token
+from backend.abuse_protection import (
+    AuthAdmission, QuotaBlocked, SharedUsage, blocked_models, model_dispatch,
+    rejected_first_send, session_version, usage_request,
+)
 from backend.dashboard_metrics import activity_date, load_user_history, window_from_args, build_dashboard
 from backend.dashboard_activity import activity_months
 from backend.admin_dashboard import authorized_account, load_admin
@@ -96,7 +103,37 @@ app.config["SUPABASE_URL"] = supabase_url or ""
 app.config["SUPABASE_PUBLISHABLE_KEY"] = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 if not app.secret_key:
     raise RuntimeError("FLASK_SECRET_KEY is missing from the environment.")
-configure_security(app, os.getenv("APP_ENV", "development"))
+hosted = os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") in {"production", "preview"}
+configure_security(app, "production" if hosted else os.getenv("APP_ENV", "development"))
+app.config["TARVX_REGISTRATION_INVITE"] = os.getenv("TARVX_REGISTRATION_INVITE")
+auth_admission = AuthAdmission(lambda: supabase, app.secret_key, hosted)
+def session_is_current(uid, version):
+    return type(uid) is int and type(version) is int and session_version(supabase, uid) == version
+
+
+@app.before_request
+def verify_account_session():
+    uid = session.get("user_id")
+    if uid is None or request.endpoint in {None, "static", "login", "register", "logout"}:
+        return
+    version = session.get("session_version")
+    try:
+        valid = session_is_current(uid, version)
+    except Exception:
+        response = jsonify(error="Session verification is temporarily unavailable.",
+                           outcome="rejected", retry_allowed=False)
+        response.status_code = 503
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    if not valid:
+        session.clear()
+        if request.method == "GET" and not request.path.startswith(("/account/", "/models/", "/chat/")) and (
+                request.endpoint in {"home", "dashboard", "new_chat", "select_conversation", "support_page"}):
+            return redirect(url_for("login"))
+        response = jsonify(error="Please log in again.", outcome="rejected", retry_allowed=False)
+        response.status_code = 401
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 # Keep the deployed RPC until the separately approved migration is verified.
 app.config["AI_COMPLETION_RPC"] = os.getenv("AI_COMPLETION_RPC", "complete_ai_prompt_with_model")
 if app.config["AI_COMPLETION_RPC"] not in {
@@ -106,8 +143,30 @@ if app.config["AI_COMPLETION_RPC"] not in {
 # Private operator configuration; never derive an admin from a username alone.
 app.config["TARVX_ADMIN_USER_ID"] = os.getenv("TARVX_ADMIN_USER_ID")
 app.config["TARVX_ADMIN_USER_IDS"] = os.getenv("TARVX_ADMIN_USER_IDS")
-login_throttle = LoginThrottle()
-registration_throttle = RegistrationThrottle()
+app.extensions["shared_usage"] = SharedUsage(
+    lambda: supabase,
+    lambda uid: authorized_account(supabase, uid, app.config["TARVX_ADMIN_USER_ID"],
+                                   app.config["TARVX_ADMIN_USER_IDS"]),
+    os.getenv("TARVX_SHARED_ATTEMPT_LIMITS"),
+)
+
+
+@app.teardown_request
+def release_shared_usage(error):
+    for usage in g.get("shared_usage_requests", {}).values():
+        usage.release()
+
+
+def auth_limit(kind, username=""):
+    try:
+        wait = auth_admission.admit(kind, username)
+    except Exception:
+        return render_template(kind + ".html", error="Authentication is temporarily unavailable. Try again later."), 503
+    if wait is not None:
+        action = "login" if kind == "login" else "registration"
+        message = f"Too many {action} attempts. Try again in {wait} seconds."
+        return render_template(kind + ".html", error=message), 429, {"Retry-After": str(wait)}
+
 # Verify a password hash for unknown users too, without real credentials.
 unknown_user_hash = generate_password_hash(secrets.token_urlsafe(32))
 title_attempts = TitleAttempts()
@@ -175,12 +234,13 @@ from backend.user_api_keys import UserKeyService, KeySettingsError, install_user
 key_service = UserKeyService(lambda: supabase,
     lambda: {'gemini': client, 'groq': groq_client, 'openrouter': openrouter_client},
     lambda p: bool(api_key and api_key.strip()) if p == 'gemini' else
-        groq_client.configured if p == 'groq' else openrouter_client.configured)
+        groq_client.configured if p == 'groq' else openrouter_client.configured,
+    admit_usage=usage_request)
 install_user_keys(app, key_service)
 app.extensions['user_keys'] = key_service
 
 
-global_routing = GlobalRouting(lambda: supabase, key_service)
+global_routing = GlobalRouting(lambda: supabase, key_service, quota_aware=True)
 install_global_routing(app, global_routing)
 
 def resolve_model_attempts(primary, mode='auto', backups=None):
@@ -285,6 +345,16 @@ def sidebar_return_id(excluding=None):
     return None
 
 
+def first_send_rejected(uid, request_id):
+    return rejected_first_send(supabase, uid, request_id)
+
+
+def write_first_send(uid, receipt, creation=None):
+    return supabase.rpc("tarvx_write_first_send", dict(
+        p_uid=uid, p_receipt=receipt, p_creation=creation,
+    )).execute().data
+
+
 @app.get("/chat/new-request-status")
 def new_chat_request_status():
     if "user_id" not in session:
@@ -296,9 +366,19 @@ def new_chat_request_status():
         except (ValueError, TypeError, AttributeError):
             response = jsonify(state="not_found")
         else:
-            response = jsonify(new_chat_recovery.status(supabase, session["user_id"], rid))
+            try:
+                status = new_chat_recovery.status(supabase, session["user_id"], rid)
+                if status["state"] == "not_found" and first_send_rejected(session["user_id"], rid):
+                    status = {"state": "rejected"}
+            except Exception:
+                status = {"state": "unknown"}
+            response = jsonify(status)
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+def automation_retry_ticket():
+    return URLSafeTimedSerializer(app.secret_key, salt="tarvx-auto-retry:" + session["dashboard_csrf"])
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -344,8 +424,10 @@ def home():
             return jsonify(error="Invalid first-send request identifier.", outcome="rejected", retry_allowed=False), 400
         try:
             prior = new_chat_recovery.find_receipt(supabase, session["user_id"], new_request_id)
-        except new_chat_recovery.ReceiptUnavailable as error:
-            return jsonify(error=str(error), outcome="rejected", retry_allowed=False), 503
+            if prior is None and first_send_rejected(session["user_id"], new_request_id):
+                return QuotaBlocked("duplicate").response()
+        except Exception:
+            return jsonify(error="First-send receipt verification is unavailable.", outcome="rejected", retry_allowed=False), 503
         if prior is not None:
             return jsonify(error="This first-send request already exists. Check its saved status; do not resend.", outcome="unknown", retry_allowed=False), 409
 
@@ -419,13 +501,43 @@ def home():
             except WorkspaceError as error:
                 return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
         prompt = request.form.get("prompt", "").strip()
-
         if not prompt:
             return jsonify({"error": "Please enter a prompt."}), 400
-
-        if len(prompt) > 32000:
-            return jsonify({"error": "Prompt must be at most 32,000 characters."}), 400
-
+        if len(prompt) > 32000 or "\x00" in prompt:
+            return jsonify({"error": "Prompt must be at most 32,000 characters and contain valid text."}), 400
+        dispatch_id = request.form.get("chat_dispatch_id")
+        retry_token = request.form.get("automation_retry_ticket")
+        operation = "first-send:" + new_request_id if new_request_id else None
+        retry_data = None
+        if dispatch_id or retry_token:
+            try:
+                if conversation_id is None:
+                    raise ValueError()
+                if retry_token:
+                    if len(retry_token)>2048 or request.form.get("send_source")!="auto":
+                        raise ValueError()
+                    retry_data = automation_retry_ticket().loads(retry_token, max_age=300)
+                    retry_scope = [session["user_id"], conversation_id, routing["revision"],
+                                   routing_keys.revision, sha256(prompt.encode()).hexdigest()]
+                    if retry_data["scope"] != retry_scope:
+                        raise ValueError()
+                    original = new_chat_recovery.receipt_id(retry_data["dispatch_id"])
+                    dispatch_id = str(uuid5(NAMESPACE_URL, "tarvx-auto-retry:" + original))
+                else:
+                    original = dispatch_id = new_chat_recovery.receipt_id(dispatch_id)
+                operation = f"chat:{conversation_id}:{original}"
+            except (BadSignature, ValueError, TypeError, KeyError, AttributeError):
+                return jsonify(error="Invalid or expired chat request.", outcome="rejected", retry_allowed=False), 409
+        usage = usage_request(session["user_id"], operation)
+        preflight = blocked_models(usage, routing_keys, authoritative_order)
+        if len(preflight) == len(authoritative_order):
+            if new_request_id:
+                try:
+                    if write_first_send(session["user_id"], new_request_id).get("state") != "rejected":
+                        return unknown_chat_outcome(None, None, True)
+                except Exception:
+                    return unknown_chat_outcome(None, None, True)
+            return preflight[authoritative_order[0]].response()
         selected_model = authoritative_order[0]
         model_order = authoritative_order
         is_new_conversation = conversation_id is None
@@ -434,14 +546,15 @@ def home():
             except RoutingError as error:return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
             creation = dict(title=fallback_title(prompt), user_id=session['user_id'], model_id=selected_model,
                             fallback_mode=fallback_mode, fallback_models=fallback_models)
-            if new_request_id:
-                creation['new_chat_request_id'] = new_request_id
             try:
-                result = supabase.table('conversations').insert(creation).execute()
-                if new_request_id and (not isinstance(result.data, list) or len(result.data) != 1):
-                    raise ValueError()
-                conversation_id = result.data[0]['id']
-                conversation_title = result.data[0]['title']
+                if new_request_id:
+                    created = write_first_send(session["user_id"], new_request_id, creation)
+                    if created.get("state") != "created" or not new_chat_recovery.positive(created.get("id")):
+                        raise ValueError()
+                else:
+                    created = supabase.table('conversations').insert(creation).execute().data[0]
+                conversation_id = created['id']
+                conversation_title = created['title']
             except Exception:
                 if not new_request_id:
                     raise
@@ -469,12 +582,11 @@ def home():
             return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
         # Save the user's prompt
         try:
-            result = supabase.table("messages").insert({
-                "conversation_id": conversation_id,
-                "role": "user",
-                "content": prompt,
-                "status": "pending"
-            }).execute()
+            pending = {"conversation_id": conversation_id, "role": "user",
+                       "content": prompt, "status": "pending"}
+            if dispatch_id:
+                pending["tarvx_chat_dispatch_id"] = dispatch_id
+            result = supabase.table("messages").insert(pending).execute()
 
         except PostgrestAPIError as e:
             if e.code == "P0001" and e.message == "tarvx_regeneration_in_progress":
@@ -482,6 +594,8 @@ def home():
                     error_code="request_in_progress",
                     error="This conversation has another message or generation in progress, or needs a status check."
                 ), 409
+            if str(e.code) == "23505" and "tarvx_chat_dispatch_once" in str(e):
+                return QuotaBlocked("duplicate").response()
             if (
                 str(e.code) == "23505"
                 and "one_pending_prompt_per_conversation" in str(e)
@@ -504,19 +618,25 @@ def home():
         else:
             message_id = result.data[0]["id"]
         completion_started = False
+        skipped = []
 
         try:
             def invoke_model(model_id):
+                if model_id in preflight:
+                    still_blocked = blocked_models(usage, routing_keys, [model_id])
+                    if still_blocked:
+                        raise still_blocked[model_id]
                 # Every attempt gets a fresh chat reconstructed from only
                 # this authenticated conversation's completed exchanges.
                 chat = create_conversation_chat(
                     conversation_id, session["user_id"], model_id
                 )
                 global_routing.verify(session['user_id'], routing, routing_keys.revision)
-                return chat.send_message(prompt)
+                with model_dispatch(usage, routing_keys, model_id, phase="retry:" if retry_data else ""):
+                    return chat.send_message(prompt)
 
             response, used_model, attempts = run_model_fallback(
-                model_order, invoke_model, routing['max_attempts']
+                model_order, invoke_model, routing['max_attempts'], skipped=skipped
             )
             model_version = getattr(response, "model_version", None)
 
@@ -595,7 +715,20 @@ def home():
                 "fallback_used": used_model != selected_model,
                 "attempt_count": len(attempts),
                 "attempted_models": [a["model_id"] for a in attempts],
+                "skipped_models": [dict(model_id=model, **error.public()) for model, error in skipped],
             })
+
+        except QuotaBlocked as error:
+            try:
+                discarded = supabase.rpc("tarvx_discard_undispatched", dict(
+                    p_uid=session["user_id"], p_cid=conversation_id, p_pid=message_id,
+                    p_new=is_new_conversation, p_receipt=new_request_id,
+                )).execute().data
+                if discarded is not True:
+                    raise ValueError()
+            except Exception:
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
+            return error.response()
 
         except PermissionError:
             if completion_started:
@@ -620,17 +753,28 @@ def home():
                 return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
             error_message, http_status = friendly_model_error(e, personal_providers={p for p,row in key_service.current().rows.items() if row["mode"] == "personal"})
+            auto_retry_safe = (not retry_data and not skipped and not consumed_grant
+                               and all(model_provider(mid) == "gemini" for mid in model_order)
+                               and transient_repeat_failure(e))
+            one_retry = None
+            if auto_retry_safe and dispatch_id and request.form.get("send_source") == "auto":
+                one_retry = automation_retry_ticket().dumps(dict(dispatch_id=dispatch_id, scope=[
+                    session["user_id"], conversation_id, routing["revision"], routing_keys.revision,
+                    sha256(prompt.encode()).hexdigest(),
+                ]))
             return jsonify({
                 "conversation_id": conversation_id,
                 "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "user_message": prompt,
                 "outcome": "failed", "retry_allowed": True,
-                "auto_retry_safe": not consumed_grant and all(model_provider(mid) == "gemini" for mid in model_order) and transient_repeat_failure(e),
+                "auto_retry_safe": auto_retry_safe,
+                "automation_retry_ticket": one_retry,
                 "user_message_id": str(message_id),
                 "error_code": "models_exhausted",
                 "error": error_message,
                 "attempted_models": [a["model_id"] for a in e.attempts],
+                "skipped_models": [dict(model_id=model, **error.public()) for model, error in skipped],
             }), http_status
 
         except Exception:
@@ -726,7 +870,7 @@ def generate_conversation_title(conversation_id):
             TITLE_LOG.warning("[AI Title] Skipped: duplicate or cancelled attempt")
             return unchanged(conversation)
 
-        title = generate_title(key_service.title_client(), prompt)
+        title = generate_title(key_service.title_client(f"title:{conversation_id}:{rows[0]['id']}"), prompt)
         if title is None:
             return unchanged(owned_conversation() or conversation)
 
@@ -1187,6 +1331,17 @@ def dashboard_export():
     return response
 
 
+def update_password(updates):
+    version = session["session_version"]
+    next_version = version + 1
+    rows = supabase.table("users").update({**updates, "session_version": next_version}).eq(
+        "id", session["user_id"]
+    ).eq("session_version", version).execute().data
+    if not isinstance(rows, list) or len(rows) != 1 or rows[0].get("session_version") != next_version:
+        raise ValueError("Password change was not acknowledged.")
+    session["session_version"] = next_version
+
+
 @app.route("/dashboard/profile", methods=["POST"])
 def dashboard_profile_update():
     if "user_id" not in session:
@@ -1253,11 +1408,12 @@ def dashboard_profile_update():
             raise ValueError("Unsupported profile action.")
 
         validated = True
-        result = supabase.table("users").update(updates).eq(
-            "id", session["user_id"]
-        ).execute()
-        if not result.data:
-            raise ValueError("Profile could not be saved.")
+        if action == "password":
+            update_password(updates)
+        else:
+            result = supabase.table("users").update(updates).eq("id", session["user_id"]).execute()
+            if not result.data:
+                raise ValueError("Profile could not be saved.")
         flash(profile_save_message(action, request.form.get("avatar_action")), "success")
         saved = True
     except ValueError as exc:
@@ -1378,8 +1534,16 @@ def save_personalization():
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        if not registration_throttle.allow(request.remote_addr):
-            return render_template("register.html", error="Too many registration attempts. Try again later."), 429
+        blocked = auth_limit("register")
+        if blocked:
+            return blocked
+        invite = app.config["TARVX_REGISTRATION_INVITE"]
+        supplied = request.form.get("invite", "")
+        if invite is not None or app.config["APP_ENV"] == "production":
+            if not invite:
+                return render_template("register.html", error="Registration is currently closed."), 403
+            if len(supplied) > 256 or not secrets.compare_digest(supplied.encode(), invite.encode()):
+                return render_template("register.html", error="Enter a valid invitation code."), 403
 
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
@@ -1437,14 +1601,18 @@ def register():
     return render_template("register.html")
 
 
+def login_session_version(user):
+    return user.get("session_version")
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        # REMOTE_ADDR only; arbitrary forwarded headers are not trusted.
-        if not login_throttle.allow(request.remote_addr, username):
-            return render_template("login.html", error="Too many login attempts. Try again later."), 429
+        blocked = auth_limit("login", username)
+        if blocked:
+            return blocked
 
         try:
             # Find the user in the users table
@@ -1460,6 +1628,9 @@ def login():
             password_matches = check_password_hash(
                 user["password_hash"] if user else unknown_user_hash, password
             )
+            version = login_session_version(user) if user and password_matches else None
+            if user and password_matches and (type(version) is not int or version < 1):
+                raise ValueError("Account session version unavailable.")
         except Exception:
             return render_template("login.html", error="Login could not be completed. Try again later."), 503
         if not user or not password_matches:
@@ -1474,6 +1645,7 @@ def login():
         ensure_csrf_token()
         session["user_id"] = user["id"]
         session["username"] = user["username"]
+        session["session_version"] = version
 
         return redirect("/")
 
@@ -1537,7 +1709,9 @@ def model_availability():
 
     state = key_service.current()
     statuses = []
-    for model in state.eligible:
+    quota = blocked_models(usage_request(session["user_id"]), state, MODEL_CATALOG)
+    quota_only = request.args.get("quota_only") == "1"
+    for model in (() if quota_only else state.eligible):
         status = 'not_checked'
         if model_provider(model) == 'gemini':
             status = 'unknown'
@@ -1553,7 +1727,8 @@ def model_availability():
                 pass
         statuses.append(dict(model_id=model, label=MODEL_LABELS[model], status=status))
     response = jsonify(models=statuses, revision=state.revision,
-        notice='Gemini metadata uses your selected source. Groq/OpenRouter report configuration only. Key validity, permissions and quota are not guaranteed.')
+        availability={model: (quota[model].public() if model in quota else None) for model in MODEL_CATALOG},
+        notice='Shared chat allowance resets at midnight India time. The 3-request minute and OpenRouter 24-hour TARVX windows are rolling. Provider capacity may differ.')
     response.headers["Cache-Control"] = "no-store"
     return response
 

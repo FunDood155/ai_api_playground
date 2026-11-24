@@ -16,6 +16,8 @@ from flask import g, jsonify, request, session, has_request_context
 from google import genai
 from google.genai import types
 from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts
+from backend.abuse_protection import model_dispatch
+from contextlib import nullcontext
 from backend.groq_provider import GroqProvider
 from backend.openrouter_provider import OpenRouterProvider
 from backend.groq_speech import GroqSpeech
@@ -161,8 +163,8 @@ class KeySnapshot:
     def eligible(self):
         return [m for m in AUTO_BACKUP_ORDER if self.usable(model_provider(m))]
 
-    def order(self, primary, mode='auto', backups=None, max_attempts=3):
-        return resolve_model_attempts(primary, mode, backups, self.eligible, max_attempts)
+    def order(self, primary, mode='auto', backups=None, max_attempts=3, *, full_automatic=False):
+        return resolve_model_attempts(primary, mode, backups, self.eligible, max_attempts, full_automatic=full_automatic)
 
     def client(self, provider):
         if not self.usable(provider):
@@ -189,7 +191,8 @@ class KeySnapshot:
 
 
 class UserKeyService:
-    def __init__(self, database, app_clients, app_available, environment=None):
+    def __init__(self, database, app_clients, app_available, environment=None, *, admit_usage=None):
+        self.admit_usage = admit_usage
         self.database, self.app_clients, self.app_available = database, app_clients, app_available
         self.environment = os.environ if environment is None else environment
         self._schema_seen = False
@@ -303,7 +306,7 @@ class UserKeyService:
         except Exception:
             raise KeySettingsError('Save outcome could not be confirmed. Reopen My API Keys and review current state before trying again.') from None
 
-    def auxiliary(self, prompt, instruction=None, max_tokens=8192, timeout=15000):
+    def auxiliary(self, prompt, instruction=None, max_tokens=8192, timeout=15000, operation=None):
         state = self.current()
         eligible = state.eligible
         if not eligible:
@@ -311,13 +314,16 @@ class UserKeyService:
         model = eligible[0]
         provider = model_provider(model)
         client = state.client(provider)
-        if provider == 'gemini':
-            return client.models.generate_content(model=model, contents=prompt,
-                config=types.GenerateContentConfig(system_instruction=instruction,
-                    max_output_tokens=max_tokens, http_options=types.HttpOptions(
-                        timeout=timeout, retry_options=types.HttpRetryOptions(attempts=1))))
-        return client.generate([], prompt, instruction, model_id=model,
-                               max_tokens=max_tokens, timeout=timeout / 1000)
+        admission = (model_dispatch(self.admit_usage(state.uid, operation), state, model, logical=False)
+                     if self.admit_usage else nullcontext())
+        with admission:
+            if provider == 'gemini':
+                return client.models.generate_content(model=model, contents=prompt,
+                    config=types.GenerateContentConfig(system_instruction=instruction,
+                        max_output_tokens=max_tokens, http_options=types.HttpOptions(
+                            timeout=timeout, retry_options=types.HttpRetryOptions(attempts=1))))
+            return client.generate([], prompt, instruction, model_id=model,
+                                   max_tokens=max_tokens, timeout=timeout / 1000)
 
     def audio(self, kind, app_provider):
         from backend.groq_audio_access import AudioAction
@@ -328,14 +334,21 @@ class UserKeyService:
                    if personal else app_provider)
         audio_revision = sha256(json.dumps([state.uid, 'groq-audio', personal,
             state.rows['groq']['version'] if personal else 0]).encode()).hexdigest()
-        return AudioAction(primary, app_provider, personal, audio_revision)
+        def admit(operation, args, is_personal):
+            from backend.groq_speech import MODEL
+            from backend.groq_transcription import MODELS
+            model = MODEL if operation == 'generate' else MODELS[args[-1]]
+            return self.admit_usage(state.uid).dispatch('personal' if is_personal else 'app', 'groq',
+                                           'groq:' + model, logical=False)
 
-    def title_client(self):
+        return AudioAction(primary, app_provider, personal, audio_revision, admit if self.admit_usage else None)
+
+    def title_client(self, operation=None):
         # Preserve existing bounded prompt/title validation and ticket pipeline.
         def generate_content(**kwargs):
             config = kwargs['config']
             return self.auxiliary(kwargs['contents'], getattr(config, 'system_instruction', None),
-                                  max_tokens=128, timeout=12000)
+                                  max_tokens=128, timeout=12000, operation=operation)
         return SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
 
 

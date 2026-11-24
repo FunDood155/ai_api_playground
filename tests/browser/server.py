@@ -314,6 +314,9 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         from flask import request, jsonify
         from backend.model_fallback import MODEL_CATALOG
         from copy import deepcopy
+        from support import PermissiveUsageDatabase
+        quota = PermissiveUsageDatabase()
+        module.app.extensions['shared_usage'].database = lambda: quota
         calls, failures = [], {}
         initial_messages = deepcopy(db.records['messages'])
         class MixedFailure(Exception):
@@ -334,12 +337,19 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         def mixed_control():
             data=request.get_json(silent=True) or {}
             if data.get('reset'):
-                calls.clear();failures.clear();db.records['messages']=deepcopy(initial_messages)
+                calls.clear();failures.clear();quota.blocked.clear();db.records['messages']=deepcopy(initial_messages)
+                if protected:
+                    with protocol.atomic:
+                        protocol.rows.clear()
+                        db.claims.clear()
+                        if hasattr(db, 'fences'):
+                            db.fences.clear()
                 db.records['conversations']=[dict(id=1,user_id=1,title='Synthetic chat',created_at='2026-10-23T10:00:00Z',model_id='gemini-3.6-flash',fallback_mode='off',fallback_models=[],is_pinned=False,is_archived=False)]
                 from backend.prompt_automation import default_tools
                 db.records['conversations'][0]['prompt_tools']=default_tools()
                 db.records['users'][0].update(default_model_id='gemini-3.6-flash',default_fallback_mode='off',default_fallback_models=[],default_fallback_max_attempts=3,model_routing_revision=db.records['users'][0]['model_routing_revision']+1)
             if 'failures' in data:failures.update(data['failures'])
+            if 'quota' in data:quota.blocked = data['quota']
             if data.get('clear_calls'):calls.clear()
             return jsonify(calls=calls,models=list(MODEL_CATALOG))
     if workspaces:

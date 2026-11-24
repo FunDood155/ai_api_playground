@@ -1974,6 +1974,61 @@ if (
     let fallbackDirty = false;
     let fallbackSaveError = "";
     let keySettingsRevision = chatPageConfig.keySettingsRevision;
+    let quotaAvailability = {};
+    let quotaTimer;
+    let availabilitySequence = 0;
+
+    function quotaNotice(entry) {
+        if (!entry) return "";
+        if (!entry.reset_at || entry.reason === "shared_busy") return entry.message;
+        const reset = new Date(entry.reset_at);
+        return entry.message + (Number.isFinite(reset.getTime()) ? " Try again after " + reset.toLocaleString() + "." : "");
+    }
+
+    function showQuotaAvailability(data) {
+        quotaAvailability = data.availability || {};
+        clearTimeout(quotaTimer);
+        const waits = Object.values(quotaAvailability).filter(Boolean).map(entry => {
+            if (entry.reason === "shared_busy" || entry.reason === "quota_unavailable") return 5000;
+            return entry.reset_at ? Date.parse(entry.reset_at) - Date.now() : Infinity;
+        });
+        const nextRefresh = Math.min(...waits);
+        if (Number.isFinite(nextRefresh)) {
+            quotaTimer = setTimeout(refreshQuotaAvailability, Math.max(1500, Math.min(2147483647, nextRefresh + 250)));
+        }
+        updateFallbackDirty();
+    }
+
+    async function refreshQuotaAvailability() {
+        const sequence = ++availabilitySequence;
+        try {
+            const response = await fetch("/models/availability?quota_only=1", {
+                cache: "no-store", signal: AbortSignal.timeout(10000)
+            });
+            const data = await response.json();
+            if (sequence === availabilitySequence && response.ok && data.revision === keySettingsRevision) {
+                showQuotaAvailability(data);
+            }
+        } catch (_) { /* Dispatch uses its own authoritative admission. */ }
+    }
+
+    document.addEventListener("tarvx-generation-settled", refreshQuotaAvailability);
+
+    function quotaSelectionMessage() {
+        const order = effectiveOrder();
+        if (order.length && order.every(id => quotaAvailability[id])) return quotaNotice(quotaAvailability[order[0]]);
+        return "";
+    }
+
+    function decorateModelChoices(select) {
+        [...select.options].forEach(option => {
+            const info = quotaAvailability[option.value];
+            const base = modelCatalog[option.value]?.label;
+            if (base) option.textContent = base + (info ? " — Unavailable" : "");
+            if (info) option.disabled = true;
+            option.title = quotaNotice(info);
+        });
+    }
 
     function modelName(modelId) { return modelCatalog[modelId]?.label || modelId || "Choose a model"; }
     function isNonGeminiModel(id = modelSelector.value) { return ["groq", "openrouter"].includes(modelCatalog[id]?.provider); }
@@ -1995,6 +2050,7 @@ if (
         if (fallbackDirty || fallbackSaving || modelSaving) return "Save and review global settings before regenerating or resending.";
         if (providerUnavailable()) return "Reload and review eligible global recipients in Tools.";
         if (customReviewRequired()) return "Review and save these recipients in Tools before regenerating or resending.";
+        if (quotaSelectionMessage()) return quotaSelectionMessage();
         if (lifetimeProtocol !== 1 && (effectiveOrder().some(isNonGeminiModel) ||
             (fallbackModeSelect.value !== "off" && Number(fallbackLimit.value) > 3))) {
             return "Regeneration lifecycle activation is required for this saved route. Verify UI_12A on the server.";
@@ -2024,6 +2080,12 @@ if (
         const order = effectiveOrder();
         if (!order.length) throw Error("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or choose Custom/Off. Automatic never uses Gemini.");
         if (order.some(id => !automaticBackupOrder.includes(id))) throw Error("A selected model is disabled or unavailable. Review My API Keys and the route.");
+        if (mode !== "auto") {
+            const previous = [routingState?.primary, ...(routingState?.backups || [])];
+            const newlyChosen = order.find(id => quotaAvailability[id] &&
+                (!previous.includes(id) || (id === primary && id !== routingState?.primary)));
+            if (newlyChosen) throw Error(quotaNotice(quotaAvailability[newlyChosen]));
+        }
         return {primary, mode, backups};
     }
     function syncComposer() {
@@ -2103,15 +2165,25 @@ if (
             });
         });
         [...fallbackPrimary.options].forEach(option => { option.disabled = !automaticBackupOrder.includes(option.value); });
+        [...modelSelector.options].forEach(option => { option.disabled = !automaticBackupOrder.includes(option.value); });
+        [modelSelector, fallbackPrimary, ...fallbackSelectors].forEach(decorateModelChoices);
+        const unavailableList = document.getElementById("quota-availability-list");
+        unavailableList.replaceChildren(...automaticBackupOrder.filter(id => quotaAvailability[id]).map(id => {
+            const item = document.createElement("li");
+            item.textContent = modelName(id) + " — " + quotaNotice(quotaAvailability[id]);
+            return item;
+        }));
+        document.getElementById("quota-availability-help").hidden = !unavailableList.children.length;
         const order = effectiveOrder();
         document.getElementById("global-primary-label").textContent = order[0] ? modelName(order[0]) : "None available";
         document.getElementById("fallback-preview-count").textContent = mode === "auto"
-            ? order.length + " available of maximum " + fallbackLimit.value : mode === "off" ? "Exactly one attempt" : order.length + " of maximum " + fallbackLimit.value + " attempts";
+            ? order.filter(id => !quotaAvailability[id]).length + " available candidates · up to " + fallbackLimit.value + " attempts" : mode === "off" ? "At most one attempt" : order.length + " candidates · up to " + fallbackLimit.value + " attempts";
         fallbackOrderPreview.replaceChildren(...order.map((id, index) => {
             const row = document.createElement("li");
             const position = document.createElement("span"); position.className = "fallback-position"; position.textContent = index ? "Backup " + index : "Primary";
             const name = document.createElement("strong"); name.textContent = modelName(id);
-            const source = document.createElement("small"); source.textContent = sourceName(id);
+            const source = document.createElement("small");
+            source.textContent = quotaAvailability[id] ? quotaNotice(quotaAvailability[id]) : sourceName(id);
             row.append(position, name, source); return row;
         }));
     }
@@ -2122,13 +2194,13 @@ if (
             (mode !== "auto" && fallbackPrimary.value !== routingState?.primary) ||
             (mode === "custom" && JSON.stringify(displayedBackups()) !== JSON.stringify(savedBackups));
     }
-    function modelSettingsBlockReason() {
+    function modelSettingsBlockReason(ignoreQuota = false) {
         if (fallbackSaving || modelSaving) return "Saving model settings…";
         if (routingStale) return "Model settings could not be verified. Reload saved settings before sending.";
         if (editorHasChanges()) return "Save or discard model changes before sending.";
         if (providerUnavailable() || fallbackDirty) return "The saved route is unavailable. Review models and API keys.";
         if (customReviewRequired()) return "Review model recipients before sending.";
-        return "";
+        return ignoreQuota ? "" : quotaSelectionMessage();
     }
 
     const composerModelGate = document.getElementById("composer-model-gate");
@@ -2202,6 +2274,7 @@ if (
                 routingState.automatic_orders = data.automatic_orders;
                 routingState.order = data.order;
                 routingState.effective_primary = data.effective_primary;
+                refreshQuotaAvailability();
                 syncComposer();
             }
         } catch (_) { /* An unavailable read never restores send permission. */ }
@@ -2281,6 +2354,7 @@ if (
                 data.key_revision !== payload.key_revision || data.revision !== payload.revision + 1 ||
                 JSON.stringify(data.backups) !== JSON.stringify(payload.backups) || JSON.stringify(data.order) !== JSON.stringify(order) || data.effective_primary !== order[0]) throw Error("Saved route could not be verified.");
             routingState = chatPageConfig.globalRouting = data;
+            refreshQuotaAvailability();
             savedLimit = data.max_attempts;
             chatPageConfig.fallbackMode = data.mode; chatPageConfig.fallbackModels = data.backups;
             chatPageConfig.globalRoutingError = null; routingStale = false;
@@ -2315,6 +2389,7 @@ if (
                     new Set(order).size !== order.length) throw Error("Saved order could not be verified.");
                 reviewedOrders = [];
                 routingState = chatPageConfig.globalRouting = saved;
+                refreshQuotaAvailability();
                 savedLimit = saved.max_attempts;
                 chatPageConfig.fallbackMode = saved.mode;
                 chatPageConfig.fallbackModels = saved.backups;
@@ -2352,7 +2427,7 @@ if (
         }),
         save: saveFallbackSettings,
         discard: discardModelChanges,
-        retryEligible: () => !modelSettingsBlockReason() && Array.isArray(routingState?.order) &&
+        retryEligible: () => !modelSettingsBlockReason(true) && Array.isArray(routingState?.order) &&
             routingState.order.length > 0 && routingState.order.every(id =>
                 automaticBackupOrder.includes(id) && modelCatalog[id] && (modelCatalog[id].provider || "gemini") === "gemini")
     });
@@ -2509,6 +2584,7 @@ if (
     function markRoutingStale() { routingStale = true; reviewedOrders = []; updateFallbackDirty(); document.dispatchEvent(new Event("tarvx-routing-settings-changed")); }
     window.addEventListener("storage", event => { if (event.key === "tarvx-routing-revision:" + chatPageConfig.userId && event.newValue !== String(routingState?.revision)) markRoutingStale(); });
     window.addEventListener("focus", async () => {
+        refreshQuotaAvailability();
         try {
             const response = await fetch("/models/settings", {cache:"no-store"}); const data = await response.json();
             if (!response.ok || data.revision !== routingState?.revision || data.key_revision !== keySettingsRevision || JSON.stringify(data.order) !== JSON.stringify(routingState?.order)) markRoutingStale();
@@ -2527,6 +2603,7 @@ if (
             if (!response.ok) {
                 throw new Error(data.error || "Availability check failed.");
             }
+            if (data.revision === keySettingsRevision) showQuotaAvailability(data);
             const rows = data.models.map(item =>
                 item.label + ": " + (
                     item.status === "listed"
@@ -2549,6 +2626,7 @@ if (
     });
 
     applySavedFallback(savedFallbackMode, savedBackups);
+    refreshQuotaAvailability();
     if(chatPageConfig.globalRoutingError)modelStatus.textContent=chatPageConfig.globalRoutingError;
     window.addEventListener("load",()=>{if(new URLSearchParams(location.search).get("tools")==="models")revealOpenFallbackPanel();});
     showModelDescription();
@@ -3119,6 +3197,18 @@ if (
         status.replaceChildren(document.createTextNode(data.state === "saved" ? "Response saved. Your newer draft is kept. " : "Failure confirmed. Review the saved prompt before Retry. "), link);
     }
     function resolveReceipt(data, rid) {
+        if (data.state === "rejected" && matchingReceipt(rid)) {
+            stopReceiptChecks();
+            outcomeUnknown = false;
+            newReceiptId = "";
+            submittedDraft = "";
+            rememberDraft(false);
+            const compact = chat.querySelector(".recovery-compact-status");
+            if (compact) compact.textContent = "No model was called. Your draft is still available.";
+            refreshQuotaAvailability();
+            updateManualSendButton();
+            return;
+        }
         const url = savedDestination(data);
         if (!url || !matchingReceipt(rid)) return;
         if (data.state === "failed") {
@@ -3191,7 +3281,7 @@ if (
                 if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) throw new Error();
                 const data = await response.json();
                 if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
-                if (savedDestination(data)) { resolveReceipt(data, rid); return; }
+                if (data.state === "rejected" || savedDestination(data)) { resolveReceipt(data, rid); return; }
             } catch (_) { /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
             finally { clearTimeout(timeout); if (receiptController === controller) receiptController = null; }
             if (epoch !== receiptEpoch || !matchingReceipt(rid) || document.hidden) return;
@@ -3265,6 +3355,7 @@ if (
         catch(error) { fallbackStatus.textContent=error.message;setFallbackPanelOpen(true);return false; }
         const routeCheck=await fetch("/models/settings",{cache:"no-store"});
         const currentRoute=await routeCheck.json();
+        void refreshQuotaAvailability();
         if(!routeCheck.ok || currentRoute.revision!==routingState?.revision || currentRoute.key_revision!==keySettingsRevision || JSON.stringify(currentRoute.order)!==JSON.stringify(effectiveOrder())){markRoutingStale();return false;}
         const recipients = effectiveOrder();
         const signature = planSignature();
@@ -3291,11 +3382,11 @@ if (
         notice.textContent = message;
         chat.append(notice);
     }
-    async function submitChat(override = null, source = "manual") {
+    async function submitChat(override = null, source = "manual", retryTicket = null) {
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
         if (outcomeUnknown || conversationSendBlocked()) return;
-        if (modelSettingsBlockReason()) {
+        if (modelSettingsBlockReason(Boolean(retryTicket))) {
             updateModelBlockFeedback();
             return {outcome:"blocked"};
         }
@@ -3307,7 +3398,7 @@ if (
         const automationRevision=window.tarvxAutomationRevision||0;
         if (!await reviewRouting(source)) return {outcome:'blocked'};
         if(source==='auto' && automationRevision!==(window.tarvxAutomationRevision||0))return {outcome:'blocked'};
-        if (isRequestInProgress || outcomeUnknown || conversationSendBlocked() || modelSettingsBlockReason()) {
+        if (isRequestInProgress || outcomeUnknown || conversationSendBlocked() || modelSettingsBlockReason(Boolean(retryTicket))) {
             updateModelBlockFeedback();
             return {outcome:"blocked"};
         }
@@ -3433,6 +3524,8 @@ if (
             requestBody.set("model_id", modelSelector.value);
             requestBody.set("prompt", prompt);
             if (!startedConversationId) requestBody.set("new_chat_request_id", newReceiptId);
+            else if (retryTicket) requestBody.set("automation_retry_ticket", retryTicket);
+            else if (globalThis.crypto?.randomUUID) requestBody.set("chat_dispatch_id", crypto.randomUUID());
             requestBody.set("send_source", source);
             requestBody.set("credential_revision", keySettingsRevision);
             requestBody.set("routing_revision",String(routingState.revision));
@@ -3524,6 +3617,7 @@ if (
 
             if (!response.ok) {
                 verifiedResult = {outcome:data.outcome === "failed" ? "failed" : "rejected",
+                    retryTicket: typeof data.automation_retry_ticket === "string" ? data.automation_retry_ticket : null,
                     autoRetrySafe:data.outcome === "failed" && data.auto_retry_safe === true && data.retry_allowed === true &&
                         String(data.conversation_id) === conversationIdInput.value && Boolean(data.user_message_id)};
                 submittedDraft = "";
@@ -3539,10 +3633,10 @@ if (
                 errorMessage.className = "error-message chat-send-error";
                 errorMessage.dataset.outcome = data.error_code === "request_in_progress" ? "pending" : verifiedResult.outcome;
                 errorMessage.setAttribute("role", "status");
-                errorMessage.textContent =
+                errorMessage.textContent = data.quota ? quotaNotice(data.quota) :
                     data.error || "Something went wrong. Please try again.";
 
-                if (data.error_code === "request_in_progress") {
+                if (data.error_code === "request_in_progress" || (data.quota && data.outcome === "rejected")) {
                     // This prompt was rejected before being saved.
                     userMessage.remove();
                     chat.appendChild(errorMessage);
@@ -3639,9 +3733,11 @@ if (
                     modelLine.appendChild(backupLabel);
                 }
                 aiMessage.appendChild(modelLine);
-                modelStatus.textContent = data.fallback_used
-                    ? "Backup used for this reply: " + modelName(data.model_used)
-                    : "";
+                const skipped = (data.skipped_models || []).map(item => modelName(item.model_id));
+                modelStatus.textContent = [
+                    data.fallback_used ? "Backup used for this reply: " + modelName(data.model_used) + "." : "",
+                    skipped.length ? "Unavailable candidates skipped: " + skipped.join(", ") + "." : ""
+                ].filter(Boolean).join(" ");
             }
 
             aiMessage.appendChild(aiResponse);
@@ -3667,6 +3763,7 @@ if (
 
         } finally {
             isRequestInProgress = false;
+            refreshQuotaAvailability();
             if (outcomeUnknown && newReceiptId) startReceiptChecks();
             if (!requestPageCurrent()) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
@@ -3702,10 +3799,10 @@ if (
             modelBlocked:customReviewRequired() || providerUnavailable() || modelSaving || fallbackSaving || fallbackDirty,
             blocked:customReviewRequired() || providerUnavailable() || outcomeUnknown || conversationSendBlocked() || modelSaving || fallbackSaving || fallbackDirty ||
                 Boolean(document.querySelector('.exchange-editor, .regeneration-status:not([hidden])'))}),
-        submit: (prompt, source) => {
+        submit: (prompt, source, retryTicket = null) => {
             if (!['quick','auto'].includes(source) || typeof prompt !== 'string' || !prompt.trim() || prompt.length>32000)
                 return Promise.resolve({outcome:"blocked"});
-            return submitChat(prompt, source);
+            return submitChat(prompt, source, retryTicket);
         }
     });
 

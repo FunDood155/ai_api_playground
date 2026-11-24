@@ -1,6 +1,7 @@
 """Account-only text routing, optimistic saves and immutable send snapshots."""
 from flask import jsonify, session, request
 from backend.model_fallback import MODEL_CATALOG, DEFAULT_GEMINI_MODEL, FALLBACK_MODES, normalize_backup_models, validate_attempt_limit
+from backend.abuse_protection import QuotaBlocked, blocked_models, usage_request
 
 COLUMNS = 'id,default_model_id,default_fallback_mode,default_fallback_models,default_fallback_max_attempts,model_routing_revision'
 SETUP = 'Global Models & Fallback is unavailable. Verify the MODEL_01 migration before sending. Your draft is unchanged.'
@@ -10,8 +11,9 @@ class RoutingError(ValueError):
         super().__init__(text); self.status=status
 
 class GlobalRouting:
-    def __init__(self, database, keys):
+    def __init__(self, database, keys, *, quota_aware=False):
         self.database, self.keys=database,keys
+        self.quota_aware = quota_aware
     def read(self, uid):
         if type(uid) is not int or uid<1:raise RoutingError('Please log in again.',401)
         try:
@@ -29,7 +31,8 @@ class GlobalRouting:
         normalize_backup_models(c['primary'],c.get('backups'),c['max_attempts'])
         if c['mode']=='custom' and not c['backups']:raise ValueError('Choose at least one Custom backup.')
     def order(self, c, keys):
-        return keys.order(c['primary'],c['mode'],c['backups'],c['max_attempts'])
+        args = c['primary'], c['mode'], c['backups'], c['max_attempts']
+        return keys.order(*args, full_automatic=True) if self.quota_aware else keys.order(*args)
     def current(self, uid):
         c=self.read(uid); keys=self.keys.read(uid)
         try: order=self.order(c,keys)
@@ -44,7 +47,7 @@ class GlobalRouting:
         except ValueError as e:order=[];error=str(e)
         automatic_orders = {}
         for limit in (3, 6):
-            try: automatic_orders[str(limit)] = keys.order(c['primary'], 'auto', [], limit)
+            try: automatic_orders[str(limit)] = self.order(dict(c, mode='auto', backups=[], max_attempts=limit), keys)
             except ValueError: automatic_orders[str(limit)] = []
         return dict(**c,key_revision=keys.revision,order=order,
                     effective_primary=order[0] if order else None, automatic_orders=automatic_orders,
@@ -64,6 +67,14 @@ class GlobalRouting:
         try:order=self.order(c,keys)
         except ValueError as e:raise RoutingError(str(e),409) from None
         if body['confirmed_models']!=order:raise RoutingError('Review the exact recipient order before saving.',409)
+        if self.quota_aware and c['mode'] != 'auto':
+            previous = {old['primary'], *old['backups']}
+            fresh = [model for model in order if model not in previous or
+                     (model == c['primary'] and c['primary'] != old['primary'])]
+            unavailable = blocked_models(usage_request(uid), keys, fresh)
+            if unavailable:
+                raise next(iter(unavailable.values()))
+
         updates=dict(default_model_id=c['primary'],default_fallback_mode=c['mode'],default_fallback_models=c['backups'],default_fallback_max_attempts=c['max_attempts'],model_routing_revision=old['revision']+1)
         try:
             result=self.database().table('users').update(updates).eq('id',uid).eq('model_routing_revision',old['revision']).execute().data
@@ -87,6 +98,8 @@ def install_global_routing(app, service):
         try:
             value=service.public(session['user_id']) if request.method=='GET' else service.save(session['user_id'],request.get_json(silent=True))
             response=jsonify(value)
+        except QuotaBlocked as e:
+            response = e.response()
         except (RoutingError,ValueError) as e:
             response=jsonify(error=str(e),outcome='rejected',retry_allowed=False);response.status_code=getattr(e,'status',503)
         except Exception:

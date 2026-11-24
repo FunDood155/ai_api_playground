@@ -99,7 +99,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const reply=page.locator('#message-2'),user=page.locator('#message-1');
     if(edit){await user.hover();await user.getByRole('button',{name:'Edit sent prompt',exact:true}).click();await user.getByRole('textbox',{name:'Edit sent prompt',exact:true}).fill('Edited using current saved Automatic');await user.getByRole('button',{name:'Save & Resend',exact:true}).click();await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();}
     else{await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await reply.getByText('2 / 2',{exact:true}).waitFor();}
-    const calls=(await control(page)).calls;assert.deepEqual(calls.map(c=>c.model),AUTO.slice(0,cap));assert.equal(posts.length,1);assert.deepEqual(posts[0].confirmed_models,AUTO.slice(0,cap));
+    const calls=(await control(page)).calls;assert.deepEqual(calls.map(c=>c.model),AUTO.slice(0,cap));assert.equal(posts.length,1);assert.deepEqual(posts[0].confirmed_models,AUTO);
     assert(calls.every(c=>!c.history.includes('Synthetic saved reply')));assert(calls.every(c=>c.prompt===(edit?'Edited using current saved Automatic':'Synthetic saved prompt')));
     assert.equal(await page.locator('.message.user-message').count(),1);assert.equal(await page.locator('.message.ai-message').count(),1);
   });
@@ -141,15 +141,38 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   });
   for(const cap of [3,6])await scenario('Automatic chooses exact non-Gemini primary and '+cap+' attempts',async page=>{
     await open(page);await configure(page,[],cap,'auto');
-    assert.deepEqual(await page.evaluate(()=>effectiveOrder()),AUTO.slice(0,cap));
+    assert.deepEqual(await page.evaluate(()=>effectiveOrder()),AUTO);
     assert.equal(await page.locator('#model-selector').inputValue(),Q);
     const server=await page.evaluate(async()=>(await fetch('/models/settings')).json());
-    assert.equal(server.primary,G);assert.equal(server.effective_primary,Q);assert.deepEqual(server.order,AUTO.slice(0,cap));
+    assert.equal(server.primary,G);assert.equal(server.effective_primary,Q);assert.deepEqual(server.order,AUTO);
     await tools(page);assert.equal(await page.locator('#fallback-primary').isVisible(),false);
     assert.deepEqual(await page.locator('#fallback-order-preview strong').allTextContents(),await page.evaluate(()=>effectiveOrder().map(modelName)));
     await page.locator('#tools-close').click();await control(page,{failures:Object.fromEntries(AUTO.slice(0,cap-1).map(id=>[id,503]))});
     await send(page,'Bounded Automatic route');assert.deepEqual((await control(page)).calls.map(c=>c.model),AUTO.slice(0,cap));
     await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),Q);
+  });
+  await scenario('shared OpenRouter options recover without rewriting the saved ladder', async page => {
+    await open(page);
+    const routerModels = AUTO.filter(id => id.startsWith('openrouter:'));
+    await configure(page, [routerModels[0], Q, routerModels[1]]);
+    await control(page, {quota: Object.fromEntries(routerModels.map(id => [id, 'openrouter_user']))});
+    await page.evaluate(() => refreshQuotaAvailability());
+    await tools(page);
+    const help = page.locator('#quota-availability-help summary');
+    await help.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#quota-availability-list li').count(), 3);
+    assert.match(await page.locator('#quota-availability-list').innerText(), /daily quota.*OpenRouter/);
+    assert.equal(await page.locator('#fallback-primary').inputValue(), routerModels[0]);
+    assert.equal(await page.locator('#fallback-primary option[value="' + routerModels[0] + '"]').isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => effectiveOrder()), [routerModels[0], Q, routerModels[1]]);
+    await page.locator('#tools-close').click();
+    await send(page, 'Use the eligible backup');
+    assert.deepEqual((await control(page)).calls.map(c => c.model), [Q]);
+    await control(page, {quota: {}});
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForFunction(() => !document.querySelector('#model-selector option:checked').disabled);
+    assert.equal(await page.locator('#model-selector').inputValue(), routerModels[0]);
   });
   await scenario('composer only stages primary; one exact global Save and no second confirmation',async page=>{
     await open(page);await configure(page,[],3,'auto');await page.locator('#prompt-input').fill('Keep this draft');

@@ -289,11 +289,15 @@
             <p class="fallback-effective-label">Effective primary: <strong id="global-primary-label"></strong></p>
             <p id="fallback-preview-count" class="tools-hint"></p>
             <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
+            <details id="quota-availability-help" hidden>
+                <summary>Why models are unavailable</summary>
+                <ul id="quota-availability-list"></ul>
+            </details>
             <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
             <details id="fallback-provider-details">
                 <summary>Provider details &amp; data use</summary>
                 <p id="fallback-provider-summary"></p>
-                <p>Attempts are sequential. Failed attempts may consume quota. Six attempts may take longer. Availability does not confirm quota.</p>
+                <p>Attempts are sequential. Failed attempts may consume quota. Six attempts may take longer. Provider capacity can differ from TARVX availability.</p>
             </details>
             <button type="button" id="fallback-save">Save global settings</button>
             <p id="fallback-status" role="status" aria-live="polite"></p>

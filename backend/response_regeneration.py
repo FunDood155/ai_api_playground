@@ -3,6 +3,7 @@ import os
 from time import perf_counter
 from uuid import UUID
 
+from backend.abuse_protection import QuotaBlocked, blocked_models, model_dispatch, usage_request
 from flask import current_app, g, jsonify, request, session
 from postgrest.exceptions import APIError
 
@@ -364,6 +365,9 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
 
         payload = {}
         observed = []
+        skipped = []
+        quota_error = None
+        usage = usage_request(uid, f"regenerate:{conversation_id}:{rid}")
         try:
             prompt = result.get("prompt")
             if prompt is None:  # Pre-upgrade Feature 6 RPC
@@ -380,11 +384,20 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 try:
                     service.verify(uid,route,route_keys.revision)
                     if lifetime:
-                        lifetime.begin(model)
+                        blocked = blocked_models(usage, route_keys, [model])
+                        if blocked:
+                            lifetime.skip(model)
+                            raise blocked[model]
                         chat = provider_chat(conversation_id, uid, model, before_id=result["prompt_id"])
                         service.verify(uid,route,route_keys.revision)
-                    dispatched = True
-                    response = chat.send_message(prompt)
+                        lifetime.begin(model)
+                    with model_dispatch(usage, route_keys, model):
+                        dispatched = True
+                        response = chat.send_message(prompt)
+                except QuotaBlocked:
+                    if lifetime and lifetime.ticket is not None:
+                        lifetime.returned(undispatched=True)
+                    raise
                 except Exception as error:
                     code = getattr(error, "code", None)
                     if not lifetime or dispatched:
@@ -404,9 +417,12 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                     lifetime.returned()
                 return response
 
-            response, _, attempts = run_model_fallback(order, invoke, route['max_attempts'])
+            response, _, attempts = run_model_fallback(order, invoke, route['max_attempts'], skipped=skipped)
             payload.update(content=response.text, ai_model_attempts=attempts)
             outcome = "saved"
+        except QuotaBlocked as error:
+            quota_error = error
+            outcome = "failed"
         except ModelAttemptsFailed as error:
             payload["ai_model_attempts"] = error.attempts
             outcome = "failed"
@@ -415,12 +431,18 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 payload["ai_model_attempts"] = observed
             outcome = "unknown" if observed else "failed"
 
+        def finish():
+            result = lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload)
+            if quota_error is not None and result.get("state") == "failed":
+                return quota_error.response(state="failed")
+            return reply(result)
+
         try:
-            return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+            return finish()
         except Exception:
             # Only retry the idempotent database finalization, never the provider.
             try:
-                return reply(lifetime.finish(outcome, payload) if lifetime else rpc("finish", uid=uid, rid=rid, outcome=outcome, payload=payload))
+                return finish()
             except Exception:
                 return reply({"state": "unknown"})
 

@@ -122,7 +122,11 @@ async function main() {
         await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});
         await page.getByRole('radio',{name:'Custom',exact:true}).check();await page.locator('#fallback-first').selectOption('');assert(await page.locator('#fallback-save').isDisabled());
         assert.match(await page.locator('#fallback-status').innerText(),/Backup 1 is required/);
-        await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+        await page.locator('#fallback-first').selectOption('gemini-3.8-flash');
+        const save = page.locator('#fallback-save');
+        if (await save.isEnabled()) await save.click();
+        await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+        assert.equal(await save.getAttribute('data-state'), 'saved');
         await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
         assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft through global settings');
         assert.equal(await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight),height);await fits(page);

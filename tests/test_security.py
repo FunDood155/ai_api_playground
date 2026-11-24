@@ -2,13 +2,13 @@
 from copy import deepcopy
 from datetime import timedelta
 from html.parser import HTMLParser
-from support import routing_fields
+from support import LoginThrottle, RegistrationThrottle, routing_fields
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from backend.security_controls import LoginThrottle, RegistrationThrottle, configure_security
+from backend.security_controls import configure_security
 from test_themes import load_test_app
 from test_conversation_titles import TitleDatabase, TitleQuery
 
@@ -113,6 +113,8 @@ class SecurityRouteTests(unittest.TestCase):
         ]
         self.module.supabase = self.db
         self.module.login_throttle = LoginThrottle()
+        for user in self.db.records['users']:
+            user['session_version'] = 1
         self.module.registration_throttle = RegistrationThrottle()
         self.client = self.app.test_client()
         self.token = 'security-test-token'
@@ -450,6 +452,8 @@ class SecurityRouteTests(unittest.TestCase):
                 self.assertNotIn(b'valid-password', response.data)
 
     def password_post(self, old='old', new='new-password', confirm=None, **extra):
+        with self.client.session_transaction() as session:
+            session.setdefault('session_version', self.db.records['users'][0]['session_version'])
         return self.post('/dashboard/profile', dict(action='password', current_password=old,
                          new_password=new, confirm_password=new if confirm is None else confirm, **extra))
 

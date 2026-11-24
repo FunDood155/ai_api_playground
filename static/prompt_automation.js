@@ -460,13 +460,13 @@
                             job.reason='Error — conversation or send state changed';job.stop=true;break;
                         }
                         job.inFlight=true;setStatus('Running');schedule();
-                        result=await window.tarvxChat.submit(job.config.prompt,'auto');job.inFlight=false;
+                        result=await window.tarvxChat.submit(job.config.prompt, 'auto', attempt ? result?.retryTicket : null);job.inFlight=false;
                         if (job.stop || departed) {
                             if (result?.outcome==='saved') job.completed++;
                             break;
                         }
                         if (result?.outcome==='saved' && result.conversationId===job.cid) break;
-                        if (attempt===0 && result?.outcome==='failed' && result.autoRetrySafe===true && job.config.retry_once && models.retryEligible()) {
+                        if (attempt===0 && result?.outcome==='failed' && result.autoRetrySafe===true && result.retryTicket && job.config.retry_once && models.retryEligible()) {
                             setStatus('Retrying in 30s');
                             await new Promise(resolve => {
                                 const timer=setTimeout(() => { job.wake=null;resolve(); },30000);

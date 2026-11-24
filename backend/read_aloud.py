@@ -9,6 +9,7 @@ from threading import Lock, BoundedSemaphore
 from time import monotonic
 import unicodedata
 
+from backend.abuse_protection import QuotaBlocked
 from flask import jsonify, request, session, Response
 from backend.groq_speech import SpeechError
 from backend.response_regeneration import effective_query
@@ -220,6 +221,8 @@ def install_read_aloud(app, database, provider):
                 raise SpeechError('Response selection changed during speech generation. Playback canceled.', 409)
             failed = False
             return Response(audio, mimetype='audio/wav')
+        except QuotaBlocked as error:
+            return error.response()
         except AudioFallbackAvailable:
             failed = False
             return jsonify(error='Personal key lacks audio model permission. TARVX audio fallback is available for this active playback only.',

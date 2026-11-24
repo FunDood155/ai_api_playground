@@ -981,6 +981,7 @@
             error = "The result is unclear. Check saved status before trying again.";
         } finally {
             busy = false;
+            if (payload.request_id) document.dispatchEvent(new Event("tarvx-generation-settled"));
             const found = await refresh();
             if (found && !cancelAttempt && url.endsWith("/edit") && snapshot?.requested === "saved") clearEditor();
             if (found && editor?.request === payload.request_id && !cancelAttempt &&

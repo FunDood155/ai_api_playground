@@ -34,7 +34,7 @@ class ProtocolModel:
             uid, rid = p['uid'], p.get('rid')
             if name == 'lifetime_claim':
                 models, cap = p['models'], p['cap']
-                if cap not in (1, 3, 6) or not models or len(models) > cap or len(set(models)) != len(models):
+                if cap not in (1, 3, 6) or not models or len(models) > (1 if cap == 1 else 6) or len(set(models)) != len(models):
                     return {'state': 'changed'}
                 args = dict(uid=uid,cid=p['cid'],aid=p['aid'],rid=rid,replace_id=p['replace_id'])
                 if p['edited'] is not None or p['check_revision']:
@@ -45,7 +45,7 @@ class ProtocolModel:
                 if result['state'] == 'claimed':
                     op = self.db.claims[-1]
                     op['deadline'] = max(op['deadline'], self.db.clock + cap * 90 + 90)
-                    self.rows[(uid, rid)] = dict(worker=p['worker'], models=models, cap=cap, phase='ready', number=0, ticket=None)
+                    self.rows[(uid, rid)] = dict(worker=p['worker'], models=models, cap=cap, phase='ready', number=0, candidate=0, ticket=None)
                 return result
             d = self.rows.get((uid, rid))
             op = next((r for r in self.db.claims if r['user_id'] == uid and r['request_id'] == rid), None)
@@ -54,18 +54,26 @@ class ProtocolModel:
             if name == 'lifetime_step':
                 if op['state'] in ('saved', 'failed', 'superseded'):
                     return {'state': 'superseded'}
-                if p['phase'] == 'begin':
+                if p['phase'] in ('begin', 'skip'):
                     if (op['state'] != 'running' or op.get('cancel_result') or self.db.clock >= op['deadline'] or
-                        d['phase'] not in ('ready', 'returned') or d['number'] >= len(d['models']) or d['models'][d['number']] != p['model']):
+                        d['phase'] not in ('ready', 'returned') or d['number'] >= d['cap'] or
+                        d['candidate'] >= len(d['models']) or d['models'][d['candidate']] != p['model']):
                         return {'state': 'unknown'}
+                    d['candidate'] += 1
+                    if p['phase'] == 'skip':
+                        return {'state': 'skipped'}
                     d.update(phase='inflight', number=d['number']+1, ticket=p['ticket'])
                     return {'state': 'permitted'}
-                if d['phase'] != 'inflight' or d['ticket'] != p['ticket'] or d['models'][d['number']-1] != p['model']:
+                if d['phase'] != 'inflight' or d['ticket'] != p['ticket'] or d['models'][d['candidate']-1] != p['model']:
                     return {'state': 'unknown'}
                 d['phase'] = p['phase']
+                if p['phase'] == 'undispatched':
+                    d['number'] -= 1
+                    d['phase'] = 'returned' if d['number'] else 'ready'
                 if p['phase'] == 'unknown' or self.db.clock >= op['deadline']:
                     op['state'] = 'unknown'
-                return {'state': 'returned' if op['state'] == 'running' and not op.get('cancel_result') and p['phase'] == 'returned' else 'unknown'}
+                return {'state': 'returned' if op['state'] == 'running' and not op.get('cancel_result') and
+                        p['phase'] in ('returned', 'undispatched') else 'unknown'}
             if name == 'lifetime_finish':
                 outcome = p['outcome']
                 if op.get('cancel_result') == 'discarded' and d['phase'] == 'returned':

@@ -35,13 +35,20 @@ class RegenerationLifetime:
             raise OperationStopped('Dispatch permission could not be confirmed.')
         self.ticket = (ticket, model)
 
-    def returned(self, *, uncertain=False):
+    def skip(self, model):
+        ticket = str(uuid4())
+        result = self.rpc('lifetime_step', **self.identity, worker=self.worker,
+                          ticket=ticket, model=model, phase='skip')
+        if result.get('state') != 'skipped':
+            raise OperationStopped('Candidate skip could not be confirmed.')
+
+    def returned(self, *, uncertain=False, undispatched=False):
         if self.ticket is None:
             raise OperationStopped('No matching dispatch permission.')
         ticket, model = self.ticket
         # Retain ticket on any unconfirmed DB response. Never retry a dispatch.
         result = self.rpc('lifetime_step', **self.identity, worker=self.worker,
-                          ticket=ticket, model=model, phase='unknown' if uncertain else 'returned')
+                          ticket=ticket, model=model, phase='unknown' if uncertain else 'undispatched' if undispatched else 'returned')
         if result.get('state') != 'returned':
             raise OperationStopped('The operation no longer authorizes further attempts.')
         self.ticket = None
