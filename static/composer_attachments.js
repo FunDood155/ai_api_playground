@@ -17,6 +17,7 @@
     const chatId = () => composer.state().conversationId;
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     let controller = null, busy = false, waiting = false, departed = false;
+    let documentChat = null;
 
     function pending() {
         try {
@@ -33,12 +34,13 @@
         if (sessionStorage.getItem(key) !== record) throw Error('The browser could not save the attachment recovery record.');
     }
 
-    function show(message, { recover = false, cancelUpload = false } = {}) {
+    function show(message, { recover = false, cancelUpload = false, withoutFile = false } = {}) {
         status.textContent = message;
         feedback.hidden = !message;
         retry.hidden = !recover;
         cancel.disabled = busy && !cancelUpload;
-        cancel.textContent = cancelUpload ? 'Cancel upload' : recover ? 'Leave file in Dropbox' : 'Dismiss';
+        cancel.textContent = cancelUpload ? 'Cancel upload' : recover ? 'Leave file in Dropbox' :
+            withoutFile ? 'Continue without new file' : 'Dismiss';
     }
 
     function hold(value) {
@@ -61,7 +63,8 @@
     }
 
     function openMenu(index = 0) {
-        if (busy || !canBegin()) return;
+        if (departed || loggingOut || window.tarvxTourActive || document.querySelector('dialog[open]')) return;
+        if (busy) return;
         menu.hidden = false;
         toggle.setAttribute('aria-expanded', 'true');
         items[index].focus();
@@ -96,21 +99,24 @@
     });
 
     function choose(picker) {
-        closeMenu(true);
-        picker.value = '';
-        picker.click();
+        try {
+            // Keep the native picker in the original click, tap or keyboard activation.
+            picker.value = '';
+            if (typeof picker.showPicker === 'function') picker.showPicker();
+            else picker.click();
+        } catch (_) {
+            show('Your browser could not open the local picker. Activate the upload option again.');
+        } finally {
+            closeMenu(true);
+        }
     }
     items[0].addEventListener('click', () => {
-        if (!workspace.available()) {
-            show('Common Dropbox is inactive or unavailable. Refresh the workspace before uploading.');
-            closeMenu(true);
-            return;
-        }
         if (!chatId() && pending()) {
             closeMenu(true);
             show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
             return;
         }
+        documentChat = chatId();
         choose(documentPicker);
     });
     items[1].addEventListener('click', () => choose(audioPicker));
@@ -128,30 +134,51 @@
         composer.openAttachmentChat(result.conversation_id);
     }
 
-    async function uploadDocument(file) {
-        if (busy || !workspace.available() || !canBegin()) return;
+    async function uploadDocument(file, expectedCid) {
+        if (busy) return;
+        if (!live(expectedCid)) return;
+        if (!canBegin()) {
+            show('Finish the current chat, model review, or audio operation before attaching a file.');
+            return;
+        }
         if (!/\.(txt|md|markdown|csv|json|py|js|java|pdf|docx)$/i.test(file.name) || !file.size || file.size>5*1024*1024) {
             show('Select a nonempty TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF or DOCX file up to 5 MiB.');
             return;
         }
-        const expectedCid = chatId();
         const replace = workspace.hasAttachment();
         const size = new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(file.size/1024);
-        const agreed = await window.tarvxConfirm({
-            title:replace ? 'Replace the attachment?' : 'Upload to private Common Dropbox?',
-            message:`${file.name} (${size} KiB) will be saved to private Common Dropbox, where you can manage or delete it. AI use requires a separate one-send review and at most 12,000 extracted characters (PDF: 100 pages, no OCR, encryption or active content).` +
-                (expectedCid ? '' : ' A usable file will also create an empty chat. Your draft will move with you.') +
-                (replace ? ' After validation, this replaces your current attachment and revokes its consent. Both saved files stay in Dropbox.' : ''),
-            confirmLabel:replace ? 'Upload and replace' : 'Upload file', invoker:toggle
-        });
-        if (!agreed || !live(expectedCid) || !canBegin() || workspace.hasAttachment() !== replace) return;
+        const previouslyWaiting = waiting;
         busy = true;
         hold(true);
-        controller = new AbortController();
-        const signal = controller.signal;
-        const deadline = setTimeout(() => controller?.abort(), 90000);
-        let saved = false;
+        let saved = false, needsDecision = previouslyWaiting, deadline;
         try {
+            if (!workspace.available()) {
+                show('Checking Common Dropbox availability…');
+                let ready;
+                try { ready = await workspace.readyForUpload(); }
+                catch (_) { throw Error('Could not check Common Dropbox. Check your connection and select the file again.'); }
+                if (!ready) throw Error('Common Dropbox uploads are unavailable. Ask the workspace owner to check Storage setup.');
+                if (!live(expectedCid)) return;
+                if (!canBegin()) throw Error('The chat changed while checking Common Dropbox. Select the file again when the chat is ready.');
+                show('');
+            }
+            const agreed = await window.tarvxConfirm({
+                title:replace ? 'Replace the attachment?' : 'Upload to private Common Dropbox?',
+                message:`${file.name} (${size} KiB) will be saved to private Common Dropbox, where you can manage or delete it. AI use requires a separate one-send review and at most 12,000 extracted characters (PDF: 100 pages, no OCR, encryption or active content).` +
+                    (expectedCid ? '' : ' A usable file will also create an empty chat. Your draft will move with you.') +
+                    (replace ? ' After validation, this replaces your current attachment and revokes its consent. Both saved files stay in Dropbox.' : ''),
+                confirmLabel:replace ? 'Upload and replace' : 'Upload file', invoker:toggle
+            });
+            if (!live(expectedCid)) return;
+            if (!agreed) {
+                if (previouslyWaiting) show('The previous file was not attached.', {withoutFile:true});
+                return;
+            }
+            if (!canBegin() || workspace.hasAttachment() !== replace) throw Error('The chat or attachment changed. Select the file again.');
+            needsDecision = true;
+            controller = new AbortController();
+            const signal = controller.signal;
+            deadline = setTimeout(() => controller?.abort(), 90000);
             show('Uploading to private Common Dropbox…', {cancelUpload:true});
             const result = await workspace.uploadCommon(file, signal, message => show(message, {cancelUpload:true}));
             signal.throwIfAborted();
@@ -161,13 +188,14 @@
                 throw Error('File completion was not confirmed. Inspect Common Dropbox before retrying.');
             saved = true;
             if (!result.extractable) {
-                show(`Saved in Common Dropbox. No new attachment: ${result.reason || 'No usable text was extracted.'}`);
+                show(`Saved in Common Dropbox. No new attachment: ${result.reason || 'No usable text was extracted.'}`, {withoutFile:true});
                 return;
             }
             show('Saved in private Common Dropbox.');
             if (expectedCid) {
                 if (!await workspace.stageCommon(result, expectedCid, () => live(expectedCid)))
                     throw Error('The chat changed. Open Common Dropbox to attach the saved file.');
+                needsDecision = false;
             } else {
                 const record = {file:result.id, request:crypto.randomUUID()};
                 savePending(record);
@@ -177,17 +205,18 @@
         } catch (error) {
             if (departed) return;
             const recover = !expectedCid && Boolean(pending());
-            const warning = saved ? 'Saved in Common Dropbox. ' :
+            const warning = saved ? 'Saved in Common Dropbox. ' : !needsDecision ? '' :
                 error.status>=400 && error.status<500 ? '' : 'Inspect Common Dropbox before repeating the upload. ';
-            show(warning + (signal.aborted ? 'Upload canceled or timed out.' :
+            show(warning + (controller?.signal.aborted ? 'Upload canceled or timed out.' :
                 recover ? 'The attachment chat was not confirmed. Use recovery to open the same chat.' :
-                (error.name==='TypeError' ? 'The connection was interrupted.' : error.message)), {recover});
+                (error.name==='TypeError' ? 'The connection was interrupted.' : error.message)),
+                {recover, withoutFile:needsDecision});
         } finally {
             clearTimeout(deadline);
             controller = null;
             busy = false;
             if (!feedback.hidden) cancel.disabled = false;
-            hold(!expectedCid && Boolean(pending()));
+            hold(needsDecision || (!expectedCid && Boolean(pending())));
             if (!departed && document.activeElement===document.body && !document.querySelector('dialog[open]'))
                 toggle.focus({preventScroll:true});
         }
@@ -195,13 +224,21 @@
 
     documentPicker.addEventListener('change', () => {
         const file = documentPicker.files[0];
+        const expectedCid = documentChat ?? chatId();
+        documentChat = null;
         documentPicker.value = '';
-        if (file) void uploadDocument(file);
+        if (file) void uploadDocument(file, expectedCid);
     });
+    documentPicker.addEventListener('cancel', () => { documentChat=null; toggle.focus({preventScroll:true}); });
+    audioPicker.addEventListener('cancel', () => toggle.focus({preventScroll:true}));
     audioPicker.addEventListener('change', async () => {
         const file = audioPicker.files[0];
         audioPicker.value = '';
-        if (!file || busy || !canBegin()) return;
+        if (!file || busy) return;
+        if (!canBegin()) {
+            show('Finish the current chat, model review, or audio operation before transcribing a file.');
+            return;
+        }
         try { await window.tarvxLocalAudio(file, toggle); }
         catch (error) { if (!departed) show(error.message); }
     });

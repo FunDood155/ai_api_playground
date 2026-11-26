@@ -862,8 +862,8 @@
                         <button type="button" role="menuitem" tabindex="-1" id="composer-choose-file">Upload file</button>
                         <button type="button" role="menuitem" tabindex="-1" id="composer-choose-audio">Upload audio</button>
                     </div>
-                    <input id="composer-local-file" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx" hidden>
-                    <input id="composer-local-audio" type="file" accept=".wav,.ogg,.webm,.mp4,.m4a" hidden>
+                    <input id="composer-local-file" class="composer-native-picker" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx" tabindex="-1" aria-hidden="true">
+                    <input id="composer-local-audio" class="composer-native-picker" type="file" accept=".wav,.ogg,.webm,.mp4,.m4a" tabindex="-1" aria-hidden="true">
                 </div>
                 <div class="model-picker">
                     <label for="model-selector">AI model</label>

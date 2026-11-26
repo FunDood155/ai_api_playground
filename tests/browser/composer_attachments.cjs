@@ -36,6 +36,115 @@ harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
         await page.locator('#workspace-consent-save').click();
         await chip(page).getByText('Ready for one send',{exact:true}).waitFor();
     }
+    async function chooseLocal(page, name, gesture='click') {
+        if (gesture==='tap') await plus(page).tap();
+        else if (gesture==='keyboard') {
+            await plus(page).focus();
+            await page.keyboard.press('ArrowDown');
+        } else await plus(page).click();
+        const chooser=page.waitForEvent('filechooser',{timeout:4500});
+        const item=page.getByRole('menuitem',{name,exact:true});
+        if (gesture==='keyboard') await item.press('Enter');
+        else if (gesture==='tap') await item.tap();
+        else await item.click();
+        return chooser;
+    }
+
+    await scenario('native document chooser works while workspace readiness is pending', async page => {
+        await login(page);
+        await control(page, 'reset');
+        let release;
+        const holdStatus = new Promise(resolve => { release=resolve; });
+        await page.route(base+'/workspace/status',async route=>{
+            await holdStatus;
+            await route.continue();
+        });
+        try {
+            await page.goto(base+'/new-chat');
+            await prompt(page).fill('Keep this early draft');
+            await (await chooseLocal(page,'Upload file')).setFiles(doc('early.txt'));
+            await status(page).filter({hasText:/Checking Common Dropbox/}).waitFor();
+            assert.equal((await control(page)).files.length,0);
+            release();
+            await approveFile(page);
+            await page.waitForURL(base+'/?conversation_id=2');
+            await consent(page);
+            assert.equal(await prompt(page).inputValue(),'Keep this early draft');
+        } finally { release(); }
+    });
+
+    for (const outcome of ['inactive','failed']) {
+        await scenario('picker opens when workspace status is '+outcome+' and retries readiness on reselection',async page=>{
+            await login(page);
+            await control(page,'reset');
+            let blocked=true, uploads=0;
+            await page.route(base+'/workspace/status',route=>blocked ?
+                route.fulfill({status:outcome==='failed'?503:200,json:{available:false}}) :
+                route.continue());
+            page.on('request',request=>{if(request.url()===base+'/workspace/upload-url')uploads++;});
+            await page.goto(base+'/?conversation_id=1');
+            await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
+            await prompt(page).fill('Current draft');
+            await (await chooseLocal(page,'Upload file','keyboard')).setFiles(doc());
+            await status(page).filter({hasText:outcome==='failed'?/Could not check Common Dropbox/:/uploads are unavailable/}).waitFor();
+            assert.equal(uploads,0);
+            assert.equal(await confirmation(page).count(),0);
+            assert.equal(await page.locator('#send-button').isEnabled(),true);
+            blocked=false;
+            await (await chooseLocal(page,'Upload file')).setFiles(doc());
+            await approveFile(page);
+            await consent(page);
+            assert.equal(uploads,1);
+            assert.equal(await prompt(page).inputValue(),'Current draft');
+        });
+    }
+
+    await scenario('touch chooser cancellation and same-file reselection preserve the draft',async page=>{
+        await open(page);
+        await prompt(page).fill('Unchanged narrow-screen draft');
+        await (await chooseLocal(page,'Upload file','tap')).setFiles([]);
+        assert.equal(await plus(page).getAttribute('aria-expanded'),'false');
+        assert.equal(await confirmation(page).count(),0);
+        const file=doc('same.txt');
+        await (await chooseLocal(page,'Upload file','tap')).setFiles(file);
+        await confirmation(page).getByRole('button',{name:'Cancel'}).tap();
+        await confirmation(page).waitFor({state:'hidden'});
+        assert.equal((await control(page)).files.length,0);
+        await (await chooseLocal(page,'Upload file','tap')).setFiles(file);
+        await approveFile(page);
+        await consent(page);
+        assert.equal((await control(page)).files.length,1);
+        assert.equal(await prompt(page).inputValue(),'Unchanged narrow-screen draft');
+    },{hasTouch:true,isMobile:true,viewport:{width:320,height:740}});
+
+    await scenario('signed Storage denial requires a decision before text-only send',async page=>{
+        await open(page);
+        await prompt(page).fill('Do not silently send this');
+        let puts=0, finalizations=0, aborts=0, sends=0;
+        await page.route('**/object/upload/sign/tarvx-workspaces/**',route=>{
+            puts++;
+            return route.fulfill({status:403,body:''});
+        });
+        page.on('request',request=>{
+            if(request.method()!=='POST')return;
+            if(request.url()===base+'/workspace/upload-complete')finalizations++;
+            if(request.url()===base+'/workspace/upload-abort')aborts++;
+            if(request.url()===base+'/')sends++;
+        });
+        await (await chooseLocal(page,'Upload file')).setFiles(doc());
+        await approveFile(page);
+        await status(page).filter({hasText:/Private Storage rejected/}).waitFor();
+        await prompt(page).press('Enter');
+        assert.deepEqual([puts,finalizations,aborts,sends],[1,0,1,0]);
+        assert.equal(await chip(page).isHidden(),true);
+        assert.equal(await prompt(page).inputValue(),'Do not silently send this');
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await page.getByRole('button',{name:'Continue without new file',exact:true}).click();
+        await page.locator('#send-button').click();
+        await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+        assert.equal(sends,1);
+        assert.equal((await control(page)).files.length,0);
+    });
 
     for (const viewport of [{width:1440,height:840},{width:320,height:740}]) {
         await scenario('composer plus keyboard, theme and bounds at '+viewport.width, async page => {
@@ -169,12 +278,11 @@ harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
             if(request.url()===base+'/audio/transcribe')audioRequests++;
             if(request.url()===base+'/')chatRequests++;
         });
-        const input=page.locator('#composer-local-audio');
         const sample=audioFile();
-        await input.setInputFiles(sample);
+        await (await chooseLocal(page,'Upload audio','keyboard')).setFiles(sample);
         await confirmation(page).getByRole('button',{name:'Cancel'}).click();
         assert.equal(audioRequests,0);
-        await input.setInputFiles(sample);
+        await (await chooseLocal(page,'Upload audio')).setFiles(sample);
         assert.match(await confirmation(page).innerText(),/sent to Groq/);
         await confirmation(page).getByRole('button',{name:'Transcribe audio'}).click();
         await page.locator('#voice-preview').waitFor();

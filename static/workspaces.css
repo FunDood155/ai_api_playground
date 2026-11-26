@@ -150,6 +150,8 @@
 }
 
 .composer-attachment-picker { position:relative; flex:none; }
+.composer-native-picker { position:absolute; width:1px; height:1px; clip-path:inset(50%); pointer-events:none; }
+#composer-attachment-menu[hidden], #composer-attachment-feedback[hidden] { display:none; }
 #composer-attachment-toggle, #composer-attachment-menu button, #composer-attachment-feedback button {
     min-height:36px; color:var(--text); background:var(--panel); border:1px solid var(--border);
     border-radius:8px; font:inherit; cursor:pointer;

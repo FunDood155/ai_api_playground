@@ -4,6 +4,7 @@ const $=id=>document.getElementById(id), cid=()=>String($('conversation-id')?.va
 const dialog=$('workspace-dialog'),active=$('workspace-active'),status=$('workspace-status'),narrow=matchMedia('(max-width:1199px)');
 let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,memoryPlan=null,uploadPlan=undefined,responsePlan=null,returnFocus=null,responseReturn=null;
 let boundCid=cid(),overviewPending=null;
+let availabilityPending=null;
 let attachment=null,review=null,expiryTimer,attachmentMessage='';
 const composer=$('prompt-input'),indicator=$('workspace-attachment'),consentDialog=$('workspace-consent-dialog');
 const consentCheck=$('workspace-file-consent'),consentSave=$('workspace-consent-save'),consentFeedback=$('workspace-consent-status');
@@ -270,7 +271,7 @@ async function organize(data){
  const result=await action(data);if(data.action==='move'&&attachment)invalidateConsent();hideEditors();await loadOverview();if(!dialog.hidden)await render();return result;},false,true);
 }
 async function refreshProjects(recovery=false){return perform(async()=>{
- if(!available&&recovery){const result=await api('/workspace/status');available=result.available===true;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);}
+ if(!available&&recovery)await checkAvailability();
  if(!available)throw Object.assign(Error('Workspace is inactive or unavailable. Verify its approved activation.'),{status:503});
  await loadOverview();if(!dialog.hidden)await render();uncertain=false;attachmentMessage='';renderAttachment();responseButtons();
  document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);
@@ -299,6 +300,7 @@ async function stageCommon(file,expectedCid,isCurrent){
  return stageFile(file,null);
 }
 window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,manualGrant,takeGrant,
+ readyForUpload:()=>available?Promise.resolve(true):checkAvailability(),
  hasAttachment:()=>attachment!==null,
  uploadCommon:(file,signal,progress)=>perform(()=>uploadFile(file,null,signal,progress),false,true),
  attachmentChat:(request,signal)=>api('/workspace/start-chat',{project_id:null,attachment_request_id:request},false,signal),
@@ -386,6 +388,27 @@ for(const destination of ['project_dropbox','common_dropbox']){
  });b.className='workspace-export';b.hidden=true;$('export-preview-download')?.after(b);
 }
 new MutationObserver(()=>{document.querySelectorAll('.workspace-export').forEach(b=>{b.disabled=$('export-preview-download').disabled||b.dataset.wsPreview===String(previewVersion);});}).observe($('export-preview-status'),{childList:true,subtree:true});
-const statusController=new AbortController(),statusDeadline=setTimeout(()=>statusController.abort(),10000);
-const initialStatus=api('/workspace/status',undefined,false,statusController.signal).finally(()=>clearTimeout(statusDeadline)).then(async r=>{available=r.available;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';if(!available){window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace inactive. Refresh after verifying its approved activation.');}say(r.notice);document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);if(available){await loadOverview();responseButtons();}}).catch(()=>{say('Workspace availability could not be confirmed. Ordinary chat remains available.');window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');});
+function checkAvailability(){
+ if(availabilityPending)return availabilityPending;
+ availabilityPending=api('/workspace/status',undefined,false,AbortSignal.timeout(10000)).then(result=>{
+  available=result.available===true;
+  active.hidden=!available;
+  launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';
+  document.querySelectorAll('.workspace-export').forEach(button=>button.hidden=!available);
+  if(!available){
+   window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');
+   window.tarvxProjectOrganization?.recovery('Workspace inactive. Refresh after verifying its approved activation.');
+  }
+  say(result.notice);
+  return available;
+ }).finally(()=>{availabilityPending=null;});
+ return availabilityPending;
+}
+const initialStatus=checkAvailability().then(async ready=>{
+ if(ready){await loadOverview();responseButtons();}
+}).catch(()=>{
+ say('Workspace availability could not be confirmed. Ordinary chat remains available.');
+ window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');
+ window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');
+});
 })();
