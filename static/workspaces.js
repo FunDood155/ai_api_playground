@@ -183,6 +183,7 @@ function binding(prompt){
  return JSON.stringify([cid(),overview.project_id||null,prompt,effectiveOrder(),chatPageConfig.globalRouting.revision,chatPageConfig.keySettingsRevision]);
 }
 function manualGrant(prompt){
+ if(window.tarvxComposerAttachments?.blocksSend())return false;
  if(!attachment)return null;
  const {grant}=attachment;
  return grant&&Date.now()<grant.expires&&grant.binding===binding(prompt)?grant.token:false;
@@ -222,12 +223,13 @@ function renderAttachment(){
  updateManualSendButton();
 }
 function stageFile(file,project){
- if(!cid()||file.state!=='ready'||!file.extractable||(project&&project!==overview.project_id))return;
+ if(!cid()||file.state!=='ready'||!file.extractable||(project&&project!==overview.project_id))return false;
  clearAttachment();
  attachment={id:file.id,name:file.name,cid:cid(),fileProject:project,project:overview.project_id||null,grant:null};
  closePanel(false);renderAttachment();
  if(promptForReview())openReview(true);
  else composer.focus({preventScroll:true});
+ return true;
 }
 function canAttach(){
  const prompt=promptForReview();
@@ -275,7 +277,37 @@ async function refreshProjects(recovery=false){return perform(async()=>{
  window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain operation.');
 },recovery,true);}
 async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
-window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,manualGrant,takeGrant};
+async function uploadFile(file,project,signal,progress=()=>{}){
+ if(!file.size||file.size>5*1024*1024)throw Object.assign(Error('Choose a nonempty file no larger than 5 MiB.'),{status:400});
+ const plan=await api('/workspace/upload-url',{name:file.name,project_id:project},false,signal);
+ let completionSubmitted=false;
+ try{
+  const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store',signal});
+  if(!response.ok)throw Object.assign(Error('Private Storage rejected the upload. No workspace item was created.'),{status:400});
+  signal?.throwIfAborted();
+  progress('Validating your document…');
+  completionSubmitted=true;
+  return (await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:project,nonce:nonce()},false,signal)).file;
+ }catch(error){
+  if(!completionSubmitted)await api('/workspace/upload-abort',{id:plan.id},false,undefined,true).catch(()=>{});
+  throw error;
+ }
+}
+async function stageCommon(file,expectedCid,isCurrent){
+ await loadOverview();
+ if(!isCurrent()||cid()!==expectedCid||!available||window.tarvxChat.state().busy||window.tarvxChat.state().unknown)return false;
+ return stageFile(file,null);
+}
+window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,manualGrant,takeGrant,
+ hasAttachment:()=>attachment!==null,
+ uploadCommon:(file,signal,progress)=>perform(()=>uploadFile(file,null,signal,progress),false,true),
+ attachmentChat:(request,signal)=>api('/workspace/start-chat',{project_id:null,attachment_request_id:request},false,signal),
+ commonFile:async id=>{
+  await initialStatus;
+  if(!available)throw Error('Common Dropbox is unavailable. Inspect the saved file when it is available again.');
+  return (await action({action:'files',project_id:null})).files.find(file=>file.id===id);
+ },
+ stageCommon};
 launch.onclick=()=>{
  $('account-menu').hidden=true;$('account-trigger').setAttribute('aria-expanded','false');
  perform(()=>open('memory'));
@@ -294,15 +326,7 @@ $('workspace-upload-cancel').onclick=()=>{$('workspace-upload-editor').hidden=tr
 $('workspace-upload-save').onclick=()=>perform(async()=>{
  if(uploadPlan===undefined)throw Error('Choose a Dropbox destination first.');
  const file=$('workspace-upload').files[0];if(!file)throw Error('Choose one local file.');
- if(!file.size||file.size>5*1024*1024)throw Error('Choose a nonempty file no larger than 5 MiB.');
- const plan=await api('/workspace/upload-url',{name:file.name,project_id:uploadPlan||null});
- let completionSubmitted=false;
- try{
-  const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store'});
-  if(!response.ok)throw Error('Supabase Storage rejected the upload. No workspace item was created.');
-  completionSubmitted=true;
-  await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:uploadPlan||null,nonce:nonce()});
- }catch(error){if(!completionSubmitted)await api('/workspace/upload-abort',{id:plan.id}).catch(()=>{});throw error;}
+ await uploadFile(file,uploadPlan||null);
  $('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');
 });
 $('workspace-response-dialog').addEventListener('close',()=>{if(!document.querySelector('dialog[open]'))(responseReturn?.isConnected?responseReturn:$('tools-toggle')).focus({preventScroll:true});});
@@ -363,5 +387,5 @@ for(const destination of ['project_dropbox','common_dropbox']){
 }
 new MutationObserver(()=>{document.querySelectorAll('.workspace-export').forEach(b=>{b.disabled=$('export-preview-download').disabled||b.dataset.wsPreview===String(previewVersion);});}).observe($('export-preview-status'),{childList:true,subtree:true});
 const statusController=new AbortController(),statusDeadline=setTimeout(()=>statusController.abort(),10000);
-api('/workspace/status',undefined,false,statusController.signal).finally(()=>clearTimeout(statusDeadline)).then(async r=>{available=r.available;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';if(!available){window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace inactive. Refresh after verifying its approved activation.');}say(r.notice);document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);if(available){await loadOverview();responseButtons();}}).catch(()=>{say('Workspace availability could not be confirmed. Ordinary chat remains available.');window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');});
+const initialStatus=api('/workspace/status',undefined,false,statusController.signal).finally(()=>clearTimeout(statusDeadline)).then(async r=>{available=r.available;active.hidden=!available;launch.querySelector('[data-workspace-launch-label]').textContent=available?'Memory':'Memory · inactive';if(!available){window.tarvxSidebarProjects?.notice('Workspace inactive. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace inactive. Refresh after verifying its approved activation.');}say(r.notice);document.querySelectorAll('.workspace-export').forEach(b=>b.hidden=!available);if(available){await loadOverview();responseButtons();}}).catch(()=>{say('Workspace availability could not be confirmed. Ordinary chat remains available.');window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');});
 })();

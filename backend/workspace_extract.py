@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 PARSERS=BoundedSemaphore(2)
 MAX_FILE = 5 * 1024 * 1024
 MAX_TEXT = 12000
-MIMES = {'.txt':'text/plain','.md':'text/markdown','.csv':'text/csv','.json':'application/json',
+MIMES = {'.txt':'text/plain','.md':'text/markdown','.markdown':'text/markdown','.csv':'text/csv','.json':'application/json',
          '.py':'text/x-python','.js':'text/javascript','.java':'text/x-java-source',
          '.pdf':'application/pdf','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 
@@ -22,7 +22,7 @@ def validate_name(name):
     if not isinstance(name,str) or not 1 <= len(name) <= 120 or name != name.strip() or any(ord(c)<32 for c in name) or any(c in name for c in '/\\\x7f'):
         raise ValueError('Use a display filename of 1–120 characters without paths/control characters.')
     suffix=Path(name).suffix.lower()
-    if suffix not in MIMES:raise ValueError('Supported files: TXT, MD, CSV, JSON, PY, JS, JAVA, PDF and DOCX.')
+    if suffix not in MIMES:raise ValueError('Supported files: TXT, MD, MARKDOWN, CSV, JSON, PY, JS, JAVA, PDF and DOCX.')
     return suffix
 
 

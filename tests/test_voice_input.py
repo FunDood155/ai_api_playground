@@ -29,9 +29,10 @@ def ogg():
     return b'OggS'+b'\0'*22+b'\x01'+bytes([len(payload)])+payload
 
 
-def mp4():
+def mp4(handler=b'soun'):
     def box(kind,data):return (8+len(data)).to_bytes(4,'big')+kind+data
-    return box(b'ftyp',b'isom\0\0\0\0isom')+box(b'moov',b'synthetic')+box(b'mdat',b'audio')
+    track=box(b'trak',box(b'mdia',box(b'hdlr',bytes(8)+handler+bytes(12))))
+    return box(b'ftyp',b'isom\0\0\0\0isom')+box(b'moov',track)+box(b'mdat',b'audio')
 
 
 def transport(result=None,raw=None,mime='application/json',status=200):
@@ -66,7 +67,7 @@ class WhisperTransport(TestCase):
         for data,mime,ext in [(audio_wav(),'audio/wav','wav'),(audio_wav(),'audio/x-wav','wav'),(webm(),'audio/webm','webm'),(ogg(),'audio/ogg','ogg'),(mp4(),'audio/mp4','mp4')]:
             self.assertEqual(audio_format(data,mime),ext)
             self.assertEqual(GroqTranscription('synthetic').configured,True)
-        for data,mime in [(b'','audio/wav'),(b'PRIVATE','audio/webm'),(audio_wav()[:-1],'audio/wav'),(ogg()[:-1],'audio/ogg'),(mp4()[:-1],'audio/mp4'),(webm().replace(b'\x1fC\xb6u',b'xxxx'),'audio/webm'),(audio_wav(),'application/json')]:
+        for data,mime in [(b'','audio/wav'),(b'PRIVATE','audio/webm'),(audio_wav()[:-1],'audio/wav'),(ogg()[:-1],'audio/ogg'),(mp4()[:-1],'audio/mp4'),(mp4(b'vide'),'audio/mp4'),(webm().replace(b'\x1fC\xb6u',b'xxxx'),'audio/webm'),(audio_wav(),'application/json')]:
             with patch('backend.groq_transcription.build_opener') as outbound:
                 with self.assertRaises(TranscriptionError):GroqTranscription('synthetic').transcribe(data,mime,'auto')
                 outbound.assert_not_called()
@@ -182,6 +183,18 @@ class VoiceUploadRoutes(TestCase):
         self.provider.configured=False
         self.assertEqual(self.prepare().status_code,503)
         self.provider.configured=True
+
+    def test_local_audio_key_binding_rejects_changed_source_and_revision(self):
+        headers={'X-CSRF-Token':'test-token'}
+        rejected=self.user.post('/audio/upload-url',json={'mode':'auto','expected_source':'personal'},headers=headers)
+        self.assertEqual(rejected.status_code,409)
+        plan=self.user.post('/audio/upload-url',json={'mode':'auto','expected_source':'app'},headers=headers)
+        self.assertEqual(plan.status_code,200,plan.json)
+        self.assertTrue(plan.json['audio_revision'])
+        response=self.transcribe(plan,extra={'audio_revision':'stale'})
+        self.assertEqual(response.status_code,409)
+        self.provider.transcribe.assert_not_called()
+        self.module.supabase.storage.from_.return_value.remove.assert_called_once()
 
     def test_transcription_auth_csrf_and_mime_validation(self):
         plan=self.prepare()

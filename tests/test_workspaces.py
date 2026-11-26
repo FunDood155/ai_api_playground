@@ -444,6 +444,37 @@ class WorkspaceTests(TestCase):
         row=self.db.records['conversations'][-1]
         self.assertEqual(row['model_id'],Q);self.assertEqual(row['fallback_models'],[G,O]);self.assertEqual(self.ws.members[row['id']],pid)
 
+    def test_attachment_chat_receipt_is_idempotent_and_owner_bound(self):
+        from uuid import uuid4
+        fields={'project_id':None,'attachment_request_id':str(uuid4())}
+        initial=len(self.db.records['conversations'])
+        first=self.post('/workspace/start-chat',fields)
+        self.assertEqual(first.status_code,200,first.json)
+        replay=self.post('/workspace/start-chat',fields)
+        self.assertEqual(replay.json,first.json)
+        self.assertEqual(len(self.db.records['conversations']),initial+1)
+        self.assertNotEqual(self.db.records['conversations'][-1]['new_chat_request_id'],fields['attachment_request_id'])
+        self.assertEqual(self.post('/workspace/start-chat',{**fields,'project_id':self.project()}).status_code,400)
+        self.assertEqual(self.post('/workspace/start-chat',{'attachment_request_id':'bad'}).status_code,400)
+        self.assertEqual(len(self.db.records['conversations']),initial+1)
+        other=self.module.app.test_client()
+        with other.session_transaction() as session:
+            session.update(user_id=2,dashboard_csrf='other-token')
+        separate=other.post('/workspace/start-chat',json=fields,headers={'X-CSRF-Token':'other-token'})
+        self.assertEqual(separate.status_code,200,separate.json)
+        self.assertNotEqual(separate.json,first.json)
+        self.module.client.chats.create.assert_not_called()
+
+    def test_markdown_alias_returns_finalized_safe_metadata(self):
+        result=self.upload_via_signed_url(b'## Synthetic Markdown','notes.MARKDOWN')
+        self.assertEqual(result.status_code,200,result.json)
+        file=result.json['file']
+        self.assertEqual((file['state'],file['extractable'],file['name']),('ready',True,'notes.MARKDOWN'))
+        row=self.ws.files[file['id']]
+        self.assertEqual(row['mime'],'text/markdown')
+        self.assertIsNone(row['project_id'])
+        self.assertFalse({'object_key','nonce','sha256'} & file.keys())
+
     def test_project_chat_records_effective_auto_primary_without_changing_manual_preference(self):
         self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='auto',default_fallback_models=[])
         pid=self.project();result=self.post('/workspace/start-chat',{'project_id':pid})

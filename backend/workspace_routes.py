@@ -2,7 +2,8 @@
 from functools import wraps
 from io import BytesIO
 import json
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
+from postgrest.exceptions import APIError
 from flask import current_app, g,request,session,jsonify,send_file,redirect
 from backend.model_fallback import MODEL_CATALOG, resolve_model_attempts
 from backend.response_regeneration import effective_query
@@ -102,6 +103,21 @@ def install_workspaces(app,service,database,exporter):
     @protected
     def workspace_start_chat():
         data=request.get_json(silent=True) or {};pid=opaque(data['project_id']) if data.get('project_id') else None
+        uid=session['user_id']
+        receipt=None
+        conversations=database().table
+        if 'attachment_request_id' in data:
+            if pid:
+                raise WorkspaceError('Attachment chat receipts are for Common Dropbox only.',400)
+            from backend.new_chat_recovery import receipt_id
+            # Separate these identities from ordinary first-send UUIDs.
+            receipt=str(uuid5(NAMESPACE_URL,'tarvx:composer-attachment:'+receipt_id(data['attachment_request_id'])))
+            def existing_attachment_chat():
+                rows=conversations('conversations').select('id').eq('user_id',uid).eq('new_chat_request_id',receipt).limit(1).execute().data
+                return rows[0]['id'] if rows else None
+            existing=existing_attachment_chat()
+            if existing:
+                return jsonify(conversation_id=str(existing))
         if pid:
             projects=service().rpc(session['user_id'],'overview')['projects']
             if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
@@ -110,8 +126,17 @@ def install_workspaces(app,service,database,exporter):
         try:route,keys,order=current_app.extensions['global_routing'].current(session['user_id'])
         except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
         preferences=dict(model=order[0],mode=route['mode'],backups=route['backups'])
-        result=database().table('conversations').insert(dict(user_id=session['user_id'],title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])).execute()
-        cid=result.data[0]['id']
+        values=dict(user_id=uid,title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])
+        if receipt:
+            values['new_chat_request_id']=receipt
+        try:
+            cid=conversations('conversations').insert(values).execute().data[0]['id']
+        except APIError as error:
+            if not receipt or error.code!='23505':
+                raise
+            cid=existing_attachment_chat()
+            if not cid:
+                raise
         try:
             if pid:service().rpc(session['user_id'],'move',cid=cid,project_id=pid)
         except Exception:return jsonify(error='Chat was created but project assignment is unconfirmed. Inspect this chat before trying again.',conversation_id=str(cid)),503

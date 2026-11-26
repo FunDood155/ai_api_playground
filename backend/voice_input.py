@@ -101,10 +101,12 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         if not valid_csrf(session.get('dashboard_csrf'), request.headers.get('X-CSRF-Token')):
             return jsonify(error='Invalid security token.',outcome='rejected'),403
         data=request.get_json(silent=True)
-        if not isinstance(data,dict) or set(data)!={'mode'} or not valid_voice_mode(data.get('mode')):
+        if not isinstance(data,dict) or set(data)-{'mode','expected_source'} or not valid_voice_mode(data.get('mode')):
             return jsonify(error='Choose Auto, Fast or Accuracy.',outcome='rejected'),400
         if not publishable_key:return jsonify(error='Direct Storage uploads are not configured.',outcome='rejected'),503
         selected=provider()
+        if 'expected_source' in data and data['expected_source'] != ('personal' if selected.personal else 'app'):
+            return jsonify(error='The audio key selection changed. Select the file again to review.',outcome='rejected'),409
         if not selected.configured:
             return jsonify(error='Voice input is not configured. Set GROQ_API_KEY privately and restart.',outcome='rejected'),503
         uid=session['user_id'];fid=str(uuid4());key=f'{uid}/{fid}'
@@ -113,7 +115,10 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
             token=signed.get('token') if isinstance(signed,dict) else getattr(signed,'token',None)
             if not isinstance(token,str) or not token:raise ValueError
             url=supabase_url.rstrip('/')+'/storage/v1/object/upload/sign/tarvx-voice-temp/'+key+'?token='+token
-            return jsonify(id=fid,upload_url=url,publishable_key=publishable_key)
+            plan=dict(id=fid,upload_url=url,publishable_key=publishable_key)
+            if 'expected_source' in data:
+                plan['audio_revision']=selected.revision
+            return jsonify(plan)
         except Exception:
             return jsonify(error='A secure voice upload could not be prepared.',outcome='rejected'),503
 
@@ -139,13 +144,15 @@ def install_voice_input(app, provider, storage, supabase_url, publishable_key):
         if request.content_length is None or request.content_length>16384:
             return jsonify(error='Invalid voice transcription request.',outcome='rejected'),413
         data=request.get_json(silent=True)
-        if not isinstance(data,dict) or set(data)-{'id','mode','fallback_token'} or not {'id','mode'}<=set(data) or not valid_voice_mode(data.get('mode')):
+        if not isinstance(data,dict) or set(data)-{'id','mode','fallback_token','audio_revision'} or not {'id','mode'}<=set(data) or not valid_voice_mode(data.get('mode')):
             return jsonify(error='Invalid voice transcription request.',outcome='rejected'),400
         uid=session['user_id'];key=None;claimed=False;keep_upload=False;selected_provider=None
         try:
             _,key=private_key(uid,data['id'])
             guard.claim(uid);claimed=True
             selected_provider=provider()
+            if 'audio_revision' in data and data['audio_revision'] != getattr(selected_provider,'revision',None):
+                raise TranscriptionError('The audio key changed. Select the file again to review.',409)
             if not selected_provider.configured:
                 raise TranscriptionError('Voice input is not configured. Set GROQ_API_KEY privately and restart.',503)
             try:raw=storage.storage.from_('tarvx-voice-temp').download(key)

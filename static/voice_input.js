@@ -14,6 +14,7 @@
     const root=document.querySelector('.voice-input');
     if (!start || !input) return;
     const LIMIT=8*1024*1024;
+    const localTypes={wav:'audio/wav',ogg:'audio/ogg',webm:'audio/webm',mp4:'audio/mp4',m4a:'audio/mp4'};
     let active=null, serial=0, edits=0, departed=false, queued=false;
     function reason() {
         if (departed || loggingOut || !input.isConnected) return 'This composer is no longer active.';
@@ -59,7 +60,7 @@
         const run=active;if(!run)return;
         active=null;serial++;run.canceled=true;release(run);run.controller?.abort();discardPendingUpload(run);
         if(run.recorder && run.recorder.state!=='inactive') { try{run.recorder.stop();}catch(_){} }
-        run.chunks=[];say(message,exceptional);sync();
+        run.chunks=[];run.file=null;say(message,exceptional);sync();
     }
     function append(text) {
         const addition=(input.value && !/\s$/.test(input.value)?'\n':'')+text;
@@ -73,28 +74,43 @@
     async function upload(run) {
         if(!current(run)||run.phase==='transcribing')return;
         release(run);run.phase='transcribing';sync();say('Transcribing… Cancel stops this browser request, not an upload already sent upstream.');
+        let deadline;
         try {
-            const type=(run.recorder.mimeType || run.format[0]).split(';')[0];
+            const type=run.file ? localTypes[run.file.name.split('.').pop().toLowerCase()] :
+                (run.recorder.mimeType || run.format[0]).split(';')[0];
             const extension={'audio/webm':'webm','audio/ogg':'ogg','audio/mp4':'mp4','audio/wav':'wav'}[type];
-            const blob=new Blob(run.chunks,{type});run.chunks=[];
+            const blob=run.file || new Blob(run.chunks,{type});run.chunks=[];run.file=null;
             if(!extension || !blob.size || blob.size>LIMIT)throw Error('Recording is empty, unsupported or larger than 8 MiB. Record again.');
             run.controller=new AbortController();
-            const init=await fetch('/audio/upload-url',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({mode:run.mode}),signal:run.controller.signal,cache:'no-store'});
+            if(run.local)deadline=setTimeout(()=>run.controller.abort(),120000);
+            const init=await fetch('/audio/upload-url',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({mode:run.mode,...(run.local?{expected_source:run.source}:{})}),signal:run.controller.signal,cache:'no-store'});
             let plan;try{plan=await init.json();}catch(_){throw Error('Secure voice upload could not be prepared.');}
             if(!init.ok)throw Error(plan?.error||'Secure voice upload could not be prepared.');
             run.uploadId=plan.id;
+            if(!current(run)){discardPendingUpload(run);return;}
+            if(run.local&&typeof plan.audio_revision!=='string')throw Error('Audio key selection could not be verified.');
             const uploaded=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':type,'apikey':plan.publishable_key},body:blob,signal:run.controller.signal,cache:'no-store'});
             if(!uploaded.ok)throw Error('Supabase Storage rejected the recording. No transcription was started.');
             if(!current(run))return;
             const transcribe=async fallbackToken=>{
                 run.transcriptionSubmitted=true;
-                const payload={id:run.uploadId,mode:run.mode,...(fallbackToken?{fallback_token:fallbackToken}:{})};
+                const payload={id:run.uploadId,mode:run.mode,...(run.local?{audio_revision:plan.audio_revision}:{}),...(fallbackToken?{fallback_token:fallbackToken}:{})};
                 return fetch('/audio/transcribe',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken,'X-Recording-Mime':type},body:JSON.stringify(payload),signal:run.controller.signal,cache:'no-store'});
             };
             let response=await transcribe();
             if(!current(run))return;
             let data;try{data=await response.json();}catch(_){throw Error('Transcription could not be confirmed. No automatic retry; quota may have been used.');}
             if(response.status===403 && typeof data?.audio_fallback==='string' && current(run) && !run.canceled){
+                if(run.local){
+                    run.transcriptionSubmitted=false; // The server retained the temporary file for this choice.
+                    const agreed=await window.tarvxConfirm({title:'Transcribe with TARVX Key?',
+                        message:'Groq denied transcription with My Key. Use the shared TARVX Key once? The same audio will go to Groq and shared usage limits apply.',
+                        confirmLabel:'Use TARVX Key',invoker:cancel});
+                    if(!current(run))return;
+                    if(!agreed||run.cid!==conversationIdInput.value||reason()){
+                        discardCapture('TARVX-key transcription canceled.');return;
+                    }
+                }
                 response=await transcribe(data.audio_fallback);
                 if(!current(run))return;
                 try{data=await response.json();}catch(_){throw Error('Audio fallback outcome is unknown. No retry.');}
@@ -105,16 +121,23 @@
                 data.model_used!==(run.mode==='accuracy'?'whisper-large-v3':'whisper-large-v3-turbo'))
                 throw Error('Invalid transcription response. No automatic retry; quota may have been used.');
             if(!current(run))return;
+            if(run.local&&run.cid!==conversationIdInput.value){discardCapture();return;}
             const unchanged=!run.changed && run.cid===conversationIdInput.value && run.edits===edits && run.before===input.value && !reason();
             active=null;
-            if(unchanged && append(data.text))say('Transcript added to your editable prompt. Review it, then send manually.');
+            if(!run.local && unchanged && append(data.text))say('Transcript added to your editable prompt. Review it, then send manually.');
             else {
+                transcript.readOnly=!run.local;
                 transcript.value=data.text;preview.hidden=false;renderPanel();
                 say('Transcript ready in preview. Your current draft was kept; insert only when ready.');
+                if(run.local)preview.focus({preventScroll:true});
             }
             sync();
         } catch(error) {
-            if(current(run)) {active=null;release(run);discardPendingUpload(run);fail(error?.message || 'Transcription failed. No automatic retry.');sync();}
+            if(current(run)) {active=null;release(run);discardPendingUpload(run);fail(error?.name==='AbortError' ?
+                'Transcription timed out. No automatic retry; quota may have been used.' :
+                error?.message || 'Transcription failed. No automatic retry.');sync();}
+        } finally {
+            clearTimeout(deadline);
         }
     }
     function finish() {
@@ -123,6 +146,24 @@
         try{run.recorder.stop();release(run);}catch(_){discardCapture('Recording could not be stopped safely; nothing was uploaded.',true);}
     }
     function preferenceBlocked() { return mode.dataset.preferenceBlocked === 'true'; }
+    window.tarvxLocalAudio = async (file, invoker) => {
+        if(active || !preview.hidden || preferenceBlocked() || reason())
+            throw Error('Finish or resolve the current chat or voice input first.');
+        if(!/\.(wav|ogg|webm|mp4|m4a)$/i.test(file.name)||!file.size||file.size>LIMIT)
+            throw Error('Select nonempty WAV, OGG, WebM, MP4 or M4A audio up to 8 MiB.');
+        const cid=conversationIdInput.value, selectedMode=mode.value, source=chatPageConfig.providerSources.groq;
+        const accepted=await window.tarvxConfirm({title:'Transcribe local audio?',
+            message:`${file.name} will be uploaded to private temporary storage and sent to Groq for transcription using ${source==='personal'?'My Key':'the TARVX Key'}. Provider limits or charges may apply. If Groq denies audio permission for My Key, you can separately approve one TARVX-key fallback. You can review or discard the transcript before inserting it.`,
+            confirmLabel:'Transcribe audio',invoker});
+        if(!accepted)return;
+        if(active||!preview.hidden||preferenceBlocked()||reason()||cid!==conversationIdInput.value||
+            selectedMode!==mode.value||source!==chatPageConfig.providerSources.groq)
+            throw Error('The chat or voice settings changed. Select the audio again to review.');
+        const run={id:++serial,phase:'selected',local:true,file,mode:selectedMode,cid,edits,before:input.value,
+            source:source==='personal'?'personal':'app'};
+        active=run;
+        await upload(run);
+    };
     async function begin() {
         if(active || !preview.hidden || reason() || preferenceBlocked())return;
         renderPanel();
@@ -192,7 +233,7 @@
     settings.addEventListener('close',()=>{document.getElementById('account-trigger').focus({preventScroll:true});schedule();});
     dismiss.addEventListener('click',()=>{if(!active && preview.hidden){say('');(start.disabled?input:start).focus({preventScroll:true});}});
     function escapeVoice(event) {
-        if(event.key!=='Escape' || (!active && preview.hidden && panel.hidden))return;
+        if(event.defaultPrevented || event.key!=='Escape' || (!active && preview.hidden && panel.hidden))return;
         event.preventDefault();
         if(active){discardCapture();(start.disabled?input:start).focus({preventScroll:true});}
         else if(!preview.hidden)input.focus({preventScroll:true}); // Keep until Insert or Discard.
@@ -206,6 +247,7 @@
     insert.addEventListener('click',()=>{if(!insert.disabled&&!reason()&&append(transcript.value)){preview.hidden=true;transcript.value='';say('Transcript inserted. Review the prompt and send manually.');sync();}});
     discard.addEventListener('click',()=>{preview.hidden=true;transcript.value='';say('Transcript discarded.');sync();input.focus({preventScroll:true});});
     input.addEventListener('input',()=>{edits++;if(active)active.changed=true;schedule();});
+    transcript.addEventListener('input',schedule);
     for(const event of ['tarvx-chat-updated','tarvx-conversation-send-state','tarvx-chat-request-state','tarvx-chat-request-complete','tarvx-provider-changed','tarvx-voice-preference'])document.addEventListener(event,schedule);
     new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','hidden','open']});
     function leave(){departed=true;discardCapture('Voice input canceled on navigation. An upstream upload may still consume quota.');transcript.value='';}
@@ -217,6 +259,9 @@
         } else discardCapture('Voice input canceled on navigation. An upstream upload may still consume quota.');
     },true);
     window.addEventListener('pagehide',leave);
+    window.addEventListener('pageshow',event=>{
+        if(event.persisted){departed=false;preview.hidden=true;sync();}
+    });
     document.addEventListener('visibilitychange',()=>{if(document.hidden)discardCapture('Voice input canceled when leaving this page.');});
     document.addEventListener('click',event=>{
         const anchor=event.target instanceof Element?event.target.closest('a[href]'):null;

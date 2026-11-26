@@ -3383,6 +3383,7 @@ if (
         chat.append(notice);
     }
     async function submitChat(override = null, source = "manual", retryTicket = null) {
+        if (window.tarvxComposerAttachments?.blocksSend()) return {outcome:"blocked"};
         if (window.tarvxAutomationActive && source !== "auto") return {outcome:"blocked"};
 
         if (outcomeUnknown || conversationSendBlocked()) return;
@@ -3793,6 +3794,26 @@ if (
     }
     form.addEventListener("submit", event => { event.preventDefault();void submitChat(); });
     window.tarvxChat = Object.freeze({
+        openAttachmentChat: id => {
+            if (!/^[1-9]\d{0,18}$/.test(id) || conversationIdInput.value ||
+                isRequestInProgress || routingReviewPending || outcomeUnknown || fallbackDirty ||
+                modelSaving || fallbackSaving || loggingOut || leftNewChat)
+                throw Error("The New Chat composer changed. Open the saved chat from the sidebar.");
+            if (sessionStorage.getItem(draftKey(id)) !== null)
+                throw Error("The saved chat already has a draft in this tab. Open it from the sidebar.");
+            if (promptInput.value) {
+                const record = JSON.stringify({id, text:promptInput.value, submitted:"", unknown:false});
+                sessionStorage.setItem(draftKey(id), record);
+                if (sessionStorage.getItem(draftKey(id)) !== record)
+                    throw Error("The draft could not be transferred. It remains in New Chat.");
+            }
+            // The destination now has its own draft. Leave the New Chat copy
+            // intact if this tab cannot clear that slot safely.
+            try { sessionStorage.removeItem(draftKey("")); } catch (_) {}
+            leftNewChat = true;
+            window.removeEventListener("beforeunload", warnBeforeLosingDraft);
+            location.assign("/?conversation_id=" + id);
+        },
         state: () => ({busy:isRequestInProgress || routingReviewPending, unknown:outcomeUnknown, request:activeChatRequest,
             preserveDraftUndo:preserveExternalDraft,
             conversationId:conversationIdInput.value,

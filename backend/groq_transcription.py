@@ -23,6 +23,50 @@ class TranscriptionError(Exception):
         self.status, self.outcome = status, outcome
 
 
+def mp4_boxes(data):
+    offset = 0
+    while offset < len(data):
+        if offset + 8 > len(data):
+            raise ValueError('Incomplete MP4 box')
+        size = int.from_bytes(data[offset:offset+4], 'big')
+        kind, header = data[offset+4:offset+8], 8
+        if size == 1:
+            if offset + 16 > len(data):
+                raise ValueError('Incomplete MP4 box')
+            size, header = int.from_bytes(data[offset+8:offset+16], 'big'), 16
+        if size == 0:
+            size = len(data) - offset
+        if size < header or offset + size > len(data):
+            raise ValueError('Invalid MP4 box')
+        yield kind, data[offset+header:offset+size]
+        offset += size
+
+
+def mp4_audio(data):
+    # Use views so traversing nested MP4 metadata never copies the media body.
+    movie = None
+    payload = False
+    for kind, body in mp4_boxes(memoryview(data)):
+        if kind == b'moov':
+            if movie is not None:
+                return False
+            movie = body
+        if kind == b'mdat' and body:
+            payload = True
+    if data[4:8] != b'ftyp' or movie is None or not payload:
+        return False
+    audio = False
+    for kind, track in mp4_boxes(movie):
+        if kind != b'trak':
+            continue
+        handlers = [bytes(body[8:12]) for field, media in mp4_boxes(track) if field == b'mdia'
+                    for name, body in mp4_boxes(media) if name == b'hdlr']
+        if handlers != [b'soun']:
+            return False
+        audio = True
+    return audio
+
+
 def audio_format(data, mime):
     """Container sanity checks, not a codec decoder or proof of duration/speech."""
     extension = FORMATS.get(mime)
@@ -44,18 +88,10 @@ def audio_format(data, mime):
             offset = end
         valid = offset == len(data) and (b'OpusHead' in data[:65536] or b'vorbis' in data[:65536])
     elif extension == 'mp4':
-        offset = 0; boxes = set(); payload = False
-        while offset+8 <= len(data):
-            size = int.from_bytes(data[offset:offset+4], 'big'); kind = data[offset+4:offset+8]; header = 8
-            if size == 1:
-                if offset+16 > len(data): break
-                size = int.from_bytes(data[offset+8:offset+16], 'big'); header = 16
-            if size == 0: size = len(data)-offset
-            if size < header or offset+size > len(data): break
-            boxes.add(kind)
-            if kind == b'mdat' and size > header: payload = True
-            offset += size
-        valid = offset == len(data) and data[4:8] == b'ftyp' and {b'ftyp',b'moov',b'mdat'} <= boxes and payload
+        try:
+            valid = mp4_audio(data)
+        except ValueError:
+            valid = False
     elif extension == 'wav':
         try:
             if data[:4] == b'RIFF' and data[8:12] == b'WAVE' and int.from_bytes(data[4:8], 'little')+8 == len(data):

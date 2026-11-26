@@ -148,3 +148,26 @@
     #project-delete-dialog #project-delete-choice { min-height:44px; align-items:center; padding:0; }
     #project-delete-dialog #project-delete-chats { margin-top:0; }
 }
+
+.composer-attachment-picker { position:relative; flex:none; }
+#composer-attachment-toggle, #composer-attachment-menu button, #composer-attachment-feedback button {
+    min-height:36px; color:var(--text); background:var(--panel); border:1px solid var(--border);
+    border-radius:8px; font:inherit; cursor:pointer;
+}
+#composer-attachment-toggle { display:grid; place-items:center; width:36px; padding:0; }
+#composer-attachment-menu {
+    position:absolute; z-index:35; bottom:calc(100% + 6px); left:0; width:max-content;
+    min-width:150px; padding:4px; background:var(--panel); border:1px solid var(--border);
+    border-radius:10px; box-shadow:0 6px 18px var(--shadow);
+}
+#composer-attachment-menu button { display:block; width:100%; text-align:left; padding:6px 10px; border-color:transparent; }
+#composer-attachment-toggle:hover, #composer-attachment-menu button:hover { background:var(--hover); }
+#composer-attachment-feedback { order:10; flex:1 0 100%; font-size:.85rem; overflow-wrap:anywhere; }
+#composer-attachment-feedback button { padding:4px 8px; margin:2px; }
+@media (max-width:600px), (any-pointer:coarse) {
+    #composer-attachment-toggle { width:44px; min-height:44px; }
+    #composer-attachment-menu button, #composer-attachment-feedback button { min-height:44px; }
+}
+@media (max-width:600px) {
+    .chat-main #prompt-form .composer-control-row .model-picker { flex-basis:calc(100% - 52px); }
+}

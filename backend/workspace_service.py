@@ -111,7 +111,7 @@ class WorkspaceService:
             raw=self.client.storage.from_(BUCKET).download(key)
             if not isinstance(raw,bytes) or not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)
             try:
-                return self.save_file(uid,raw,name,pid,nonce,mime=MIMES[validate_name(name)])
+                return self.save_file(uid,raw,name,pid,nonce,mime=MIMES[validate_name(name)],include_file=True)
             except ValueError as error:
                 # Content/signature/parser validation failures are client errors,
                 # not uncertain Storage or database outcomes.
@@ -134,7 +134,7 @@ class WorkspaceService:
         fid=opaque(fid);key=f'{uid}/_pending/{fid}'
         try:self.client.storage.from_(BUCKET).remove([key])
         except Exception:raise WorkspaceError('Temporary upload cleanup could not be confirmed.',503) from None
-    def save_file(self,uid,raw,name,project_id,nonce,source=None,mime=None):
+    def save_file(self,uid,raw,name,project_id,nonce,source=None,mime=None,include_file=False):
         validate_name(name)
         if not raw or len(raw)>MAX_FILE:raise WorkspaceError('File must be nonempty and at most 5 MiB.',413)
         result=inspect_file(raw,name,mime)
@@ -147,7 +147,11 @@ class WorkspaceService:
         try:
             self.client.storage.from_(BUCKET).upload(key,raw,{'content-type':MIMES[validate_name(name)],'upsert':'false'})
         except Exception:raise WorkspaceError('Upload outcome is uncertain. The reserved file remains listed; inspect it with the operator before any retry or cleanup.',503) from None
-        return self.rpc(uid,'file_finish',id=fid)
+        finished=self.rpc(uid,'file_finish',id=fid)
+        if include_file:
+            return {**finished,'file':{'id':fid,'name':name,'state':'ready','size':len(raw),
+                                     'extractable':result['extractable'],'reason':result.get('reason')}}
+        return finished
 
     def delete_file(self,uid,fid):
         row=self.rpc(uid,'file_delete_begin',id=opaque(fid))['file']
