@@ -91,7 +91,7 @@ class GroqAdapterTests(TestCase):
         self.assertEqual(run_model_fallback(list(GROQ_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(GROQ_API_MODELS)))
         for internal in GROQ_API_MODELS:
             for mode in ['auto','off']:
-                self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),(list(AUTO_BACKUP_ORDER[:3]) if mode=="auto" else [internal]))
+                self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),([internal]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=internal][:2] if mode=="auto" else [internal]))
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in GROQ_API_MODELS if mid!=internal]),[internal]+[mid for mid in GROQ_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):

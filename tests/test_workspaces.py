@@ -339,12 +339,39 @@ class WorkspaceTests(TestCase):
             self.assertEqual(result.status_code,409);outgoing.assert_not_called()
         self.assertTrue(self.ws.grants[token]['used'])
 
-    def test_automatic_six_file_recipients_match_effective_primary_and_never_gemini(self):
+    def test_direct_primary_change_requires_fresh_file_consent(self):
+        self.db.records['users'][0].update(default_fallback_mode='custom',default_fallback_models=[Q,O])
+        fid=self.file()
+        original=self.grant(fid,order=[G,Q,O]).json['grant']
+        state=self.user.get('/models/settings').json
+        headers={'X-CSRF-Token':'token'}
+        change=self.user.post('/models/settings',json=dict(primary=Q,revision=state['revision'],
+            key_revision=state['key_revision']),headers=headers)
+        self.assertEqual(change.status_code,200,change.json)
+        new_order=[Q,O]
+        self.assertEqual(change.json['order'],new_order)
+        payload=dict(routing_fields(self.module),conversation_id='1',model_id=Q,
+            prompt='Question',confirmed_models=new_order)
+        reply=SimpleNamespace(text='Freshly approved',model_version='synthetic',usage_metadata=None)
+        before=len(self.db.records['messages'])
+        with patch.object(self.module.groq_client,'generate',return_value=reply) as outgoing:
+            result=self.user.post('/',data=dict(payload,workspace_grant=original),headers=headers)
+            self.assertEqual(result.status_code,409,result.json)
+            outgoing.assert_not_called()
+            self.assertEqual(len(self.db.records['messages']),before)
+            fresh=self.grant(fid,order=new_order)
+            self.assertEqual(fresh.status_code,200,fresh.json)
+            result=self.user.post('/',data=dict(payload,workspace_grant=fresh.json['grant']),headers=headers)
+            self.assertEqual(result.status_code,200,result.json)
+            outgoing.assert_called_once()
+        self.assertEqual(result.json['model_used'],Q)
+
+    def test_automatic_six_file_recipients_include_the_selected_primary(self):
         from backend.model_fallback import AUTO_BACKUP_ORDER
-        order=list(AUTO_BACKUP_ORDER[:6])
+        order=[G,*AUTO_BACKUP_ORDER[:5]]
         self.db.records['users'][0].update(default_model_id=G,default_fallback_mode='auto',default_fallback_models=[],default_fallback_max_attempts=6)
         fid=self.file()
-        self.assertEqual(self.grant(fid,order=[G]+order[:5]).status_code,409)
+        self.assertEqual(self.grant(fid,order=list(AUTO_BACKUP_ORDER[:6])).status_code,409)
         approved=self.grant(fid,order=order)
         self.assertEqual(approved.status_code,200,approved.json)
         self.assertEqual(approved.json['order'],order)
@@ -354,12 +381,13 @@ class WorkspaceTests(TestCase):
             calls.append(model)
             if model!=order[-1]:raise Reject()
             return SimpleNamespace(text='Last allowed reply',model_version='synthetic',usage_metadata=None)
+        self.module.client.chats.create.return_value.send_message.side_effect=lambda *a,**kw:invoke(G)
         with patch.object(self.module.groq_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)),patch.object(self.module.openrouter_client,'generate',side_effect=lambda *a,model_id,**kw:invoke(model_id)):
             result=self.user.post('/',data={**routing_fields(self.module),'conversation_id':'1','model_id':order[0],'prompt':'Question','workspace_grant':token,'confirmed_models':order},headers={'X-CSRF-Token':'token'})
         self.assertEqual(result.status_code,200,result.json)
         self.assertEqual(calls,order)
         self.assertEqual(result.json['preferred_model'],order[0])
-        self.assertEqual(self.module.client.chats.create.call_count,0)
+        self.assertEqual(self.module.client.chats.create.call_count,1)
         self.assertTrue(self.ws.grants[token]['used'])
 
     def test_one_file_snapshot_reaches_exact_approved_fallback_chain_only(self):
@@ -449,7 +477,7 @@ class WorkspaceTests(TestCase):
         pid=self.project();result=self.post('/workspace/start-chat',{'project_id':pid})
         self.assertEqual(result.status_code,200,result.json)
         row=self.db.records['conversations'][-1]
-        self.assertEqual(row['model_id'],Q)
+        self.assertEqual(row['model_id'],G)
         self.assertEqual(self.ws.members[row['id']],pid)
         self.assertEqual(self.db.records['users'][0]['default_model_id'],G)
 

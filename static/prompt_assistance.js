@@ -193,7 +193,8 @@
                 method:'POST', credentials:'same-origin', cache:'no-store', signal:job.controller.signal,
                 headers:{'Content-Type':'application/json', 'X-CSRF-Token':chatPageConfig.csrfToken},
                 body:JSON.stringify({prompt:job.before, conversation_id:job.cid || null,
-                    model_id:modelSelector.value, fallback_mode:settings.mode, backup_models:settings.backups})
+                    model_id:modelSelector.value, fallback_mode:settings.mode,
+                    backup_models:settings.mode === 'custom' ? effectiveOrder().slice(1) : []})
             });
             if (!response.headers.get('content-type')?.includes('application/json')) throw Error('Unconfirmed response');
             const data = await response.json();

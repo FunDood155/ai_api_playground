@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 from itertools import permutations
 from backend.global_routing import GlobalRouting, RoutingError
-from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed
+from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, DEFAULT_GEMINI_MODEL, model_provider, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed
 from test_conversation_titles import TitleDatabase
 from support import load_test_app,routing_fields
 
@@ -28,7 +28,7 @@ class GlobalContracts(TestCase):
         for primary in MODEL_CATALOG:
             for limit in (3,6):
                 order=resolve_model_attempts(primary,'auto',[],max_attempts=limit)
-                self.assertEqual(order,list(AUTO_BACKUP_ORDER[:limit]))
+                self.assertEqual(order,[primary]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=primary][:limit-1])
                 self.assertEqual(resolve_model_attempts(primary,'off',[],max_attempts=limit),[primary])
                 manual=[primary]+[m for m in AUTO_BACKUP_ORDER if m!=primary][:limit-1]
                 self.assertEqual(resolve_model_attempts(primary,'custom',manual[1:],max_attempts=limit),manual)
@@ -36,7 +36,7 @@ class GlobalContracts(TestCase):
         for value in (True,False,1,2,4,5,9,'3','6',None):
             with self.assertRaises(ValueError):resolve_model_attempts(AUTO_BACKUP_ORDER[0],max_attempts=value)
         primary=AUTO_BACKUP_ORDER[0]
-        for backups in ([primary],['paid/model'],[AUTO_BACKUP_ORDER[1]]*2,list(AUTO_BACKUP_ORDER[1:6])):
+        for backups in (['paid/model'],[AUTO_BACKUP_ORDER[1]]*2,list(AUTO_BACKUP_ORDER[1:6])):
             with self.assertRaises(ValueError):resolve_model_attempts(primary,'custom',backups,max_attempts=3)
     def test_six_sequential_safe_errors_and_success_at_each_position(self):
         order=list(AUTO_BACKUP_ORDER[:6])
@@ -93,52 +93,52 @@ class GlobalContracts(TestCase):
 class AutomaticPolicy(TestCase):
     setUp=GlobalContracts.setUp
     body=GlobalContracts.body
-    def test_every_non_gemini_eligibility_subset_and_dormant_primary(self):
-        original=tuple(AUTO_BACKUP_ORDER)
-        self.assertEqual(len(original),9)
-        candidates=list(original[:6])
+    def test_automatic_keeps_every_eligible_primary_across_provider_subsets(self):
+        candidates=list(AUTO_BACKUP_ORDER[:6])
         for mask in range(64):
-            allowed=[m for i,m in enumerate(candidates) if mask & (1<<i)]
-            for dormant in MODEL_CATALOG:
+            eligible=[m for i,m in enumerate(candidates) if mask & (1<<i)]+[DEFAULT_GEMINI_MODEL]
+            for primary in MODEL_CATALOG:
                 for cap in (3,6):
-                    eligible=allowed+['gemini-3.6-flash']
-                    if not allowed:
-                        with self.assertRaisesRegex(ValueError,'No eligible Automatic'):
-                            resolve_model_attempts(dormant,'auto',eligible=eligible,max_attempts=cap)
+                    if primary not in eligible:
+                        with self.assertRaisesRegex(ValueError,'disabled or'):
+                            resolve_model_attempts(primary,'auto',eligible=eligible,max_attempts=cap)
                     else:
-                        self.assertEqual(resolve_model_attempts(dormant,'auto',eligible=eligible,max_attempts=cap),allowed[:cap])
-        self.assertEqual(AUTO_BACKUP_ORDER,original)
+                        expected=[primary]+[m for m in eligible if m in candidates and m!=primary]
+                        self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible,max_attempts=cap),expected[:cap])
 
-    def test_existing_auto_reads_do_not_rewrite_manual_primary_or_history(self):
+    def test_unavailable_primary_is_reported_without_rewriting_account_or_history(self):
         self.db.records['users'][0].update(default_fallback_mode='auto')
-        self.keys.eligible=list(AUTO_BACKUP_ORDER[:6]) # Gemini manual primary is dormant/ineligible.
+        self.keys.eligible=list(AUTO_BACKUP_ORDER[:6])
         before=deepcopy(self.db.records)
         public=self.service.public(1)
-        self.assertEqual(public['primary'],'gemini-3.6-flash')
-        self.assertEqual(public['effective_primary'],AUTO_BACKUP_ORDER[0])
-        self.assertEqual(public['automatic_orders'],{'3':list(AUTO_BACKUP_ORDER[:3]),'6':list(AUTO_BACKUP_ORDER[:6])})
-        self.assertEqual(public['order'],list(AUTO_BACKUP_ORDER[:3]))
+        self.assertEqual(public['primary'],DEFAULT_GEMINI_MODEL)
+        self.assertIsNone(public['effective_primary'])
+        self.assertEqual(public['order'],[])
+        self.assertIn('unavailable',public['error'])
         self.assertEqual(self.db.records,before)
 
-    def test_auto_save_preserves_manual_primary_and_rejects_pinning(self):
-        body=self.body(mode='auto',max_attempts=6)
-        saved=self.service.save(1,body)
-        self.assertEqual(saved['primary'],'gemini-3.6-flash')
-        self.assertEqual(saved['effective_primary'],AUTO_BACKUP_ORDER[0])
-        body=self.body(mode='auto',primary=AUTO_BACKUP_ORDER[2])
-        with self.assertRaisesRegex(RoutingError,'Automatic chooses its own primary'):
-            self.service.save(1,body)
+    def test_primary_selection_preserves_mode_backup_preferences_and_attempt_cap(self):
+        primary, backup, alternate=AUTO_BACKUP_ORDER[:3]
+        for mode in ('auto','custom','off'):
+            user=self.db.records['users'][0]
+            user.update(default_fallback_mode=mode,default_fallback_models=[backup,alternate],default_fallback_max_attempts=6)
+            old=self.service.read(1)
+            saved=self.service.select_primary(1,dict(primary=backup,revision=old['revision'],key_revision=self.keys.revision))
+            self.assertEqual(saved['effective_primary'],backup)
+            self.assertEqual(saved['mode'],mode)
+            self.assertEqual(saved['backups'],[backup,alternate])
+            self.assertEqual(saved['max_attempts'],6)
+            self.assertEqual(len(set(saved['order'])),len(saved['order']))
+            if mode=='custom':self.assertEqual(saved['order'],[backup,alternate])
+            self.service.select_primary(1,dict(primary=primary,revision=saved['revision'],key_revision=self.keys.revision))
 
-    def test_auto_without_candidates_blocks_but_manual_gemini_remains_valid(self):
-        self.keys.eligible=['gemini-3.6-flash']
+    def test_automatic_without_backups_still_uses_eligible_primary(self):
+        self.keys.eligible=[DEFAULT_GEMINI_MODEL]
         self.db.records['users'][0].update(default_fallback_mode='auto')
         public=self.service.public(1)
-        self.assertEqual(public['order'],[])
-        self.assertIsNone(public['effective_primary'])
-        self.assertIn('Automatic never uses Gemini',public['error'])
-        with self.assertRaises(RoutingError):self.service.current(1)
-        c=self.service.read(1);c['mode']='off'
-        self.assertEqual(self.service.order(c,self.keys),['gemini-3.6-flash'])
+        self.assertEqual(public['order'],[DEFAULT_GEMINI_MODEL])
+        self.assertEqual(public['effective_primary'],DEFAULT_GEMINI_MODEL)
+        self.assertIsNone(public['error'])
 
     def test_custom_reduce_requires_explicit_removal_and_no_gap_or_duplicate(self):
         route=list(AUTO_BACKUP_ORDER[:6]);body=self.body(primary=route[0],mode='custom',max_attempts=6,backups=route[1:])
@@ -147,7 +147,7 @@ class AutomaticPolicy(TestCase):
         before=deepcopy(self.db.records)
         with self.assertRaises(RoutingError):self.service.save(1,reduced)
         self.assertEqual(self.db.records,before)
-        for backups in (['',route[1]],[route[1],route[1]],[route[0]]):
+        for backups in (['',route[1]],[route[1],route[1]]):
             bad=dict(reduced,backups=backups)
             with self.assertRaises(RoutingError):self.service.save(1,bad)
         reduced.update(backups=route[1:3])
@@ -168,6 +168,32 @@ class GlobalHttp(TestCase):
         del self.db.records['users'][0]['default_fallback_max_attempts']
         r=self.user.post('/',data=dict(prompt='Keep',csrf_token='token'))
         self.assertEqual(r.status_code,503);self.assertEqual(self.db.records['messages'],before['messages'])
+    def test_direct_selection_requires_csrf_current_revisions_and_eligible_model(self):
+        from unittest.mock import patch
+        self.db.records['users'][0].update(default_fallback_mode='custom',
+            default_fallback_models=[AUTO_BACKUP_ORDER[0]],default_fallback_max_attempts=6)
+        with patch.object(self.module.key_service,'app_available',side_effect=lambda p:p=='gemini'):
+            state=self.user.get('/models/settings').json
+        eligible='gemini-3.8-flash'
+        data=dict(primary=eligible,revision=state['revision'],key_revision=state['key_revision'])
+        before=deepcopy(self.db.records)
+        self.assertEqual(self.user.post('/models/settings',json=data).status_code,403)
+        headers={'X-CSRF-Token':'token'}
+        with patch.object(self.module.key_service,'app_available',side_effect=lambda p:p=='gemini'):
+            for change in ({'revision':0},{'key_revision':'stale'},{'primary':AUTO_BACKUP_ORDER[0]}):
+                response=self.user.post('/models/settings',json=dict(data,**change),headers=headers)
+                self.assertEqual(response.status_code,409,response.json)
+                self.assertEqual(self.db.records,before)
+            response=self.user.post('/models/settings',json=data,headers=headers)
+        self.assertEqual(response.status_code,200,response.json)
+        self.assertEqual(response.json['primary'],eligible)
+        self.assertEqual(response.json['mode'],'custom')
+        self.assertEqual(response.json['backups'],state['backups'])
+        self.assertEqual(response.json['max_attempts'],6)
+        self.assertEqual(response.json['revision'],state['revision']+1)
+        self.assertEqual(self.db.records['messages'],before['messages'])
+        self.assertEqual(self.db.records['conversations'],before['conversations'])
+
     def test_account_route_ignores_historic_conversation_and_rejects_override(self):
         self.db.records['conversations']=[dict(id=1,user_id=1,title='Historical',model_id=AUTO_BACKUP_ORDER[0],fallback_mode='custom',fallback_models=['invalid'])]
         original=deepcopy(self.db.records['conversations'])
@@ -197,28 +223,29 @@ class AutomaticHttp(TestCase):
             return SimpleNamespace(send_message=lambda prompt:SimpleNamespace(text='Stored reply',usage_metadata=None))
         with patch.object(self.module.key_service,'app_available',return_value=True),patch.object(self.module,'create_conversation_chat',side_effect=factory):
             public=self.user.get('/models/settings').json
-            self.assertEqual(public['order'],list(AUTO_BACKUP_ORDER[:6]))
+            self.assertEqual(public['order'],[DEFAULT_GEMINI_MODEL,*AUTO_BACKUP_ORDER[:5]])
             fields=dict(routing_fields(self.module),csrf_token='token',prompt='One question')
             before=deepcopy(self.db.records)
-            bad=self.user.post('/',data=dict(fields,model_id='gemini-3.6-flash'))
+            bad=self.user.post('/',data=dict(fields,model_id=AUTO_BACKUP_ORDER[0]))
             self.assertEqual(bad.status_code,409)
             self.assertEqual(self.db.records,before)
             good=self.user.post('/',data=dict(fields,model_id=public['effective_primary']))
             self.assertEqual(good.status_code,200,good.json)
-            self.assertEqual(called,[AUTO_BACKUP_ORDER[0]])
-            self.assertEqual(good.json['preferred_model'],AUTO_BACKUP_ORDER[0])
-            self.assertEqual(good.json['model_used'],AUTO_BACKUP_ORDER[0])
-            self.assertEqual(self.db.records['conversations'][0]['model_id'],AUTO_BACKUP_ORDER[0])
+            self.assertEqual(called,[DEFAULT_GEMINI_MODEL])
+            self.assertEqual(good.json['preferred_model'],DEFAULT_GEMINI_MODEL)
+            self.assertEqual(good.json['model_used'],DEFAULT_GEMINI_MODEL)
+            self.assertEqual(self.db.records['conversations'][0]['model_id'],DEFAULT_GEMINI_MODEL)
             self.assertEqual(self.db.records['users'][0]['default_model_id'],'gemini-3.6-flash')
 
-    def test_zero_auto_candidates_and_changed_recipient_ack_never_write_or_dispatch(self):
+    def test_unavailable_primary_and_changed_order_never_write_or_dispatch(self):
         from unittest.mock import patch
         self.db.records['users'][0].update(default_fallback_mode='auto')
+        self.db.records['users'][0]['default_model_id']=AUTO_BACKUP_ORDER[0]
         with patch.object(self.module,'create_conversation_chat') as dispatch:
             before=deepcopy(self.db.records)
             result=self.user.post('/',data=dict(routing_fields(self.module),csrf_token='token',prompt='Keep this draft'))
             self.assertEqual(result.status_code,409)
-            self.assertIn('No eligible Automatic',result.json['error'])
+            self.assertIn('unavailable',result.json['error'])
             self.assertEqual(self.db.records,before)
             with patch.object(self.module.key_service,'app_available',return_value=True):
                 fields=routing_fields(self.module);fields['confirmed_models']=list(reversed(fields['confirmed_models']))

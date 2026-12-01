@@ -450,7 +450,7 @@ def home():
     except RoutingError as e:
         routing_error = str(e)
         routing = dict(primary=preferences['model'],mode=preferences['mode'],backups=preferences['backups'],max_attempts=3,revision=None)
-    conversation_model = (routing.get('effective_primary') or '') if routing['mode']=='auto' else routing['primary']
+    conversation_model = routing['primary']
     fallback_mode, fallback_models = routing['mode'], routing['backups'][:]
     conversation_title = None
     view = sidebar_view(request.args)

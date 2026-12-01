@@ -271,18 +271,20 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PRIVATE FILE'));
   await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
  });
- await scenario('Automatic one-send file consent reuses exact server route and staged edits revoke the grant',async page=>{
-  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-max-attempts').selectOption('6');await page.locator('#fallback-save').click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+ await scenario('Automatic one-send file consent follows the exact route and a direct switch revokes it',async page=>{
+  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-max-attempts').selectOption('6');await page.locator('#fallback-save').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
   const saved=await page.evaluate(async()=>(await fetch('/models/settings')).json());
-  assert.deepEqual(saved.order,['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
-  assert.equal(await page.locator('#fallback-preview-count').innerText(),'3 available of maximum 6');
+  assert.deepEqual(saved.order,['gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
+  assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 available candidates · up to 6 attempts');
   await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
   await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const preview=await page.locator('#workspace-recipient-order').innerText();assert(!preview.includes('Gemini'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
+  const preview=await page.locator('#workspace-recipient-order').innerText();assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
   const request=page.waitForRequest(r=>r.url()===base+'/workspace/grant'&&r.method()==='POST');
   await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();assert.deepEqual((await request).postDataJSON().order,saved.order);
   await page.waitForFunction(()=>!document.querySelector('#workspace-consent-dialog').open);assert.match(await page.locator('#workspace-attachment').innerText(),/Ready for one send/);
-  await page.locator('#model-selector').selectOption('gemini-3.6-flash');await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('Consent needed'));
+  await page.locator('#model-selector').selectOption('gemini-3.8-flash');await page.waitForFunction(()=>!modelSaving&&chatPageConfig.globalRouting.primary==='gemini-3.8-flash');
+  await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('Consent needed'));
+  assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
   assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.locator('#prompt-input').inputValue(),'One approved file request');
   assert(!(await control(page)).history.includes('PRIVATE FILE'));
  });

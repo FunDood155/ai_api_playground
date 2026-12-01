@@ -75,13 +75,9 @@ async function main(options={}) {
       if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
       if(await page.locator('#model-selector').inputValue()===model)return;
       await page.locator('#model-selector').selectOption(model);
-      assert.equal(await page.getByRole('dialog',{name:'Save global primary model?'}).count(),0);
-      if(await page.locator('#fallback-mode').inputValue()==='auto')await page.getByRole('radio',{name:'Off',exact:true}).check();
-      await page.locator('#fallback-save').click();
-      await page.waitForFunction(()=>!fallbackSaving || document.querySelector('#tarvx-confirm[open]'));
-      const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
-      await page.waitForFunction(()=>!modelSaving&&!fallbackSaving&&!fallbackDirty);
-      if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
+      await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,model);
+      assert.equal(await page.locator('#tarvx-confirm[open]').count(),0);
+      assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
     }
     async function send(page,text) {await page.locator('#prompt-input').fill(text);await page.locator('#send-button').click();
       await page.waitForFunction(()=>(!routingReviewPending&&!window.tarvxChat.state().busy) || document.querySelector('#tarvx-confirm[open] [data-confirm-accept]')?.textContent==='Use these recipients');

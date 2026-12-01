@@ -157,17 +157,14 @@ class SettingsTests(TestCase):
             active={p for i,p in enumerate(('gemini','groq','openrouter')) if mask & (1<<i)}
             eligible=[m for m in expected if model_provider(m) in active]
             for primary in eligible:
-                expected_order=[m for m in eligible if model_provider(m)!='gemini'][:3]
-                if expected_order:
-                    self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_order)
-                    self.assertEqual(self.s.read(1).order(primary,'auto'),list(AUTO_BACKUP_ORDER[:3]))
-                else:
-                    with self.assertRaisesRegex(ValueError,'No eligible Automatic'):
-                        resolve_model_attempts(primary,'auto',eligible=eligible)
+                backups=[m for m in eligible if m!=primary and model_provider(m)!='gemini']
+                self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),[primary,*backups[:2]])
+                all_backups=[m for m in expected[:6] if m!=primary]
+                self.assertEqual(self.s.read(1).order(primary,'auto'),[primary,*all_backups[:2]])
                 self.assertEqual(resolve_model_attempts(primary,'off',eligible=eligible),[primary])
         mutate(self.s,'groq','mode',mode='disabled')
         with self.assertRaises(KeySettingsError):self.s.read(1).client('groq')
-        with self.assertRaises(ValueError):self.s.read(1).order('gemini-3.6-flash','custom',[expected[0]])
+        self.assertEqual(self.s.read(1).order('gemini-3.6-flash','custom',[expected[0]]),['gemini-3.6-flash'])
 
     def test_auxiliary_uses_one_highest_eligible_owner_source_without_history(self):
         mutate(self.s,'gemini','mode',mode='disabled')

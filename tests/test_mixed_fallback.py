@@ -33,10 +33,10 @@ class MixedPolicyTests(TestCase):
         for primary in MODEL_CATALOG:
             self.assertEqual(resolve_model_attempts(primary,'off'),[primary])
             auto=resolve_model_attempts(primary)
-            self.assertEqual(len(auto),3);self.assertEqual(auto,list(AUTO_BACKUP_ORDER[:3]));self.assertEqual(len(set(auto)),3)
+            self.assertEqual(len(auto),3);self.assertEqual(auto,[primary]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=primary][:2]);self.assertEqual(len(set(auto)),3)
 
     def test_invalid_plans_fail_closed_before_invoking(self):
-        for raw in (None,{},'bad',[],[G],[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):
+        for raw in (None,{},'bad',[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError):resolve_model_attempts(G,'custom',raw)
         for order in ([],[G]*2,[G,Q,O,'gemini-3.8-flash'],[{}],['paid/model'],None):
@@ -145,15 +145,23 @@ class MixedRoutes(TestCase):
         self.assertEqual(result.status_code,409);self.assertEqual(self.db.records,before);self.assertEqual(self.calls,[])
         self.assertEqual(self.send(order).status_code,200)
 
-    def test_unavailable_custom_backup_blocks_saves_and_sends_before_provider(self):
+    def test_unavailable_custom_backup_is_skipped_only_with_current_recipient_order(self):
         order=[G,Q,O];self.configure(order);self.module.groq_client=GroqProvider(None)
         before=deepcopy(self.db.records)
-        saved=self.save_fallback({'fallback_mode':'custom','backup_models':[Q,O]})
-        self.assertEqual(saved.status_code,409);self.assertIn('Review fallback',saved.json['error']);self.assertEqual(self.db.records,before)
+        route=self.module.global_routing.read(1)
+        keys=self.module.key_service.read(1)
+        stale_route=dict(route,key_revision=keys.revision,confirmed_models=order)
+        saved=self.user.post('/models/settings',json=stale_route,headers={'X-CSRF-Token':'test-token'})
+        self.assertEqual(saved.status_code,409)
+        self.assertEqual(self.db.records,before)
         self.failures[G]=APIError(429)
         result=self.send(order)
-        self.assertEqual(result.json['outcome'],'rejected',result.json);self.assertFalse(result.json['retry_allowed'])
-        self.assertEqual(self.calls,[]);self.assertEqual(self.db.records['messages'],[])
+        self.assertEqual(result.json['outcome'],'rejected',result.json)
+        self.assertEqual(self.calls,[])
+        healed=self.send([G,O])
+        self.assertEqual(healed.status_code,200,healed.json)
+        self.assertEqual(self.calls,[G,O])
+        self.assertEqual(self.db.records['users'][0]['default_fallback_models'],[Q,O])
 
     def test_no_fallback_after_unknown_or_uncertain_persistence(self):
         for first in (G,Q,O):

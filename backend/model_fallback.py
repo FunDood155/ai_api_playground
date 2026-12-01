@@ -116,6 +116,10 @@ AUTO_BACKUP_ORDER = (
 FALLBACK_MODES = ("auto", "custom", "off")
 FALLBACK_API_CODES = frozenset((404, 429, 500, 502, 503, 504))
 
+def automatic_backup_models(eligible):
+    return [model for model in AUTO_BACKUP_ORDER if model in eligible
+            and model_provider(model) != "gemini" and MODEL_CATALOG[model]["free_tier"]]
+
 
 def validate_attempt_limit(value):
     if type(value) is not int or value not in (3, 6):
@@ -140,7 +144,7 @@ def normalize_backup_models(primary, raw_models, max_attempts=3):
 
 
 def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3, *, full_automatic=False):
-    """Resolve the entire route. Auto chooses its own non-Gemini primary."""
+    """Keep the selected primary first and resolve eligible, distinct backups."""
     validate_attempt_limit(max_attempts)
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
         raise ValueError("Unsupported AI model.")
@@ -148,26 +152,16 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
         raise ValueError("Unsupported fallback mode.")
 
     allowed = set(MODEL_CATALOG if eligible is None else eligible)
-    if fallback_mode == "auto":
-        order = [model for model in AUTO_BACKUP_ORDER
-                 if model in allowed and model_provider(model) != "gemini"
-                 and MODEL_CATALOG[model]["free_tier"]]
-        if not full_automatic:
-            order = order[:max_attempts]
-        if not order:
-            raise ValueError("No eligible Automatic models. Enable Groq/OpenRouter in My API Keys, or save a Custom/Off plan. Automatic never uses Gemini.")
-        return order
     if primary not in allowed:
-        raise ValueError("This model is disabled or unavailable. Choose a valid model; saved history is unchanged.")
+        raise ValueError("This model is disabled or its selected API key is unavailable. Choose another model or review My API Keys.")
+    if fallback_mode == "auto":
+        order = [primary] + [model for model in automatic_backup_models(allowed) if model != primary]
+        # The deployed regeneration protocol can track at most six candidates.
+        return order[:6 if full_automatic else max_attempts]
     if fallback_mode == "off":
         return [primary]
-    if fallback_mode == "custom":
-        backups = normalize_backup_models(primary, custom_models, max_attempts)
-        if any(model not in allowed for model in backups):
-            raise ValueError("Review fallback: a saved backup is disabled or unavailable.")
-        if not backups:
-            raise ValueError("Custom fallback requires at least one backup. Review fallback settings.")
-    return [primary] + backups[:max_attempts - 1]
+    backups = normalize_backup_models(None, custom_models, max_attempts)
+    return [primary] + [model for model in backups if model != primary and model in allowed]
 
 
 class ModelAttemptSkipped(Exception):
