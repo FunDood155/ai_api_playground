@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const harness = require('./groq_provider.cjs');
 
-harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
+harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, base}) => {
     const control = (page, mode='inspect') => page.evaluate(async mode => (await fetch('/__test__/workspace', {
         method:'POST', headers:{'X-CSRF-Token':chatPageConfig.csrfToken,'Content-Type':'application/json'},
         body:JSON.stringify({mode})
@@ -146,10 +146,29 @@ harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
         assert.equal((await control(page)).files.length,0);
     });
 
-    for (const viewport of [{width:1440,height:840},{width:320,height:740}]) {
+    for (const viewport of [{width:1440,height:840},{width:390,height:780},{width:320,height:740}]) {
         await scenario('composer plus keyboard, theme and bounds at '+viewport.width, async page => {
             await open(page);
-            await page.evaluate(() => document.documentElement.dataset.theme='forest');
+            const controls=['#composer-attachment-toggle','#model-selector','#improve-prompt','#prompt-suggestions-toggle','#send-button'];
+            for (const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+                await page.evaluate(theme => document.documentElement.dataset.theme=theme,theme);
+                const boxes=await Promise.all(controls.map(selector=>page.locator(selector).boundingBox()));
+                const [attach,model,improve,suggestions,send]=boxes;
+                const sameRow=(a,b)=>Math.abs(a.y-b.y)<1;
+                assert(attach.x+attach.width<=model.x && sameRow(attach,model),theme+' attachment/model alignment '+JSON.stringify(boxes));
+                assert(improve.x+improve.width<=suggestions.x && sameRow(improve,suggestions),theme+' assistance alignment');
+                assert(suggestions.x+suggestions.width<=send.x && sameRow(suggestions,send),theme+' Send alignment');
+                assert.equal(sameRow(model,improve),viewport.width>600,theme+' toolbar wrapping');
+                const target=viewport.width<=600?44:36;
+                assert(boxes.every(box=>Math.abs(box.height-target)<1 && box.x>=0 && box.x+box.width<=viewport.width),theme+' height and bounds');
+                assert.equal(attach.width,target);
+                const radii=await page.evaluate(selectors=>selectors.map(selector=>getComputedStyle(document.querySelector(selector)).borderRadius),controls);
+                assert.equal(new Set(radii).size,1,theme+' border radius');
+            }
+            if(process.env.COMPOSER_SCREENSHOT_DIR) {
+                await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+                await page.locator('.prompt-composer').screenshot({path:process.env.COMPOSER_SCREENSHOT_DIR+'/composer-'+viewport.width+'.png'});
+            }
             await plus(page).focus();
             await page.keyboard.press('ArrowDown');
             assert.equal(await page.evaluate(()=>document.activeElement.id),'composer-choose-file');
@@ -164,7 +183,7 @@ harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
             await page.locator('#model-info-toggle').click();
             assert.equal(await plus(page).getAttribute('aria-expanded'),'false');
             assert.equal((await control(page)).files.length,0);
-        }, {viewport,hasTouch:viewport.width===320});
+        }, {viewport,hasTouch:viewport.width<=600});
     }
 
     for (const cid of [1,3]) {
@@ -317,5 +336,56 @@ harness({workspaces:true, voice:true, run:async({scenario, login, base}) => {
         assert.equal(uploads,2);
         assert.equal(await page.locator('#voice-preview').isHidden(),true);
         assert.equal(await prompt(page).inputValue(),'Audio must not change this draft');
+    });
+    await scenario('composer switches models around upload and requires fresh consent for recipients and keys',async page=>{
+        await open(page);
+        const original='gemini-3.6-flash', alternate='gemini-3.8-flash';
+        const select=page.locator('#model-selector');
+        const order=page.locator('#workspace-recipient-order');
+        async function choose(id) {
+            await select.selectOption(id);
+            await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,id);
+            assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
+            assert.equal(await confirmation(page).count(),0);
+        }
+        await choose(alternate);
+        await prompt(page).fill('Use this file only with the approved model and key');
+        await (await chooseLocal(page,'Upload file')).setFiles(doc());
+        await approveFile(page);
+        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
+        await page.locator('#workspace-consent-cancel').click();
+        await choose(original);
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await chip(page).getByRole('button',{name:'Review access'}).click();
+        await order.getByText('Gemini 3.6 Flash',{exact:true}).waitFor();
+        await consent(page);
+
+        await choose(alternate);
+        await chip(page).getByText('Consent needed',{exact:true}).waitFor();
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await chip(page).getByRole('button',{name:'Review access'}).click();
+        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
+        await consent(page);
+
+        await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());
+        const card=page.locator('.api-key-card').filter({has:page.getByRole('heading',{name:'Google Gemini',exact:true})});
+        await card.getByRole('button',{name:/Add personal key/}).click();
+        await card.locator('input').fill('synthetic-browser-personal-key-only');
+        await card.getByRole('button',{name:'Authorize & Save',exact:true}).click();
+        await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');
+        await page.locator('#api-keys-close').click();
+        await page.waitForFunction(()=>chatPageConfig.globalRouting.sources.gemini==='personal' ||
+            chatPageConfig.providerSources.gemini==='personal');
+        await chip(page).getByText('Consent needed',{exact:true}).waitFor();
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await chip(page).getByRole('button',{name:'Review access'}).click();
+        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
+        await consent(page);
+        assert.equal((await control(page)).files.length,1);
+        await page.locator('#send-button').click();
+        await page.locator('.ai-model-label').getByText('Gemini 3.8 Flash',{exact:true}).last().waitFor();
+        assert.match((await control(page)).history,/Synthetic source text 42/);
+        assert.equal(await chip(page).isHidden(),true);
+        assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
     });
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

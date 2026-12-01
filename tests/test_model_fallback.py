@@ -31,8 +31,8 @@ class ModelFallbackTests(unittest.TestCase):
             "gemini-3.5-flash-lite",
         ):
             attempts = resolve_model_attempts(primary)
-            self.assertEqual(attempts, list(AUTO_BACKUP_ORDER[:3]))
-            self.assertTrue(all(model_provider(mid) != 'gemini' for mid in attempts))
+            self.assertEqual(attempts, [primary, *AUTO_BACKUP_ORDER[:2]])
+            self.assertTrue(all(model_provider(mid) != 'gemini' for mid in attempts[1:]))
             self.assertEqual(len(attempts), MAX_MODEL_ATTEMPTS)
             self.assertEqual(len(set(attempts)), len(attempts))
 
@@ -47,10 +47,10 @@ class ModelFallbackTests(unittest.TestCase):
             "gemini-3.5-flash-lite",
         ])
 
-    def test_invalid_persisted_custom_order_fails_closed(self):
-        with self.assertRaises(ValueError):
-            resolve_model_attempts("gemini-3.8-flash", "custom",
-                ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+    def test_promoted_backup_is_used_once(self):
+        self.assertEqual(resolve_model_attempts("gemini-3.8-flash", "custom",
+            ["gemini-3.8-flash", "gemini-3.5-flash-lite"]),
+            ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
 
     def test_off_means_no_fallback(self):
         self.assertEqual(
@@ -101,7 +101,7 @@ class ModelFallbackTests(unittest.TestCase):
 
     def test_429_triggers_backup(self):
         def send(model):
-            if model == AUTO_BACKUP_ORDER[0]:
+            if model == DEFAULT_GEMINI_MODEL:
                 raise FakeApiError(429)
             return SimpleNamespace(text="OK")
 

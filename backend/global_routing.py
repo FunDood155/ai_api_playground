@@ -1,6 +1,6 @@
 """Account-only text routing, optimistic saves and immutable send snapshots."""
 from flask import jsonify, session, request
-from backend.model_fallback import MODEL_CATALOG, DEFAULT_GEMINI_MODEL, FALLBACK_MODES, normalize_backup_models, validate_attempt_limit
+from backend.model_fallback import MODEL_CATALOG, DEFAULT_GEMINI_MODEL, FALLBACK_MODES, automatic_backup_models, normalize_backup_models, validate_attempt_limit
 from backend.abuse_protection import QuotaBlocked, blocked_models, usage_request
 
 COLUMNS = 'id,default_model_id,default_fallback_mode,default_fallback_models,default_fallback_max_attempts,model_routing_revision'
@@ -28,8 +28,8 @@ class GlobalRouting:
     def validate(self, c):
         if not isinstance(c.get('primary'),str) or c['primary'] not in MODEL_CATALOG or c.get('mode') not in FALLBACK_MODES:raise ValueError('Choose a supported model and mode.')
         validate_attempt_limit(c.get('max_attempts'))
-        normalize_backup_models(c['primary'],c.get('backups'),c['max_attempts'])
-        if c['mode']=='custom' and not c['backups']:raise ValueError('Choose at least one Custom backup.')
+        # Saved backup preferences can include a model temporarily promoted to primary.
+        normalize_backup_models(None,c.get('backups'),c['max_attempts'])
     def order(self, c, keys):
         args = c['primary'], c['mode'], c['backups'], c['max_attempts']
         return keys.order(*args, full_automatic=True) if self.quota_aware else keys.order(*args)
@@ -51,8 +51,25 @@ class GlobalRouting:
             except ValueError: automatic_orders[str(limit)] = []
         return dict(**c,key_revision=keys.revision,order=order,
                     effective_primary=order[0] if order else None, automatic_orders=automatic_orders,
+                    automatic_backups=automatic_backup_models(keys.eligible),
                     eligible=keys.eligible,
                     sources={p:r['mode'] for p,r in keys.rows.items()},error=error)
+    def select_primary(self, uid, body):
+        old=self.read(uid)
+        if type(body['revision']) is not int or body['revision']!=old['revision']:
+            raise RoutingError('Another tab changed model settings. Reload saved settings and select again.',409)
+        keys=self.keys.read(uid)
+        if body['key_revision']!=keys.revision:
+            raise RoutingError('Key settings changed. Reload saved settings and select again.',409)
+        primary=body['primary']
+        if not isinstance(primary,str) or primary not in MODEL_CATALOG:
+            raise RoutingError('Choose a supported model.',400)
+        c=dict(old,primary=primary)
+        try:self.order(c,keys)
+        except ValueError as e:raise RoutingError(str(e),409) from None
+        if primary==old['primary']:
+            return self.public(uid)
+        return self._write(uid,old,c,keys,dict(default_model_id=primary))
     def save(self, uid, body):
         if not isinstance(body,dict) or set(body)!={'primary','mode','backups','max_attempts','revision','key_revision','confirmed_models'}:raise RoutingError('Invalid global settings request.',400)
         old=self.read(uid)
@@ -60,8 +77,8 @@ class GlobalRouting:
         c={k:body[k] for k in ('primary','mode','backups','max_attempts')}
         try:self.validate(c)
         except ValueError as e:raise RoutingError(str(e),400) from None
-        if c['mode']=='auto' and c['primary']!=old['primary']:
-            raise RoutingError('Automatic chooses its own primary. Stage a Custom/Off plan to change your manual primary.',400)
+        if c['primary'] in c['backups'] and (c['primary']!=old['primary'] or c['primary'] not in old['backups']):
+            raise RoutingError('The primary cannot also be added as a backup.',400)
         keys=self.keys.read(uid)
         if body['key_revision']!=keys.revision:raise RoutingError('Key settings changed. Reload and review recipients.',409)
         try:order=self.order(c,keys)
@@ -75,7 +92,11 @@ class GlobalRouting:
             if unavailable:
                 raise next(iter(unavailable.values()))
 
-        updates=dict(default_model_id=c['primary'],default_fallback_mode=c['mode'],default_fallback_models=c['backups'],default_fallback_max_attempts=c['max_attempts'],model_routing_revision=old['revision']+1)
+        updates=dict(default_model_id=c['primary'],default_fallback_mode=c['mode'],default_fallback_models=c['backups'],default_fallback_max_attempts=c['max_attempts'])
+        return self._write(uid,old,c,keys,updates)
+
+    def _write(self, uid, old, c, keys, updates):
+        updates['model_routing_revision']=old['revision']+1
         try:
             result=self.database().table('users').update(updates).eq('id',uid).eq('model_routing_revision',old['revision']).execute().data
         except Exception:
@@ -96,7 +117,15 @@ def install_global_routing(app, service):
     def global_model_settings():
         if 'user_id' not in session:return jsonify(error='Please log in again.'),401
         try:
-            value=service.public(session['user_id']) if request.method=='GET' else service.save(session['user_id'],request.get_json(silent=True))
+            uid=session['user_id']
+            if request.method=='GET':
+                value=service.public(uid)
+            else:
+                body=request.get_json(silent=True)
+                if isinstance(body,dict) and set(body)=={'primary','revision','key_revision'}:
+                    value=service.select_primary(uid,body)
+                else:
+                    value=service.save(uid,body)
             response=jsonify(value)
         except QuotaBlocked as e:
             response = e.response()

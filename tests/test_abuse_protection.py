@@ -251,7 +251,7 @@ class RoutingQuotaTests(TestCase):
         order = self.models[:6]
         for cap in (3, 6):
             self.calls.clear()
-            self.route(self.models[-1], 'auto', cap=cap)
+            self.route(order[0], 'auto', cap=cap)
             self.usage.blocked = {order[0]: 'provider_budget', order[1]: 'openrouter_app'}
             expected = order[2:2+cap]
             self.failures = set(expected[:-1])

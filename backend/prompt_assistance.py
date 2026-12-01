@@ -69,7 +69,7 @@ def install_prompt_assistance_routes(app, database, provider, auxiliary=None, ro
             if not isinstance(backups, list) or any(not isinstance(model, str) for model in backups):
                 raise ValueError('Invalid backup models.')
             backups = normalize_backup_models(primary, backups, max_attempts=6)
-            if (mode == 'custom' and not backups) or (mode != 'custom' and backups):
+            if mode != 'custom' and backups:
                 raise ValueError('Choose a valid compatible fallback order.')
             raw = data['conversation_id']
             if raw is None:
@@ -89,7 +89,6 @@ def install_prompt_assistance_routes(app, database, provider, auxiliary=None, ro
                 if not owned:
                     return jsonify(error='Conversation not found.'), 404
             # This stateless one-call auxiliary operation does not dispatch the chat plan.
-            # Auto's Gemini exclusion is a chat policy, not an auxiliary-key restriction.
             if routing and mode != 'auto':
                 routing().order(primary, mode, backups, max_attempts=6)
             if auxiliary:

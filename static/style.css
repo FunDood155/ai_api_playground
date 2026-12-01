@@ -2705,14 +2705,44 @@ html[data-theme] .chat > .user-message > .user-message-actions {
     .prompt-assistance button { min-height:40px; }
     #prompt-suggestions-menu { position:fixed; bottom:auto; top:15dvh; left:50%; transform:translateX(-50%); max-height:65dvh; width:min(280px, calc(100vw - 32px)); }
 }
-/* DOM and visual control order match: model/fallback, assistance, then Send. */
-.chat-main #prompt-form .composer-control-row { grid-column:1 / -1; display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; min-width:0; }
+/* Keep composer controls aligned as the toolbar wraps. */
+.chat-main #prompt-form .composer-control-row {
+    --composer-control-height:36px;
+    --composer-control-radius:8px;
+    --composer-column-gap:8px;
+    grid-column:1 / -1;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:6px var(--composer-column-gap);
+    min-width:0;
+}
+html[data-theme="tarvx"] .chat-main #prompt-form .composer-control-row { --composer-control-radius:4px; }
+.chat-main #prompt-form .composer-control-row :is(#composer-attachment-toggle, .model-selector-group, #model-selector, .model-info-toggle, #improve-prompt, #prompt-suggestions-toggle, #send-button) {
+    box-sizing:border-box;
+    min-height:var(--composer-control-height);
+    border-radius:var(--composer-control-radius);
+}
 .chat-main #prompt-form .composer-control-row .model-picker { flex:0 1 230px; min-width:0; }
+.chat-main #prompt-form .composer-control-row .model-selector-group {
+    align-items:stretch;
+    border:0;
+    box-shadow:inset 0 0 0 1px var(--border);
+}
 .chat-main #prompt-form .composer-control-row .prompt-assistance { flex:0 1 auto; max-width:100%; min-width:0; gap:4px; }
 .prompt-assistance > button:focus-visible, #prompt-suggestions-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.chat-main #prompt-form .composer-control-row .composer-actions { flex:0 0 auto; margin:0 0 0 auto; }
+.chat-main #prompt-form .composer-control-row .composer-actions { flex:0 0 auto; align-self:center; margin:0 0 0 auto; }
+@media (max-width:600px), (any-pointer:coarse) {
+    .chat-main #prompt-form .composer-control-row { --composer-control-height:44px; }
+}
 @media (max-width:600px) {
-    .chat-main #prompt-form .composer-control-row .model-picker { flex-basis:100%; }
+    .chat-main #prompt-form .composer-control-row .model-picker {
+        flex-basis:calc(100% - var(--composer-control-height) - var(--composer-column-gap));
+    }
+}
+@media (max-width:360px) {
+    .chat-main #prompt-form .composer-control-row :is(#improve-prompt, #prompt-suggestions-toggle) { padding-inline:3px; }
+    .chat-main #prompt-form .composer-control-row #send-button { padding-inline:6px; }
 }
 
 /* Read-only user-prompt navigation uses the outer viewport gutter, never chat layout. */

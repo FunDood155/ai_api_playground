@@ -101,7 +101,6 @@ class PromptAssistanceTests(TestCase):
         changes=[{'model_id':[]},{'model_id':'private-model'},{'fallback_mode':{}},{'fallback_mode':'other'},
                  {'backup_models':'model'},{'backup_models':[{}]},{'backup_models':['bad']},
                  {'backup_models':['gemini-3.8-flash']},
-                 {'fallback_mode':'custom','backup_models':[]},
                  {'fallback_mode':'custom','backup_models':['gemini-3.6-flash']},
                  {'fallback_mode':'custom','backup_models':['gemini-3.8-flash']*2}]
         for change in changes:

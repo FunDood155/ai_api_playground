@@ -153,10 +153,11 @@
 .composer-native-picker { position:absolute; width:1px; height:1px; clip-path:inset(50%); pointer-events:none; }
 #composer-attachment-menu[hidden], #composer-attachment-feedback[hidden] { display:none; }
 #composer-attachment-toggle, #composer-attachment-menu button, #composer-attachment-feedback button {
-    min-height:36px; color:var(--text); background:var(--panel); border:1px solid var(--border);
+    color:var(--text); background:var(--panel); border:1px solid var(--border);
     border-radius:8px; font:inherit; cursor:pointer;
 }
-#composer-attachment-toggle { display:grid; place-items:center; width:36px; padding:0; }
+#composer-attachment-toggle { display:grid; place-items:center; width:var(--composer-control-height); margin:0; padding:0; }
+#composer-attachment-menu button, #composer-attachment-feedback button { min-height:var(--composer-control-height); }
 #composer-attachment-menu {
     position:absolute; z-index:35; bottom:calc(100% + 6px); left:0; width:max-content;
     min-width:150px; padding:4px; background:var(--panel); border:1px solid var(--border);
@@ -166,10 +167,3 @@
 #composer-attachment-toggle:hover, #composer-attachment-menu button:hover { background:var(--hover); }
 #composer-attachment-feedback { order:10; flex:1 0 100%; font-size:.85rem; overflow-wrap:anywhere; }
 #composer-attachment-feedback button { padding:4px 8px; margin:2px; }
-@media (max-width:600px), (any-pointer:coarse) {
-    #composer-attachment-toggle { width:44px; min-height:44px; }
-    #composer-attachment-menu button, #composer-attachment-feedback button { min-height:44px; }
-}
-@media (max-width:600px) {
-    .chat-main #prompt-form .composer-control-row .model-picker { flex-basis:calc(100% - 52px); }
-}

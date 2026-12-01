@@ -11,7 +11,6 @@
   "git": {
     "deploymentEnabled": {
       "main": true,
-      "feature/composer-attachments": true,
       "**": false
     }
   }

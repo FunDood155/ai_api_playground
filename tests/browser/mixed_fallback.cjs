@@ -38,10 +38,10 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await review.getByRole('button',{name:'Close anyway',exact:true}).click();
     await page.locator('#tools-sidebar').waitFor({state:'hidden'});
     const composer=page.locator('#composer-model-gate');
-    assert.match(await composer.innerText(),/Review model recipients before sending/);
+    assert.equal(await composer.isHidden(),true);
+    assert.equal(await page.locator('#send-button').isEnabled(),true);
     let posts=0;page.on('request',request=>{if(request.method()==='POST')posts++;});
-    await page.locator('#prompt-input').press('Enter');assert.equal(posts,0);
-    await composer.getByRole('button',{name:'Review settings'}).click();
+    await tools(page);
     await mode(page,'off');
     await page.keyboard.press('Escape');
     await page.getByRole('dialog',{name:'Unsaved model settings'}).getByRole('button',{name:'Discard changes'}).click();
@@ -49,11 +49,11 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
     assert.equal(await page.locator('#prompt-input').inputValue(),'Tools draft');
     assert.equal(posts,0);
-    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    assert.equal(await page.locator('#send-button').isEnabled(),true);
   });
   await scenario('Save on close requires consent and a confirmed global save',async page=>{
     await open(page);await page.locator('#prompt-input').fill('Keep through save failure');await tools(page);
-    await mode(page,'custom');await page.locator('#fallback-first').selectOption(Q);
+    await mode(page,'custom');await page.locator('#fallback-add-backup').click();await page.locator('#fallback-first').selectOption(Q);
     let posts=0;
     await page.route('**/models/settings',route=>{
       if(route.request().method()!=='POST')return route.continue();
@@ -94,12 +94,13 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   });
   for(const edit of [false,true])for(const cap of [3,6])await scenario('UI_12 '+(edit?'Save & Resend':'Regenerate')+' Automatic '+cap+' uses exact saved route',async page=>{
     await open(page);await configure(page,[],cap,'auto');
-    await control(page,{failures:Object.fromEntries(AUTO.slice(0,cap-1).map(id=>[id,429]))});
+    const order=[G,...AUTO.slice(0,5)];
+    await control(page,{failures:Object.fromEntries(order.slice(0,cap-1).map(id=>[id,429]))});
     const posts=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/regeneration')&&!r.url().endsWith('/selection'))posts.push(r.postDataJSON());});
     const reply=page.locator('#message-2'),user=page.locator('#message-1');
     if(edit){await user.hover();await user.getByRole('button',{name:'Edit sent prompt',exact:true}).click();await user.getByRole('textbox',{name:'Edit sent prompt',exact:true}).fill('Edited using current saved Automatic');await user.getByRole('button',{name:'Save & Resend',exact:true}).click();await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();}
     else{await reply.hover();await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();await reply.getByText('2 / 2',{exact:true}).waitFor();}
-    const calls=(await control(page)).calls;assert.deepEqual(calls.map(c=>c.model),AUTO.slice(0,cap));assert.equal(posts.length,1);assert.deepEqual(posts[0].confirmed_models,AUTO);
+    const calls=(await control(page)).calls;assert.deepEqual(calls.map(c=>c.model),order.slice(0,cap));assert.equal(posts.length,1);assert.deepEqual(posts[0].confirmed_models,order);
     assert(calls.every(c=>!c.history.includes('Synthetic saved reply')));assert(calls.every(c=>c.prompt===(edit?'Edited using current saved Automatic':'Synthetic saved prompt')));
     assert.equal(await page.locator('.message.user-message').count(),1);assert.equal(await page.locator('.message.ai-message').count(),1);
   });
@@ -124,7 +125,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   });
   await scenario('progressive backups, reorder, remove and explicit six to three reduction',async page=>{
     await open(page);await tools(page);await mode(page,'custom');
-    assert.equal(await page.locator('#fallback-primary:visible,[data-fallback-slot]:visible').count(),2);
+    assert.equal(await page.locator('#fallback-primary:visible,[data-fallback-slot]:visible').count(),1);
+    assert(await page.locator('#fallback-save').isEnabled());
+    await page.locator('#fallback-add-backup').click();
     assert(await page.locator('#fallback-save').isDisabled());
     await page.locator('#fallback-first').selectOption(Q);await page.locator('#fallback-add-backup').click();await page.locator('#fallback-second').selectOption(O);
     await page.locator('[data-backup-handle="1"]').focus();await page.keyboard.press('Alt+ArrowUp');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,Q]);
@@ -139,17 +142,18 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await mode(page,'off');await save(page);assert.equal(await page.locator('#route-summary').innerText(),'1 model recipient');
     await page.reload();assert.equal(await page.locator('#prompt-input').inputValue(),'Protected draft');assert.equal(await page.locator('#fallback-mode').inputValue(),'off');
   });
-  for(const cap of [3,6])await scenario('Automatic chooses exact non-Gemini primary and '+cap+' attempts',async page=>{
+  for(const cap of [3,6])await scenario('Automatic keeps the selected primary and '+cap+' attempts',async page=>{
     await open(page);await configure(page,[],cap,'auto');
-    assert.deepEqual(await page.evaluate(()=>effectiveOrder()),AUTO);
-    assert.equal(await page.locator('#model-selector').inputValue(),Q);
+    const order=[G,...AUTO.slice(0,5)];
+    assert.deepEqual(await page.evaluate(()=>effectiveOrder()),order);
+    assert.equal(await page.locator('#model-selector').inputValue(),G);
     const server=await page.evaluate(async()=>(await fetch('/models/settings')).json());
-    assert.equal(server.primary,G);assert.equal(server.effective_primary,Q);assert.deepEqual(server.order,AUTO);
-    await tools(page);assert.equal(await page.locator('#fallback-primary').isVisible(),false);
+    assert.equal(server.primary,G);assert.equal(server.effective_primary,G);assert.deepEqual(server.order,order);
+    await tools(page);assert.equal(await page.locator('#fallback-primary').isVisible(),true);
     assert.deepEqual(await page.locator('#fallback-order-preview strong').allTextContents(),await page.evaluate(()=>effectiveOrder().map(modelName)));
-    await page.locator('#tools-close').click();await control(page,{failures:Object.fromEntries(AUTO.slice(0,cap-1).map(id=>[id,503]))});
-    await send(page,'Bounded Automatic route');assert.deepEqual((await control(page)).calls.map(c=>c.model),AUTO.slice(0,cap));
-    await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),Q);
+    await page.locator('#tools-close').click();await control(page,{failures:Object.fromEntries(order.slice(0,cap-1).map(id=>[id,503]))});
+    await send(page,'Bounded Automatic route');assert.deepEqual((await control(page)).calls.map(c=>c.model),order.slice(0,cap));
+    await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),G);
   });
   await scenario('shared OpenRouter options recover without rewriting the saved ladder', async page => {
     await open(page);
@@ -198,19 +202,18 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('.ai-message, .retry-button, .recovery-notice').count(), 0);
     assert.deepEqual((await control(page)).calls, []);
   });
-  await scenario('composer only stages primary; one exact global Save and no second confirmation',async page=>{
+  await scenario('composer saves only the selected primary and keeps Automatic and the draft',async page=>{
     await open(page);await configure(page,[],3,'auto');await page.locator('#prompt-input').fill('Keep this draft');
     const posts=[];page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/models/settings')posts.push(r.postDataJSON());});
-    await page.locator('#model-selector').selectOption(G);
-    assert.equal(await page.getByRole('dialog',{name:'Save global primary model?'}).count(),0);
-    assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-primary').inputValue(),G);
-    assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.equal(posts.length,0);assert(await page.locator('#send-button').isDisabled());
-    await page.locator('#tools-close').click();
-    await page.getByRole('dialog',{name:'Unsaved model settings'}).getByRole('button',{name:'Keep editing'}).click();
-    assert.equal(posts.length,0);await tools(page);
-    await page.locator('#fallback-first').selectOption(Q);await save(page);assert.equal(posts.length,1);
-    assert.deepEqual(posts[0].confirmed_models,[G,Q]);assert.equal(posts[0].primary,G);assert.equal(posts[0].mode,'custom');
-    assert.equal(await page.locator('#model-selector').inputValue(),G);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft');
+    await choose(page,Q);
+    assert.equal(await page.locator('#fallback-mode').inputValue(),'auto');
+    assert.equal(await page.locator('#fallback-primary').inputValue(),Q);
+    assert.equal(await page.locator('#model-selector').inputValue(),Q);
+    assert.equal(posts.length,1);
+    assert.deepEqual(Object.keys(posts[0]).sort(),['key_revision','primary','revision']);
+    assert.equal(posts[0].primary,Q);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft');
+    assert.equal(await page.locator('#send-button').isEnabled(),true);
   });
   await scenario('pending send locks all new editor mutations and uncertainty never unlocks Send',async page=>{
     await open(page);await configure(page,[G,Q]);let arrived,release,posts=0;
@@ -280,9 +283,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       editorChanged();
     },unavailable);
     await page.locator('[data-backup-handle="1"]').focus();await page.keyboard.press('Alt+ArrowUp');
-    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable,Q]);assert(await page.locator('#fallback-first option:checked').isDisabled());assert(await page.locator('#fallback-save').isDisabled());
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable,Q]);assert(await page.locator('#fallback-first option:checked').isDisabled());assert.deepEqual(await page.evaluate(()=>effectiveOrder()),[G,Q]);
     await page.keyboard.press('Alt+ArrowDown');await page.locator('[data-backup-remove="0"]').click();
-    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable]);assert(await page.locator('#fallback-save').isDisabled());
+    assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable]);assert.deepEqual(await page.evaluate(()=>effectiveOrder()),[G]);
   });
   await scenario('unreviewed clean Custom still requests review instead of claiming Saved globally',async(page,context)=>{
     await open(page);await configure(page,[G,Q]);const another=await context.newPage();await another.goto(base+'/?conversation_id=1');await tools(another);
@@ -291,7 +294,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   await scenario('stale tab cannot send/save; reload keeps message draft',async(page,context)=>{
     await open(page);await page.locator('#prompt-input').fill('Keep across stale reload');const other=await context.newPage();await other.goto(base+'/');await choose(other,Q);
     await page.waitForFunction(()=>window.tarvxChat.state().blocked);assert(await page.locator('#send-button').isDisabled());assert.equal((await control(page)).calls.length,0);
-    await tools(page);await page.locator('.fallback-advanced > summary').click();await page.locator('#global-routing-reload').click();await page.waitForLoadState('domcontentloaded');
+    await tools(page);await page.locator('.fallback-advanced > summary').click();await page.locator('#global-routing-reload').click();await page.waitForFunction(id=>!routingStale&&chatPageConfig.globalRouting.primary===id,Q);
     assert.equal(await page.locator('#prompt-input').inputValue(),'Keep across stale reload');assert.equal(await page.locator('#model-selector').inputValue(),Q);await other.close();
   });
   for(const code of [400,401,403,422,'unknown','empty'])await scenario('unsafe result stops six-model chain '+code,async page=>{
@@ -325,7 +328,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const headers=await page.locator('#tools-sidebar > details > summary').evaluateAll(nodes=>nodes.map(node=>{const s=getComputedStyle(node),b=node.getBoundingClientRect(),a=getComputedStyle(node,'::before');return {x:b.x,padding:s.paddingLeft,height:b.height,font:s.fontSize,arrow:a.width};}));
     assert.equal(headers.length,5);assert(headers.every(h=>Math.abs(h.x-headers[0].x)<1&&h.padding===headers[0].padding&&h.height===headers[0].height&&h.font===headers[0].font&&h.arrow===headers[0].arrow));
     assert.equal(await page.getByRole('radio',{name:'Automatic',exact:true}).evaluate(n=>n===document.activeElement),true);
-    assert.equal(await page.locator('#fallback-order-preview li').count(),6);assert.equal(await page.locator('#fallback-primary').isVisible(),false);
+    assert.equal(await page.locator('#fallback-order-preview li').count(),6);assert.equal(await page.locator('#fallback-primary').isVisible(),true);
     assert.equal(await page.locator('#fallback-save').count(),1);assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),false);
     assert.equal(await page.locator('#model-availability-check').isVisible(),false);
     assert.match(await page.locator('#fallback-risk-summary').innerText(),/Cross-provider sharing/);
@@ -343,7 +346,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await mode(page,'custom');await page.locator('#fallback-primary').selectOption(G);
     await page.locator('#fallback-max-attempts').selectOption('6');
     for(let i=0;i<5;i++){
-      if(i)await page.locator('#fallback-add-backup').click();
+      await page.locator('#fallback-add-backup').click();
       const row=page.locator('[data-backup-row="'+i+'"]');await row.locator('select').selectOption(AUTO[i]);
       const remove=row.locator('[data-backup-remove]');assert.equal(await remove.innerText(),'');
       assert.equal(await remove.getAttribute('title'),'Remove Backup '+(i+1));assert.equal(await remove.getAttribute('aria-label'),'Remove Backup '+(i+1));assert.equal(await remove.locator('svg[aria-hidden=true]').count(),1);

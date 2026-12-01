@@ -107,7 +107,7 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   assert.equal(await page.locator('#prompt-input').inputValue(),'Preserve my draft');
  });
  await scenario('historical disabled primary remains visible as unavailable and cannot send',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.locator('#model-selector').selectOption(Q);await page.locator('#fallback-save').click();await page.waitForFunction(()=>!modelSaving&&!fallbackSaving&&!fallbackDirty);if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
+  await open(page);await page.locator('#api-keys-close').click();await page.locator('#model-selector').selectOption(Q);await page.waitForFunction(id=>!modelSaving&&chatPageConfig.globalRouting.primary===id,Q);assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
   await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.locator('.api-key-card').first().waitFor();await mode(page,'GroqCloud','Disable');await page.locator('#api-keys-close').click();await page.reload();
   assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.match(await page.locator('#model-selector option:checked').innerText(),/Unavailable/);await page.locator('#prompt-input').fill('Blocked draft');assert(await page.locator('#send-button').isDisabled());
  });

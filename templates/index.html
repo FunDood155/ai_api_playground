@@ -870,7 +870,7 @@
                     <div class="model-selector-group">
                         <select id="model-selector" name="model_id"
                                 aria-label="Select AI model">
-                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>{{ 'No eligible Automatic model — review Tools' if not selected_model else 'Unavailable saved model — review Tools' }}</option>{% endif %}
+                            {% if selected_model not in selectable_model_labels %}<option value="{{ selected_model }}" selected disabled>Unavailable saved model — select another</option>{% endif %}
                             {% for model_id, model_name in selectable_model_labels.items() %}
                             <option value="{{ model_id }}"
                                     {% if model_id == selected_model %}selected{% endif %}>
@@ -957,7 +957,7 @@
             </div>
             <div class="help-topic">
                 <h3>AI Models &amp; Fallback</h3>
-                <p>Review your model and backup plan in Tools → Models &amp; Fallback. Off uses one model, Custom lets you choose a primary and ordered backups, and Automatic uses eligible non-Gemini models in priority order. Provider availability and quotas still apply.</p>
+                <p>Choose your primary model directly in the composer. Use Tools → Models &amp; Fallback to manage backups. Off uses one model, Custom follows your eligible saved backups, and Automatic adds eligible Groq and OpenRouter backups after your primary. Provider availability and quotas still apply.</p>
             </div>
             <div class="help-topic">
                 <h3>Messages &amp; Productivity</h3>
