@@ -37,7 +37,7 @@ harness({openrouter:true,mixed:true,apiKeys:true,run:async({scenario,login,send,
         await post(page,'/__test__/mixed',{clear_calls:true});
         await send(page,message);
         const trace=(await post(page,'/__test__/mixed',{})).data.calls;
-        assert.deepEqual(trace.filter(call=>!call.prompt.startsWith('Give a short 3 to 7 word title for this chat: ')).map(call=>call.model),[id]);
+        assert.deepEqual(trace.filter(call=>!call.prompt.startsWith('Return only one concise, plain-text title of 2 to 7 words')).map(call=>call.model),[id]);
         assert.equal((await page.locator('.ai-model-label').last().textContent()).trim(),label);
         assert.equal(await tools(page).isHidden(),true);
     }
