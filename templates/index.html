@@ -269,6 +269,8 @@
         </div>
         <details id="fallback-settings" class="fallback-settings">
             <summary>Models &amp; Fallback</summary>
+            <div class="fallback-panel-layout">
+            <div id="fallback-scroll">
             <h3 class="tools-section-title">Models &amp; Fallback</h3>
             <div class="tools-routing-options">
             <fieldset class="fallback-mode-segments">
@@ -320,17 +322,18 @@
                     </div>
                 {% endfor %}
                     <button type="button" id="fallback-add-backup">+ Add backup</button>
-                    <p id="fallback-reorder-help" class="tools-hint">Drag a handle to reorder. Touch: hold, then drag. Keyboard: Alt + ↑/↓. Close Tools to save changes.</p>
+                    <p id="fallback-reorder-help" class="tools-hint">Drag to reorder. Touch: hold, then drag. Keyboard: Alt + ↑/↓.</p>
                     <p id="fallback-reorder-status" role="status" aria-live="polite" class="tools-hint"></p>
                 </div>
             </div>
             <p id="fallback-preview-count" class="tools-hint"></p>
             <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
             <details id="fallback-provider-details" class="fallback-advanced">
-                <summary>Advanced &amp; provider information</summary>
-                <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
-                <p id="fallback-provider-summary"></p>
-                <p>Attempts are sequential. Quota-blocked recipients are skipped within the selected limit. Failed attempts may consume quota. Six attempts may take longer. Provider capacity can differ from TARVX availability.</p>
+                <summary>Advanced settings</summary>
+                <dl class="fallback-policy">
+                    <div><dt>Provider privacy</dt><dd id="fallback-provider-summary"></dd></div>
+                    <div><dt>Quota and availability</dt><dd>Quota-blocked models are skipped within your limit. Failed attempts can use quota. Provider capacity may differ from TARVX availability.</dd></div>
+                </dl>
                 <details id="quota-availability-help" hidden>
                     <summary>Why models are unavailable</summary>
                     <ul id="quota-availability-list"></ul>
@@ -341,9 +344,19 @@
                 </div>
                 <div id="model-availability-results" aria-live="polite"></div>
             </details>
-            <div class="tools-footer">
+            </div>
+            <div class="fallback-footer">
                 <p id="fallback-status" role="status" aria-live="polite"></p>
-                <span id="fallback-save">Model settings</span>
+                <span id="fallback-save">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                        <path class="fallback-icon-saved" d="m5 12 4 4L19 6"/>
+                        <path class="fallback-icon-saving" d="M21 12a9 9 0 1 1-9-9"/>
+                        <path class="fallback-icon-pending" d="M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+                        <path class="fallback-icon-error" d="M12 8v5m0 3h.01m9-4a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+                    </svg>
+                    <span id="fallback-save-label">Model settings</span>
+                </span>
+            </div>
             </div>
         </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
@@ -880,7 +893,6 @@
                     <summary>
                         <span id="route-summary">Model recipients</span>
                         <span class="route-details-label">Details <span aria-hidden="true">⌄</span></span>
-                        <span id="route-disclosure" hidden></span>
                     </summary>
                     <ol id="composer-route-order" aria-label="Model attempt order"></ol>
                     <p id="provider-note" class="model-feedback"></p>

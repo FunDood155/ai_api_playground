@@ -2838,7 +2838,6 @@ html[data-theme="tarvx"] .chat-main #prompt-form .composer-control-row { --compo
 .route-details[open] .route-details-label > span { transform:rotate(180deg); }
 .route-details > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
 .chat-main #prompt-form .route-details #provider-note { margin:6px 0 0; overflow-wrap:anywhere; }
-#route-disclosure { flex:0 0 100%; overflow-wrap:anywhere; }
 #composer-route-order { margin:6px 0 0; padding-inline-start:1.5em; overflow-wrap:anywhere; }
 #composer-route-order:empty, #provider-note:empty { display:none; }
 @media(pointer:coarse) { .route-details > summary { min-height:44px; } }

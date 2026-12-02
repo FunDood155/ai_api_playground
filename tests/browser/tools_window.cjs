@@ -62,8 +62,8 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal(await page.locator('#fallback-order-preview li').count(),3);
         await page.locator('#tools-close').click();
         assert.equal(await page.locator('#route-summary').innerText(),'3 model recipients');
-        assert.match(await page.locator('#route-disclosure').innerText(),/Gemini, Groq, OpenRouter may receive prompts and chat context/);
-        assert.doesNotMatch(await page.locator('#route-details > summary').innerText(),/NVIDIA logging|Cross-provider/);
+        assert.equal(await page.locator('#provider-note').isVisible(),false);
+        assert.match(await page.locator('#route-details > summary').innerText(),/^3 model recipients\s+Details\s*⌄$/);
         await page.locator('#route-details > summary').click();
         const details = await page.locator('#provider-note').innerText();
         assert.match(details,/Cross-provider.*OpenRouter.*NVIDIA logging/);
@@ -124,7 +124,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         await page.locator('#tools-toggle').click();
         const before = await saved(page), posts = writes(page);
         await mode(page,'Custom');
-        assert.equal(await page.locator('#fallback-save').innerText(),'Saves when Tools closes');
+        assert.equal(await page.locator('#fallback-save').innerText(),'Auto-saves on close');
         assert.equal(await page.locator('button#fallback-save').count(),0);
         await page.getByRole('tab',{name:sections.export}).click();
         assert.deepEqual(await saved(page),before);
@@ -137,13 +137,21 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal(updated.mode,'custom');
         assert.equal(updated.revision,before.revision+1);
         assert.equal(posts.length,1);
-        assert.equal(await page.locator('#fallback-saved-notice').innerText(),'Model settings saved.');
+        const notice=page.locator('#fallback-saved-notice');
+        assert.equal(await notice.innerText(),'Model settings saved.');
+        const geometry=await notice.evaluate(node=>{
+            const box=node.getBoundingClientRect();
+            return {top:box.top,right:innerWidth-box.right};
+        });
+        assert.deepEqual(geometry,{top:16,right:20});
+        if(method==='X') await page.waitForFunction(()=>!document.getElementById('fallback-saved-notice').textContent);
         await page.reload();
         await page.locator('#tools-toggle').click();
         await dismiss();
         await modal(page).waitFor({state:'hidden'});
         assert.equal(posts.length,1);
         assert.equal((await saved(page)).revision,updated.revision);
+        assert.equal(await notice.textContent(),'');
     });
 
     for(const method of ['X','Escape','backdrop'])await scenario(method+' saves cross-provider changes directly from the displayed plan',async page=>{
@@ -154,7 +162,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         const dismiss = method==='X' ? () => closeButton(page).click() :
             method==='Escape' ? () => page.keyboard.press('Escape') : () => page.mouse.click(2,2);
         assert.match(await page.locator('#fallback-status').textContent(),/Listed providers may receive prompts and chat context/);
-        assert.equal(await page.locator('#fallback-save').textContent(),'Saves when Tools closes');
+        assert.equal(await page.locator('#fallback-save-label').textContent(),'Auto-saves on close');
         assert.equal(await page.locator('#fallback-provider-details').evaluate(node=>node.open),false);
         assert.equal(await page.locator('#fallback-provider-summary').isVisible(),false);
         assert.equal(await modal(page).getByRole('button',{name:/approve recipients/i}).count(),0);
@@ -207,6 +215,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         await started;
         try {
             assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saving');
+            assert.equal(await page.locator('#fallback-saved-notice').textContent(),'');
             assert.equal(await page.locator('#tarvx-confirm[open], #tools-close-review[open]').count(),0);
             await page.keyboard.press('Escape');
             await page.mouse.click(2,2);
@@ -393,6 +402,27 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
             assert.equal(await tab.locator('svg').getAttribute('aria-hidden'),'true');
             assert.equal(await tab.locator('svg').getAttribute('focusable'),'false');
         }
+        await page.getByRole('tab',{name:sections.models,exact:true}).click();
+        const footer=page.locator('.fallback-footer');
+        const scroll=page.locator('#fallback-scroll');
+        const advanced=page.locator('#fallback-provider-details');
+        assert.equal(await advanced.locator(':scope > summary').textContent(),'Advanced settings');
+        assert.equal(await advanced.evaluate(node=>node.open),false);
+        const footerBefore=await footer.boundingBox();
+        assert(Math.abs(footerBefore.y+footerBefore.height-initial.y-initial.height)<=2);
+        const stateBox=await page.locator('#fallback-save').boundingBox();
+        assert(footerBefore.x+footerBefore.width-(stateBox.x+stateBox.width)<=18);
+        await mode(page,'Automatic');
+        await page.getByRole('radio',{name:'6 total',exact:true}).check();
+        await advanced.locator(':scope > summary').click();
+        const footerWhenDirty=await footer.boundingBox();
+        await advanced.getByRole('button',{name:'Reload saved settings'}).scrollIntoViewIfNeeded();
+        assert.equal(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+        assert.equal(await scroll.evaluate(node=>node.scrollTop>0),true);
+        const footerAfter=await footer.boundingBox(), scrollBox=await scroll.boundingBox();
+        assert.deepEqual(footerAfter,footerWhenDirty);
+        assert(scrollBox.y+scrollBox.height<=footerAfter.y);
+        assert.equal(await footer.locator('.fallback-icon-pending').isVisible(),true);
         if(process.env.TOOLS_SCREENSHOT_DIR) {
             const shot=async (tab,label)=>{
                 await page.getByRole('tab',{name:tab,exact:true}).click();
@@ -407,6 +437,6 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
             if(width===390)await shot(sections.repeat,'Auto-Repeat');
         }
         await page.locator('#tools-close').click();
-        assert.equal(await modal(page).isHidden(),true);
+        await modal(page).waitFor({state:'hidden'});
     },{viewport:{width,height:840},hasTouch:width<=390,reducedMotion:'reduce'});
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

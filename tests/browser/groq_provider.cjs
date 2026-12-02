@@ -90,7 +90,15 @@ async function main(options={}) {
     await scenario('three Gemini models/default intact, three Groq choices, skipped 12A absent',async page=>{
       await login(page);assert.equal(await page.locator('#model-selector').inputValue(),GEMINI);
       assert.deepEqual(new Set(await page.locator('#model-selector option').evaluateAll(ns=>ns.map(n=>n.value))),new Set([GEMINI,'gemini-3.8-flash','gemini-3.5-flash-lite',...groqModels,...(isOpenRouter?orModels:[])]));
-      await choose(page);await page.locator('#route-details > summary').click();if(isOpenRouter)assert.match(await page.locator('#provider-note').textContent(),/NVIDIA logging/);assert.equal(await page.locator('#provider-note').isVisible(),true);assert.equal(await page.locator('#composer-route-order li').count(),1);
+      const summary=page.locator('#route-details > summary');
+      assert.match(await summary.innerText(),/^1 model recipient\s+Details\s*⌄$/);
+      await choose(page);
+      assert.match(await summary.innerText(),/^1 model recipient\s+Details\s*⌄$/);
+      assert.equal(await page.locator('#provider-note').isVisible(),false);
+      await summary.click();
+      if(isOpenRouter)assert.match(await page.locator('#provider-note').textContent(),/NVIDIA logging/);
+      assert.equal(await page.locator('#provider-note').isVisible(),true);
+      assert.equal(await page.locator('#composer-route-order li').count(),1);
       await page.evaluate(()=>revealOpenFallbackPanel());assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saved');
       assert(!(await page.locator('#fallback-order-preview').textContent()).includes(' → '));
     });
@@ -123,7 +131,7 @@ async function main(options={}) {
     });
     for(const model of models)await scenario('switching providers preserves Custom backups and discloses the current route '+model,async page=>{
       await login(page,true);await page.locator('#prompt-input').fill('Unsent draft');await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Custom',exact:true}).check();await page.locator('#fallback-add-backup').click();await page.locator('#fallback-first').selectOption('gemini-3.8-flash');await page.locator('#fallback-add-backup').click();await page.locator('#fallback-second').selectOption('gemini-3.5-flash-lite');await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
-      await choose(page,model);await page.reload();await page.waitForFunction(()=>!modelSaving);assert.match(await page.locator('#route-disclosure').innerText(),/Gemini/);await page.evaluate(()=>revealOpenFallbackPanel());assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saved');
+      await choose(page,model);await page.reload();await page.waitForFunction(()=>!modelSaving);await page.locator('#route-details > summary').click();assert.match(await page.locator('#composer-route-order').innerText(),/Gemini/);await page.evaluate(()=>revealOpenFallbackPanel());assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saved');
       await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
       await choose(page,GEMINI);assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent draft');
     });

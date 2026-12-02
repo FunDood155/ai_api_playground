@@ -1915,7 +1915,6 @@ if (
     const modelDescription = document.getElementById("model-description");
     const routeDetails = document.getElementById("route-details");
     const routeSummary = document.getElementById("route-summary");
-    const routeDisclosure = document.getElementById("route-disclosure");
     const composerOrder = document.getElementById("composer-route-order");
     routeDetails.addEventListener("toggle", () => scheduleComposerAlignment());
     const modelInfoToggle = document.getElementById("model-info-toggle");
@@ -1937,12 +1936,14 @@ if (
     let savedLimit = routingState?.max_attempts || 3;
     fallbackLimit.value = String(savedLimit);
     const fallbackPanel = document.getElementById("fallback-settings");
+    const fallbackScroll = document.getElementById("fallback-scroll");
     const fallbackModeSelect = document.getElementById("fallback-mode");
     const fallbackFirst = document.getElementById("fallback-first");
     const fallbackSecond = document.getElementById("fallback-second");
     const fallbackCustomList = document.getElementById("custom-fallback-list");
     const fallbackStatus = document.getElementById("fallback-status");
     const fallbackSaveState = document.getElementById("fallback-save");
+    const fallbackSaveLabel = document.getElementById("fallback-save-label");
     const fallbackSavedNotice = document.getElementById("fallback-saved-notice");
     const fallbackOrderPreview = document.getElementById("fallback-order-preview");
     const modelAvailabilityButton = document.getElementById("model-availability-check");
@@ -2076,28 +2077,20 @@ if (
     function providerControls() {
         const order = effectiveOrder();
         const invalid = !order.length || order.some(id => !automaticBackupOrder.includes(id)) || new Set(order).size !== order.length;
-        const providers = [...new Set(order.map(providerName))];
-        const crossProvider = providers.length > 1;
+        const crossProvider = new Set(order.map(providerName)).size > 1;
         const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
         const showSavedPlan = !routingStale && !fallbackDirty && !invalid;
         routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" :
             invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
-        routeDisclosure.hidden = !showSavedPlan;
-        routeDisclosure.textContent = showSavedPlan ? providers.join(", ") + " may receive prompts and chat context." : "";
         composerOrder.replaceChildren(...(showSavedPlan ? order : []).map(id => {
             const item = document.createElement("li");
             item.textContent = modelName(id) + " (" + sourceName(id) + ")";
             return item;
         }));
-        const risk = document.getElementById("fallback-risk");
-        document.getElementById("fallback-risk-summary").textContent = crossProvider
-            ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
-            : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
-        risk.hidden = !invalid && !crossProvider && !upstream;
-        const policy = (crossProvider ? "Cross-provider sharing: " : "") +
-            "The prompt and owned chat context may be sent to the listed models in order. Selected key quotas and provider policies apply." +
-            (upstream ? " OpenRouter upstream data-use policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
-        document.getElementById("provider-note").textContent = showSavedPlan ? policy : "";
+        const policy = (crossProvider ? "Cross-provider sharing. " : "") +
+            "Prompts and chat context may go to the listed models in order." +
+            (upstream ? " OpenRouter upstream policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
+        document.getElementById("provider-note").textContent = showSavedPlan ? policy + " Provider policies and key quotas apply." : "";
         document.getElementById("fallback-provider-summary").textContent = policy;
         const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
         [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackLimits, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
@@ -2113,9 +2106,9 @@ if (
     }
     function renderFallbackSave(busy, invalid) {
         const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : "saved";
-        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", dirty:"Saves when Tools closes", saved:"Model settings saved"};
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", dirty:"Auto-saves on close", saved:"Model settings saved"};
         fallbackSaveState.dataset.state = state;
-        fallbackSaveState.textContent = labels[state];
+        fallbackSaveLabel.textContent = labels[state];
         fallbackSaveState.setAttribute("aria-busy", String(state === "saving"));
     }
     function showModelDescription() {
@@ -2195,7 +2188,7 @@ if (
         window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
         if (editorHasChanges() || pendingFallbackSave) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
         setFallbackControls();
-        fallbackStatus.textContent = fallbackSaving ? "Checking model settings…" : routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
+        fallbackStatus.textContent = fallbackSaving ? "" : routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
             : error || (fallbackDirty ? "Listed providers may receive prompts and chat context." : "");
         if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError;
         providerControls();
@@ -2380,9 +2373,6 @@ if (
                 if (!editorHasChanges()) return "saved";
             }
 
-            fallbackSaveState.dataset.state = "saving";
-            fallbackSaveState.textContent = "Saving…";
-            fallbackStatus.textContent = "Saving global model settings…";
             pendingFallbackSave = payload;
             const response = await fetch("/models/settings", {
                 method:"POST", cache:"no-store", redirect:"error", signal:AbortSignal.timeout(12000),
@@ -2533,9 +2523,9 @@ if (
     function dragScroll(drag) {
         if (backupDrag !== drag || !drag.active) return;
         if (document.hidden || backupMutationLocked() || backupSnapshot() !== drag.snapshot) { cancelBackupDrag(); return; }
-        const panel = fallbackPanel, bounds = panel.getBoundingClientRect();
+        const bounds = fallbackScroll.getBoundingClientRect();
         const amount = drag.y < bounds.top + 28 ? -8 : drag.y > bounds.bottom - 28 ? 8 : 0;
-        if (amount) { panel.scrollTop += amount; dragTarget(drag); }
+        if (amount) { fallbackScroll.scrollTop += amount; dragTarget(drag); }
         drag.frame = requestAnimationFrame(() => dragScroll(drag));
     }
     dragHandles.forEach(handle => {
@@ -2572,7 +2562,7 @@ if (
             drag.x = event.clientX; drag.y = event.clientY; drag.lastY = event.clientY;
             const moved = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 8;
             if (drag.touch && moved && !drag.armed) { drag.scrolling = true; clearTimeout(drag.armTimer); }
-            if (drag.scrolling) { fallbackPanel.scrollTop -= delta; event.preventDefault(); return; }
+            if (drag.scrolling) { fallbackScroll.scrollTop -= delta; event.preventDefault(); return; }
             if (!drag.armed || !moved) return;
             event.preventDefault();
             if (!drag.active) { drag.active = true; handle.closest("[data-backup-row]").classList.add("is-dragging"); dragScroll(drag); }
@@ -2581,7 +2571,7 @@ if (
         handle.addEventListener("pointerup", event => {
             const drag = backupDrag;
             if (!drag || drag.id !== event.pointerId) return;
-            const bounds = fallbackPanel.getBoundingClientRect();
+            const bounds = fallbackScroll.getBoundingClientRect();
             const commit = drag.active && !document.hidden && !backupMutationLocked() && drag.snapshot === backupSnapshot() &&
                 event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
             if (commit) { drag.y = event.clientY; dragTarget(drag); }

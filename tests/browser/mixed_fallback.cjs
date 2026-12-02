@@ -63,15 +63,15 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#prompt-input').inputValue(),'Keep through save failure');
     assert.equal(await page.locator('#send-button').isDisabled(),true);
   });
-  await scenario('Changed route sends directly with compact disclosure and ordered details',async page=>{
+  await scenario('Changed route sends directly with a compact recipient count and ordered details',async page=>{
     await open(page);await configure(page,[],3,'auto');await choose(page,Q);
     const expected=await page.evaluate(()=>effectiveOrder().map(id=>modelName(id)+' ('+sourceName(id)+')'));
     const summary=page.locator('#route-details > summary');
-    assert.match(await summary.innerText(),/3 model recipients.*may receive prompts and chat context/s);
+    assert.match(await summary.innerText(),/^3 model recipients\s+Details\s*⌄$/);
     assert.doesNotMatch(await summary.innerText(),/NVIDIA logging|Cross-provider/);
     await summary.click();
     assert.deepEqual(await page.locator('#composer-route-order li').allTextContents(),expected);
-    assert.match(await page.locator('#provider-note').innerText(),/owned chat context.*NVIDIA logging/s);
+    assert.match(await page.locator('#provider-note').innerText(),/chat context.*NVIDIA logging/s);
     assert(await page.locator('#provider-note').evaluate(node=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(await page.getByRole('button',{name:/approve recipients/i}).count(),0);
     await summary.click();
@@ -165,7 +165,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const summary=page.locator('#route-details > summary');
     assert.doesNotMatch(await summary.innerText(),/Cross-provider|NVIDIA logging/);
     await summary.click();
-    assert.match(await page.locator('#provider-note').innerText(),/quota.*OpenRouter/s);
+    assert.match(await page.locator('#provider-note').innerText(),/OpenRouter.*key quotas/s);
     await control(page,{failures:Object.fromEntries(order.slice(0,-1).map(id=>[id,429]))});await send(page,'One six-model prompt');
     assert.deepEqual((await control(page)).calls.map(c=>c.model),order);
     assert.equal(await page.locator('.message.user-message').count(),2);assert.equal(await page.locator('.message.ai-message').count(),2);
@@ -295,7 +295,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const initial=[Q,O,'gemini-3.8-flash'];let posts=0;
     page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/models/settings')posts++;});
     assert.equal(await page.locator('[data-backup-up],[data-backup-down]').count(),0);
-    assert.equal(await page.locator('#fallback-save').innerText(),'Model settings saved');
+    assert.equal(await page.locator('#fallback-save-label').innerText(),'Model settings saved');
     await pointerMoveBackup(page,0,2,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,'gemini-3.8-flash',Q]);
     assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');assert.equal(posts,0);
     await pointerMoveBackup(page,2,0,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);assert.equal(posts,0);
@@ -308,7 +308,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);
     await tools(page);await page.locator('[data-backup-handle="2"]').focus();await page.keyboard.press('Alt+ArrowUp');
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);assert.equal(posts,0);
-    await save(page);assert.equal(posts,1);assert.equal(await page.locator('#fallback-save').innerText(),'Model settings saved');
+    await save(page);assert.equal(posts,1);assert.equal(await page.locator('#fallback-save-label').innerText(),'Model settings saved');
     await page.reload();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);
   },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
   await scenario('cancelled and stale drag never mutates values; failed save is never Saved globally',async page=>{
@@ -319,7 +319,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await handle.focus();await page.keyboard.press('Alt+ArrowDown');assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');
     await page.route(base+'/models/settings',route=>route.request().method()==='POST'?route.fulfill({status:503,json:{error:'Synthetic unconfirmed save'}}):route.continue());
     await page.locator('#tools-close').click();
-    await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save').innerText(),'Model settings saved');assert(await page.locator('#send-button').isDisabled());
+    await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save-label').innerText(),'Model settings saved');assert(await page.locator('#send-button').isDisabled());
   });
   await scenario('reorder and removal preserve an unavailable saved selection instead of silently dropping it',async page=>{
     await open(page);await configure(page,[G,Q,O]);await tools(page);
@@ -357,10 +357,15 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const rejected=await page.evaluate(async()=>{const r=await fetch('/conversation/1/model',{method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken},body:new URLSearchParams({model_id:'gemini-3.8-flash'})});return r.status;});assert.equal(rejected,409);
   });
   await scenario('policy warning is accurate for single-provider and upstream-only plans',async page=>{
-    await open(page);await configure(page,[G],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
-    await configure(page,[O],3,'off');await tools(page);await page.locator('#fallback-provider-details > summary').click();assert.equal(await page.locator('#fallback-risk-summary').innerText(),'OpenRouter upstream policies');assert(!(await page.locator('#fallback-risk-summary').innerText()).includes('Cross-provider'));
-    assert.equal(await page.locator('#fallback-policy-open').count(),0);assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
-    await configure(page,[Q,'groq:openai/gpt-oss-120b']);await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
+    await open(page);
+    for(const [order,mode,upstream] of [[[G],'off',false],[[O],'off',true],[[Q,'groq:openai/gpt-oss-120b'],'custom',false]]){
+      await configure(page,order,3,mode);await tools(page);
+      const advanced=page.locator('#fallback-provider-details');
+      if(await advanced.evaluate(node=>!node.open))await advanced.locator(':scope > summary').click();
+      const policy=await page.locator('#fallback-provider-summary').innerText();
+      assert.doesNotMatch(policy,/Cross-provider/);
+      assert.equal(policy.includes('NVIDIA logging'),upstream);
+    }
   });
   for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,768,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
     await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
@@ -380,7 +385,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#fallback-primary').isVisible(),true);
     await page.locator('#fallback-provider-details > summary').click();
     const policy=await page.locator('#fallback-provider-details').innerText();
-    for(const text of ['owned chat context','quota','NVIDIA logging','Avoid confidential','Provider capacity'])assert(policy.includes(text),text);
+    for(const text of ['chat context','quota','NVIDIA logging','Avoid confidential','Provider capacity'])assert(policy.includes(text),text);
     assert.match(policy,/Cross-provider sharing/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const box=await page.locator('#tools-window').boundingBox();
