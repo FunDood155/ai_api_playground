@@ -271,7 +271,9 @@ async function main() {
     });
     await scenario('Stop remains available outside Tools and waits honestly for in-flight completion',async page=>{
       await login(page);await config(page,{count:4});let held;const posts=await mockPosts(page,async route=>{held=route;});
-      await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxChat.state().busy);await page.locator('#tools-close').click();
+      const request=page.waitForRequest(r=>r.method()==='POST'&&r.url()===base+'/');
+      await page.locator('#auto-repeat-start').click();await request;await page.mouse.click(2,2);
+      await page.locator('#tools-window').waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
       await page.locator('#tools-stop-outside').click();await statusIs(page,'Stopping');assert.equal(posts.length,1);
       await saved(held);await statusIs(page,'Stopped');assert.match(await page.locator('#auto-repeat-status').textContent(),/1\/4/);assert.equal(posts.length,1);
     });
@@ -334,7 +336,9 @@ async function main() {
     await scenario('missing migration disables Tools with setup message while composer works',async page=>{
       await page.route('**/conversation/1/tools',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Tools migration unavailable'})}));
       await login(page);await page.locator('#tools-toggle').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.includes('manual Tools migration'));
-      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),false);await page.locator('#tools-close').click();await page.locator('#prompt-input').fill('Normal draft');assert.equal(await page.locator('#send-button').isDisabled(),false);
+      await page.waitForFunction(()=>!document.querySelector('#quick-prompt-add').disabled);
+      await page.locator('#tools-close').click();await page.locator('#prompt-input').fill('Normal draft');
+      await page.waitForFunction(()=>!document.querySelector('#send-button').disabled);
     });
     await scenario('external sends preserve exact draft and prompt-assistance Undo chain',async page=>{
       await login(page);await config(page,{count:1,quick:[{label:'Next',prompt:'Next'}]});await page.locator('#tools-close').click();
@@ -351,7 +355,7 @@ async function main() {
     await scenario('unsaved config and model/fallback guards prevent Start',async page=>{
       await login(page);await config(page);await page.locator('#auto-repeat-count').fill('16');assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
       await page.locator('#auto-repeat-save').click();assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
-      await page.locator('#auto-repeat-count').fill('2');await page.locator('#auto-repeat-save').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await page.locator('#auto-repeat-count').fill('3');await page.locator('#auto-repeat-save').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
       await page.evaluate(()=>window.tarvxConversationSendGuard.update('1',true));await page.waitForFunction(()=>document.querySelector('#auto-repeat-start').disabled);
       await page.evaluate(()=>window.tarvxConversationSendGuard.update('1',false));await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
       await page.evaluate(()=>{fallbackDirty=true;document.dispatchEvent(new Event('tarvx-chat-updated'));});await page.waitForFunction(()=>document.querySelector('#auto-repeat-start').disabled);

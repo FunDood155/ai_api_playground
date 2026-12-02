@@ -2114,7 +2114,7 @@ if (
     function renderFallbackSave(busy, invalid) {
         const review = fallbackReviewOutstanding();
         const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : review ? "review" : "saved";
-        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Review & save settings", dirty:"Save global settings", saved:"Saved globally"};
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Review & save settings", dirty:"Save settings", saved:"Model settings saved"};
         fallbackSaveButton.dataset.state = state;
         fallbackSaveButton.textContent = labels[state];
         fallbackSaveButton.disabled = !["dirty", "review"].includes(state);
@@ -2131,8 +2131,8 @@ if (
         fallbackCustomList.hidden = mode !== "custom";
         document.getElementById("fallback-limit-control").hidden = mode === "off";
         document.getElementById("fallback-mode-help").textContent = mode === "auto"
-            ? "Your selected primary is first. Eligible Groq and OpenRouter models are added in priority order."
-            : mode === "custom" ? "Your primary is first. Unavailable backups and the primary are skipped in your saved backup list." : "One selected primary. No backup attempts.";
+            ? "Adds eligible Groq and OpenRouter backups in priority order."
+            : mode === "custom" ? "Uses your backup order. Unavailable or duplicate models are skipped." : "Only the primary model receives the prompt.";
         fallbackSelectors.forEach((select, index) => {
             select.closest("[data-backup-row]").hidden = index >= backupCount;
             [...select.options].forEach(option => {
@@ -2155,11 +2155,19 @@ if (
             (order.length === 1 ? "" : "s") + (quotaBlocked ? " · " + quotaBlocked + " quota-blocked" : "");
         fallbackOrderPreview.replaceChildren(...order.map((id, index) => {
             const row = document.createElement("li");
-            const position = document.createElement("span"); position.className = "fallback-position"; position.textContent = index ? "Backup " + index : "Primary";
-            const name = document.createElement("strong"); name.textContent = modelName(id);
-            const source = document.createElement("small");
-            source.textContent = quotaAvailability[id] ? quotaNotice(quotaAvailability[id]) : sourceName(id);
-            row.append(position, name, source); return row;
+            const name = document.createElement("strong");
+            name.textContent = modelName(id);
+            const details = document.createElement("small");
+            const position = index ? "Backup " + index : "Primary";
+            details.textContent = position + " · " + sourceName(id);
+            row.append(name, details);
+            if (quotaAvailability[id]) {
+                const quota = document.createElement("small");
+                quota.className = "fallback-recipient-quota";
+                quota.textContent = quotaNotice(quotaAvailability[id]);
+                row.append(quota);
+            }
+            return row;
         }));
     }
     function warnBeforeLosingModelEdits(event) { event.preventDefault(); event.returnValue = true; }

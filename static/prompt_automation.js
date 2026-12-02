@@ -23,9 +23,24 @@
     const stores = {global:null, local:boundId ? null : emptySettings()};
     let autoScope = 'global', pendingWrite, loadSerial = 0;
     let saving = false, dirty = false, staged = false, departed = false, binding = false;
-    let editing = null, run = null, queued = false;
+    let editing = null, editorOriginal, run = null, queued = false;
     const clone = value => JSON.parse(JSON.stringify(value));
     const config = () => stores[autoScope]?.auto_repeat;
+    const autoDraft = () => ({prompt:prompt.value.trim(),count:Number(count.value),retry_once:retry.checked});
+    const quickDraft = () => [scopeSelect.value, $('tools-label').value, $('tools-message').value];
+    function autoDraftError(draft) {
+        if (!Number.isInteger(draft.count) || draft.count < 1 || draft.count > 15 || prompt.value.length > 32000)
+            return 'Choose 1–15 repetitions and a message up to 32,000 characters.';
+        if (autoScope === 'local' && !draft.prompt)
+            return 'Enter a Repeat prompt for This Chat, or use Remove override to return to Global.';
+        return '';
+    }
+    function markUnsaved(section, unsaved) {
+        const tab = $('tools-tab-' + section);
+        hidden(tab.querySelector('.tools-dirty-mark'), !unsaved);
+        if (unsaved) tab.setAttribute('aria-describedby', 'tools-unsaved-description');
+        else tab.removeAttribute('aria-describedby');
+    }
     const canAdd = scope => Boolean(stores[scope] && stores[scope].quick_prompts.length < 5);
     const defaultScope = () => (stores.local?.auto_repeat.prompt || !stores.global) ? 'local' : 'global';
     const activeChat = () => Boolean(boundId && boundId === busy().conversationId);
@@ -148,7 +163,7 @@
         } finally {
             closing = false;
             if (toolsWindow.open && !otherDialog()) {
-                const focus = invoker?.isConnected && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
+                const focus = panel.contains(invoker) && invoker.tabIndex >= 0 && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
                 focus.focus({preventScroll:true});
             }
             schedule();
@@ -209,6 +224,9 @@
     }
     function sync() {
         queued = false;if (departed || window.tarvxTourActive) return;
+        markUnsaved('fallback-settings', models.state().dirty);
+        markUnsaved('tools-auto-section', dirty);
+        markUnsaved('tools-quick-section', editor.open && quickDraft().some((value, i) => value !== editorOriginal[i]));
         const state = busy(), active = Boolean(run);
         const guarded = departed || state.blocked || state.busy || saving || binding || active || !activeChat();
         for (const [scope, list] of Object.entries(quickLists)) {
@@ -218,11 +236,21 @@
         disabled(add,saving || binding || active || !Object.keys(stores).some(canAdd));
         const locked = saving || binding || active;
         const saved = config(), source = $('auto-repeat-source');
-        const sourceText = !saved ? scopeNames[autoScope] + ' settings are unavailable.' :
-            autoScope === 'global' ? (saved.prompt ? 'Start uses the saved Global settings in this chat.' : 'No Global repeat prompt saved.') :
-            saved.prompt ? 'Start uses the saved This Chat settings.' : 'No This Chat override. Global is the default.';
+        const sourceText = !saved ? scopeNames[autoScope] + ' settings unavailable.' :
+            autoScope === 'local' && !boundId ? 'This Chat settings are staged until the first reply is saved.' :
+            autoScope === 'global' ? (saved.prompt ? 'Using Global settings.' : 'No Global repeat prompt saved.') :
+            saved.prompt ? 'Using this chat’s override.' : 'No override. This chat uses Global settings.';
         if (source.textContent !== sourceText) source.textContent = sourceText;
-        [prompt,count,saveAuto].forEach(n => { disabled(n,locked || !saved); });
+        [prompt,count].forEach(n => { disabled(n,locked || !saved); });
+        disabled(saveAuto, locked || !saved || !dirty);
+        const localStaged = autoScope === 'local' && !boundId;
+        const autoSaveState = saveAuto.getAttribute('aria-busy') === 'true' ? 'saving' :
+            !saved ? 'unavailable' : dirty ? (autoDraftError(autoDraft()) ? 'invalid' : 'dirty') :
+            localStaged ? 'staged' : 'saved';
+        saveAuto.dataset.state = autoSaveState;
+        const autoSaveLabel = autoSaveState === 'saved' ? 'Settings saved' : autoSaveState === 'saving' ? 'Saving…' :
+            autoSaveState === 'staged' && staged ? 'Settings staged' : 'Save settings';
+        if (saveAuto.textContent !== autoSaveLabel) saveAuto.textContent = autoSaveLabel;
         disabled(retry,locked || !config() || !models.retryEligible());
         for (const control of autoScopes.querySelectorAll('button')) {
             disabled(control,locked || !stores[control.dataset.scope]);
@@ -355,7 +383,7 @@
             }
             renderQuick();
             say(failures.length ? failures.join(' and ') + ' settings unavailable. Check the manual Tools migration and reload.' :
-                id ? '' : 'Global settings are available. This Chat settings can be staged for the first saved conversation.');
+                stores.global ? 'Global settings apply to all chats.' : '');
             reload.hidden = failures.length === 0 && Boolean(stores.global) && Boolean(stores.local);
         } finally { if (serial === loadSerial) { saving = false;schedule(); } }
     }
@@ -397,11 +425,13 @@
         for (const option of scopeSelect.options) option.disabled = !editing && !canAdd(option.value);
         scopeSelect.value = scope;scopeSelect.disabled = Boolean(editing);
         $('tools-label').value = item.label;$('tools-message').value = item.prompt;$('tools-editor-error').textContent='';
+        editorOriginal = quickDraft();
         editor.showModal();$('tools-label').focus();schedule();
     }
     add.addEventListener('click', () => openEditor());
     $('tools-editor-cancel').addEventListener('click', () => { if (!saving) editor.close(); });
     editor.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+    editor.addEventListener('input', schedule);
     editor.addEventListener('close', schedule);
     $('tools-editor-form').addEventListener('submit', async event => {
         event.preventDefault();if (saving || run || binding) return;
@@ -417,24 +447,31 @@
         scopeSelect.disabled = Boolean(editing);
         editor.querySelectorAll('button').forEach(b => { b.disabled=false; });
     });
-    [prompt,count,retry].forEach(n => n.addEventListener('input', () => { dirty=true;disabled(start,true);schedule(); }));
+    [prompt,count,retry].forEach(n => n.addEventListener('input', () => {
+        const saved = config();
+        if (saved) dirty = prompt.value !== saved.prompt || count.value !== String(saved.count) || retry.checked !== saved.retry_once;
+        disabled(start,true);
+        schedule();
+    }));
     async function saveAutoSettings() {
-        if (run || saving || binding || !config()) return false;
-        const n=Number(count.value), value=prompt.value.trim();
-        if (!Number.isInteger(n) || n<1 || n>15 || prompt.value.length>32000) {
-            say('Choose 1–15 repetitions and a message up to 32,000 characters.');
-            return false;
-        }
-        if (autoScope === 'local' && !value) {
-            say('Enter a Repeat prompt for This Chat, or use Remove override to return to Global.');
+        if (run || saving || binding || !config() || !dirty) return false;
+        const draft = autoDraft();
+        const error = autoDraftError(draft);
+        if (error) {
+            say(error);
             return false;
         }
         const scope = autoScope, next=clone(stores[scope]);
-        next.auto_repeat={prompt:value,count:n,retry_once:retry.checked};
-        const saved = await persist(scope,next);
-        if (saved) fillAuto();
-        schedule();
-        return saved;
+        next.auto_repeat = draft;
+        saveAuto.setAttribute('aria-busy', 'true');
+        try {
+            const saved = await persist(scope,next);
+            if (saved) fillAuto();
+            return saved;
+        } finally {
+            saveAuto.setAttribute('aria-busy', 'false');
+            schedule();
+        }
     }
     saveAuto.addEventListener('click', saveAutoSettings);
     $('auto-repeat-remove-override').addEventListener('click', async () => {
@@ -567,7 +604,7 @@
     window.addEventListener('pagehide',leave);window.addEventListener('beforeunload',() => stopRun());
     window.addEventListener('pageshow',event => { if (event.persisted) location.reload(); });
     document.querySelector('form[action="/logout"]')?.addEventListener('submit',leave);
-    for (const name of ['tarvx-chat-updated','tarvx-chat-request-state','tarvx-conversation-send-state']) document.addEventListener(name,schedule);
+    for (const name of ['tarvx-chat-updated','tarvx-chat-request-state','tarvx-conversation-send-state','tarvx-provider-changed']) document.addEventListener(name,schedule);
     new MutationObserver(schedule).observe(document.body,{subtree:true,attributes:true,attributeFilter:['disabled','open','class','hidden']});
     fillAuto();renderQuick();void load();
 })();

@@ -246,9 +246,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const initial=[Q,O,'gemini-3.8-flash'];let posts=0;
     page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/models/settings')posts++;});
     assert.equal(await page.locator('[data-backup-up],[data-backup-down]').count(),0);
-    assert.equal(await page.locator('#fallback-save').innerText(),'Saved globally');assert(await page.locator('#fallback-save').isDisabled());
+    assert.equal(await page.locator('#fallback-save').innerText(),'Model settings saved');assert(await page.locator('#fallback-save').isDisabled());
     await pointerMoveBackup(page,0,2,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,'gemini-3.8-flash',Q]);
-    assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');assert.equal(await page.locator('#fallback-save').innerText(),'Save global settings');assert.equal(posts,0);
+    assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');assert.equal(await page.locator('#fallback-save').innerText(),'Save settings');assert.equal(posts,0);
     await pointerMoveBackup(page,2,0,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);assert.equal(posts,0);
     if(touch){await pointerMoveBackup(page,0,2,'touch',false);assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);}
     // A drag beginning on the native selector is not a reorder gesture.
@@ -259,7 +259,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);
     await tools(page);await page.locator('[data-backup-handle="2"]').focus();await page.keyboard.press('Alt+ArrowUp');
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);assert.equal(posts,0);
-    await save(page);assert.equal(posts,1);assert.equal(await page.locator('#fallback-save').innerText(),'Saved globally');
+    await save(page);assert.equal(posts,1);assert.equal(await page.locator('#fallback-save').innerText(),'Model settings saved');
     await page.reload();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q,'gemini-3.8-flash',O]);
   },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
   await scenario('cancelled and stale drag never mutates values; failed save is never Saved globally',async page=>{
@@ -270,7 +270,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await handle.focus();await page.keyboard.press('Alt+ArrowDown');assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');
     await page.route(base+'/models/settings',route=>route.request().method()==='POST'?route.fulfill({status:503,json:{error:'Synthetic unconfirmed save'}}):route.continue());
     await page.locator('#fallback-save').click();const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});await confirm.click();
-    await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save').innerText(),'Saved globally');assert(await page.locator('#send-button').isDisabled());
+    await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save').innerText(),'Model settings saved');assert(await page.locator('#send-button').isDisabled());
   });
   await scenario('reorder and removal preserve an unavailable saved selection instead of silently dropping it',async page=>{
     await open(page);await configure(page,[G,Q,O]);await tools(page);
