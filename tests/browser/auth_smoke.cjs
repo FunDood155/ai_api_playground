@@ -71,6 +71,15 @@ async function main() {
         const art=await page.locator('.auth-identity').boundingBox(),panel=await page.locator('.auth-panel').boundingBox();
         assert.ok(route==='login'?art.x<panel.x:panel.x<art.x);
         assert.equal(await page.locator('script[src*=theme]').count(),0);
+        assert.equal(await page.locator('html').getAttribute('data-theme'),null);
+        assert.equal(await page.locator('link[href$="/static/themes.css"]').count(),0);
+        const artUrl=await page.locator('.auth-identity').evaluate(node=>getComputedStyle(node,'::before').backgroundImage);
+        assert.match(artUrl,/tarvx-auth-geometry[.]svg/);
+        assert.equal((await page.request.get(base+'/static/tarvx-auth-geometry.svg')).ok(),true);
+        assert.equal(await page.locator('.auth-panel').evaluate(node=>getComputedStyle(node).backgroundImage),'none');
+        assert.deepEqual(await page.locator('.auth-submit').evaluate(node=>{
+          const css=getComputedStyle(node);return [css.backgroundColor,css.color];}),
+          ['rgb(222, 222, 222)','rgb(20, 20, 20)']);
         assert.equal(await page.locator('.auth-panel h1').textContent(),route==='login'?'Welcome back':'Create account');
         if(process.env.AUTH_SCREENSHOT_DIR){fs.mkdirSync(process.env.AUTH_SCREENSHOT_DIR,{recursive:true});
           await page.screenshot({path:path.join(process.env.AUTH_SCREENSHOT_DIR,route+'-desktop.png')});}
@@ -84,6 +93,7 @@ async function main() {
         assert.equal(await page.getByRole('button',{name:'Hide password'}).getAttribute('aria-pressed'),'true');
         await page.keyboard.press('Enter');assert.equal(posts,0);
         assert.equal(await page.locator('[name=password]').getAttribute('type'),'password');
+        await page.evaluate(()=>document.activeElement.blur());
         for(const width of [768,390,320]){
           await page.setViewportSize({width,height:844});
           const identity=await page.locator('.auth-identity').boundingBox();
@@ -91,8 +101,13 @@ async function main() {
           assert.ok(width<=700 ? identity.y+identity.height<=form.y+1 :
             route==='login' ? identity.x<form.x : form.x<identity.x);
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          if(width<=700)assert.equal(await page.locator('.auth-identity').evaluate(node=>getComputedStyle(node,'::before').display),'none');
           if(process.env.AUTH_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTH_SCREENSHOT_DIR,route+'-'+width+'.png')});
         }
+        await page.setViewportSize({width:320,height:340});
+        await page.locator('.auth-switch').scrollIntoViewIfNeeded();
+        const footer=await page.locator('.auth-switch').boundingBox();
+        assert(footer.y>=0&&footer.y+footer.height<=340);
         await page.locator('.auth-switch a').click();await page.waitForURL(base+'/'+(route==='login'?'register':'login'));
       });
     }
@@ -128,6 +143,25 @@ async function main() {
         assert.equal(await page.locator('[name=password]').inputValue(),'synthetic-wrong-password');
       },{reducedMotion:'reduce'});
     }
+    await scenario('Long validation notices leave fields and submit reachable on a short screen',async page=>{
+      for(const route of ['login','register']){
+        await page.goto(base+'/'+route);await fill(page,route==='register');
+        await page.route(base+'/'+route,request=>request.request().method()==='POST'
+          ? request.fulfill({status:400,contentType:'text/html',body:'<p class="auth-error">'+'Synthetic validation notice. '.repeat(30)+'</p>'})
+          : request.continue(),{times:1});
+        await page.locator('.auth-submit').click();
+        await page.getByRole('alert').waitFor();
+        assert(await page.getByRole('alert').evaluate(n=>n.textContent.length>700&&n.scrollWidth<=n.clientWidth),route+' validation notice fits');
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' short page does not overflow horizontally');
+        const username=page.getByLabel('Username',{exact:true}),submit=page.locator('.auth-submit');
+        await username.scrollIntoViewIfNeeded();
+        const field=await username.boundingBox();assert(field.y>=-1&&field.y+field.height<=341,route+' username is on screen: '+JSON.stringify(field));
+        await submit.scrollIntoViewIfNeeded();
+        const button=await submit.boundingBox();
+        assert(button.y>=-1&&button.y+button.height<=341,route+' submit is on screen: '+JSON.stringify(button));
+        await page.waitForFunction(()=>!document.querySelector('.auth-submit').disabled);
+      }
+    },{viewport:{width:320,height:340}});
     await scenario('CSRF rejection refreshes token and retains inputs',async page=>{
       await page.goto(base+'/login');await fill(page);
       await page.locator('[name=csrf_token]').evaluate(e=>{e.value='synthetic-invalid-token';});
@@ -140,6 +174,10 @@ async function main() {
       await page.getByLabel('Password',{exact:true}).fill('offline-browser-only');
       await page.locator('.auth-submit').click();await page.waitForURL(base+'/');
       assert.equal(await page.locator('.auth-card').count(),0);
+      assert.equal(await page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),'none');
+      await page.locator('form[action="/logout"]').evaluate(form=>form.requestSubmit());
+      await page.waitForURL(base+'/login');
+      assert.equal(await page.locator('html').getAttribute('data-theme'),null);
     });
     await scenario('successful registration uses normal same-origin redirect',async page=>{
       await page.goto(base+'/register');await fill(page,true);await page.locator('.auth-submit').click();

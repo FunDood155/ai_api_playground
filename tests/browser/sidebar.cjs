@@ -173,7 +173,7 @@ async function main() {
           assert.equal(styles.width,'thin');
         }
         const search=page.locator('#conversation-search');
-        assert.ok((await search.boundingBox()).height>=40&&(await search.boundingBox()).height<=44,'search matches navigation row height');
+        assert.equal((await search.boundingBox()).height,36,'search matches compact desktop navigation');
         assert.ok(parseFloat(await search.evaluate(e=>getComputedStyle(e).paddingLeft))>=30);
         assert.equal(await page.locator('.sidebar-search-icon').getAttribute('stroke'),'currentColor');
         await search.focus();assert.notEqual(await search.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
@@ -332,17 +332,21 @@ async function main() {
         await page.waitForFunction(()=>Math.abs(document.getElementById('conversation-sidebar').getBoundingClientRect().left)<1);
         const search=page.locator('#conversation-search');await page.mouse.move(width-1,800);
         const idle=await search.evaluate(n=>{
-          const s=getComputedStyle(n), ctx=document.createElement('canvas').getContext('2d');
-          const normalize=value=>{ctx.fillStyle=value.trim();return ctx.fillStyle;};
-          return {bg:s.backgroundColor,box:n.getBoundingClientRect().toJSON(),
-            raised:normalize(s.backgroundColor)===normalize(s.getPropertyValue('--panel-raised')),
-            boundary:normalize(s.borderTopColor)===normalize(s.getPropertyValue('--control-border')||s.getPropertyValue('--border'))};
+          const s=getComputedStyle(n);
+          const controls=[document.querySelector('.new-chat'),document.querySelector('.archive-navigation'),n]
+            .map(item=>item.getBoundingClientRect().toJSON());
+          return {bg:s.backgroundColor,border:s.borderTopColor,controls};
         });
-        assert(idle.raised&&idle.boundary);
+        const [first,second,box]=idle.controls;
+        assert.equal(idle.bg,'rgba(0, 0, 0, 0)');
+        assert.equal(idle.border,'rgba(0, 0, 0, 0)');
+        assert(idle.controls.every(item=>item.height===(width<700?44:36)&&item.width===first.width));
+        assert.equal(second.y-first.bottom,3);
+        assert.equal(box.y-second.bottom,3);
         assert.equal(await search.getAttribute('type'),'search');assert.equal(await search.getAttribute('aria-label'),'Search conversations');
         await aligned(page);await search.hover();assert.notEqual(await search.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);
         await search.focus();assert.equal(await search.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');
-        assert.deepEqual(await search.boundingBox(),{x:idle.box.x,y:idle.box.y,width:idle.box.width,height:idle.box.height});
+        assert.deepEqual(await search.boundingBox(),{x:box.x,y:box.y,width:box.width,height:box.height});
         await search.fill('saved');await page.locator('#conversation-sidebar .search-role-button[data-search-role="all"]').waitFor();
         await search.press('Escape');assert.equal(await search.inputValue(),'');assert.equal(await page.locator('#conversation-sidebar .search-role-filters').isVisible(),false);
         await search.fill('saved');await search.evaluate(n=>{n.value='';n.dispatchEvent(new Event('search'));});
