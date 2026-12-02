@@ -71,7 +71,25 @@
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) dialog.close();
     });
 
+    function isBackdrop(event) {
+        if (event.target !== dialog) return false;
+        const {left, right, top, bottom} = dialog.getBoundingClientRect();
+        return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+    }
+    let backdropPress = false;
+    dialog.addEventListener("pointerdown", event => {
+        backdropPress = event.isPrimary && event.button === 0 && isBackdrop(event);
+    });
+    dialog.addEventListener("pointerup", event => { backdropPress = backdropPress && isBackdrop(event); });
+    dialog.addEventListener("pointercancel", () => { backdropPress = false; });
+    dialog.addEventListener("click", event => {
+        const close = backdropPress && isBackdrop(event);
+        backdropPress = false;
+        if (close) dialog.close();
+    });
+
     dialog.addEventListener("close", () => {
+        backdropPress = false;
         if (window.tarvxTourActive) return;
         const target = sidebar.inert ? document.getElementById("sidebar-toggle") : account;
         target.focus({ preventScroll: true });

@@ -279,6 +279,58 @@ async function main() {
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').click()]);
       assert.deepEqual(await mountain(page),expected);
     },{viewport:{width,height:768}});
+    await scenario('Support centers when it fits and scrolls to the submit action on short screens',async page=>{
+      await page.setViewportSize({width:1440,height:1000});
+      await open(page);
+      const main=page.locator('.support-page'),submit=page.locator('#support-submit');
+      const box=await main.boundingBox();
+      assert(Math.abs(box.x-(1440-box.x-box.width))<=1);
+      assert(Math.abs(box.y-(1000-box.y-box.height))<=1);
+      assert(await submit.evaluate(button=>{
+        const style=getComputedStyle(button), canvas=document.createElement('canvas').getContext('2d');
+        canvas.fillStyle=style.getPropertyValue('--accent').trim();
+        return canvas.fillStyle===(() => {canvas.fillStyle=style.backgroundColor;return canvas.fillStyle;})();
+      }));
+      await page.setViewportSize({width:320,height:340});
+      await page.locator('#share-feedback').click();
+      await page.locator('#support-kind').selectOption('review');
+      assert(await main.evaluate(n=>n.getBoundingClientRect().top>=0&&n.scrollWidth<=n.clientWidth));
+      await submit.scrollIntoViewIfNeeded();
+      const submitBox=await submit.boundingBox();
+      assert(submitBox.y>=0&&submitBox.y+submitBox.height<=340);
+    });
+
+    await scenario('Sidebar controls align and Help closes only on a genuine backdrop gesture',async page=>{
+      await login(page);
+      const launcher=page.locator('#account-trigger'),dialog=page.locator('#help-about-dialog');
+      for(const width of [1440,390]){
+        await page.setViewportSize({width,height:720});
+        if(width<700 && !await page.evaluate(()=>document.body.classList.contains('sidebar-open')))
+          await page.locator('#sidebar-toggle').click();
+        await page.waitForFunction(()=>Math.abs(document.getElementById('conversation-sidebar').getBoundingClientRect().left)<1);
+        const rows=await page.locator('.conversation-menu > .new-chat, .conversation-menu > .archive-navigation, #conversation-search')
+          .evaluateAll(nodes=>nodes.map(node=>{
+            const {x,y,width,height}=node.getBoundingClientRect();
+            const icon=(node.id==='conversation-search'?node.parentElement:node).querySelector('svg').getBoundingClientRect();
+            return {x,y,width,height,iconX:icon.x,centerError:Math.abs(icon.y+icon.height/2-y-height/2)};
+          }));
+        assert.equal(rows.length,3);
+        const first=rows[0];
+        for(const row of rows){assert.equal(row.x,first.x);assert.equal(row.width,first.width);assert.equal(row.height,first.height);assert.equal(row.iconX,first.iconX);assert(row.centerError<=1);}
+        assert.equal(rows[1].y-rows[0].y,rows[2].y-rows[1].y);
+        await launcher.click();await page.locator('#help-about-launcher').click();await dialog.waitFor();
+        const heading=dialog.getByRole('heading',{name:'Help & About',exact:true});
+        await heading.click();assert(await dialog.isVisible());
+        const title=await heading.boundingBox();
+        await page.mouse.move(title.x+5,title.y+5);await page.mouse.down();await page.mouse.move(4,4,{steps:5});await page.mouse.up();
+        assert(await dialog.isVisible());
+        if(width===390)await page.touchscreen.tap(4,4);
+        else await page.mouse.click(4,4);
+        await dialog.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
+      }
+    },{hasTouch:true});
+
     await scenario('Help and About stay readable and keyboard accessible in seven themes',async page=>{
       await login(page);
       const dialog=page.locator('#help-about-dialog'), guide=dialog.getByRole('region',{name:'Guide content'});
