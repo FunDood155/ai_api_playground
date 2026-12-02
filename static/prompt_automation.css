@@ -314,7 +314,6 @@ body.tools-open { overflow:hidden; }
 }
 #tools-sidebar #fallback-order-preview strong { font-size:13px; line-height:1.35; }
 #tools-sidebar #fallback-order-preview small { font-size:11px; line-height:1.35; overflow-wrap:anywhere; }
-#tools-sidebar #fallback-order-preview .fallback-recipient-quota { color:var(--text); }
 #tools-window .tools-footer {
     position:sticky;
     bottom:0;
@@ -379,7 +378,7 @@ body.tools-open { overflow:hidden; }
 
 #tools-sidebar #fallback-save { color:var(--muted); font-size:12px; font-weight:600; }
 #tools-sidebar #fallback-save[data-state="saving"] { cursor:wait; }
-#tools-sidebar #fallback-save:is([data-state="review"],[data-state="dirty"]) { color:var(--text); }
+#tools-sidebar #fallback-save[data-state="dirty"] { color:var(--text); }
 
 #fallback-saved-notice {
     position:fixed; inset-block-start:12px; inset-inline-start:50%; translate:-50% 0;

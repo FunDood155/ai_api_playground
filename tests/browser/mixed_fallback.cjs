@@ -10,8 +10,6 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   async function open(page){await login(page);await control(page,{reset:true});await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>!window.tarvxChat.state().blocked);}
   async function tools(page){await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor();}
   async function save(page){
-    const approve=page.locator('#fallback-approve-recipients');
-    if(await approve.isVisible())await approve.click();
     await page.locator('#tools-close').click();
     await page.locator('#tools-window').waitFor({state:'hidden'});
   }
@@ -27,9 +25,8 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     }
     await save(page);
   }
-  await scenario('Tools close choices preserve drafts, discard locally and distinguish recipient review',async page=>{
+  await scenario('Tools close choices preserve drafts and discard invalid settings locally',async page=>{
     await open(page);await configure(page,[G,Q]);await page.locator('#prompt-input').fill('Tools draft');
-    await page.evaluate(()=>sessionStorage.removeItem('tarvx-custom-fallback:'+chatPageConfig.userId));
     await page.reload();await tools(page);
     await page.locator('#tools-close').click();
     await page.locator('#tools-sidebar').waitFor({state:'hidden'});
@@ -47,7 +44,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(posts,0);
     assert.equal(await page.locator('#send-button').isEnabled(),true);
   });
-  await scenario('Save on close requires consent and a confirmed global save',async page=>{
+  await scenario('Cross-provider save on close requires a confirmed global save',async page=>{
     await open(page);await page.locator('#prompt-input').fill('Keep through save failure');await tools(page);
     await mode(page,'custom');await page.locator('#fallback-add-backup').click();await page.locator('#fallback-first').selectOption(Q);
     let posts=0;
@@ -56,14 +53,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       posts++;
       return route.fulfill({status:503,json:{error:'Synthetic save unavailable'}});
     });
-    const approve=page.locator('#fallback-approve-recipients');
+    assert.equal(posts,0);
     await page.locator('#tools-close').click();
-    await page.waitForFunction(()=>document.activeElement.id==='fallback-approve-recipients');
     assert.equal(await page.locator('#tarvx-confirm[open]').count(),0);
-    assert.equal(posts,0);
-    await approve.click();
-    assert.equal(posts,0);
-    await page.locator('#tools-close').click();
     await page.getByRole('dialog',{name:'Model settings could not be saved'}).getByText(/Synthetic save unavailable/).waitFor();
     assert.equal(posts,1);
     assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
@@ -71,28 +63,51 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#prompt-input').inputValue(),'Keep through save failure');
     assert.equal(await page.locator('#send-button').isDisabled(),true);
   });
-  await scenario('Composer approves changed recipients inline and reuses approval for the same route',async page=>{
-    await open(page);await configure(page,[],3,'auto');
-    await choose(page,Q);
-    const approve=page.locator('#composer-approve-recipients');
-    const prompt=page.locator('#prompt-input');
-    await prompt.fill('Preserve this prompt for inline approval');
-    await page.locator('#send-button').click();
-    await approve.waitFor();
-    assert.equal(await approve.evaluate(node=>node===document.activeElement),true);
-    assert(await approve.evaluate(node=>node.offsetHeight>=44 && document.documentElement.scrollWidth<=innerWidth));
-    assert.equal(await page.locator('#tarvx-confirm[open], #tools-window[open]').count(),0);
+  await scenario('Changed route sends directly with compact disclosure and ordered details',async page=>{
+    await open(page);await configure(page,[],3,'auto');await choose(page,Q);
+    const expected=await page.evaluate(()=>effectiveOrder().map(id=>modelName(id)+' ('+sourceName(id)+')'));
+    const summary=page.locator('#route-details > summary');
+    assert.match(await summary.innerText(),/3 model recipients.*may receive prompts and chat context/s);
+    assert.doesNotMatch(await summary.innerText(),/NVIDIA logging|Cross-provider/);
+    await summary.click();
+    assert.deepEqual(await page.locator('#composer-route-order li').allTextContents(),expected);
     assert.match(await page.locator('#provider-note').innerText(),/owned chat context.*NVIDIA logging/s);
-    assert.equal((await control(page)).calls.length,0);
-    assert.equal(await prompt.inputValue(),'Preserve this prompt for inline approval');
-    await approve.click();
-    assert.equal((await control(page)).calls.length,0);
-    await send(page,await prompt.inputValue());
+    assert(await page.locator('#provider-note').evaluate(node=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(await page.getByRole('button',{name:/approve recipients/i}).count(),0);
+    await summary.click();
+    await send(page,'Send immediately with the displayed plan');
+    assert.equal(await page.locator('#tarvx-confirm[open], #tools-window[open]').count(),0);
+    assert.equal(await page.locator('#route-details').evaluate(node=>node.open),false);
     await page.reload();
-    assert.equal(await page.locator('#composer-recipient-review').getAttribute('hidden'),'');
-    await send(page,'Second prompt using the reviewed route');
+    await send(page,'Second prompt using the same route');
     assert.deepEqual((await control(page)).calls.map(entry=>entry.model),[Q,Q]);
   },{viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  await scenario('A route changed during send verification keeps the draft and makes no provider call',async(page,context)=>{
+    await open(page);await configure(page,[],3,'auto');
+    const other=await context.newPage();
+    await other.goto(base+'/?conversation_id=1');
+    let entered, release;
+    const pending=new Promise(resolve=>{entered=resolve;});
+    const hold=new Promise(resolve=>{release=resolve;});
+    await page.route('**/models/settings',async route=>{
+      if(route.request().method()==='GET' && await page.evaluate(()=>routingReviewPending)){
+        entered();
+        await hold;
+      }
+      await route.continue();
+    });
+    await page.locator('#prompt-input').fill('Keep this draft when the displayed route changes');
+    await page.locator('#send-button').click();
+    try {
+      await pending;
+      await choose(other,Q);
+    } finally {release();}
+    await page.waitForFunction(()=>!routingReviewPending && routingStale);
+    assert.equal((await control(page)).calls.length,0);
+    assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this draft when the displayed route changes');
+    assert.equal(await page.locator('#tools-window[open], #tarvx-confirm[open]').count(),0);
+    await other.close();
+  });
   await scenario('Auto Repeat retry eligibility follows the verified saved provider plan',async page=>{
     await page.route('**/conversation/1/tools',route=>route.fulfill({json:{
       settings:{quick_prompts:[],auto_repeat:{prompt:'Next',count:1,retry_once:false}}
@@ -108,6 +123,21 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       await page.waitForFunction(expected=>document.getElementById('auto-repeat-retry').disabled===expected,!eligible);
       await page.locator('#tools-close').click();
     }
+  });
+  await scenario('Auto Repeat uses the saved cross-provider plan only after explicit Start',async page=>{
+    await page.route('**/conversation/1/tools',route=>route.fulfill({json:{
+      settings:{quick_prompts:[],auto_repeat:{prompt:'Repeat using saved recipients',count:2,retry_once:false}}
+    }}));
+    await open(page);await configure(page,[],3,'auto');
+    const order=[G,...AUTO].slice(0,3);
+    await control(page,{failures:{[G]:429}});
+    await page.locator('#tools-toggle').click();
+    await page.getByRole('tab',{name:'Auto Repeat'}).click();
+    assert.equal((await control(page)).calls.length,0);
+    await page.locator('#auto-repeat-start').click();
+    await page.waitForFunction(()=>document.querySelector('#auto-repeat-status').textContent.startsWith('Finished'));
+    assert.deepEqual((await control(page)).calls.map(call=>call.model),[...order.slice(0,2),...order.slice(0,2)]);
+    assert.equal(await page.locator('#tarvx-confirm[open]').count(),0);
   });
   for(const edit of [false,true])for(const cap of [3,6])await scenario('UI_12 '+(edit?'Save & Resend':'Regenerate')+' Automatic '+cap+' uses exact saved route',async page=>{
     await open(page);await configure(page,[],cap,'auto');
@@ -133,9 +163,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#route-summary').innerText(),'6 model recipients');
     assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
     const summary=page.locator('#route-details > summary');
-    assert.doesNotMatch(await summary.innerText(),/Cross-provider|OpenRouter/);
+    assert.doesNotMatch(await summary.innerText(),/Cross-provider|NVIDIA logging/);
     await summary.click();
-    assert.match(await page.locator('#provider-note').innerText(),/TARVX Key.*quota.*OpenRouter/s);
+    assert.match(await page.locator('#provider-note').innerText(),/quota.*OpenRouter/s);
     await control(page,{failures:Object.fromEntries(order.slice(0,-1).map(id=>[id,429]))});await send(page,'One six-model prompt');
     assert.deepEqual((await control(page)).calls.map(c=>c.model),order);
     assert.equal(await page.locator('.message.user-message').count(),2);assert.equal(await page.locator('.message.ai-message').count(),2);
@@ -267,7 +297,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('[data-backup-up],[data-backup-down]').count(),0);
     assert.equal(await page.locator('#fallback-save').innerText(),'Model settings saved');
     await pointerMoveBackup(page,0,2,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),[O,'gemini-3.8-flash',Q]);
-    assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'review');assert.equal(posts,0);
+    assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');assert.equal(posts,0);
     await pointerMoveBackup(page,2,0,touch?'touch':'mouse');assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);assert.equal(posts,0);
     if(touch){await pointerMoveBackup(page,0,2,'touch',false);assert.deepEqual(await page.evaluate(()=>displayedBackups()),initial);}
     // A drag beginning on the native selector is not a reorder gesture.
@@ -286,9 +316,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     const before=await page.evaluate(()=>displayedBackups());const handle=page.locator('[data-backup-handle="0"]');
     await handle.dispatchEvent('pointerdown',{pointerId:51,pointerType:'mouse',button:0,clientX:50,clientY:60});await handle.dispatchEvent('pointercancel',{pointerId:51});
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),before);
-    await handle.focus();await page.keyboard.press('Alt+ArrowDown');assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'review');
+    await handle.focus();await page.keyboard.press('Alt+ArrowDown');assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');
     await page.route(base+'/models/settings',route=>route.request().method()==='POST'?route.fulfill({status:503,json:{error:'Synthetic unconfirmed save'}}):route.continue());
-    await page.locator('#fallback-approve-recipients').click();await page.locator('#tools-close').click();
+    await page.locator('#tools-close').click();
     await page.waitForFunction(()=>!fallbackSaving);assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'error');assert.notEqual(await page.locator('#fallback-save').innerText(),'Model settings saved');assert(await page.locator('#send-button').isDisabled());
   });
   await scenario('reorder and removal preserve an unavailable saved selection instead of silently dropping it',async page=>{
@@ -305,9 +335,9 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.keyboard.press('Alt+ArrowDown');await page.locator('[data-backup-remove="0"]').click();
     assert.deepEqual(await page.evaluate(()=>displayedBackups()),[unavailable]);assert.deepEqual(await page.evaluate(()=>effectiveOrder()),[G]);
   });
-  await scenario('unreviewed clean Custom still requests review instead of claiming Saved globally',async(page,context)=>{
+  await scenario('saved cross-provider Custom loads in another tab with no approval controls',async(page,context)=>{
     await open(page);await configure(page,[G,Q]);const another=await context.newPage();await another.goto(base+'/?conversation_id=1');await tools(another);
-    assert.equal(await another.locator('#fallback-save').getAttribute('data-state'),'review');assert.equal(await another.locator('#fallback-save').innerText(),'Recipient review required');await another.close();
+    assert.equal(await another.locator('#fallback-save').getAttribute('data-state'),'saved');assert.equal(await another.getByRole('button',{name:/approve recipients/i}).count(),0);await another.close();
   });
   await scenario('stale tab cannot send/save; reload keeps message draft',async(page,context)=>{
     await open(page);await page.locator('#prompt-input').fill('Keep across stale reload');const other=await context.newPage();await other.goto(base+'/');await choose(other,Q);
@@ -350,7 +380,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#fallback-primary').isVisible(),true);
     await page.locator('#fallback-provider-details > summary').click();
     const policy=await page.locator('#fallback-provider-details').innerText();
-    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','NVIDIA logging','Avoid confidential','Provider capacity'])assert(policy.includes(text),text);
+    for(const text of ['owned chat context','quota','NVIDIA logging','Avoid confidential','Provider capacity'])assert(policy.includes(text),text);
     assert.match(policy,/Cross-provider sharing/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     const box=await page.locator('#tools-window').boundingBox();

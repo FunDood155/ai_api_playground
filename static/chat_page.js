@@ -1915,10 +1915,8 @@ if (
     const modelDescription = document.getElementById("model-description");
     const routeDetails = document.getElementById("route-details");
     const routeSummary = document.getElementById("route-summary");
-    const fallbackRecipientReview = document.getElementById("fallback-recipient-review");
-    const fallbackApprove = document.getElementById("fallback-approve-recipients");
-    const composerRecipientReview = document.getElementById("composer-recipient-review");
-    const composerApprove = document.getElementById("composer-approve-recipients");
+    const routeDisclosure = document.getElementById("route-disclosure");
+    const composerOrder = document.getElementById("composer-route-order");
     routeDetails.addEventListener("toggle", () => scheduleComposerAlignment());
     const modelInfoToggle = document.getElementById("model-info-toggle");
     modelInfoToggle.addEventListener("click", () => {
@@ -2042,17 +2040,8 @@ if (
         }
         return "";
     }
-    const reviewStorageKey = "tarvx-custom-fallback:" + chatPageConfig.userId;
-    let reviewedOrders = [];
-    try { const saved = JSON.parse(sessionStorage.getItem(reviewStorageKey) || "[]"); if (Array.isArray(saved)) reviewedOrders = saved.filter(v => typeof v === "string").slice(-30); } catch (_) {}
-    function recipientSignature(key, revision, limit, order) { return JSON.stringify([key, revision, limit, ...order]); }
-    function planSignature() { return recipientSignature(keySettingsRevision, routingState?.revision, Number(fallbackLimit.value), effectiveOrder()); }
-    function isCrossProvider(order) {
-        return new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1;
-    }
-    function rememberReviewedOrder(signature = planSignature()) {
-        reviewedOrders = [...reviewedOrders.filter(v => v !== signature), signature].slice(-30);
-        try { sessionStorage.setItem(reviewStorageKey, JSON.stringify(reviewedOrders)); } catch (_) {}
+    function planSignature() {
+        return JSON.stringify([keySettingsRevision, routingState?.revision, Number(fallbackLimit.value), ...effectiveOrder()]);
     }
     function currentFallbackConfig() {
         const mode = fallbackModeSelect.value;
@@ -2087,23 +2076,29 @@ if (
     function providerControls() {
         const order = effectiveOrder();
         const invalid = !order.length || order.some(id => !automaticBackupOrder.includes(id)) || new Set(order).size !== order.length;
-        const crossProvider = isCrossProvider(order);
+        const providers = [...new Set(order.map(providerName))];
+        const crossProvider = providers.length > 1;
         const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
-        const review = fallbackReviewOutstanding();
-        routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" : invalid ? "Review selected route" :
-            review ? "Approve model recipients" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
+        const showSavedPlan = !routingStale && !fallbackDirty && !invalid;
+        routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" :
+            invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
+        routeDisclosure.hidden = !showSavedPlan;
+        routeDisclosure.textContent = showSavedPlan ? providers.join(", ") + " may receive prompts and chat context." : "";
+        composerOrder.replaceChildren(...(showSavedPlan ? order : []).map(id => {
+            const item = document.createElement("li");
+            item.textContent = modelName(id) + " (" + sourceName(id) + ")";
+            return item;
+        }));
         const risk = document.getElementById("fallback-risk");
         document.getElementById("fallback-risk-summary").textContent = crossProvider
             ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
             : upstream ? "OpenRouter upstream policies" : invalid ? "Review selected route" : "";
         risk.hidden = !invalid && !crossProvider && !upstream;
-        const details = (invalid ? "Review the selected route. " : "") + (fallbackDirty ? "Unsaved recipient preview. " : "") + "Recipients: " +
-            order.map((id, index) => (index + 1) + ". " + modelName(id) + " (" + sourceName(id) + ")").join("; ") +
-            ". " + (crossProvider ? "Cross-provider sharing: " : "") + "The prompt and owned chat context may be sent to these models in order. Selected key quotas and provider policies apply." +
+        const policy = (crossProvider ? "Cross-provider sharing: " : "") +
+            "The prompt and owned chat context may be sent to the listed models in order. Selected key quotas and provider policies apply." +
             (upstream ? " OpenRouter upstream data-use policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
-        const note = document.getElementById("provider-note");
-        if (note) { note.hidden = false; note.textContent = details; }
-        document.getElementById("fallback-provider-summary").textContent = details;
+        document.getElementById("provider-note").textContent = showSavedPlan ? policy : "";
+        document.getElementById("fallback-provider-summary").textContent = policy;
         const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
         [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackLimits, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
         fallbackPanel.querySelectorAll("[data-backup-handle], [data-backup-remove]").forEach(button => {
@@ -2113,33 +2108,16 @@ if (
         fallbackAdd.disabled = busy || backupCount >= Number(fallbackLimit.value) - 1 || displayedBackups().some(id => !id);
         let invalidConfig = false;
         try { currentFallbackConfig(); } catch (_) { invalidConfig = true; }
-        const canReview = review && !invalid && !invalidConfig && !routingStale;
-        fallbackRecipientReview.hidden = !canReview;
-        composerRecipientReview.hidden = !canReview || fallbackDirty;
-        fallbackApprove.disabled = composerApprove.disabled = busy;
-        document.getElementById("fallback-recipient-disclosure").textContent = canReview
-            ? details + (fallbackDirty ? " Approve the recipients, then close Tools to save." : "") : "";
-        renderFallbackSave(busy, invalidConfig, review);
+        renderFallbackSave(busy, invalidConfig);
         document.dispatchEvent(new Event("tarvx-provider-changed"));
     }
-    function fallbackReviewOutstanding() {
-        return isCrossProvider(effectiveOrder()) && !reviewedOrders.includes(planSignature());
-    }
-    function renderFallbackSave(busy, invalid, review) {
-        const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : review ? "review" : fallbackDirty ? "dirty" : "saved";
-        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Recipient review required", dirty:"Saves when Tools closes", saved:"Model settings saved"};
+    function renderFallbackSave(busy, invalid) {
+        const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : "saved";
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", dirty:"Saves when Tools closes", saved:"Model settings saved"};
         fallbackSaveState.dataset.state = state;
         fallbackSaveState.textContent = labels[state];
         fallbackSaveState.setAttribute("aria-busy", String(state === "saving"));
     }
-    function approveRecipients(button, panel, focusTarget) {
-        if (panel.hidden || button.disabled || providerUnavailable() || !fallbackReviewOutstanding()) return;
-        rememberReviewedOrder();
-        updateFallbackDirty();
-        focusTarget.focus({preventScroll:true});
-    }
-    fallbackApprove.addEventListener("click", () => approveRecipients(fallbackApprove, fallbackRecipientReview, document.getElementById("tools-close")));
-    composerApprove.addEventListener("click", () => approveRecipients(composerApprove, composerRecipientReview, routeDetails.querySelector("summary")));
     function showModelDescription() {
         const info = modelCatalog[modelSelector.value];
         modelDescription.textContent = info ? info.description + " · " + info.speed + " · " + info.strength + " · " + info.cost : "Select an available model or review My API Keys.";
@@ -2181,12 +2159,6 @@ if (
             const position = index ? "Backup " + index : "Primary";
             details.textContent = position + " · " + sourceName(id);
             row.append(name, details);
-            if (quotaAvailability[id]) {
-                const quota = document.createElement("small");
-                quota.className = "fallback-recipient-quota";
-                quota.textContent = quotaNotice(quotaAvailability[id]);
-                row.append(quota);
-            }
             return row;
         }));
     }
@@ -2224,8 +2196,7 @@ if (
         if (editorHasChanges() || pendingFallbackSave) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
         setFallbackControls();
         fallbackStatus.textContent = fallbackSaving ? "Checking model settings…" : routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
-            : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "");
-        if (!fallbackSaving && !fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review these recipients before sending.";
+            : error || (fallbackDirty ? "Listed providers may receive prompts and chat context." : "");
         if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError;
         providerControls();
         updateManualSendButton();
@@ -2265,7 +2236,6 @@ if (
             state.eligible.forEach(id => select.add(new Option(modelName(id), id)));
             select.value = current;
         });
-        reviewedOrders = [];
         routingStale = true;
         routingState.automatic_orders = {};
         updateFallbackDirty();
@@ -2374,10 +2344,6 @@ if (
 
     function confirmFallbackSave(saved) {
         useSavedFallback(saved);
-        if (isCrossProvider(saved.order)) {
-            // Only a request that passed explicit approval can reach confirmation or reconciliation.
-            rememberReviewedOrder(recipientSignature(saved.key_revision, saved.revision, saved.max_attempts, saved.order));
-        }
         applySavedFallback(saved.mode, saved.backups);
         try { localStorage.setItem("tarvx-routing-revision:" + chatPageConfig.userId, String(saved.revision)); } catch (_) {}
         document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
@@ -2414,8 +2380,6 @@ if (
                 if (!editorHasChanges()) return "saved";
             }
 
-            if (fallbackReviewOutstanding()) return "review";
-
             fallbackSaveState.dataset.state = "saving";
             fallbackSaveState.textContent = "Saving…";
             fallbackStatus.textContent = "Saving global model settings…";
@@ -2449,7 +2413,6 @@ if (
             if (routingStale || pendingFallbackSave) {
                 const saved = await readSavedFallback();
                 const changed = !matchesFallbackRoute(saved, routingState);
-                if (changed) reviewedOrders = [];
                 useSavedFallback(saved);
                 if (changed) document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
             }
@@ -2643,7 +2606,7 @@ if (
             window.location.reload();
         } catch (error) { markRoutingStale(); fallbackStatus.textContent = error.message; }
     });
-    function markRoutingStale() { routingStale = true; reviewedOrders = []; updateFallbackDirty(); document.dispatchEvent(new Event("tarvx-routing-settings-changed")); }
+    function markRoutingStale() { routingStale = true; updateFallbackDirty(); document.dispatchEvent(new Event("tarvx-routing-settings-changed")); }
     window.addEventListener("storage", event => { if (event.key === "tarvx-routing-revision:" + chatPageConfig.userId && event.newValue !== String(routingState?.revision)) markRoutingStale(); });
     window.addEventListener("focus", async () => {
         refreshQuotaAvailability();
@@ -3463,28 +3426,40 @@ if (
     let activeChatRequest = null;
     let routingReviewPending = false;
     async function reviewRouting(source) {
+        const displayedPlan = planSignature();
         routingReviewPending = true;
         try {
-        if (source === "regeneration" && document.getElementById("workspace-attachment")?.textContent.trim()) {
-            fallbackStatus.textContent = "This Dropbox attachment is reserved for a new manual Send. Remove it before regenerating or editing. Earlier one-send files are not reattached; select and consent again in a new manual send when needed.";
-            modelStatus.textContent = fallbackStatus.textContent;
+            if (source === "regeneration" && document.getElementById("workspace-attachment")?.textContent.trim()) {
+                fallbackStatus.textContent = "This Dropbox attachment is reserved for a new manual Send. Remove it before regenerating or editing. Earlier one-send files are not reattached; select and consent again in a new manual send when needed.";
+                modelStatus.textContent = fallbackStatus.textContent;
+                return false;
+            }
+            try {
+                if (chatPageConfig.keySettingsInstalled) await window.tarvxKeySettings?.verify(keySettingsRevision);
+            } catch (error) {
+                modelStatus.textContent = error.message;
+                return false;
+            }
+            const response = await fetch("/models/settings", {cache:"no-store"});
+            const current = await response.json();
+            void refreshQuotaAvailability();
+            if (!response.ok || current.revision !== routingState?.revision ||
+                current.key_revision !== keySettingsRevision || JSON.stringify(current.order) !== JSON.stringify(effectiveOrder())) {
+                markRoutingStale();
+                return false;
+            }
+            if (routingStale || editorHasChanges() || displayedPlan !== planSignature()) {
+                modelStatus.textContent = "Model settings changed. Check the current route before trying again.";
+                return false;
+            }
+            return true;
+        } catch (_) {
+            markRoutingStale();
+            fallbackStatus.textContent = "Could not verify global model settings. Reload and review; your draft is unchanged.";
             return false;
+        } finally {
+            routingReviewPending = false;
         }
-        try { if(chatPageConfig.keySettingsInstalled)await window.tarvxKeySettings?.verify(keySettingsRevision); }
-        catch(error) { modelStatus.textContent=error.message;return false; }
-        const routeCheck=await fetch("/models/settings",{cache:"no-store"});
-        const currentRoute=await routeCheck.json();
-        void refreshQuotaAvailability();
-        if(!routeCheck.ok || currentRoute.revision!==routingState?.revision || currentRoute.key_revision!==keySettingsRevision || JSON.stringify(currentRoute.order)!==JSON.stringify(effectiveOrder())){markRoutingStale();return false;}
-        if (fallbackReviewOutstanding()) {
-            if(source==='auto') {modelStatus.textContent='Review these cross-provider recipients in Tools before Auto Repeat.';return false;}
-            routeDetails.open = true;
-            composerApprove.focus();
-            return false;
-        }
-        return true;
-        } catch(error) {markRoutingStale();fallbackStatus.textContent='Could not verify global model settings. Reload and review; your draft is unchanged.';return false;}
-        finally { routingReviewPending = false; }
     }
     function preparationError(message) {
         chat.querySelectorAll(".chat-send-error").forEach(item => item.remove());

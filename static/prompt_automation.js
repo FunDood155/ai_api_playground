@@ -132,7 +132,6 @@
             return;
         }
         const invoker = document.activeElement;
-        let focusReview = false;
         closing = true;
         try {
             if (models.state().dirty || models.state().pending) {
@@ -147,7 +146,6 @@
                         outcome = 'saved';
                     } else outcome = await models.save();
                 }
-                focusReview = outcome === 'review';
                 if (outcome !== 'saved') return;
             }
             if (dirty && !departed && !panel.hidden) {
@@ -170,11 +168,8 @@
         } finally {
             closing = false;
             if (toolsWindow.open && !otherDialog()) {
-                if (focusReview) $('fallback-approve-recipients').focus();
-                else {
-                    const focus = panel.contains(invoker) && invoker.tabIndex >= 0 && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
-                    focus.focus({preventScroll:true});
-                }
+                const focus = panel.contains(invoker) && invoker.tabIndex >= 0 && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
+                focus.focus({preventScroll:true});
             }
             schedule();
         }
@@ -521,7 +516,7 @@
         const deadline=Date.now()+10000;
         while (!departed && run===job && !job.stop) {
             const state=busy();
-            if (state.unknown || state.modelBlocked || state.conversationId!==job.cid) return false;
+            if (state.unknown || state.modelBlocked || state.conversationId!==job.cid || planSignature()!==job.route) return false;
             if (!state.busy && !state.blocked) return true;
             if (Date.now()>=deadline) return false;
             await new Promise(resolve => setTimeout(resolve,100));
@@ -571,7 +566,7 @@
     start.addEventListener('click', () => {
         sync();if (start.disabled || run) return;
         const state=busy();
-        run={config:clone(config()),scope:autoScope,completed:0,cid:boundId,stop:false,inFlight:false,driving:false,
+        run={config:clone(config()),scope:autoScope,completed:0,cid:boundId,route:planSignature(),stop:false,inFlight:false,driving:false,
             waiting:state.busy ? state.request.requestId : null};
         window.tarvxAutomationActive=true;
         if (run.waiting!==null) setStatus('Armed / Waiting for current AI response');else void drive(run);

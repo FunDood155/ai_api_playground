@@ -112,11 +112,11 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   assert.equal(await page.locator('#model-selector').inputValue(),Q);assert.match(await page.locator('#model-selector option:checked').innerText(),/Unavailable/);await page.locator('#prompt-input').fill('Blocked draft');assert(await page.locator('#send-button').isDisabled());
  });
  await scenario('Automatic recipients and sources stay visible before sending without closing workspace',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-approve-recipients').click();await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
-  await page.evaluate(()=>revealOpenFallbackPanel());if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();await page.locator('#route-details > summary').click();const summary=page.locator('#provider-note');assert(await summary.isVisible());const preview=await summary.innerText();assert(preview.indexOf('GPT-OSS 20B')<preview.indexOf('Nemotron'));assert.match(preview,/TARVX Key.*Cross-provider/s);await page.locator('#prompt-input').fill('Private draft');assert.equal(await page.locator('#prompt-input').inputValue(),'Private draft');
+  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
+  await page.evaluate(()=>revealOpenFallbackPanel());if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();await page.locator('#route-details > summary').click();const summary=page.locator('#provider-note');assert(await summary.isVisible());const preview=await page.locator('#composer-route-order').innerText();assert(preview.indexOf('GPT-OSS 20B')<preview.indexOf('Nemotron'));assert.match(preview,/TARVX Key/);assert.match(await summary.innerText(),/Cross-provider/);await page.locator('#prompt-input').fill('Private draft');assert.equal(await page.locator('#prompt-input').inputValue(),'Private draft');
  });
  await scenario('confirmed Automatic send persists exactly one user prompt and reply',async page=>{
-  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-approve-recipients').click();await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
+  await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
   if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();await page.locator('#prompt-input').fill('Approved automatic send');await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert.equal(await page.locator('.ai-message').count(),2);
  });
  await scenario('other-tab key revision blocks stale send before provider call',async page=>{
@@ -127,10 +127,10 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   assert.equal(await page.locator('#prompt-input').inputValue(),'Stale draft');
   assert.equal(await page.locator('.ai-message').count(),replies);
  });
- await scenario('Switching to My Key requires fresh composer approval for the same model order',async page=>{
+ await scenario('Switching to My Key updates the displayed route before direct send',async page=>{
   await open(page);await page.locator('#api-keys-close').click();await page.evaluate(()=>revealOpenFallbackPanel());
   await page.getByRole('radio',{name:'Automatic',exact:true}).check();
-  await page.locator('#fallback-approve-recipients').click();await page.locator('#tools-close').click();
+  await page.locator('#tools-close').click();
   await page.locator('#tools-window').waitFor({state:'hidden'});
   const before=await page.evaluate(()=>effectiveOrder());
   await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());
@@ -138,15 +138,13 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
   await page.locator('#api-keys-close').click();
   await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
   assert.deepEqual(await page.evaluate(()=>effectiveOrder()),before);
-  const prompt=page.locator('#prompt-input'),approve=page.locator('#composer-approve-recipients');
+  const prompt=page.locator('#prompt-input');
+  await page.locator('#route-details > summary').click();
+  assert.match(await page.locator('#composer-route-order').innerText(),/GPT-OSS 20B \(My Key\)/);
   const replies=await page.locator('.ai-message').count();
-  await prompt.fill('Credential change requires review');await page.locator('#send-button').click();
-  await approve.waitFor();
-  assert.match(await page.locator('#provider-note').innerText(),/GPT-OSS 20B \(My Key\)/);
-  assert.equal(await page.locator('.ai-message').count(),replies);
-  assert.equal(await page.locator('#tools-window[open], #tarvx-confirm[open]').count(),0);
-  await approve.click();await page.locator('#send-button').click();
+  await prompt.fill('Use the displayed credential source');await page.locator('#send-button').click();
   await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.equal(await page.locator('#tools-window[open], #tarvx-confirm[open]').count(),0);
   assert.equal(await page.locator('.ai-message').count(),replies+1);
  });
 

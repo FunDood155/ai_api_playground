@@ -16,12 +16,10 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
     const saved = page => page.evaluate(async () => (await fetch('/models/settings')).json());
     const modal = page => page.locator('#tools-window');
     const active = page => page.getByRole('tabpanel');
-    const approval = page => page.locator('#fallback-approve-recipients');
     const recovery = page => page.getByRole('dialog',{name:'Model settings could not be saved'});
     const closeButton = page => page.getByRole('button',{name:'Close Tools'});
     const mode = (page,label) => page.getByRole('radio',{name:label,exact:true}).check();
     async function save(page) {
-        await approval(page).click();
         await closeButton(page).click();
         await modal(page).waitFor({state:'hidden'});
     }
@@ -64,11 +62,12 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal(await page.locator('#fallback-order-preview li').count(),3);
         await page.locator('#tools-close').click();
         assert.equal(await page.locator('#route-summary').innerText(),'3 model recipients');
-        assert.doesNotMatch(await page.locator('#route-details > summary').innerText(),/OpenRouter|Cross-provider/);
+        assert.match(await page.locator('#route-disclosure').innerText(),/Gemini, Groq, OpenRouter may receive prompts and chat context/);
+        assert.doesNotMatch(await page.locator('#route-details > summary').innerText(),/NVIDIA logging|Cross-provider/);
         await page.locator('#route-details > summary').click();
         const details = await page.locator('#provider-note').innerText();
         assert.match(details,/Cross-provider.*OpenRouter.*NVIDIA logging/);
-        assert.equal((details.match(/\(TARVX Key\)/g)||[]).length,3);
+        assert.equal(await page.locator('#composer-route-order li').filter({hasText:'TARVX Key'}).count(),3);
         const request = page.waitForRequest(r => r.url() === base+'/' && r.method() === 'POST');
         await send(page,'Synthetic bounded chat request');
         const fields = (await request).postData();
@@ -147,32 +146,28 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal((await saved(page)).revision,updated.revision);
     });
 
-    for(const method of ['X','Escape','backdrop'])await scenario(method+' waits for inline approval on cross-provider changes',async page=>{
+    for(const method of ['X','Escape','backdrop'])await scenario(method+' saves cross-provider changes directly from the displayed plan',async page=>{
         await login(page,true);
         await openModels(page);
         const posts = writes(page);
         await mode(page,'Automatic');
         const dismiss = method==='X' ? () => closeButton(page).click() :
             method==='Escape' ? () => page.keyboard.press('Escape') : () => page.mouse.click(2,2);
-        await dismiss();
-        await page.waitForFunction(()=>document.activeElement.id==='fallback-approve-recipients');
-        assert.equal(await page.locator('#tarvx-confirm[open], #tools-close-review[open]').count(),0);
-        assert.match(await page.locator('#fallback-recipient-disclosure').textContent(),/owned chat context.*NVIDIA logging/s);
-        assert.equal(posts.length,0);
-        await approval(page).click();
-        assert.equal(posts.length,0);
-        await mode(page,'Custom');
-        await mode(page,'Automatic');
+        assert.match(await page.locator('#fallback-status').textContent(),/Listed providers may receive prompts and chat context/);
+        assert.equal(await page.locator('#fallback-save').textContent(),'Saves when Tools closes');
+        assert.equal(await page.locator('#fallback-provider-details').evaluate(node=>node.open),false);
+        assert.equal(await page.locator('#fallback-provider-summary').isVisible(),false);
+        assert.equal(await modal(page).getByRole('button',{name:/approve recipients/i}).count(),0);
+        assert.doesNotMatch(await active(page).innerText(),/Unsaved recipient preview|NVIDIA logging/);
         await page.getByRole('radio',{name:'6 total',exact:true}).check();
-        await dismiss();
-        await page.waitForFunction(()=>document.activeElement.id==='fallback-approve-recipients');
+        const displayed = await page.evaluate(()=>effectiveOrder());
         assert.equal(posts.length,0);
-        await approval(page).click();
         await dismiss();
         await modal(page).waitFor({state:'hidden'});
         assert.equal(posts.length,1);
-        assert.equal(posts[0].confirmed_models.length,6);
-        assert.equal(await page.locator('#composer-recipient-review').getAttribute('hidden'),'');
+        assert.deepEqual(posts[0].confirmed_models,displayed);
+        assert.equal(displayed.length,6);
+        assert.equal(await page.locator('#tarvx-confirm[open], #tools-close-review[open]').count(),0);
     });
 
     await scenario('Invalid draft stays editable and Discard closes with no write',async page=>{
@@ -194,17 +189,11 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal((await saved(page)).mode,'off');
     });
 
-    await scenario('Review and a held write prevent a duplicate close request',async page=>{
+    await scenario('A held write prevents a duplicate close request',async page=>{
         await login(page,true);
         await page.locator('#tools-toggle').click();
         await mode(page,'Automatic');
         const posts = writes(page);
-        await closeButton(page).click();
-        await page.waitForFunction(()=>!fallbackSaving && document.activeElement.id==='fallback-approve-recipients');
-        assert.equal(await page.locator('#tarvx-confirm[open]').count(),0);
-        assert.equal(posts.length,0);
-        assert.equal(await modal(page).isVisible(),true);
-
         let entered, release;
         const started = new Promise(resolve=>{entered=resolve;});
         const hold = new Promise(resolve=>{release=resolve;});
@@ -214,11 +203,11 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
             await hold;
             return route.continue();
         });
-        await approval(page).click();
         await closeButton(page).click();
         await started;
         try {
             assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saving');
+            assert.equal(await page.locator('#tarvx-confirm[open], #tools-close-review[open]').count(),0);
             await page.keyboard.press('Escape');
             await page.mouse.click(2,2);
             await closeButton(page).click();
