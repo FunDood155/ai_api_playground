@@ -4,8 +4,14 @@
   <radialGradient id="glow">
     <stop stop-color="#777777" stop-opacity=".27"/><stop offset="1" stop-color="#777777" stop-opacity="0"/>
   </radialGradient>
+  <linearGradient id="glow-fade" x1="0" y1="0" x2="0" y2="36" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>
+  </linearGradient>
+  <mask id="glow-mask" x="0" y="0" width="740" height="178" maskUnits="userSpaceOnUse">
+    <rect width="740" height="178" fill="url(#glow-fade)"/>
+  </mask>
 </defs>
-  <ellipse cx="370" cy="75" rx="320" ry="110" fill="url(#glow)"/>
+  <ellipse cx="370" cy="75" rx="320" ry="110" fill="url(#glow)" mask="url(#glow-mask)"/>
   <path d="M0 164L83 120l62 28 79-42 68 45 75-24 68 38 99-63 67 30 55-36 84 60v22H0z" fill="#444444" fill-opacity=".44"/>
   <path d="M0 164L83 120l62 28 79-42 68 45 75-24 68 38 99-63 67 30 55-36 84 60" fill="none" stroke="#8d8d8d" stroke-opacity=".35"/>
   <path d="M0 99l82-61 62 32-45 43m641-14-82-61-62 32 45 43" fill="none" stroke="#9a9a9a" stroke-opacity=".22"/>
