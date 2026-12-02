@@ -80,9 +80,13 @@ async function main(options={}) {
       assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
     }
     async function send(page,text) {await page.locator('#prompt-input').fill(text);await page.locator('#send-button').click();
-      await page.waitForFunction(()=>(!routingReviewPending&&!window.tarvxChat.state().busy) || document.querySelector('#tarvx-confirm[open] [data-confirm-accept]')?.textContent==='Use these recipients');
-      const confirm=page.getByRole('button',{name:'Use these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
-      await page.waitForFunction(()=>!routingReviewPending&&!window.tarvxChat.state().busy);
+      await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+      const approve=page.locator('#composer-approve-recipients');
+      if(await approve.isVisible()){
+        await approve.click();
+        await page.locator('#send-button').click();
+        await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+      }
     }
     if(options.run) {
       await options.run({scenario,login,choose,send,base});

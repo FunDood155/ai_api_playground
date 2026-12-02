@@ -16,13 +16,13 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
     const saved = page => page.evaluate(async () => (await fetch('/models/settings')).json());
     const modal = page => page.locator('#tools-window');
     const active = page => page.getByRole('tabpanel');
-    const approval = page => page.getByRole('dialog',{name:'Review model recipients'});
+    const approval = page => page.locator('#fallback-approve-recipients');
     const recovery = page => page.getByRole('dialog',{name:'Model settings could not be saved'});
     const closeButton = page => page.getByRole('button',{name:'Close Tools'});
     const mode = (page,label) => page.getByRole('radio',{name:label,exact:true}).check();
     async function save(page) {
+        await approval(page).click();
         await closeButton(page).click();
-        await approval(page).getByRole('button',{name:'Save these recipients'}).click();
         await modal(page).waitFor({state:'hidden'});
     }
     const openModels = page => page.keyboard.press('Alt+r');
@@ -147,6 +147,34 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal((await saved(page)).revision,updated.revision);
     });
 
+    for(const method of ['X','Escape','backdrop'])await scenario(method+' waits for inline approval on cross-provider changes',async page=>{
+        await login(page,true);
+        await openModels(page);
+        const posts = writes(page);
+        await mode(page,'Automatic');
+        const dismiss = method==='X' ? () => closeButton(page).click() :
+            method==='Escape' ? () => page.keyboard.press('Escape') : () => page.mouse.click(2,2);
+        await dismiss();
+        await page.waitForFunction(()=>document.activeElement.id==='fallback-approve-recipients');
+        assert.equal(await page.locator('#tarvx-confirm[open], #tools-close-review[open]').count(),0);
+        assert.match(await page.locator('#fallback-recipient-disclosure').textContent(),/owned chat context.*NVIDIA logging/s);
+        assert.equal(posts.length,0);
+        await approval(page).click();
+        assert.equal(posts.length,0);
+        await mode(page,'Custom');
+        await mode(page,'Automatic');
+        await page.getByRole('radio',{name:'6 total',exact:true}).check();
+        await dismiss();
+        await page.waitForFunction(()=>document.activeElement.id==='fallback-approve-recipients');
+        assert.equal(posts.length,0);
+        await approval(page).click();
+        await dismiss();
+        await modal(page).waitFor({state:'hidden'});
+        assert.equal(posts.length,1);
+        assert.equal(posts[0].confirmed_models.length,6);
+        assert.equal(await page.locator('#composer-recipient-review').getAttribute('hidden'),'');
+    });
+
     await scenario('Invalid draft stays editable and Discard closes with no write',async page=>{
         await login(page,true);
         await page.locator('#tools-toggle').click();
@@ -172,8 +200,8 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         await mode(page,'Automatic');
         const posts = writes(page);
         await closeButton(page).click();
-        await approval(page).getByRole('button',{name:'Cancel'}).click();
-        await page.waitForFunction(()=>!fallbackSaving && document.activeElement.id==='tools-close');
+        await page.waitForFunction(()=>!fallbackSaving && document.activeElement.id==='fallback-approve-recipients');
+        assert.equal(await page.locator('#tarvx-confirm[open]').count(),0);
         assert.equal(posts.length,0);
         assert.equal(await modal(page).isVisible(),true);
 
@@ -186,8 +214,8 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
             await hold;
             return route.continue();
         });
+        await approval(page).click();
         await closeButton(page).click();
-        await approval(page).getByRole('button',{name:'Save these recipients'}).click();
         await started;
         try {
             assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saving');

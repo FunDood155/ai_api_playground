@@ -2838,6 +2838,10 @@ html[data-theme="tarvx"] .chat-main #prompt-form .composer-control-row { --compo
 .route-details[open] .route-details-label > span { transform:rotate(180deg); }
 .route-details > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
 .chat-main #prompt-form .route-details #provider-note { margin:6px 0 0; overflow-wrap:anywhere; }
+.recipient-review:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:8px 0; }
+.recipient-review p { flex:1 1 240px; margin:0; overflow-wrap:anywhere; }
+.recipient-review button { min-height:36px; }
+@media(pointer:coarse) { .recipient-review button { min-height:44px; } }
 @media(pointer:coarse) { .route-details > summary { min-height:44px; } }
 
 /* Four familiar starter actions; draft insertion stays in onboarding_help.js. */

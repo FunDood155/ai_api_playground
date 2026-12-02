@@ -132,11 +132,12 @@
             return;
         }
         const invoker = document.activeElement;
+        let focusReview = false;
         closing = true;
         try {
             if (models.state().dirty || models.state().pending) {
                 selectSection('fallback-settings');
-                let outcome = await models.save(close);
+                let outcome = await models.save();
                 while (outcome === 'failed' && !departed && toolsWindow.open) {
                     const choice = await chooseClose('Model settings could not be saved', models.state().error,
                         'Retry', 'Discard changes', 'Cancel');
@@ -144,8 +145,9 @@
                     if (choice === 'discard') {
                         if (!await models.discard()) continue;
                         outcome = 'saved';
-                    } else outcome = await models.save(close);
+                    } else outcome = await models.save();
                 }
+                focusReview = outcome === 'review';
                 if (outcome !== 'saved') return;
             }
             if (dirty && !departed && !panel.hidden) {
@@ -168,8 +170,11 @@
         } finally {
             closing = false;
             if (toolsWindow.open && !otherDialog()) {
-                const focus = panel.contains(invoker) && invoker.tabIndex >= 0 && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
-                focus.focus({preventScroll:true});
+                if (focusReview) $('fallback-approve-recipients').focus();
+                else {
+                    const focus = panel.contains(invoker) && invoker.tabIndex >= 0 && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
+                    focus.focus({preventScroll:true});
+                }
             }
             schedule();
         }

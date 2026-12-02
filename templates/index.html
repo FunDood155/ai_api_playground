@@ -326,6 +326,10 @@
             </div>
             <p id="fallback-preview-count" class="tools-hint"></p>
             <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
+            <div id="fallback-recipient-review" class="recipient-review" hidden>
+                <p id="fallback-recipient-disclosure"></p>
+                <button type="button" id="fallback-approve-recipients" aria-describedby="fallback-recipient-disclosure">Approve recipients</button>
+            </div>
             <details id="fallback-provider-details" class="fallback-advanced">
                 <summary>Advanced &amp; provider information</summary>
                 <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
@@ -882,6 +886,9 @@
                         <span class="route-details-label">Details <span aria-hidden="true">⌄</span></span>
                     </summary>
                     <p id="provider-note" class="model-feedback" role="status" hidden></p>
+                    <div id="composer-recipient-review" class="recipient-review" hidden>
+                        <button type="button" id="composer-approve-recipients" aria-describedby="provider-note">Approve recipients</button>
+                    </div>
                 </details>
                 <p id="model-status" class="model-feedback"
                    role="status" aria-live="polite"></p>
