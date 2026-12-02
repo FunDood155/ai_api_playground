@@ -37,7 +37,7 @@ function render(){
 }
 function complete(result){
  if(result.state!=='complete')throw Error('Deletion has not completed. Resume the same operation.');
- window.tarvxWorkspace?.takeGrant('project-delete');
+ window.tarvxWorkspace?.clearAttachment();
  const current=$('conversation-id').value;
  const removed=result.delete_conversations&&result.conversation_ids?.includes(current);
  say('Project deleted. Refreshing conversations…');

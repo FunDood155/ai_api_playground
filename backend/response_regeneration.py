@@ -191,7 +191,7 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
         return data
 
     def unavailable():
-        return jsonify(error="Regeneration is unavailable. Check the migration or try checking status again."), 503
+        return jsonify(error="Could not complete the response operation. Check its status before trying again."), 503
 
     def reply(result):
         state = result["state"]
@@ -225,23 +225,26 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             requested = request_uuid(requested) if requested is not None else None
         except ValueError:
             return jsonify(error="Invalid request ID."), 400
+        state = None
+        phase = "operation_status"
         try:
             state = rpc("lifetime_status" if lifetime_enabled else "status", uid=uid, cid=conversation_id)
             # Capability is advertised only after the selected database protocol responds.
             state["lifetime_protocol"] = 1 if lifetime_enabled else 0
             if state["state"] != "ready":
                 return reply(state)
-            rows = read_versions(database(), uid, conversation_id)
+            phase = "response_history"
             originals = fetch_pages(lambda: database().table("messages").select("*")
                                     .eq("conversation_id", conversation_id).order("id"))
+            state["pending_send"] = any(row["role"] == "user" and row.get("status") == "pending"
+                                        for row in originals)
+            rows = read_versions(database(), uid, conversation_id)
             state["versions"] = version_rows(originals, rows)
             exchanges = exchange_rows(originals, rows)
             if exchanges:
                 state["exchanges"] = exchanges
             state["failed_prompts"] = [str(row["id"]) for row in originals if row["role"] == "user"
                                        and row.get("managed_prompt") and row.get("status") == "failed"]
-            state["pending_send"] = any(row["role"] == "user" and row.get("status") == "pending"
-                                        for row in originals)
             active = state.get("active")
             if active and active["conversation_id"] == conversation_id:
                 operations = database().table(REQUESTS).select("*").eq("user_id", uid).eq(
@@ -261,12 +264,45 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 for field in ("conversation_id", "answer_id"):
                     state["active"][field] = str(state["active"][field])
             return reply(state)
-        except APIError as error:
-            if schema_missing(error):
-                return jsonify(state="unavailable", error="The regeneration migration is not installed."), 503
-            return unavailable()
+        except Exception as error:
+            missing_contract = isinstance(error, APIError) and schema_missing(error)
+            current_app.logger.warning("Regeneration read failed at %s (%s)", phase,
+                                       "missing_contract" if missing_contract else type(error).__name__)
+            send_safe = (
+                requested is None and state is not None and state.get("state") == "ready"
+                and "active" in state and state["active"] is None and state.get("pending_send") is False
+            )
+            if requested is None and not send_safe and phase == "operation_status":
+                send_safe = ordinary_send_is_clear(uid, conversation_id, missing_contract)
+            response = jsonify(state="unavailable" if missing_contract else "status_unverified",
+                               error_code="regeneration_schema_missing" if missing_contract else "regeneration_status_unverified",
+                               send_safe=send_safe, error="Could not check response status. Try again.")
+            response.headers["Cache-Control"] = "private, no-store"
+            return response, 503
+
+    def ordinary_send_is_clear(uid, cid, missing_contract):
+        # Independent of the regeneration RPC. The existing message INSERT
+        # guard still rejects an operation that starts after these reads.
+        try:
+            db = database()
+            if not db.table("conversations").select("id").eq("id", cid).eq("user_id", uid).limit(1).execute().data:
+                return False
+            if db.table("messages").select("id").eq("conversation_id", cid).eq("role", "user").eq(
+                "status", "pending"
+            ).limit(1).execute().data:
+                return False
+            try:
+                for status in ("running", "unknown"):
+                    if db.table(REQUESTS).select("request_id").eq("user_id", uid).eq("conversation_id", cid).eq(
+                        "state", status
+                    ).limit(1).execute().data:
+                        return False
+            except APIError as error:
+                if not (missing_contract and schema_missing(error)):
+                    return False
+            return True
         except Exception:
-            return unavailable()
+            return False
 
     def owned_prompt_target(uid, cid, pid):
         db = database()

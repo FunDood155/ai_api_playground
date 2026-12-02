@@ -45,13 +45,15 @@
 
     function hold(value) {
         waiting = value;
-        updateManualSendButton();
+        workspace.renderAttachment();
     }
 
-    function canBegin() {
+    function canBegin(allowModelCheck = false) {
         const state = composer.state();
         const voicePhase = document.querySelector('.voice-input').dataset.phase;
-        return !departed && !loggingOut && !state.busy && !state.unknown && !state.blocked &&
+        const checkingModels = allowModelCheck && routingStale && !routingNeedsReload &&
+            !conversationSendBlocked() && !document.querySelector('.exchange-editor');
+        return !departed && !loggingOut && !state.busy && !state.unknown && (!state.blocked || checkingModels) &&
             (!voicePhase || voicePhase === 'idle') && !window.tarvxAutomationActive &&
             !window.tarvxTourActive && !document.querySelector('dialog[open]');
     }
@@ -137,7 +139,7 @@
     async function uploadDocument(file, expectedCid) {
         if (busy) return;
         if (!live(expectedCid)) return;
-        if (!canBegin()) {
+        if (!canBegin(true)) {
             show('Finish the current chat, model review, or audio operation before attaching a file.');
             return;
         }
@@ -159,14 +161,14 @@
                 catch (_) { throw Error('Could not check Common Dropbox. Check your connection and select the file again.'); }
                 if (!ready) throw Error('Common Dropbox uploads are unavailable. Ask the workspace owner to check Storage setup.');
                 if (!live(expectedCid)) return;
-                if (!canBegin()) throw Error('The chat changed while checking Common Dropbox. Select the file again when the chat is ready.');
+                if (!canBegin(true)) throw Error('The chat changed while checking Common Dropbox. Select the file again when the chat is ready.');
                 show('');
             }
             const agreed = await window.tarvxConfirm({
                 title:replace ? 'Replace the attachment?' : 'Upload to private Common Dropbox?',
-                message:`${file.name} (${size} KiB) will be saved to private Common Dropbox, where you can manage or delete it. AI use requires a separate one-send review and at most 12,000 extracted characters (PDF: 100 pages, no OCR, encryption or active content).` +
+                message:`${file.name} (${size} KiB) will be saved to private Common Dropbox, where you can manage or delete it. After attaching, your next manual Send may share up to 12,000 extracted characters with the displayed recipients (PDF: 100 pages, no OCR, encryption or active content).` +
                     (expectedCid ? '' : ' A usable file will also create an empty chat. Your draft will move with you.') +
-                    (replace ? ' After validation, this replaces your current attachment and revokes its consent. Both saved files stay in Dropbox.' : ''),
+                    (replace ? ' After validation, this replaces your current attachment and removes its authorization. Both saved files stay in Dropbox.' : ''),
                 confirmLabel:replace ? 'Upload and replace' : 'Upload file', invoker:toggle
             });
             if (!live(expectedCid)) return;
@@ -174,7 +176,7 @@
                 if (previouslyWaiting) show('The previous file was not attached.', {withoutFile:true});
                 return;
             }
-            if (!canBegin() || workspace.hasAttachment() !== replace) throw Error('The chat or attachment changed. Select the file again.');
+            if (!canBegin(true) || workspace.hasAttachment() !== replace) throw Error('The chat or attachment changed. Select the file again.');
             needsDecision = true;
             controller = new AbortController();
             const signal = controller.signal;
@@ -264,7 +266,7 @@
     });
     retry.addEventListener('click', async () => {
         const record = pending();
-        if (busy || chatId() || !record || !canBegin()) return;
+        if (busy || chatId() || !record || !canBegin(true)) return;
         busy = true;
         show('Checking the attachment chat…');
         try { await openNewChat(record); }

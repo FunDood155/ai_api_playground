@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
+
+from postgrest.exceptions import APIError
 
 from backend.model_fallback import AUTO_BACKUP_ORDER
 from regeneration_fixture import RegenerationDatabase
@@ -200,6 +202,33 @@ class RegenerationTests(TestCase):
         self.assertEqual(self.post().status_code, 503)
         self.assertEqual(self.status()["state"], "unavailable")
         self.assertIn(b"original 1", self.user.get("/?conversation_id=1").data)
+
+    def test_status_distinguishes_missing_contract_and_temporary_failure(self):
+        original = self.db.rpc
+        for failure, code in (
+            (TimeoutError(), "regeneration_status_unverified"),
+            (APIError({"code": "PGRST202", "message": "Missing status RPC"}), "regeneration_schema_missing"),
+        ):
+            def checked_rpc(name, params):
+                if name == "tarvx_regen_status":
+                    raise failure
+                return original(name, params)
+
+            with patch.object(self.db, "rpc", side_effect=checked_rpc):
+                status = self.status()
+                self.assertEqual(status["error_code"], code)
+                self.assertTrue(status["send_safe"])
+                self.assertFalse(self.status(rid=str(uuid4()))["send_safe"])
+                self.assertFalse(self.status(cid=3)["send_safe"])
+                active = dict(user_id=1, conversation_id=1, state="unknown", request_id=str(uuid4()))
+                self.db.claims.append(active)
+                try:
+                    self.assertFalse(self.status()["send_safe"])
+                    self.assertEqual(self.send(1).status_code, 409)
+                finally:
+                    self.db.claims.remove(active)
+        self.assertEqual(self.send(1).status_code, 200)
+        self.assertEqual(self.status()["state"], "ready")
 
     def test_effective_search_export_formats_and_usage(self):
         self.assertEqual(self.post().status_code, 200)

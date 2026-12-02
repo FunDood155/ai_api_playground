@@ -57,6 +57,10 @@
     let statusAbort;
     let refreshWork;
     let refreshQueued = false;
+    let statusRetryTimer;
+    let statusRetryCount = 0;
+    let ordinarySendVerified = false;
+    let storedEditOperation = false;
 
     function watchKey() { return cancelKey() + "-status"; }
     function saveWatch() {
@@ -95,11 +99,12 @@
         if (cancellationWatch) {
             if (pollAttempts >= 30) pollAttempts = 0;
             schedulePoll();
-        } else if (!busy) refresh();
+        } else if (!busy && !refreshWork) { statusRetryCount = 0; refresh(); }
     }
     window.addEventListener("pagehide", () => {
         leftPage = true;
         clearTimeout(statusTimer);
+        clearTimeout(statusRetryTimer);
         clearTimeout(pollTimer);
         statusAbort?.abort();
     });
@@ -119,11 +124,13 @@
             return readStatus(url);
         }
         if (leftPage) throw new Error("Page left");
-        statusAbort = new AbortController();
-        const promise = api(url, undefined, statusAbort.signal);
+        const controller = statusAbort = new AbortController();
+        const deadline = setTimeout(() => controller.abort(), 12000);
+        const promise = api(url, undefined, controller.signal);
         statusRead = {url, promise};
         try { return await promise; }
         finally {
+            clearTimeout(deadline);
             if (statusRead?.promise === promise) statusRead = null;
             schedulePoll();
         }
@@ -141,7 +148,7 @@
         const activeHere = snapshot?.active?.conversation_id === here;
         const terminal = ["saved", "failed", "superseded"].includes(snapshot?.requested);
         window.tarvxConversationSendGuard.update(here,
-            Boolean(deletedConversation || cancellationWatch || cancelAttempt || needsCheck || activeHere || snapshot?.pending_send || (busy && !terminal)));
+            Boolean(deletedConversation || cancellationWatch || cancelAttempt || (needsCheck && !ordinarySendVerified) || storedEditOperation || activeHere || snapshot?.pending_send || (busy && !terminal)));
     }
 
     function forgetRecoveryDraft() {
@@ -797,7 +804,27 @@
         return refreshWork;
     }
 
+    function statusFailed(data) {
+        const needsRecovery = cancellationWatch || cancelAttempt || busy || storedEditOperation ||
+            editor?.request || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send;
+        ordinarySendVerified = data?.send_safe === true && !needsRecovery;
+        if (cancellationWatch) {
+            cancellationError = true;
+            cancellationExceptionText = "Unable to check saved response status.";
+        }
+        if (ordinarySendVerified) showStatus();
+        else showStatus("Unable to check saved response status. Check again to continue.");
+        render();
+        const delays = [1500, 3500, 7000];
+        if (!(ordinarySendVerified && data?.error_code === "regeneration_schema_missing") &&
+            !cancellationWatch && !document.hidden && statusRetryCount < delays.length) {
+            statusRetryTimer = setTimeout(() => { if (!document.hidden) refresh(); }, delays[statusRetryCount++]);
+        }
+        return false;
+    }
+
     async function refreshSnapshot() {
+        clearTimeout(statusRetryTimer);
         if (!conversationIdInput.value) return false;
         const ticket = ++revision;
         needsCheck = true;
@@ -805,6 +832,8 @@
         statusLoading = true;
         if (!snapshot && !cancelAttempt) {
             try {
+                const savedEdit = JSON.parse(sessionStorage.getItem(editDraftKey()));
+                storedEditOperation = Boolean(savedEdit?.request);
                 const watched = JSON.parse(sessionStorage.getItem(watchKey()));
                 if (watched?.id && /^[0-9a-f-]{36}$/i.test(watched.request || "")) {
                     cancellationWatch = watched;
@@ -836,22 +865,10 @@
             const requestAtStart = lastRequest;
             const {ok, data} = await readStatus(endpoint() + (requestAtStart ? "?request_id=" + encodeURIComponent(requestAtStart) : ""));
             if (leftPage || ticket !== revision || requestAtStart !== lastRequest) return false;
-            if (!ok) {
-                if (cancellationWatch) {
-                    cancellationError = true;
-                    cancellationExceptionText = data.error || "Unable to check regeneration status.";
-                }
-                // An absent migration must not disable the legacy chat.
-                // Never downgrade a known active or unresolved operation.
-                if (data.state === "unavailable" && !cancellationWatch && !cancelAttempt && !busy && !snapshot?.active) {
-                    needsCheck = false;
-                    syncSendGuard();
-                    showStatus();
-                } else {
-                    showStatus(data.error || "Unable to check regeneration status.");
-                }
-                return false;
-            }
+            if (!ok || data.state !== "ready") return statusFailed(data);
+            statusRetryCount = 0;
+            ordinarySendVerified = false;
+            storedEditOperation = false;
             const first = !snapshot;
             // A different tab may have canceled the revision being previewed.
             // Clear only previews whose prompt revision is no longer displayed.
@@ -927,14 +944,7 @@
                 cancellationWatch && !cancellationMessage ? "Canceling edit…" : cancellationNote);
             return true;
         } catch (_) {
-            if (leftPage) return false;
-            if (cancellationWatch) {
-                cancellationError = true;
-                cancellationExceptionText = "Unable to check regeneration status.";
-            }
-            syncSendGuard();
-            if (ticket === revision) showStatus("Unable to check regeneration status.");
-            return false;
+            return leftPage || ticket !== revision ? false : statusFailed();
         } finally {
             if (ticket === revision) {
                 statusLoading = false;

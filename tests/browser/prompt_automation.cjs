@@ -317,6 +317,9 @@ async function main() {
       let held;const posts=await mockPosts(page,async(route,n)=>{if(n===1){held=route;return;}await saved(route,{conversation_id:987654});});
       // Configuration must target only the new server-confirmed conversation.
       let bound=[];await page.route('**/conversation/987654/tools',async route=>{bound.push(route.request().method());await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({settings:{quick_prompts:[],auto_repeat:{prompt:'Next',count:1,retry_once:false}}})});});
+      // The mocked first-send response represents a saved conversation that the fixture does not store.
+      await page.route('**/conversation/987654/regeneration',route=>route.fulfill({status:503,
+        json:{state:'unavailable',send_safe:true,error_code:'regeneration_schema_missing'}}));
       await manualThenRepeat(page,'First message');
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');await saved(held,{conversation_id:987654,is_new_conversation:true,conversation_title:'New owned chat'});
       await statusIs(page,'Finished');assert.equal(posts.length,2);assert.deepEqual(bound,['POST']);assert.equal(await page.locator('#conversation-id').inputValue(),'987654');

@@ -249,6 +249,10 @@ def install_workspaces(app,service,database,exporter):
         project=service().rpc(session['user_id'],'overview',cid=cid).get('project_id')
         if data.get('expected_project_id')!=project:raise WorkspaceError('Conversation project changed. Review file consent again.',409)
         row=service().file(session['user_id'],data.get('file_id'),cid=cid)
+        if 'expected_file_version' in data:
+            expected_version = data['expected_file_version']
+            if type(expected_version) is not int or expected_version != row['version']:
+                return jsonify(error='The file changed. Attach it again before sending.', error_code='file_changed'), 409
         parsed=inspect_file(service().bytes(session['user_id'],row),row['name'],row['mime'])
         if not parsed['extractable']:raise WorkspaceError(parsed['reason'],400)
         try:global_service.verify(session['user_id'],route,route_keys.revision)

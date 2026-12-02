@@ -5,9 +5,8 @@ const dialog=$('workspace-dialog'),active=$('workspace-active'),status=$('worksp
 let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,memoryPlan=null,uploadPlan=undefined,responsePlan=null,returnFocus=null,responseReturn=null;
 let boundCid=cid(),overviewPending=null;
 let availabilityPending=null;
-let attachment=null,review=null,expiryTimer,attachmentMessage='';
-const composer=$('prompt-input'),indicator=$('workspace-attachment'),consentDialog=$('workspace-consent-dialog');
-const consentCheck=$('workspace-file-consent'),consentSave=$('workspace-consent-save'),consentFeedback=$('workspace-consent-status');
+let attachment=null,attachmentMessage='';
+const composer=$('prompt-input'),indicator=$('workspace-attachment');
 const launch=$('workspace-launch');
 const commonPicker=$('workspace-common-upload'),commonEditor=$('workspace-common-upload-editor');
 const commonSave=$('workspace-common-upload-save'),commonReplace=$('workspace-common-upload-replace'),commonCancel=$('workspace-common-upload-cancel');
@@ -20,14 +19,14 @@ async function api(url,data,form=false,signal,keepalive=false){
  const options={cache:'no-store',...(signal?{signal}:{}),...(keepalive?{keepalive:true}:{})};
  if(data!==undefined){options.method='POST';options.headers={'X-CSRF-Token':chatPageConfig.csrfToken};options.body=form?data:JSON.stringify(data);if(!form)options.headers['Content-Type']='application/json';}
  const r=await fetch(url,options);let value;try{value=await r.json();}catch(_){throw Error('Operation could not be confirmed. Inspect existing items before trying again.');}
- if(!r.ok)throw Object.assign(Error(value.error||'Workspace unavailable.'),{status:r.status});return value;
+ if(!r.ok)throw Object.assign(Error(value.error||'Workspace unavailable.'),{status:r.status,code:value.error_code});return value;
 }
 const action=data=>api('/workspace/action',data);
 function btn(text,run){const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',()=>perform(run));return b;}
 function option(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 function item(title,body){const box=document.createElement('div');box.className='workspace-item';const strong=document.createElement('strong');strong.textContent=title;box.append(strong);if(body){const p=document.createElement('p');p.textContent=body;box.append(p);}return box;}
 function empty(target,text){const p=document.createElement('p');p.className='workspace-empty';p.textContent=text;target.append(p);}
-async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;updateEditorActions();if(consentDialog.open)syncConsent();try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if($('workspace-consent-dialog').open)$('workspace-consent-status').textContent=e.message;if(propagate)throw e;}finally{busy=false;updateEditorActions();if(consentDialog.open)syncConsent();}}
+async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;updateEditorActions();try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if(propagate)throw e;}finally{busy=false;updateEditorActions();}}
 function pid(){return selectedProject;}
 function hideEditors(){closeFileMenu(false);resetCommonUpload();memoryPlan=null;uploadPlan=undefined;['workspace-memory-editor','workspace-upload-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
 function chatInert(value){[...document.querySelector('.chat-main').children].filter(n=>!n.matches('.chat-toolbar, dialog')).forEach(n=>n.inert=value);}
@@ -72,7 +71,7 @@ async function loadOverview(){
  overview=result;
  if(attachment&&attachment.project!== (overview.project_id||null)){
   if(attachment.fileProject)clearAttachment();
-  else{attachment.project=overview.project_id||null;invalidateConsent();}
+  else{attachment.project=overview.project_id||null;renderAttachment();}
  }
  window.tarvxSidebarProjects?.update(overview);window.tarvxProjectOrganization?.update(overview);if(!uncertain)window.tarvxProjectOrganization?.recovered();
  }catch(error){window.tarvxSidebarProjects?.notice('Projects could not be refreshed. Existing chats remain available.');window.tarvxProjectOrganization?.recovery('Projects could not be refreshed. Existing chats remain available.');throw error;}
@@ -180,7 +179,7 @@ async function files(target,project){
  if(f.state==='ready'){
   controls.append(operation('Preview',async()=>{const p=await api('/workspace/file/'+f.id+'?preview=1');target.parentElement.append($('workspace-preview'));$('workspace-file-preview').textContent=p.text||p.reason;$('workspace-preview').hidden=false;$('workspace-file-preview').focus();}));
   const a=document.createElement('a');a.textContent='Download';a.href='/workspace/file/'+f.id;a.className='workspace-download';if(common)a.addEventListener('click',()=>closeFileMenu(true));controls.append(a);
-  controls.append(operation('Rename',async()=>{const name=prompt('Display filename (keep its extension)',f.name);if(name){await action({action:'file_rename',id:f.id,version:f.version,name});if(attachment?.id===f.id){attachment.name=name.trim();invalidateConsent();}await render();say('File renamed.');}}));
+  controls.append(operation('Rename',async()=>{const name=prompt('Display filename (keep its extension)',f.name);if(name){await action({action:'file_rename',id:f.id,version:f.version,name});if(attachment?.id===f.id){attachment.changed=true;renderAttachment();}await render();say('File renamed.');}}));
   const use=operation('Use once with AI…',()=>stageFile(f,project));
   if(!f.extractable||!cid()||(project&&project!==overview.project_id)){use.disabled=true;use.dataset.ineligible='true';use.title=!f.extractable?(f.reason||'Text extraction is unavailable.'):'Open a saved chat in this scope first.';}
   controls.append(use);
@@ -205,121 +204,122 @@ async function render(){
  }else if(view==='memory')await memories($('workspace-memory-list'),{cid:cid()});
  else await files($('workspace-file-list'),null);
 }
-function revokeToken(token,keepalive=false){
- if(token)api('/workspace/action',{action:'grant_revoke',id:token},false,undefined,keepalive).catch(()=>{});
+function revokeGrant(token){
+ if(token)api('/workspace/action',{action:'grant_revoke',id:token},false,undefined,true).catch(()=>{});
 }
-function dropGrant(){
- clearTimeout(expiryTimer);
- const token=attachment?.grant?.token;
- if(attachment)attachment.grant=null;
- return token;
+function clearAttachment(){
+ attachment=null;attachmentMessage='';renderAttachment();
 }
-function invalidateConsent(message=''){
- revokeToken(dropGrant());
- review=null;
- if(consentDialog.open)consentDialog.close();
- attachmentMessage=message;
- renderAttachment();
+function recipientPlan(){
+ const order=chatPageConfig.globalRouting?.order;
+ if(!order?.length||order.some(id=>!chatPageConfig.modelCatalog[id]))return null;
+ const routing=chatPageConfig.globalRouting.revision,credentials=chatPageConfig.keySettingsRevision;
+ return {order:[...order],routing,credentials,signature:JSON.stringify([cid(),attachment?.project,
+  attachment?.id,attachment?.version,routing,credentials,order])};
 }
-function clearAttachment(keepalive=false){
- revokeToken(dropGrant(),keepalive);
- attachment=null;review=null;attachmentMessage='';
- if(consentDialog.open)consentDialog.close();
- renderAttachment();
-}
-function promptForReview(){
- const text=composer.value.trim();
- return text&&composer.value.length<=composer.maxLength&&!text.includes('\0')?text:'';
-}
-function binding(prompt){
- return JSON.stringify([cid(),overview.project_id||null,prompt,effectiveOrder(),chatPageConfig.globalRouting.revision,chatPageConfig.keySettingsRevision]);
-}
-function manualGrant(prompt){
+function attachmentReady(){
  if(window.tarvxComposerAttachments?.blocksSend())return false;
- if(!attachment)return null;
- const {grant}=attachment;
- return grant&&Date.now()<grant.expires&&grant.binding===binding(prompt)?grant.token:false;
+ if(!attachment)return true;
+ const plan=recipientPlan();
+ return available&&!uncertain&&!attachment.changed&&attachment.cid===cid()&&Boolean(plan)&&
+  attachment.acceptedPlan===plan.signature;
 }
-function takeGrant(source,expected){
- if(source==='project-delete'){clearAttachment();return null;}
- if(source!=='manual'||!expected||manualGrant(composer.value.trim())!==expected)return null;
- const token=dropGrant();
- clearAttachment();
- return token;
+async function prepareGrant(file,prompt,isCurrent){
+ const plan=recipientPlan();
+ if(file!==attachment||!attachmentReady())return null;
+ const started=Date.now();
+ let result;
+ try{
+  result=await api('/workspace/grant',{cid:file.cid,file_id:file.id,expected_file_version:file.version,
+   expected_project_id:file.project,prompt,order:plan.order,consent:true,
+   routing_revision:plan.routing,credential_revision:plan.credentials},false,AbortSignal.timeout(15000));
+ }catch(error){
+  if(attachment===file){
+   if(error.code==='file_changed')file.changed=true;
+   attachmentMessage=error.status&&error.status<500?error.message:'File access could not be confirmed. Try Send again.';
+   renderAttachment();
+  }
+  return null;
+ }
+ const expires=started+Math.min(result?.expires_in,300)*1000;
+ if(typeof result?.grant!=='string'||!result.grant||!Number.isFinite(expires)||expires<=Date.now()||
+    result.revision!==plan.credentials||result.routing_revision!==plan.routing||
+    JSON.stringify(result.order)!==JSON.stringify(plan.order)){
+  if(typeof result?.grant==='string')revokeGrant(result.grant);
+  if(attachment===file){attachmentMessage='File access could not be confirmed. Try Send again.';renderAttachment();}
+  return null;
+ }
+ if(!isCurrent()||attachment!==file||!attachmentReady()||recipientPlan()?.signature!==plan.signature){
+  revokeGrant(result.grant);
+  return null;
+ }
+ return result.grant;
 }
 const chipName=document.createElement('strong'),chipStatus=document.createElement('span'),chipNote=document.createElement('p');
-const chipIcon=document.createElement('span');
+const recipients=document.createElement('p'),chipIcon=document.createElement('span');
 chipIcon.textContent='▤';chipIcon.className='workspace-attachment-icon';chipIcon.setAttribute('aria-hidden','true');
 chipName.className='workspace-attachment-name';
 chipStatus.className='workspace-attachment-status';chipStatus.setAttribute('role','status');
 chipNote.className='workspace-attachment-note';chipNote.setAttribute('role','status');
-const removeAttachment=document.createElement('button'),reviewAccess=document.createElement('button');
-removeAttachment.type=reviewAccess.type='button';
+recipients.className='workspace-attachment-recipients';
+const removeAttachment=document.createElement('button'),acceptPlan=document.createElement('button');
+removeAttachment.type=acceptPlan.type='button';
 removeAttachment.className='workspace-attachment-remove';
 removeAttachment.textContent='×';removeAttachment.setAttribute('aria-label','Remove');removeAttachment.title='Remove attachment';
-reviewAccess.className='workspace-attachment-review';reviewAccess.textContent='Review access';
+acceptPlan.className='workspace-attachment-accept';acceptPlan.textContent='Accept updated plan';
 removeAttachment.onclick=()=>{clearAttachment();composer.focus();};
-reviewAccess.onclick=()=>openReview();
+acceptPlan.onclick=()=>{
+ const plan=recipientPlan();
+ if(!attachment||!plan||attachment.changed||modelSettingsBlockReason()||window.tarvxChat.state().busy)return;
+ attachment.acceptedPlan=plan.signature;
+ attachmentMessage='';
+ renderAttachment();
+ composer.focus({preventScroll:true});
+};
 function renderAttachment(){
  indicator.hidden=!attachment;
  if(!attachment)indicator.replaceChildren();
  else{
-  const ready=Boolean(manualGrant(composer.value.trim()));
-  if(!indicator.childElementCount)indicator.append(chipIcon,chipName,removeAttachment,chipStatus,reviewAccess,chipNote);
+  const plan=recipientPlan(),modelBlocked=Boolean(modelSettingsBlockReason());
+  const changed=Boolean(plan&&attachment.acceptedPlan!==plan.signature);
+  const chatState=window.tarvxChat.state();
+  const ready=attachmentReady()&&!modelBlocked&&!chatState.blocked&&!chatState.busy&&!window.tarvxAutomationActive;
+  if(!indicator.childElementCount)indicator.append(chipIcon,chipName,removeAttachment,chipStatus,acceptPlan,recipients,chipNote);
   chipName.textContent=chipName.title=attachment.name;
-  const state=ready?'Ready for one send':'Consent needed';
+  const state=attachment.changed?'File changed. Attach it again.':preparingAttachment?'Preparing file access…':
+   routingStale||!plan?'Checking recipient settings':modelBlocked?'Recipient settings need attention':changed?'Attachment plan changed':
+   ready?'Ready to send':'File attached';
   if(chipStatus.textContent!==state)chipStatus.textContent=state;
-  reviewAccess.hidden=ready||!promptForReview();
+  const disclosure=plan?('Shares extracted text once with '+plan.order.map(id=>modelName(id)+' ('+(isNonGeminiModel(id)?providerName(id)+' · ':'')+sourceName(id)+')').join(' → ')+'.'+
+   (plan.order.some(id=>providerName(id)==='OpenRouter')?' OpenRouter free endpoints follow upstream data-use policies.':'')):'';
+  if(recipients.textContent!==disclosure)recipients.textContent=disclosure;
+  recipients.hidden=!disclosure;
+  acceptPlan.hidden=!changed||attachment.changed||modelBlocked;
+  acceptPlan.disabled=chatState.busy;
   chipNote.textContent=attachmentMessage;chipNote.hidden=!attachmentMessage;
  }
  updateManualSendButton();
 }
 function stageFile(file,project){
- if(!cid()||file.state!=='ready'||!file.extractable||(project&&project!==overview.project_id))return false;
- clearAttachment();
- attachment={id:file.id,name:file.name,cid:cid(),fileProject:project,project:overview.project_id||null,grant:null};
+ if(!cid()||file.state!=='ready'||!file.extractable||!Number.isInteger(file.version)||
+    (project&&project!==overview.project_id)||window.tarvxChat.state().busy)return false;
+ attachment={id:file.id,name:file.name,version:file.version,cid:cid(),fileProject:project,
+  project:overview.project_id||null,acceptedPlan:null,changed:false};
+ if(!routingNeedsReload&&!editorHasChanges()&&chatPageConfig.globalRouting?.key_revision===chatPageConfig.keySettingsRevision){
+  attachment.acceptedPlan=recipientPlan()?.signature;
+ }
+ attachmentMessage='';
  closePanel(false);renderAttachment();
- if(promptForReview())openReview(true);
- else composer.focus({preventScroll:true});
+ composer.focus({preventScroll:true});
  return true;
 }
-function canAttach(){
- const prompt=promptForReview();
- return consentDialog.open&&consentCheck.checked&&available&&!busy&&!uncertain&&
-  !window.tarvxChat.state().busy&&!window.tarvxAutomationActive&&Boolean(prompt)&&
-  Boolean(review?.order.length)&&review.file===attachment&&review.signature===binding(prompt);
-}
-function syncConsent(){
- consentCheck.disabled=busy||uncertain;
- consentSave.disabled=!canAttach();
-}
-function openReview(fromSelection=false){
- if(!attachment||attachment.cid!==cid()||consentDialog.open||document.querySelector('dialog[open]'))return;
- if(uncertain){attachmentMessage='Refresh workspace state before reviewing file access again.';renderAttachment();return;}
- const prompt=promptForReview();
- if(!prompt){attachmentMessage='Enter a message before reviewing file access.';renderAttachment();return;}
- if((busy&&!fromSelection)||window.tarvxChat.state().busy||window.tarvxAutomationActive){attachmentMessage='Finish the active operation before reviewing file access.';renderAttachment();return;}
- try{
-  currentFallbackConfig();
-  const order=effectiveOrder(),labels=order.map(id=>chatPageConfig.modelCatalog[id]?.label);
-  if(!labels.length||labels.some(label=>!label))throw Error('Review eligible model recipients before attaching a file.');
-  review={file:attachment,project:attachment.project,prompt,order,signature:binding(prompt),routing:chatPageConfig.globalRouting.revision,credentials:chatPageConfig.keySettingsRevision};
-  consentCheck.checked=false;
-  $('workspace-consent-details').open=false;
-  $('workspace-consent-filename').textContent=attachment.name;
-  $('workspace-recipient-order').replaceChildren(...labels.map(label=>{
-   const item=document.createElement('li');item.textContent=label;return item;
-  }));
-  consentFeedback.textContent='';
-  attachmentMessage='';renderAttachment();consentDialog.showModal();syncConsent();
- }catch(error){attachmentMessage=error.message;renderAttachment();}
-}
-for(const event of ['tarvx-routing-settings-changed','tarvx-key-settings-changed','tarvx-routing-editor-changed']){
- document.addEventListener(event,()=>{if(attachment)invalidateConsent();});
+for(const event of ['tarvx-routing-settings-changed','tarvx-key-settings-changed','tarvx-routing-editor-changed',
+ 'tarvx-conversation-send-state','tarvx-chat-request-state']){
+ document.addEventListener(event,()=>{if(attachment)renderAttachment();});
 }
 async function organize(data){
  return perform(async()=>{if(!available)throw Object.assign(Error('Workspace is inactive or unavailable.'),{status:503});
- const result=await action(data);if(data.action==='move'&&attachment)invalidateConsent();hideEditors();await loadOverview();if(!dialog.hidden)await render();return result;},false,true);
+ const result=await action(data);hideEditors();await loadOverview();if(!dialog.hidden)await render();return result;},false,true);
 }
 async function refreshProjects(recovery=false){return perform(async()=>{
  if(!available&&recovery)await checkAvailability();
@@ -350,7 +350,8 @@ async function stageCommon(file,expectedCid,isCurrent){
  if(!isCurrent()||cid()!==expectedCid||!available||window.tarvxChat.state().busy||window.tarvxChat.state().unknown)return false;
  return stageFile(file,null);
 }
-window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,manualGrant,takeGrant,
+window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,attachmentReady,prepareGrant,revokeGrant,clearAttachment,renderAttachment,
+ selection:()=>attachment,
  readyForUpload:()=>available?Promise.resolve(true):checkAvailability(),
  hasAttachment:()=>attachment!==null,documentValidation,
  uploadCommon:(file,signal,progress)=>perform(()=>uploadFile(file,null,signal,progress),false,true),
@@ -368,7 +369,7 @@ launch.onclick=()=>{
 $('workspace-reload').onclick=()=>perform(async()=>{document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);await loadOverview();await render();if(uncertain)resetCommonUpload();uncertain=false;attachmentMessage='';renderAttachment();window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain save.');},true);
 $('workspace-close').onclick=()=>closePanel();$('workspace-backdrop').onclick=()=>closePanel();
 $('workspace-tools').onclick=()=>window.tarvxTools.open();
-$('workspace-response-close').onclick=()=>$('workspace-response-dialog').close();$('workspace-consent-close').onclick=$('workspace-consent-cancel').onclick=()=>consentDialog.close();
+$('workspace-response-close').onclick=()=>$('workspace-response-dialog').close();
 document.querySelectorAll('[data-workspace-view]').forEach(b=>b.onclick=()=>perform(async()=>{view=b.dataset.workspaceView;hideEditors();await render();}));
 $('workspace-project-memory-add').onclick=()=>editMemory({project_id:pid()});
 $('workspace-chat-memory-add').onclick=()=>editMemory({cid:cid()});
@@ -416,49 +417,8 @@ $('workspace-upload-save').onclick=()=>perform(async()=>{
  $('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');
 });
 $('workspace-response-dialog').addEventListener('close',()=>{if(!document.querySelector('dialog[open]'))(responseReturn?.isConnected?responseReturn:$('tools-toggle')).focus({preventScroll:true});});
-consentDialog.addEventListener('close',()=>{
- if(!consentDialog.open){review=null;syncConsent();}
- if(!document.querySelector('dialog[open]'))composer.focus({preventScroll:true});
-});
-consentCheck.addEventListener('change',()=>{
- if(!busy&&!uncertain)consentFeedback.textContent='';
- syncConsent();
-});
-document.addEventListener('tarvx-chat-request-state',()=>{if(consentDialog.open)syncConsent();});
 $('workspace-preview-close').onclick=()=>{$('workspace-preview').hidden=true;};
-consentSave.onclick=()=>{
- if(!canAttach())return;
- const snapshot=review;
- consentFeedback.textContent='Requesting file access…';
- perform(async()=>{
-  const started=Date.now();
-  let result;
-  try{
-   result=await api('/workspace/grant',{cid:snapshot.file.cid,file_id:snapshot.file.id,expected_project_id:snapshot.project,prompt:snapshot.prompt,order:snapshot.order,consent:true,routing_revision:snapshot.routing,credential_revision:snapshot.credentials});
-  }catch(error){
-   if(error.status>=400&&error.status<500){if(review===snapshot&&consentDialog.open)consentFeedback.textContent=error.message;return;}
-   attachmentMessage='File access could not be confirmed. Refresh workspace state before trying again.';renderAttachment();
-   throw error;
-  }
-  const expires=started+Math.min(result?.expires_in,300)*1000;
-  if(typeof result?.grant!=='string'||!result.grant||!Number.isFinite(expires)||expires<=Date.now()){
-   revokeToken(typeof result?.grant==='string'?result.grant:null);
-   attachmentMessage='File access could not be confirmed. Refresh workspace state before trying again.';renderAttachment();
-   throw Error(attachmentMessage);
-  }
-  if(review!==snapshot||!consentDialog.open||attachment!==snapshot.file||snapshot.signature!==binding(promptForReview())||
-     result.revision!==snapshot.credentials||result.routing_revision!==snapshot.routing||JSON.stringify(result.order)!==JSON.stringify(snapshot.order)){
-   revokeToken(result.grant);
-   if(consentDialog.open&&review===snapshot)consentFeedback.textContent='File access changed. Close and review it again.';
-   return;
-  }
-  attachment.grant={token:result.grant,binding:snapshot.signature,expires};
-  expiryTimer=setTimeout(()=>invalidateConsent('File access expired. Review it again before sending.'),expires-Date.now());
-  attachmentMessage='';renderAttachment();consentDialog.close();
- });
-};
-composer.addEventListener('input',()=>{if(attachment)invalidateConsent();});
-window.addEventListener('pagehide',()=>clearAttachment(true));
+window.addEventListener('pagehide',clearAttachment);
 $('workspace-response-save').onclick=()=>perform(async()=>{try{await api('/workspace/response',{...responsePlan,destination:$('workspace-response-destination').value,title:$('workspace-response-name').value,nonce:nonce()});$('workspace-response-status').textContent='Saved.';$('workspace-response-save').disabled=true;}catch(e){$('workspace-response-status').textContent=e.message;$('workspace-response-save').disabled=!e.status||e.status>=500;}});
 function responseButtons(){if(!available)return;document.querySelectorAll('.ai-message[id]').forEach(m=>{if(m.querySelector('.workspace-save-response'))return;const mid=m.id.replace('message-','');if(!/^[1-9][0-9]{0,18}$/.test(mid))return;const b=btn('Save to…',async()=>{const r=await api('/workspace/response',{cid:cid(),message_id:mid,preview:true});responseReturn=b;responsePlan={cid:cid(),message_id:mid,fingerprint:r.fingerprint,expected_project_id:r.project_id};$('workspace-response-content').value=r.content;$('workspace-response-status').textContent='';$('workspace-response-save').disabled=false;closePanel(false);window.tarvxTools?.close(false);$('workspace-response-dialog').showModal();});b.className='workspace-save-response';b.setAttribute('aria-label','Save response to…');b.title='Save response to…';b.innerHTML='<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v17l7-4 7 4v-8M19 3v6m-3-3h6"/></svg>';const actions=m.querySelector('.ai-message-actions')||m;actions.insertBefore(b,actions.querySelector('.read-aloud-button, .regeneration-controls')); });}
 const observer=new MutationObserver(responseButtons);observer.observe(document.querySelector('.chat'),{childList:true,subtree:true,attributes:true,attributeFilter:['id']});

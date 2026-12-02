@@ -149,8 +149,10 @@ class WorkspaceService:
         except Exception:raise WorkspaceError('Upload outcome is uncertain. The reserved file remains listed; inspect it with the operator before any retry or cleanup.',503) from None
         finished=self.rpc(uid,'file_finish',id=fid)
         if include_file:
-            return {**finished,'file':{'id':fid,'name':name,'state':'ready','size':len(raw),
-                                     'extractable':result['extractable'],'reason':result.get('reason')}}
+            saved = self.file(uid, fid, project_id=pid)
+            return {**finished, 'file': {key: saved.get(key) for key in (
+                'id', 'name', 'state', 'size', 'extractable', 'reason', 'version'
+            )}}
         return finished
 
     def delete_file(self,uid,fid):

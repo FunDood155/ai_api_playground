@@ -124,14 +124,36 @@ async function main(exchangeScenarios, options={}) {
     await scenario('silent interim reads still report real verification failures and preserve explicit recovery',async(page,context)=>{
       const status=await delayedStatus(page);await open(page,context);await status.next();status.release();await settled(page);
       status.fail(true);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await status.next();await silent(page);
-      status.release();await page.locator('.regeneration-status').getByText('Synthetic status unavailable',{exact:true}).waitFor();
+      status.release();await page.locator('.regeneration-status').getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
       const recovery=page.locator('.regeneration-status').getByRole('button',{name:'Check status',exact:true});await recovery.click();await status.next();
       assert.equal(await page.locator('.regeneration-status').isVisible(),true);
-      assert.equal(await page.locator('.regeneration-status > span').innerText(),'Synthetic status unavailable');
+      assert.equal(await page.locator('.regeneration-status > span').innerText(),'Unable to check saved response status. Check again to continue.');
       assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
       status.fail(false);status.release();await settled(page);
       assert.equal(await page.locator('.regeneration-status').isVisible(),false);assert.equal(status.mutations(),0);
+    });
+
+    await scenario('Only regeneration is unavailable when ordinary sending is verified clear',async(page,context)=>{
+      let degraded=true;
+      await page.route('**/conversation/1/regeneration',route=>{
+        if(degraded&&route.request().method()==='GET')return route.fulfill({status:503,
+          json:{state:'status_unverified',send_safe:true,error_code:'regeneration_status_unverified'}});
+        return route.continue();
+      });
+      await open(page,context);
+      await page.locator('#prompt-input').fill('Ordinary send while response history is unavailable');
+      await settled(page);
+      await silent(page);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+      await page.locator('#send-button').click();
+      await page.getByText('Ordinary send while response history is unavailable',{exact:true}).first().waitFor();
+      await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+      degraded=false;
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await page.getByRole('button',{name:'Regenerate Response',exact:true}).waitFor({state:'attached'});
+      await settled(page);
+      await silent(page);
     });
 
     await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{

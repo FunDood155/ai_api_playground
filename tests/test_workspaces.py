@@ -201,6 +201,20 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.grant(fid,order=[G,Q,O],consent=False).status_code,400)
         self.assertEqual(self.grant(fid,order=[G,Q,O]).status_code,200)
 
+    def test_automatic_grant_requires_the_selected_file_version(self):
+        fid = self.file()
+        self.assertEqual(self.action('file_rename', id=fid, version=1, name='changed.md').status_code, 200)
+        for version in (1, True, '2'):
+            with self.subTest(version=version):
+                response = self.grant(fid, expected_file_version=version)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json['error_code'], 'file_changed')
+                self.assertFalse(self.ws.grants)
+        token = self.grant(fid, expected_file_version=2).json['grant']
+        self.assertEqual(self.action('file_rename', id=fid, version=2, name='changed-again.md').status_code, 200)
+        self.assertEqual(self.send(workspace_grant=token).status_code, 409)
+        self.assertTrue(self.ws.grants[token]['used'])
+
     def test_grant_atomic_consumption_and_quota_reservation(self):
         fid=self.file();token=self.grant(fid).json['grant']
         def consume(_):

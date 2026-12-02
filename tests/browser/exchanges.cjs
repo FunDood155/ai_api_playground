@@ -35,7 +35,7 @@ main(async ({scenario, open, base}) => {
     await user.getByRole('button',{name:'Next exchange revision'}).click();
     await user.getByText('Exchange 2 / 2',{exact:true}).waitFor();
     await reply.hover();
-    await reply.getByRole('button',{name:'Regenerate',exact:true}).click();
+    await reply.getByRole('button',{name:'Regenerate Response',exact:true}).click();
     await reply.getByText('2 / 2',{exact:true}).waitFor();
     await composer.fill('Follow-up that freezes the exchange');
     await composer.press('Enter');
@@ -440,13 +440,13 @@ main(async ({scenario, open, base}) => {
     try {
       await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
       await user.getByRole('textbox',{name:editName}).waitFor({state:'detached',timeout:1000});
-      await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+      await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
       assert.equal(await user.locator(':scope > p').textContent(),before);
       assert.equal(await reply.locator('.ai-response').textContent(),answer);
       assert.equal(await composer.inputValue(),draft);
       assert.equal(cancels,0);
       await page.reload();
-      await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+      await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
       assert.equal(await user.getByRole('textbox',{name:editName}).count(),0);
       assert.equal(await user.locator(':scope > p').textContent(),before);
       assert.equal(await composer.inputValue(),draft);
@@ -498,7 +498,7 @@ main(async ({scenario, open, base}) => {
     const unavailable=r=>r.request().method()==='GET'?r.abort():r.continue();
     await page.route(pattern,unavailable);
     await user.getByRole('button',{name:'Cancel generation',exact:true}).click();
-    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
     let sends=0;
     page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/')sends++;});
     async function assertBlocked() {
@@ -521,10 +521,10 @@ main(async ({scenario, open, base}) => {
     }
     await assertBlocked();
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
     await assertBlocked();
     await page.reload();
-    await page.getByText('Unable to check regeneration status.',{exact:true}).waitFor();
+    await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
     await assertBlocked();
     await page.unroute(pattern,unavailable);
     await page.getByRole('button',{name:'Check status',exact:true}).click();
@@ -535,7 +535,7 @@ main(async ({scenario, open, base}) => {
     await page.goto(base+'/');
     await composer.fill('Synthetic other conversation while cancellation settles');
     await composer.press('Enter');
-    await page.getByText('Synthetic other conversation while cancellation settles',{exact:true}).waitFor();
+    await page.locator('.user-message').getByText('Synthetic other conversation while cancellation settles',{exact:true}).waitFor();
     await page.waitForURL(url=>url.searchParams.has('conversation_id'));
     assert.notEqual(new URL(page.url()).searchParams.get('conversation_id'),'1');
     await page.goto(base+'/?conversation_id=1');

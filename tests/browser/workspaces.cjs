@@ -167,173 +167,136 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   const href=await page.locator('.workspace-download').getAttribute('href');const r=await page.request.get(base+href);assert.equal(await r.text(),'PRIVATE FILE ✓');assert(r.headers()['content-disposition'].includes('attachment'));
   await page.locator('#workspace-close').click();await send(page,'No grant');assert(!(await control(page)).history.includes('PRIVATE FILE'));
  });
- await scenario('empty composer stages a Dropbox file and blocks manual Send until fresh consent',async page=>{
+ await scenario('Common Dropbox discloses recipients and grants only on manual Send',async page=>{
   await open(page);await launch(page,'files');
   const filename='long-dropbox-attachment-'+('reference-'.repeat(7))+'.md';
   await upload(page,filename,'ONE SEND FILE');
-  let grants=0,sends=0;
-  page.on('request',request=>{
-   if(request.method()!=='POST')return;
-   if(request.url()===base+'/workspace/grant')grants++;
-   if(request.url()===base+'/')sends++;
-  });
+  let grants=0;
+  page.on('request',request=>{if(request.url()===base+'/workspace/grant')grants++;});
   await commonActions(page,filename);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const chip=page.locator('#workspace-attachment'), input=page.locator('#prompt-input'),sendButton=page.locator('#send-button');
-  const review=chip.getByRole('button',{name:'Review access',exact:true});
-  assert.equal(await page.locator('#workspace-dialog').isHidden(),true);
-  assert.equal(await page.locator('#workspace-consent-dialog').isVisible(),false);
-  assert.match(await chip.innerText(),/Consent needed/);
+  const chip=page.locator('#workspace-attachment'),input=page.locator('#prompt-input'),sendButton=page.locator('#send-button');
+  await chip.getByText('Ready to send',{exact:true}).waitFor();
+  assert.match(await chip.innerText(),/Shares extracted text once with Gemini 3.6 Flash \(TARVX Key\)/);
   assert.equal(await chip.locator('strong').getAttribute('title'),filename);
-  assert.equal(await review.isVisible(),false);
+  assert.equal(await page.locator('#workspace-dialog').isHidden(),true);
+  assert.equal(await page.getByRole('dialog',{name:'One-time file access'}).count(),0);
   assert.equal(await sendButton.isDisabled(),true);assert.equal(grants,0);
-  await input.fill('Initial message');
-  await input.press('Enter');
-  await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
-  assert.equal(await sendButton.isDisabled(),true);assert.equal(sends,0);
-  await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+  await input.fill('Initial message');await input.fill('Updated message');
+  assert.equal(await sendButton.isEnabled(),true);assert.equal(grants,0);
   for(const width of [1366,390,320]){
    await page.setViewportSize({width,height:800});
    if(width<700)await page.waitForFunction(()=>document.querySelector('#conversation-sidebar').getBoundingClientRect().right<=1);
-   assert(await chip.evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth));
-   const geometry=await chip.evaluate(node=>{
+   assert(await chip.evaluate(node=>{
     const textarea=document.getElementById('prompt-input'),mic=document.getElementById('voice-start');
-    const c=node.getBoundingClientRect(),t=textarea.getBoundingClientRect(),v=mic.getBoundingClientRect(),p=node.parentElement.getBoundingClientRect();
-    return {inside:node.parentElement.matches('.prompt-composer')&&node.nextElementSibling===textarea&&c.top>=p.top&&c.bottom<=p.bottom&&c.left>=p.left&&c.right<=p.right,
-     above:c.bottom<=t.top,voiceAtTextarea:v.top>=t.top&&v.bottom<=t.bottom};
-   });
-   assert.deepEqual(geometry,{inside:true,above:true,voiceAtTextarea:true});
-   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/attachment-pending-'+width+'.png'});
+    const c=node.getBoundingClientRect(),t=textarea.getBoundingClientRect(),v=mic.getBoundingClientRect();
+    return node.scrollWidth<=node.clientWidth+1&&c.right<=innerWidth&&c.bottom<=t.top&&v.top>=t.top&&v.bottom<=t.bottom;
+   }));
   }
   for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']){
    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
    assert(await chip.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
   }
-  await review.click();await page.locator('#workspace-consent-close').click();
-  assert.match(await chip.innerText(),/Consent needed/);assert.equal(grants,0);
-  await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
-  await chip.getByText('Ready for one send',{exact:true}).waitFor();
-  assert.equal(await sendButton.isEnabled(),true);assert.equal(grants,1);assert.equal(sends,0);
-  for(const width of [320,390,1366]){
-   await page.setViewportSize({width,height:800});
-   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/attachment-ready-'+width+'.png'});
-  }
-  await input.fill('Updated message');
-  assert.match(await chip.innerText(),/Consent needed/);assert.equal(await sendButton.isDisabled(),true);
-  await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
-  await chip.getByText('Ready for one send',{exact:true}).waitFor();
-  assert.equal(grants,2);assert.equal(sends,0);
   for(const source of ['quick','auto']){
    const result=await page.evaluate(source=>window.tarvxChat.submit('External message',source),source);
-   assert.equal(result.outcome,'saved');
+   assert.equal(result.outcome,'saved');assert.equal(grants,0);
    assert(!(await control(page)).history.includes('ONE SEND FILE'));
-   assert.match(await chip.innerText(),/Ready for one send/);
   }
   assert.equal(await input.inputValue(),'Updated message');
   await sendButton.click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
-  assert.equal(sends,3);assert.equal(await chip.isHidden(),true);assert((await control(page)).history.includes('ONE SEND FILE'));
+  assert.equal(grants,1);assert.equal(await chip.isHidden(),true);assert((await control(page)).history.includes('ONE SEND FILE'));
   await send(page,'Later turn');assert(!(await control(page)).history.includes('ONE SEND FILE'));
  });
- await scenario('compact Dropbox consent toggles Attach and recovers from a definite rejection',async page=>{
+ await scenario('Grant failure or expiry preserves the file and draft without an automatic retry',async page=>{
   await open(page);await launch(page,'files');await upload(page);
   await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const input=page.locator('#prompt-input'),modal=page.getByRole('dialog',{name:'One-time file access'});
+  const input=page.locator('#prompt-input'),chip=page.locator('#workspace-attachment'),sendButton=page.locator('#send-button');
   await input.fill('Use these notes');
-  const review=page.getByRole('button',{name:'Review access'}),check=modal.getByRole('checkbox');
-  const attach=modal.getByRole('button',{name:'Attach file',exact:true});
-  await review.click();
-  assert.equal(await check.isChecked(),false);assert.equal(await attach.isDisabled(),true);
-  assert.equal(await modal.locator('#workspace-consent-filename').innerText(),'notes.md');
-  assert.deepEqual(await modal.locator('#workspace-recipient-order li').allTextContents(),['Gemini 3.6 Flash']);
-  assert.match(await modal.locator('.workspace-consent-privacy').innerText(),/OpenRouter.*upstream data-use policies/);
-  const details=modal.locator('#workspace-consent-details');
-  assert.equal(await details.evaluate(node=>node.open),false);
-  await details.locator('summary').press('Enter');
-  assert.equal(await details.evaluate(node=>node.open),true);
-  await details.locator('summary').press('Enter');
-  await check.check();assert.equal(await attach.isEnabled(),true);
-  await check.uncheck();assert.equal(await attach.isDisabled(),true);
-  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
-  await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
-  await review.click();assert.equal(await check.isChecked(),false);
-  await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});
-  await page.waitForFunction(()=>document.activeElement.id==='prompt-input');
-  assert.match(await page.locator('#workspace-attachment').innerText(),/Consent needed/);
-  await review.click();
-  await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
-  for(const width of [1366,390,320]){
-   await page.setViewportSize({width,height:800});
-   assert(await modal.evaluate(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth));
-   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/file-consent-'+width+'.png'});
-  }
-  let posts=0,release;
+  let posts=0,release,entered;
   const held=new Promise(resolve=>{release=resolve;});
+  const started=new Promise(resolve=>{entered=resolve;});
   await page.route(base+'/workspace/grant',async route=>{
-   if(++posts!==1)return route.continue();
-   await held;
-   return route.fulfill({status:400,json:{error:'Review the file access and try again.'}});
+   if(++posts===1){entered();await held;return route.fulfill({status:503,json:{error:'Grant outcome uncertain.'}});}
+   if(posts===2){
+    const response=await route.fetch();
+    return route.fulfill({response,json:{...(await response.json()),expires_in:0}});
+   }
+   await route.continue();
   });
-  await check.check();await attach.click();
+  await sendButton.click();
   try{
-   await modal.getByText('Requesting file access…',{exact:true}).waitFor();
-   assert.equal(await attach.isDisabled(),true);assert.equal(await check.isDisabled(),true);
-   await attach.evaluate(button=>button.click());
+   await started;assert.equal(await sendButton.isDisabled(),true);
+   await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
   }finally{release();}
-  await modal.getByText('Review the file access and try again.',{exact:true}).waitFor();
-  assert.equal(posts,1);assert.equal(await attach.isEnabled(),true);
-  await check.uncheck();assert.equal(await modal.locator('#workspace-consent-status').innerText(),'');
-  assert.equal(await attach.isDisabled(),true);
-  await check.check();await attach.click();
-  await modal.waitFor({state:'hidden'});
-  assert.equal(posts,2);
-  await page.locator('#workspace-attachment').getByText('Ready for one send',{exact:true}).waitFor();
+  await chip.getByText('File access could not be confirmed. Try Send again.',{exact:true}).waitFor();
+  assert.equal(posts,1);assert.equal(await sendButton.isEnabled(),true);
+  await sendButton.click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.equal(posts,2);assert.equal(await input.inputValue(),'Use these notes');
+  assert.equal(await page.locator('.user-message').count(),1);
+  await sendButton.click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.equal(posts,3);assert.match((await control(page)).history,/PRIVATE FILE/);
  });
- await scenario('uncertain Dropbox consent stays blocked until recovery and never retries automatically',async page=>{
+ await scenario('Removal while grant is pending revokes the grant and preserves the draft',async page=>{
   await open(page);await launch(page,'files');await upload(page);
   await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
   await page.locator('#prompt-input').fill('Draft preserved');
-  const review=page.getByRole('button',{name:'Review access',exact:true});
-  let posts=0;
-  await page.route(base+'/workspace/grant',route=>{posts++;return route.fulfill({status:503,json:{error:'Grant outcome uncertain.'}});});
-  await review.click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
-  await page.waitForFunction(()=>document.querySelector('#workspace-consent-status').textContent.includes('uncertain'));
-  assert.equal(await page.locator('#workspace-consent-save').isDisabled(),true);
-  await page.locator('#workspace-consent-close').click();
-  await review.click();
-  assert.match(await page.locator('#workspace-attachment').innerText(),/Refresh workspace state/);
-  assert.equal(posts,1);assert.equal(await page.locator('#send-button').isDisabled(),true);
-  await page.locator('#sidebar-project-refresh').click();
-  await page.locator('#sidebar-project-recovery').waitFor({state:'hidden'});
-  assert.equal(posts,1);
-  await page.locator('#workspace-attachment').getByRole('button',{name:'Remove',exact:true}).click();
+  let release,enter;
+  const held=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{enter=resolve;});
+  await page.route(base+'/workspace/grant',async route=>{const response=await route.fetch();enter();await held;return route.fulfill({response});});
+  const revoke=page.waitForRequest(r=>r.url()===base+'/workspace/action'&&r.postDataJSON()?.action==='grant_revoke');
+  await page.locator('#send-button').click();
+  try{
+   await entered;
+   await page.locator('#workspace-attachment').getByRole('button',{name:'Remove',exact:true}).click();
+  }finally{release();}
+  await revoke;
   assert.equal(await page.locator('#workspace-attachment').isHidden(),true);
   assert.equal(await page.locator('#prompt-input').inputValue(),'Draft preserved');
-  assert.equal(await page.locator('#send-button').isEnabled(),true);
+  assert.equal(await page.locator('.user-message').count(),1);
+  await page.waitForFunction(()=>!document.getElementById('send-button').disabled);
  });
- await scenario('expired Dropbox consent returns to pending without sending',async page=>{
+ await scenario('Focus verification recovers without changing the draft or Dropbox file',async page=>{
   await open(page);await launch(page,'files');await upload(page);
   await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
   const input=page.locator('#prompt-input'),chip=page.locator('#workspace-attachment');
-  await input.fill('Keep the expired file selected');
-  await page.route(base+'/workspace/grant',async route=>{
-   const response=await route.fetch();
-   await route.fulfill({response,json:{...(await response.json()),expires_in:2}});
+  await input.fill('Keep this through model verification');
+  let reads=0;
+  await page.route(base+'/models/settings',route=>{
+   if(route.request().method()==='GET'&&++reads===1)return route.fulfill({status:503,json:{error:'Temporary'}});
+   return route.continue();
   });
-  await chip.getByRole('button',{name:'Review access',exact:true}).click();
-  await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();
-  await chip.getByText('Ready for one send',{exact:true}).waitFor();
-  await chip.getByText('File access expired. Review it again before sending.',{exact:true}).waitFor();
-  assert.match(await chip.innerText(),/notes.md[\s\S]*Consent needed/);
+  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));});
+  await chip.getByText('Checking recipient settings',{exact:true}).waitFor();
   assert.equal(await page.locator('#send-button').isDisabled(),true);
-  await input.press('Enter');
+  await chip.getByText('Ready to send',{exact:true}).waitFor();
+  assert.equal(reads,2);
+  assert.equal(await input.inputValue(),'Keep this through model verification');
+  assert.match(await chip.innerText(),/notes.md/);
+  await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.match((await control(page)).history,/PRIVATE FILE/);
+ });
+ await scenario('A file version changed after attachment must be attached again',async page=>{
+  await open(page);await launch(page,'files');await upload(page);
+  const file=(await control(page)).files[0];
+  await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
+  await page.locator('#prompt-input').fill('Keep my draft on a file change');
+  await page.evaluate(async file=>{const response=await fetch('/workspace/action',{method:'POST',
+   headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},
+   body:JSON.stringify({action:'file_rename',id:file.id,version:file.version,name:'updated.md'})});
+   if(!response.ok)throw Error('File rename failed');
+  },file);
+  const chip=page.locator('#workspace-attachment');
+  await page.locator('#send-button').click();
+  await chip.getByText('File changed. Attach it again.',{exact:true}).waitFor();
+  assert.equal(await page.locator('#send-button').isDisabled(),true);
   assert.equal(await page.locator('.user-message').count(),1);
+  await launch(page,'files');await commonActions(page,'updated.md');
+  await page.getByRole('button',{name:'Use once with AI…'}).click();
+  await chip.getByText('Ready to send',{exact:true}).waitFor();
+  assert.equal(await page.locator('#prompt-input').inputValue(),'Keep my draft on a file change');
+  await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.match((await control(page)).history,/PRIVATE FILE/);
  });
- await scenario('explicit recipient consent grants exactly one manual send and never later history',async page=>{
-  await open(page);await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();await page.locator('#prompt-input').fill('Use this once');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  assert.match(await page.locator('#workspace-recipient-order').innerText(),/Gemini 3.6 Flash/);await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();await page.waitForFunction(()=>!document.querySelector('#workspace-consent-dialog').open);assert.match(await page.locator('#workspace-attachment').innerText(),/Ready for one send/);
-  await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PRIVATE FILE'));
-  await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
- });
- await scenario('Automatic one-send file consent follows the exact route and a direct switch revokes it',async page=>{
+ await scenario('Automatic attachment sends only to the newly accepted recipient order',async page=>{
   await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.getByRole('radio',{name:'6 total',exact:true}).check();await page.locator('#tools-close').click();await page.locator('#tools-window').waitFor({state:'hidden'});
   const saved=await page.evaluate(async()=>(await fetch('/models/settings')).json());
   assert.deepEqual(saved.order,['gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
@@ -341,15 +304,42 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 model recipients');
   await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
   await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const preview=await page.locator('#workspace-recipient-order').innerText();assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
-  const request=page.waitForRequest(r=>r.url()===base+'/workspace/grant'&&r.method()==='POST');
-  await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();assert.deepEqual((await request).postDataJSON().order,saved.order);
-  await page.waitForFunction(()=>!document.querySelector('#workspace-consent-dialog').open);assert.match(await page.locator('#workspace-attachment').innerText(),/Ready for one send/);
-  await page.locator('#model-selector').selectOption('gemini-3.8-flash');await page.waitForFunction(()=>!modelSaving&&chatPageConfig.globalRouting.primary==='gemini-3.8-flash');
-  await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('Consent needed'));
+  const preview=await page.locator('.workspace-attachment-recipients').innerText();assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
+  let grants=0;
+  page.on('request',r=>{if(r.url()===base+'/workspace/grant')grants++;});
+  let release,enter,completed;
+  const held=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{enter=resolve;});
+  const completedFocus=new Promise(resolve=>{completed=resolve;});
+  const lateFocus=async route=>{
+   if(route.request().method()!=='GET')return route.continue();
+   enter();await held;
+   try{await route.fulfill({status:503,json:{error:'Outdated focus response'}});}
+   finally{completed();}
+  };
+  await page.route(base+'/models/settings',lateFocus);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await entered;
+  try{
+   await page.locator('#model-selector').selectOption('gemini-3.8-flash');
+   await page.waitForFunction(()=>!modelSaving&&chatPageConfig.globalRouting.primary==='gemini-3.8-flash');
+  }finally{release();}
+  await completedFocus;
+  await page.unroute(base+'/models/settings',lateFocus);
+  await page.waitForFunction(()=>!routingVerification);
+  const accept=page.getByRole('button',{name:'Accept updated plan'});
+  await accept.waitFor();
   assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
   assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.locator('#prompt-input').inputValue(),'One approved file request');
-  assert(!(await control(page)).history.includes('PRIVATE FILE'));
+  assert.equal(grants,0);
+  const updated=await page.evaluate(()=>chatPageConfig.globalRouting.order);
+  assert.notDeepEqual(updated,saved.order);assert.match(await page.locator('.workspace-attachment-recipients').innerText(),/Gemini 3.8 Flash/);
+  await accept.click();
+  const request=page.waitForRequest(r=>r.url()===base+'/workspace/grant');
+  await page.locator('#send-button').click();
+  assert.deepEqual((await request).postDataJSON().order,updated);
+  await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+  assert.equal(grants,1);
+  assert((await control(page)).history.includes('PRIVATE FILE'));
  });
  await scenario('direct selected response snapshot saves without manual export/reupload',async page=>{
   await open(page);const save=page.getByRole('button',{name:'Save response to…',exact:true}).first();assert.equal((await save.innerText()).trim(),'');assert.equal(await save.getAttribute('title'),'Save response to…');await save.focus();await page.keyboard.press('Enter');await page.locator('#workspace-response-destination').selectOption('common_dropbox');const exact=await page.locator('#workspace-response-content').inputValue();await page.locator('#workspace-response-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-response-status').textContent==='Saved.');const state=await control(page);assert.equal(state.files.length,1);assert.equal(state.memories.length,0);
@@ -427,7 +417,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await moveCurrent(page,await page.locator('#workspace-dialog').getAttribute('data-project-id'));assert.equal(await page.locator('#workspace-general-nav').isHidden(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  },{viewport:{width:390,height:700}});
  await scenario('removed composer launcher leaves one-send indicator and Remove revocation intact',async page=>{
-  await open(page);assert.equal(await page.getByRole('button',{name:'Dropbox file…',exact:true}).count(),0);await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();await page.locator('#prompt-input').fill('Use one file');await launch(page,'files');await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('Ready for one send'));await page.locator('#workspace-attachment').getByRole('button',{name:'Remove',exact:true}).click();assert.equal(await page.locator('#workspace-attachment').isHidden(),true);await send(page,'Use one file');assert(!(await control(page)).history.includes('PRIVATE FILE'));
+  await open(page);assert.equal(await page.getByRole('button',{name:'Dropbox file…',exact:true}).count(),0);await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();await page.locator('#prompt-input').fill('Use one file');await launch(page,'files');await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('Ready to send'));await page.locator('#workspace-attachment').getByRole('button',{name:'Remove',exact:true}).click();assert.equal(await page.locator('#workspace-attachment').isHidden(),true);await send(page,'Use one file');assert(!(await control(page)).history.includes('PRIVATE FILE'));
  });
  await scenario('mobile workspace focus, backdrop and panel switching remain accessible',async page=>{
   await open(page);await launch(page,'memory');assert.equal(await page.locator('#workspace-dialog').getAttribute('aria-modal'),'true');await page.keyboard.press('Shift+Tab');assert.equal(await page.locator('#workspace-dialog').evaluate(e=>e.contains(document.activeElement)),true);
@@ -445,7 +435,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.unroute(base+'/workspace/action');await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'files');assert.match(await page.locator('.common-file-row').innerText(),/Open a saved chat/);await commonActions(page);assert.equal(await page.getByRole('button',{name:'Use once with AI…',exact:true}).isDisabled(),true);
  });
  await scenario('Project Dropbox keeps inline actions and one-send file consent',async page=>{
-  await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);await page.locator('#workspace-close').click();await launch(page,'projects');await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project-once.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT ONCE')});await page.locator('#workspace-upload-save').click();const files=page.locator('#workspace-project-file-list');await files.getByRole('button',{name:'Use once with AI…',exact:true}).click();assert.equal(await files.locator('.common-file-trigger').count(),0);assert.equal(await page.locator('#workspace-consent-dialog').isVisible(),false);await page.locator('#prompt-input').fill('Use project file');await page.getByRole('button',{name:'Review access',exact:true}).click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('project-once.md'));await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PROJECT ONCE'));await send(page,'Later project turn');assert(!(await control(page)).history.includes('PROJECT ONCE'));
+  await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);await page.locator('#workspace-close').click();await launch(page,'projects');await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project-once.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT ONCE')});await page.locator('#workspace-upload-save').click();const files=page.locator('#workspace-project-file-list');await files.getByRole('button',{name:'Use once with AI…',exact:true}).click();assert.equal(await files.locator('.common-file-trigger').count(),0);await page.locator('#prompt-input').fill('Use project file');await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('project-once.md'));await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PROJECT ONCE'));await send(page,'Later project turn');assert(!(await control(page)).history.includes('PROJECT ONCE'));
  });
  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const touch of [false,true])await scenario(theme+' action geometry, tabs and Common file menu '+(touch?'touch':'desktop'),async page=>{
   await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);

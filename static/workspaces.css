@@ -1,23 +1,23 @@
-/* Scoped workspace drawer; native dialogs retain the one-send/save safeguards. */
-#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog{box-sizing:border-box;color:var(--text);background:var(--panel);font:13px/1.5 Arial,sans-serif;}
+/* Scoped workspace drawer, attachment chip and response dialog. */
+#workspace-dialog,#workspace-response-dialog{box-sizing:border-box;color:var(--text);background:var(--panel);font:13px/1.5 Arial,sans-serif;}
 #workspace-dialog[hidden],#workspace-backdrop[hidden]{display:none;}
 #workspace-dialog{position:fixed;inset:0 0 0 auto;width:420px;max-width:100vw;height:100dvh;padding:22px;overflow-y:auto;border-left:1px solid var(--border);box-shadow:-8px 0 32px var(--shadow);z-index:1004;animation:workspace-reveal .16s ease-out;}
 #workspace-dialog>header{position:sticky;top:-22px;background:var(--panel);z-index:2;padding:8px 0 10px;}
-#workspace-dialog header,#workspace-response-dialog header,#workspace-consent-dialog header,.workspace-section-title{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+#workspace-dialog header,#workspace-response-dialog header,.workspace-section-title{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 #workspace-dialog header>div{margin-right:auto;}
 #workspace-project-label{font-size:10px;letter-spacing:.12em;color:var(--muted);}
-#workspace-dialog h2,#workspace-response-dialog h2,#workspace-consent-dialog h2{font-size:18px;margin:0;}
+#workspace-dialog h2,#workspace-response-dialog h2{font-size:18px;margin:0;}
 #workspace-dialog h3{font-size:14px;margin:0;}
 #workspace-dialog nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;background:var(--bg);border:1px solid var(--border);border-radius:10px;margin:0 0 14px;}
 #workspace-dialog nav button{padding:8px 6px;font-size:11px;border-color:transparent;background:transparent;}
 #workspace-dialog nav button[aria-pressed=true]{background:var(--panel-raised,var(--panel));border-color:var(--border);color:var(--accent);}
 #workspace-backdrop{position:fixed;inset:0;background:#0008;z-index:1003;}
-#workspace-response-dialog,#workspace-consent-dialog{width:min(620px,calc(100vw - 24px));max-height:85dvh;border:1px solid var(--border);border-radius:12px;padding:18px;overflow:auto;}
-#workspace-response-dialog::backdrop,#workspace-consent-dialog::backdrop{background:#0009;}
-:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) :is(input:not([type=checkbox]),select,textarea){box-sizing:border-box;display:block;width:100%;max-width:100%;margin:5px 0 10px;padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);font:inherit;}
-:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) button,.workspace-launch,.workspace-save-response,.workspace-export{font:inherit;padding:6px 9px;border:1px solid var(--border);border-radius:7px;background:var(--panel-raised,var(--panel));color:var(--text);cursor:pointer;}
-:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) button:disabled{opacity:.5;cursor:default;}
-:is(#workspace-dialog,#workspace-response-dialog,#workspace-consent-dialog) :is(button,a,input,textarea,select,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+#workspace-response-dialog{width:min(620px,calc(100vw - 24px));max-height:85dvh;border:1px solid var(--border);border-radius:12px;padding:18px;overflow:auto;}
+#workspace-response-dialog::backdrop{background:#0009;}
+:is(#workspace-dialog,#workspace-response-dialog) :is(input:not([type=checkbox]),select,textarea){box-sizing:border-box;display:block;width:100%;max-width:100%;margin:5px 0 10px;padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);font:inherit;}
+:is(#workspace-dialog,#workspace-response-dialog) button,.workspace-launch,.workspace-save-response,.workspace-export{font:inherit;padding:6px 9px;border:1px solid var(--border);border-radius:7px;background:var(--panel-raised,var(--panel));color:var(--text);cursor:pointer;}
+:is(#workspace-dialog,#workspace-response-dialog) button:disabled{opacity:.5;cursor:default;}
+:is(#workspace-dialog,#workspace-response-dialog) :is(button,a,input,textarea,select,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 #workspace-dialog a{color:var(--accent);overflow-wrap:anywhere;}
 #workspace-dialog details{margin:10px 0;}
 #workspace-dialog summary{cursor:pointer;color:var(--muted);font-size:12px;}
@@ -66,12 +66,12 @@
 .workspace-attachment-icon,.workspace-attachment-status,.workspace-attachment-note{color:var(--muted);}
 .workspace-attachment-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .workspace-attachment-status{grid-column:2;font-size:11px;}
-.workspace-attachment-note{grid-column:2 / -1;margin:3px 0;overflow-wrap:anywhere;}
+.workspace-attachment-note,.workspace-attachment-recipients{grid-column:2 / -1;margin:3px 0;overflow-wrap:anywhere;}
 #workspace-attachment button{justify-self:end;min-height:28px;margin:0;padding:3px 4px;border:0;background:transparent;color:var(--text);font:inherit;cursor:pointer;}
 #workspace-attachment button:hover{color:var(--accent);}
 #workspace-attachment button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
 #workspace-attachment .workspace-attachment-remove{min-width:28px;font-size:18px;line-height:1;}
-#workspace-attachment .workspace-attachment-review{grid-column:3;grid-row:2;text-decoration:underline;text-underline-offset:2px;}
+#workspace-attachment .workspace-attachment-accept{grid-column:3;grid-row:2;text-decoration:underline;text-underline-offset:2px;}
 .chat-main #prompt-form .prompt-composer:has(> #workspace-attachment:not([hidden])) > .voice-input{grid-column:1 / -1;grid-row:2 / 3;}
 .chat-main #prompt-form .prompt-composer:has(> #workspace-attachment:not([hidden])) .voice-input-launch{top:4px;right:4px;}
 @media(pointer:coarse){
@@ -121,26 +121,6 @@
 #workspace-file-list .common-file-actions :is(button,a):hover{background:var(--hover);}
 #workspace-file-list .common-file-actions button:disabled{opacity:.5;cursor:default;}
 @media(hover:none),(pointer:coarse),(any-pointer:coarse){#workspace-file-list .common-file-trigger,#workspace-file-list .common-file-actions :is(button,a){min-height:44px;}#workspace-file-list .common-file-trigger{min-width:44px;}}
-/* File consent is a single, compact review step. */
-#workspace-consent-dialog{width:min(460px,calc(100vw - 24px));padding:16px;}
-#workspace-consent-dialog h2{line-height:1.25;}
-#workspace-consent-dialog button{min-height:34px;margin:0;}
-#workspace-consent-close{min-width:34px;}
-.workspace-consent-body{display:grid;gap:9px;margin-top:10px;overflow-wrap:anywhere;}
-.workspace-consent-body p{margin:0;}
-.workspace-consent-file{display:flex;gap:7px;align-items:baseline;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-raised);}
-.workspace-consent-body h3{margin:0 0 3px;font-size:13px;}
-#workspace-recipient-order{margin:0;padding:6px 8px 6px 30px;border:1px solid var(--border);border-radius:6px;background:var(--bg);}
-#workspace-recipient-order li+li{margin-top:3px;}
-.workspace-consent-privacy,#workspace-consent-details{color:var(--muted);font-size:12px;}
-#workspace-consent-details p{margin-top:4px;}
-#workspace-consent-details summary{cursor:pointer;}
-.workspace-consent-choice{display:flex;align-items:flex-start;gap:8px;}
-.workspace-consent-choice input{flex:none;margin:4px 0 0;accent-color:var(--accent);}
-.workspace-consent-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;}
-#workspace-consent-save:not(:disabled){background:var(--accent);color:var(--on-accent);border-color:var(--accent);}
-#workspace-consent-status:empty{position:absolute;}
-@media(pointer:coarse){#workspace-consent-dialog button{min-height:44px;}#workspace-consent-close{min-width:44px;}}
 
 #workspace-dialog #workspace-general-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
 #workspace-dialog #workspace-general-nav[hidden] { display:none; }

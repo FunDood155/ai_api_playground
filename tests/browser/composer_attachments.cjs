@@ -31,10 +31,8 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.match(await box.innerText(),/private Common Dropbox/);
         await box.getByRole('button',{name:label,exact:true}).click();
     }
-    async function consent(page) {
-        await page.locator('#workspace-file-consent').check();
-        await page.locator('#workspace-consent-save').click();
-        await chip(page).getByText('Ready for one send',{exact:true}).waitFor();
+    async function ready(page) {
+        await chip(page).getByText('Ready to send',{exact:true}).waitFor();
     }
     async function chooseLocal(page, name, gesture='click') {
         if (gesture==='tap') await plus(page).tap();
@@ -68,9 +66,37 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             release();
             await approveFile(page);
             await page.waitForURL(base+'/?conversation_id=2');
-            await consent(page);
+            await ready(page);
             assert.equal(await prompt(page).inputValue(),'Keep this early draft');
         } finally { release(); }
+    });
+
+    await scenario('Picker focus failure keeps the selected document through routing recovery',async page=>{
+        await open(page);
+        await prompt(page).fill('Keep my draft and document');
+        let reads=0,release;
+        const held=new Promise(resolve=>{release=resolve;});
+        await page.route(base+'/models/settings',async route=>{
+            if(route.request().method()!=='GET')return route.continue();
+            if(++reads===1)return route.fulfill({status:503,json:{error:'Temporary failure'}});
+            await held;
+            return route.continue();
+        });
+        const chooser=await chooseLocal(page,'Upload file');
+        await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        await page.locator('#composer-model-gate-reason').getByText('Checking saved model settings. Your draft is kept.',{exact:true}).waitFor();
+        try{
+            await chooser.setFiles(doc());
+            await approveFile(page);
+            await chip(page).getByText('Checking recipient settings',{exact:true}).waitFor();
+            assert.equal(await page.locator('#send-button').isDisabled(),true);
+        }finally{release();}
+        await ready(page);
+        assert.equal(await prompt(page).inputValue(),'Keep my draft and document');
+        assert.equal(await page.locator('#send-button').isEnabled(),true);
+        await page.locator('#send-button').click();
+        await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+        assert.match((await control(page)).history,/Synthetic source text 42/);
     });
 
     for (const outcome of ['inactive','failed']) {
@@ -93,7 +119,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             blocked=false;
             await (await chooseLocal(page,'Upload file')).setFiles(doc());
             await approveFile(page);
-            await consent(page);
+            await ready(page);
             assert.equal(uploads,1);
             assert.equal(await prompt(page).inputValue(),'Current draft');
         });
@@ -112,7 +138,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal((await control(page)).files.length,0);
         await (await chooseLocal(page,'Upload file','tap')).setFiles(file);
         await approveFile(page);
-        await consent(page);
+        await ready(page);
         assert.equal((await control(page)).files.length,1);
         assert.equal(await prompt(page).inputValue(),'Unchanged narrow-screen draft');
     },{hasTouch:true,isMobile:true,viewport:{width:320,height:740}});
@@ -195,7 +221,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await page.getByRole('menuitem',{name:'Upload file'}).click();
             await (await chooser).setFiles(doc());
             await approveFile(page);
-            await consent(page);
+            await ready(page);
             assert.equal((await control(page)).files[0].project_id,null);
             await page.locator('#send-button').click();
             await page.waitForFunction(()=>!window.tarvxChat.state().busy);
@@ -222,17 +248,16 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal((await control(page)).files.length,1);
     });
 
-    await scenario('composer replacement revokes prior consent and leaves files in Dropbox', async page => {
+    await scenario('composer replacement replaces prior authorization and leaves files in Dropbox', async page => {
         await open(page);
         await prompt(page).fill('Keep this draft');
         await page.locator('#composer-local-file').setInputFiles(doc());
-        await approveFile(page);await consent(page);
+        await approveFile(page);await ready(page);
         await page.locator('#composer-local-file').setInputFiles(doc('replacement.txt','Replacement file'));
         await approveFile(page,'Upload and replace');
-        await page.locator('#workspace-consent-dialog[open]').waitFor();
-        await page.locator('#workspace-consent-cancel').click();
+        await ready(page);
         assert.match(await chip(page).innerText(),/replacement.txt/);
-        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal(await page.locator('#send-button').isEnabled(),true);
         assert.equal((await control(page)).files.length,2);
         await chip(page).getByRole('button',{name:'Remove',exact:true}).click();
         assert.equal((await control(page)).files.length,2);
@@ -277,12 +302,12 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal(await page.locator('#send-button').isDisabled(),true);
         await recover.click();
         await page.waitForURL(base+'/?conversation_id=2');
-        await page.locator('#workspace-consent-dialog[open]').waitFor();
+        await ready(page);
         assert.equal(await prompt(page).inputValue(),'Preserve the unsent New Chat draft');
         assert.equal(requests.length,2);
         assert.equal(requests[0],requests[1]);
         assert.equal((await control(page)).files.length,1);
-        await consent(page);
+        await ready(page);
         await page.locator('#send-button').click();
         await page.waitForFunction(()=>!window.tarvxChat.state().busy);
         assert.match((await control(page)).history,/Synthetic source text 42/);
@@ -337,11 +362,11 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal(await page.locator('#voice-preview').isHidden(),true);
         assert.equal(await prompt(page).inputValue(),'Audio must not change this draft');
     });
-    await scenario('composer switches models around upload and requires fresh consent for recipients and keys',async page=>{
+    await scenario('composer switches models around upload and requires acceptance for changed recipients and keys',async page=>{
         await open(page);
         const original='gemini-3.6-flash', alternate='gemini-3.8-flash';
         const select=page.locator('#model-selector');
-        const order=page.locator('#workspace-recipient-order');
+        const order=page.locator('.workspace-attachment-recipients');
         async function choose(id) {
             await select.selectOption(id);
             await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,id);
@@ -352,20 +377,19 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await prompt(page).fill('Use this file only with the approved model and key');
         await (await chooseLocal(page,'Upload file')).setFiles(doc());
         await approveFile(page);
-        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
-        await page.locator('#workspace-consent-cancel').click();
+        await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
         await choose(original);
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Review access'}).click();
-        await order.getByText('Gemini 3.6 Flash',{exact:true}).waitFor();
-        await consent(page);
+        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await order.filter({hasText:'Gemini 3.6 Flash'}).waitFor();
+        await ready(page);
 
         await choose(alternate);
-        await chip(page).getByText('Consent needed',{exact:true}).waitFor();
+        await chip(page).getByText('Attachment plan changed',{exact:true}).waitFor();
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Review access'}).click();
-        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
-        await consent(page);
+        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
+        await ready(page);
 
         await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());
         const card=page.locator('.api-key-card').filter({has:page.getByRole('heading',{name:'Google Gemini',exact:true})});
@@ -376,11 +400,11 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await page.locator('#api-keys-close').click();
         await page.waitForFunction(()=>chatPageConfig.globalRouting.sources.gemini==='personal' ||
             chatPageConfig.providerSources.gemini==='personal');
-        await chip(page).getByText('Consent needed',{exact:true}).waitFor();
+        await chip(page).getByText('Attachment plan changed',{exact:true}).waitFor();
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Review access'}).click();
-        await order.getByText('Gemini 3.8 Flash',{exact:true}).waitFor();
-        await consent(page);
+        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
+        await ready(page);
         assert.equal((await control(page)).files.length,1);
         await page.locator('#send-button').click();
         await page.locator('.ai-model-label').getByText('Gemini 3.8 Flash',{exact:true}).last().waitFor();
