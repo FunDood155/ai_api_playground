@@ -121,18 +121,18 @@ async function main() {
         const height=await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight);
         await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});
         await page.getByRole('radio',{name:'Custom',exact:true}).check();
-        assert.equal(await page.locator('#fallback-save').isEnabled(),true);
-        if(await page.locator('#fallback-first').isHidden())await page.locator('#fallback-add-backup').click();
-        await page.locator('#fallback-first').selectOption('gemini-3.8-flash');
-        const save = page.locator('#fallback-save');
-        if (await save.isEnabled()) await save.click();
-        await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
-        assert.equal(await save.getAttribute('data-state'), 'saved');
-        await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+        const backup = page.locator('#fallback-first');
+        if(await backup.isHidden())await page.locator('#fallback-add-backup').click();
+        const chosen = await backup.inputValue()==='gemini-3.8-flash'?'gemini-3.5-flash-lite':'gemini-3.8-flash';
+        await backup.selectOption(chosen);
+        assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'dirty');
+        await page.keyboard.press('Escape');
+        await page.locator('#tools-window').waitFor({state:'hidden'});
+        assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saved');
         assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft through global settings');
         assert.equal(await page.locator('.prompt-composer').evaluate(n=>n.offsetHeight),height);await fits(page);
         await page.reload();assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
-        assert.equal(await page.locator('#fallback-first').inputValue(),'gemini-3.8-flash');
+        assert.equal(await backup.inputValue(),chosen);
       },{viewport:{width,height:844},reducedMotion:'reduce'});
     }
     await scenario('first real fake-backed send preserves compact composer without reload',async(page,context)=>{

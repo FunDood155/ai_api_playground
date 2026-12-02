@@ -265,9 +265,10 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
  });
  await scenario('Automatic one-send file consent follows the exact route and a direct switch revokes it',async page=>{
-  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.getByRole('radio',{name:'6 total',exact:true}).check();await page.locator('#fallback-save').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.getByRole('radio',{name:'6 total',exact:true}).check();await page.locator('#tools-close').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.locator('#tools-window').waitFor({state:'hidden'});
   const saved=await page.evaluate(async()=>(await fetch('/models/settings')).json());
   assert.deepEqual(saved.order,['gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
+  await page.keyboard.press('Alt+r');
   assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 model recipients');
   await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
   await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();

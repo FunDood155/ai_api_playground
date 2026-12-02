@@ -1940,7 +1940,8 @@ if (
     const fallbackSecond = document.getElementById("fallback-second");
     const fallbackCustomList = document.getElementById("custom-fallback-list");
     const fallbackStatus = document.getElementById("fallback-status");
-    const fallbackSaveButton = document.getElementById("fallback-save");
+    const fallbackSaveState = document.getElementById("fallback-save");
+    const fallbackSavedNotice = document.getElementById("fallback-saved-notice");
     const fallbackOrderPreview = document.getElementById("fallback-order-preview");
     const modelAvailabilityButton = document.getElementById("model-availability-check");
     const modelAvailabilityResults = document.getElementById("model-availability-results");
@@ -1951,6 +1952,7 @@ if (
     let fallbackSaving = false;
     let fallbackDirty = false;
     let fallbackSaveError = "";
+    let pendingFallbackSave, fallbackSavedNoticeTimer;
     let keySettingsRevision = chatPageConfig.keySettingsRevision;
     let quotaAvailability = {};
     let quotaTimer;
@@ -2114,11 +2116,10 @@ if (
     function renderFallbackSave(busy, invalid) {
         const review = fallbackReviewOutstanding();
         const state = fallbackSaving ? "saving" : fallbackSaveError ? "error" : routingStale ? "stale" : invalid ? "invalid" : busy ? "locked" : fallbackDirty ? "dirty" : review ? "review" : "saved";
-        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Review & save settings", dirty:"Save settings", saved:"Model settings saved"};
-        fallbackSaveButton.dataset.state = state;
-        fallbackSaveButton.textContent = labels[state];
-        fallbackSaveButton.disabled = !["dirty", "review"].includes(state);
-        fallbackSaveButton.setAttribute("aria-busy", String(state === "saving"));
+        const labels = {saving:"Saving…", error:"Save not confirmed", stale:"Reload & review", invalid:"Review settings", locked:"Settings locked", review:"Recipient review required", dirty:"Saves when Tools closes", saved:"Model settings saved"};
+        fallbackSaveState.dataset.state = state;
+        fallbackSaveState.textContent = labels[state];
+        fallbackSaveState.setAttribute("aria-busy", String(state === "saving"));
     }
     function showModelDescription() {
         const info = modelCatalog[modelSelector.value];
@@ -2180,7 +2181,7 @@ if (
     function modelSettingsBlockReason(ignoreQuota = false) {
         if (fallbackSaving || modelSaving) return "Saving model settings…";
         if (routingStale) return "Model settings could not be verified. Reload saved settings before sending.";
-        if (editorHasChanges()) return "Save or discard model changes before sending.";
+        if (editorHasChanges()) return "Close Tools to save model changes before sending.";
         if (providerUnavailable()) return "The selected model is unavailable. Choose another model or review My API Keys.";
         if (fallbackDirty) return "The saved route could not be verified.";
         return ignoreQuota ? "" : quotaSelectionMessage();
@@ -2201,12 +2202,12 @@ if (
         try { currentFallbackConfig(); } catch (failure) { error = failure.message; }
         fallbackDirty = routingStale || Boolean(error) || editorHasChanges();
         window.removeEventListener("beforeunload", warnBeforeLosingModelEdits);
-        if (editorHasChanges()) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
+        if (editorHasChanges() || pendingFallbackSave) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
         setFallbackControls();
-        fallbackStatus.textContent = routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
+        fallbackStatus.textContent = fallbackSaving ? "Checking model settings…" : routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
             : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "");
-        if (!fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review fallback recipients from Tools or when sending.";
-        if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError + " Reload saved settings if the save was not confirmed.";
+        if (!fallbackSaving && !fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review these recipients before sending.";
+        if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError;
         providerControls();
         updateManualSendButton();
         modelSelector.disabled = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
@@ -2311,75 +2312,132 @@ if (
     function focusFallbackMode() { fallbackModes.find(input => input.checked)?.focus({preventScroll:true}); }
     function revealOpenFallbackPanel() { setFallbackPanelOpen(true); focusFallbackMode(); }
 
-    async function saveFallbackSettings() {
-        if (isRequestInProgress || modelSaving || fallbackSaving || window.tarvxAutomationActive) return false;
-        fallbackSaveError = "";
-        fallbackSaving = true;
-        sendButton.disabled = true;
-        modelSelector.disabled = true;
-        providerControls();
-        fallbackStatus.textContent = "Saving global settings…";
-        updateModelBlockFeedback();
-        let saveError = null, dispatched = false;
-        try {
-            if (routingStale) throw Error("Reload saved global settings before saving.");
-            const config = currentFallbackConfig(), order = effectiveOrder(), signature = planSignature();
-            const payload = {primary:config.primary, mode:config.mode, backups:config.backups, max_attempts:Number(fallbackLimit.value), revision:routingState.revision, key_revision:keySettingsRevision, confirmed_models:order};
-            if (new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1 && !reviewedOrders.includes(signature)) {
-                const confirmed = await window.tarvxConfirm({title:"Review model recipients", message:"Future prompts and owned chat context may be sent sequentially to: " + order.map(id => modelName(id) + " (" + sourceName(id) + ")").join(" → ") + ". Provider privacy policies and selected key quotas apply." + (order.some(id => modelCatalog[id]?.provider === "openrouter") ? " OpenRouter upstream data policies apply, including NVIDIA logging." : ""), confirmLabel:"Save these recipients", invoker:fallbackSaveButton});
-                if (!confirmed) return false;
-                if (signature !== planSignature() || routingStale) throw Error("Recipients changed during review. Review again.");
-            }
-            dispatched = true;
-            const response = await fetch("/models/settings", {method:"POST", headers:{"Content-Type":"application/json", "X-CSRF-Token":csrfToken}, body:JSON.stringify(payload)});
-            const data = await response.json();
-            if (!response.ok) throw Error(data.error || "Global save was not confirmed.");
-            if (data.mode !== payload.mode || data.primary !== payload.primary || data.max_attempts !== payload.max_attempts ||
-                data.key_revision !== payload.key_revision || data.revision !== payload.revision + 1 ||
-                JSON.stringify(data.backups) !== JSON.stringify(payload.backups) || JSON.stringify(data.order) !== JSON.stringify(order) || data.effective_primary !== order[0]) throw Error("Saved route could not be verified.");
-            routingState = chatPageConfig.globalRouting = data;
-            refreshQuotaAvailability();
-            savedLimit = data.max_attempts;
-            chatPageConfig.fallbackMode = data.mode; chatPageConfig.fallbackModels = data.backups;
-            chatPageConfig.globalRoutingError = null; routingStale = false;
-            applySavedFallback(data.mode, data.backups); rememberReviewedOrder();
-            try { localStorage.setItem("tarvx-routing-revision:" + chatPageConfig.userId, String(data.revision)); } catch (_) {}
-            document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
-            return true;
-        } catch (error) { saveError = fallbackSaveError = error.message; if (dispatched) routingStale = true; return false; }
-        finally { fallbackSaving = false; updateFallbackDirty(); if (saveError) fallbackStatus.textContent = saveError + " Reload saved settings if the save was not confirmed."; }
+    function matchesFallbackRoute(route, expected, revision = expected.revision) {
+        const order = expected.confirmed_models ?? expected.order;
+        return route.revision === revision && route.key_revision === expected.key_revision &&
+            route.primary === expected.primary && route.mode === expected.mode && route.max_attempts === expected.max_attempts &&
+            JSON.stringify(route.backups) === JSON.stringify(expected.backups) &&
+            JSON.stringify(route.order) === JSON.stringify(order) && route.effective_primary === (order?.[0] ?? null);
     }
-    async function discardModelChanges() {
-        if (fallbackSaving || modelSaving || !editorHasChanges()) return false;
+
+    async function readSavedFallback() {
+        const response = await fetch("/models/settings", {
+            cache:"no-store", redirect:"error", signal:AbortSignal.timeout(8000)
+        });
+        const saved = await response.json();
+        if (!response.ok || !Number.isSafeInteger(saved.revision) || saved.revision < routingState?.revision ||
+            saved.key_revision !== keySettingsRevision || !["off", "auto", "custom"].includes(saved.mode) ||
+            ![3, 6].includes(saved.max_attempts) || !modelCatalog[saved.primary] ||
+            !Array.isArray(saved.backups) || !Array.isArray(saved.order) ||
+            saved.backups.some(id => !modelCatalog[id]) || saved.order.some(id => !modelCatalog[id]) ||
+            !saved.automatic_orders || typeof saved.automatic_orders !== "object") {
+            throw Error("Saved model settings could not be verified. Reload Tools settings before trying again.");
+        }
+        const order = saved.mode === "auto" ? saved.automatic_orders[saved.max_attempts] :
+            [saved.primary, ...(saved.mode === "custom" ? saved.backups.filter(id => id !== saved.primary && saved.eligible.includes(id)) : [])]
+                .filter(id => saved.eligible.includes(id));
+        if (!Array.isArray(order) || JSON.stringify(order) !== JSON.stringify(saved.order) ||
+            new Set(order).size !== order.length) throw Error("Saved recipient order could not be verified.");
+        return saved;
+    }
+
+    function useSavedFallback(saved) {
+        routingState = chatPageConfig.globalRouting = saved;
+        savedLimit = saved.max_attempts;
+        chatPageConfig.fallbackMode = saved.mode;
+        chatPageConfig.fallbackModels = saved.backups;
+        chatPageConfig.globalRoutingError = null;
+        routingStale = false;
+        fallbackSaveError = "";
+        pendingFallbackSave = undefined;
+        refreshQuotaAvailability();
+    }
+
+    function confirmFallbackSave(saved) {
+        useSavedFallback(saved);
+        applySavedFallback(saved.mode, saved.backups);
+        rememberReviewedOrder();
+        try { localStorage.setItem("tarvx-routing-revision:" + chatPageConfig.userId, String(saved.revision)); } catch (_) {}
+        document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
+        clearTimeout(fallbackSavedNoticeTimer);
+        fallbackSavedNotice.textContent = "Model settings saved.";
+        fallbackSavedNoticeTimer = setTimeout(() => { fallbackSavedNotice.textContent = ""; }, 3500);
+    }
+
+    async function saveFallbackSettings(invoker) {
+        if (isRequestInProgress || modelSaving || fallbackSaving || window.tarvxAutomationActive) {
+            fallbackSaveError = "Wait for the current model operation to finish.";
+            return "failed";
+        }
+        if (!editorHasChanges() && !pendingFallbackSave) return "saved";
+        fallbackSaveError = "";
         fallbackSaving = true;
         updateFallbackDirty();
         try {
-            if (routingStale || fallbackSaveError) {
-                const response = await fetch("/models/settings", {
-                    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000)
-                });
-                const saved = await response.json();
-                if (!response.ok || !Number.isSafeInteger(saved.revision) || saved.revision < routingState?.revision ||
-                    saved.key_revision !== keySettingsRevision || !["off", "auto", "custom"].includes(saved.mode) ||
-                    ![3, 6].includes(saved.max_attempts) || !modelCatalog[saved.primary] ||
-                    !Array.isArray(saved.backups) || !Array.isArray(saved.order) ||
-                    saved.backups.some(id => !modelCatalog[id]) || saved.order.some(id => !modelCatalog[id]) ||
-                    !saved.automatic_orders || typeof saved.automatic_orders !== "object") {
-                    throw Error("Saved settings could not be verified.");
+            const config = currentFallbackConfig(), order = effectiveOrder();
+            const payload = {primary:config.primary, mode:config.mode, backups:config.backups, max_attempts:Number(fallbackLimit.value),
+                revision:routingState.revision, key_revision:keySettingsRevision, confirmed_models:order};
+            if (routingStale || pendingFallbackSave) {
+                const saved = await readSavedFallback();
+                if (pendingFallbackSave &&
+                    matchesFallbackRoute(saved, pendingFallbackSave, pendingFallbackSave.revision + 1) &&
+                    matchesFallbackRoute(saved, payload, payload.revision + 1)) {
+                    confirmFallbackSave(saved);
+                    return "saved";
                 }
-                const order = saved.mode === "auto" ? saved.automatic_orders[saved.max_attempts] :
-                    [saved.primary, ...(saved.mode === "custom" ? saved.backups.filter(id => id !== saved.primary && saved.eligible.includes(id)) : [])]
-                        .filter(id => saved.eligible.includes(id));
-                if (!Array.isArray(order) || JSON.stringify(order) !== JSON.stringify(saved.order) ||
-                    new Set(order).size !== order.length) throw Error("Saved order could not be verified.");
-                reviewedOrders = [];
-                routingState = chatPageConfig.globalRouting = saved;
-                refreshQuotaAvailability();
-                savedLimit = saved.max_attempts;
-                chatPageConfig.fallbackMode = saved.mode;
-                chatPageConfig.fallbackModels = saved.backups;
-                chatPageConfig.globalRoutingError = null;
+                if (!matchesFallbackRoute(saved, {...routingState, key_revision:keySettingsRevision}))
+                    throw Error("Model settings changed in another tab. Discard these edits or keep them open to review.");
                 routingStale = false;
+                pendingFallbackSave = undefined;
+                if (!editorHasChanges()) return "saved";
+            }
+
+            const signature = planSignature();
+            if (new Set(order.map(id => modelCatalog[id]?.provider || "gemini")).size > 1 && !reviewedOrders.includes(signature)) {
+                fallbackSaveState.dataset.state = "review";
+                fallbackSaveState.textContent = "Recipient review required";
+                fallbackStatus.textContent = "Approve the recipients before saving.";
+                const confirmed = await window.tarvxConfirm({title:"Review model recipients", message:"Future prompts and owned chat context may be sent sequentially to: " + order.map(id => modelName(id) + " (" + sourceName(id) + ")").join(" → ") + ". Provider privacy policies and selected key quotas apply." + (order.some(id => modelCatalog[id]?.provider === "openrouter") ? " OpenRouter upstream data policies apply, including NVIDIA logging." : ""), confirmLabel:"Save these recipients", invoker});
+                if (!confirmed) return "cancelled";
+                if (signature !== planSignature() || routingStale) throw Error("Recipients changed during review. Review again.");
+            }
+
+            fallbackSaveState.dataset.state = "saving";
+            fallbackSaveState.textContent = "Saving…";
+            fallbackStatus.textContent = "Saving global model settings…";
+            pendingFallbackSave = payload;
+            const response = await fetch("/models/settings", {
+                method:"POST", cache:"no-store", redirect:"error", signal:AbortSignal.timeout(12000),
+                headers:{"Content-Type":"application/json", "X-CSRF-Token":csrfToken}, body:JSON.stringify(payload)
+            });
+            const saved = await response.json();
+            if (!response.ok) throw Error(saved.error || "Model settings save was not confirmed.");
+            if (!matchesFallbackRoute(saved, payload, payload.revision + 1) || saved.key_revision !== keySettingsRevision)
+                throw Error("Saved model settings could not be verified.");
+            confirmFallbackSave(saved);
+            return "saved";
+        } catch (error) {
+            fallbackSaveError = error instanceof TypeError || error instanceof SyntaxError || error.name === "TimeoutError"
+                ? "Could not confirm the model settings save. Retry will check saved settings first." : error.message;
+            if (pendingFallbackSave) routingStale = true;
+            return "failed";
+        } finally {
+            fallbackSaving = false;
+            updateFallbackDirty();
+        }
+    }
+
+    async function discardModelChanges() {
+        if (fallbackSaving || modelSaving || (!editorHasChanges() && !pendingFallbackSave)) return false;
+        fallbackSaving = true;
+        updateFallbackDirty();
+        try {
+            if (routingStale || pendingFallbackSave) {
+                const saved = await readSavedFallback();
+                const changed = !matchesFallbackRoute(saved, routingState);
+                if (changed) reviewedOrders = [];
+                useSavedFallback(saved);
+                if (changed) document.dispatchEvent(new Event("tarvx-routing-settings-changed"));
             }
             fallbackSaveError = "";
             fallbackLimit.value = String(savedLimit);
@@ -2395,7 +2453,7 @@ if (
             applySavedFallback(routingState.mode, routingState.backups);
             return true;
         } catch (_) {
-            fallbackSaveError = "Saved model settings could not be verified.";
+            fallbackSaveError = "Saved model settings could not be verified. Your edits are preserved.";
             routingStale = true;
             return false;
         } finally {
@@ -2407,7 +2465,8 @@ if (
     window.tarvxToolsModels = Object.freeze({
         state: () => ({
             dirty: editorHasChanges(),
-            review: !fallbackDirty && !providerUnavailable() && customReviewRequired(),
+            error: fallbackSaveError,
+            pending: Boolean(pendingFallbackSave),
             saving: fallbackSaving || modelSaving
         }),
         save: saveFallbackSettings,
@@ -2560,7 +2619,6 @@ if (
     window.addEventListener("pagehide", cancelBackupDrag);
     new MutationObserver(() => { if (backupDrag && (fallbackPanel.closest("[hidden]") || !fallbackPanel.open)) cancelBackupDrag(); })
         .observe(document.getElementById("tools-sidebar"), {attributes:true, subtree:true, attributeFilter:["hidden", "open"]});
-    fallbackSaveButton.addEventListener("click", saveFallbackSettings);
     document.getElementById("global-routing-reload").addEventListener("click", async () => {
         if (isRequestInProgress || fallbackSaving || window.tarvxAutomationActive) return;
         if (editorHasChanges() && !await window.tarvxConfirm({title:"Discard unsaved model settings?", message:"Reload saved global settings. Your message draft stays unchanged.", confirmLabel:"Reload settings"})) return;
@@ -2575,10 +2633,13 @@ if (
     window.addEventListener("storage", event => { if (event.key === "tarvx-routing-revision:" + chatPageConfig.userId && event.newValue !== String(routingState?.revision)) markRoutingStale(); });
     window.addEventListener("focus", async () => {
         refreshQuotaAvailability();
+        const route = routingState, keyRevision = keySettingsRevision;
+        const stillCurrent = () => route === routingState && keyRevision === keySettingsRevision;
         try {
             const response = await fetch("/models/settings", {cache:"no-store"}); const data = await response.json();
-            if (!response.ok || data.revision !== routingState?.revision || data.key_revision !== keySettingsRevision || JSON.stringify(data.order) !== JSON.stringify(routingState?.order)) markRoutingStale();
-        } catch (_) { markRoutingStale(); }
+            if (stillCurrent() && (!response.ok || data.revision !== route?.revision ||
+                data.key_revision !== keyRevision || JSON.stringify(data.order) !== JSON.stringify(route?.order))) markRoutingStale();
+        } catch (_) { if (stillCurrent()) markRoutingStale(); }
     });
 
     modelAvailabilityButton.addEventListener("click", async function () {
@@ -3511,7 +3572,7 @@ if (
         document.dispatchEvent(new Event("tarvx-chat-request-state"));
         sendButton.disabled = true;
         modelSelector.disabled = true;
-        [fallbackModeSelect, ...fallbackSelectors, fallbackLimit, fallbackSaveButton]
+        [fallbackModeSelect, ...fallbackSelectors, fallbackLimit]
             .forEach(control => { control.disabled = true; });
 
         chat.querySelectorAll(".retry-button").forEach(function (button) {
@@ -3811,7 +3872,7 @@ if (
             if (!requestPageCurrent()) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);
-            [fallbackModeSelect, ...fallbackSelectors, fallbackLimit, fallbackSaveButton]
+            [fallbackModeSelect, ...fallbackSelectors, fallbackLimit]
                 .forEach(control => { control.disabled = false; });
             providerControls();
             modelSelector.disabled =

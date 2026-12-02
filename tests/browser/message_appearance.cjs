@@ -139,11 +139,9 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await scenario('versions stay textual below the icon quartet; saved Groq route can regenerate',async page=>{
     await open(page);const message=page.locator('#message-2');await message.hover();await message.getByRole('button',{name:'Regenerate Response',exact:true}).click();await message.getByText('2 / 2',{exact:true}).waitFor();
     const row=await message.locator('.regeneration-controls').boundingBox(),icon=await message.locator('.regenerate-response-button').boundingBox();assert(row.y>=icon.y+icon.height);assert.equal(await message.getByRole('button',{name:'Previous response version'}).count(),1);
-    await page.locator('#model-selector').selectOption('groq:openai/gpt-oss-20b');
-    await page.getByRole('radio',{name:'Off',exact:true}).check();await page.locator('#fallback-save').click();
-    await page.waitForFunction(()=>!fallbackSaving||document.querySelector('#tarvx-confirm[open]'));
-    const confirm=page.getByRole('button',{name:'Save these recipients',exact:true});if(await confirm.isVisible())await confirm.click();
-    await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);await page.locator('#tools-close').click();
+    const model='groq:openai/gpt-oss-20b';
+    await page.locator('#model-selector').selectOption(model);
+    await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,model);
     const b=message.getByRole('button',{name:'Regenerate Response',exact:true});await page.waitForFunction(()=>document.querySelector('.regenerate-response-button').getAttribute('aria-disabled')==='false');assert.equal(await b.getAttribute('title'),'Regenerate Response');await b.click();await message.getByText('3 / 3',{exact:true}).waitFor();assert.match(await message.locator('.ai-model-line').innerText(),/Groq/);
   });
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

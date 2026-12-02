@@ -16,11 +16,24 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
     const saved = page => page.evaluate(async () => (await fetch('/models/settings')).json());
     const modal = page => page.locator('#tools-window');
     const active = page => page.getByRole('tabpanel');
+    const approval = page => page.getByRole('dialog',{name:'Review model recipients'});
+    const recovery = page => page.getByRole('dialog',{name:'Model settings could not be saved'});
+    const closeButton = page => page.getByRole('button',{name:'Close Tools'});
+    const mode = (page,label) => page.getByRole('radio',{name:label,exact:true}).check();
     async function save(page) {
-        await page.locator('#fallback-save').click();
-        await page.getByRole('button',{name:'Save these recipients'}).click();
-        await page.waitForFunction(() => !fallbackSaving && !fallbackDirty);
+        await closeButton(page).click();
+        await approval(page).getByRole('button',{name:'Save these recipients'}).click();
+        await modal(page).waitFor({state:'hidden'});
     }
+    const openModels = page => page.keyboard.press('Alt+r');
+    const writes = page => {
+        const requests = [];
+        page.on('request', request => {
+            if (new URL(request.url()).pathname === '/models/settings' && request.method() === 'POST')
+                requests.push(request.postDataJSON());
+        });
+        return requests;
+    };
 
     await scenario('Automatic cap stays identical from staged preview through save, reload and actual send',async page=>{
         await login(page,true);
@@ -32,6 +45,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         assert.equal((await saved(page)).mode,'off');
         await save(page);
         const wide = await saved(page);
+        await openModels(page);
         assert.equal(wide.order.length,6);
         assert.equal(wide.order[0],G);
         await page.getByRole('radio',{name:'3 total',exact:true}).check();
@@ -106,62 +120,171 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
         }
     });
 
-    await scenario('Dirty models survive Cancel and a failed save, then clear only on confirmed save or Discard',async page=>{
+    for(const method of ['X','Escape','backdrop'])await scenario(method+' saves once on close and leaves clean closes read-only',async page=>{
         await login(page,true);
         await page.locator('#tools-toggle').click();
-        const models=page.getByRole('tab',{name:sections.models,exact:true});
-        const saveButton=page.locator('#fallback-save');
-        const status=page.locator('#fallback-status');
-        const review=page.getByRole('dialog',{name:'Unsaved model settings'});
-        const isDirty=()=>models.locator('.tools-dirty-mark').isVisible();
-
-        await page.getByRole('radio',{name:'Automatic',exact:true}).check();
-        await models.locator('.tools-dirty-mark').waitFor();
-        assert.equal(await models.getAttribute('aria-describedby'),'tools-unsaved-description');
-        assert.equal(await saveButton.innerText(),'Save settings');
-        await page.getByRole('tab',{name:sections.quick}).click();
-        assert.equal(await isDirty(),true);
-        await page.mouse.click(2,2);
-        await review.getByRole('button',{name:'Keep editing'}).click();
-        assert.equal(await isDirty(),true);
-        assert.equal((await saved(page)).mode,'off');
-
-        const reject=route=>route.request().method()==='POST' ?
-            route.fulfill({status:503,json:{error:'Synthetic routing save unavailable.'}}) : route.continue();
-        await page.route('**/models/settings',reject);
-        await page.mouse.click(2,2);
-        await review.getByRole('button',{name:'Save changes'}).click();
-        const consent=page.getByRole('dialog',{name:'Review model recipients'});
-        await consent.waitFor();
-        await page.mouse.click(2,2);
-        assert.equal(await modal(page).isVisible(),true);
-        if(!await consent.isVisible()) {
-            await page.waitForFunction(()=>!fallbackSaving);
-            await saveButton.click();
-        }
-        await consent.getByRole('button',{name:'Save these recipients'}).click();
-        await status.filter({hasText:'Synthetic routing save unavailable.'}).waitFor();
-        assert.equal(await isDirty(),true);
-        assert.equal(await saveButton.getAttribute('data-state'),'error');
-        await page.unroute('**/models/settings',reject);
-        await page.mouse.click(2,2);
-        await review.getByRole('button',{name:'Discard changes'}).click();
+        const before = await saved(page), posts = writes(page);
+        await mode(page,'Custom');
+        assert.equal(await page.locator('#fallback-save').innerText(),'Saves when Tools closes');
+        assert.equal(await page.locator('button#fallback-save').count(),0);
+        await page.getByRole('tab',{name:sections.export}).click();
+        assert.deepEqual(await saved(page),before);
+        assert.equal(posts.length,0);
+        const dismiss = method==='X' ? () => closeButton(page).click() :
+            method==='Escape' ? () => page.keyboard.press('Escape') : () => page.mouse.click(2,2);
+        await dismiss();
         await modal(page).waitFor({state:'hidden'});
-        assert.equal((await saved(page)).mode,'off');
-
+        const updated = await saved(page);
+        assert.equal(updated.mode,'custom');
+        assert.equal(updated.revision,before.revision+1);
+        assert.equal(posts.length,1);
+        assert.equal(await page.locator('#fallback-saved-notice').innerText(),'Model settings saved.');
+        await page.reload();
         await page.locator('#tools-toggle').click();
-        assert.equal(await isDirty(),false);
-        await page.getByRole('radio',{name:'Automatic',exact:true}).check();
-        await page.mouse.click(2,2);
-        await review.getByRole('button',{name:'Save changes'}).click();
-        await consent.getByRole('button',{name:'Save these recipients'}).click();
+        await dismiss();
         await modal(page).waitFor({state:'hidden'});
+        assert.equal(posts.length,1);
+        assert.equal((await saved(page)).revision,updated.revision);
+    });
+
+    await scenario('Invalid draft stays editable and Discard closes with no write',async page=>{
+        await login(page,true);
+        await page.locator('#tools-toggle').click();
+        const posts = writes(page);
+        await mode(page,'Custom');
+        await page.locator('#fallback-add-backup').click();
+        await page.keyboard.press('Escape');
+        await recovery(page).getByText(/choose each displayed backup/i).waitFor();
+        await recovery(page).getByRole('button',{name:'Cancel'}).click();
+        await page.waitForFunction(()=>document.activeElement.id==='fallback-first');
+        assert.equal(await page.locator('#fallback-first').inputValue(),'');
+        assert.equal(await modal(page).isVisible(),true);
+        await closeButton(page).click();
+        await recovery(page).getByRole('button',{name:'Discard changes'}).click();
+        await modal(page).waitFor({state:'hidden'});
+        assert.equal(posts.length,0);
+        assert.equal((await saved(page)).mode,'off');
+    });
+
+    await scenario('Review and a held write prevent a duplicate close request',async page=>{
+        await login(page,true);
+        await page.locator('#tools-toggle').click();
+        await mode(page,'Automatic');
+        const posts = writes(page);
+        await closeButton(page).click();
+        await approval(page).getByRole('button',{name:'Cancel'}).click();
+        await page.waitForFunction(()=>!fallbackSaving && document.activeElement.id==='tools-close');
+        assert.equal(posts.length,0);
+        assert.equal(await modal(page).isVisible(),true);
+
+        let entered, release;
+        const started = new Promise(resolve=>{entered=resolve;});
+        const hold = new Promise(resolve=>{release=resolve;});
+        await page.route('**/models/settings',async route=>{
+            if(route.request().method()!=='POST')return route.continue();
+            entered();
+            await hold;
+            return route.continue();
+        });
+        await closeButton(page).click();
+        await approval(page).getByRole('button',{name:'Save these recipients'}).click();
+        await started;
+        try {
+            assert.equal(await page.locator('#fallback-save').getAttribute('data-state'),'saving');
+            await page.keyboard.press('Escape');
+            await page.mouse.click(2,2);
+            await closeButton(page).click();
+            assert.equal(await modal(page).isVisible(),true);
+            assert.equal(posts.length,1);
+        } finally { release(); }
+        await modal(page).waitFor({state:'hidden'});
+        assert.equal(posts.length,1);
         assert.equal((await saved(page)).mode,'auto');
-        await page.evaluate(()=>sessionStorage.removeItem('tarvx-custom-fallback:'+chatPageConfig.userId));
-        await page.goto(base+'/?conversation_id=1&tools=models');
-        await modal(page).waitFor();
-        assert.equal(await isDirty(),false);
-        assert.equal(await saveButton.getAttribute('data-state'),'review');
+    });
+
+    for(const committed of [false,true])await scenario('Uncertain save with '+(committed?'a committed':'an unchanged')+' revision is reconciled before Retry',async page=>{
+        await login(page,true);
+        await page.locator('#tools-toggle').click();
+        await mode(page,'Custom');
+        const before = await saved(page), posts = writes(page);
+        let reconciled = false;
+        const interrupt = async route=>{
+            if(route.request().method()==='GET') {
+                if(posts.length) reconciled = true;
+                return route.continue();
+            }
+            if(posts.length>1) {
+                assert.equal(reconciled,true);
+                return route.continue();
+            }
+            if(committed) assert.equal((await route.fetch()).ok(),true);
+            return route.abort();
+        };
+        await page.route('**/models/settings',interrupt);
+        await closeButton(page).click();
+        await recovery(page).waitFor();
+        assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+        assert.equal(await modal(page).isVisible(),true);
+        assert.equal(posts.length,1);
+        await recovery(page).getByRole('button',{name:'Retry'}).click();
+        await modal(page).waitFor({state:'hidden'});
+        assert.equal(reconciled,true);
+        assert.equal(posts.length,committed?1:2);
+        assert.equal((await saved(page)).revision,before.revision+1);
+        assert.equal((await saved(page)).mode,'custom');
+    });
+
+    await scenario('An older focus refresh cannot invalidate a confirmed autosave',async page=>{
+        await login(page,true);
+        await page.locator('#tools-toggle').click();
+        await mode(page,'Custom');
+        let entered, release, completed;
+        const held = new Promise(resolve=>{entered=resolve;});
+        const gate = new Promise(resolve=>{release=resolve;});
+        const delivered = new Promise(resolve=>{completed=resolve;});
+        let captured = false;
+        await page.route('**/models/settings',async route=>{
+            if(route.request().method()!=='GET' || captured) return route.continue();
+            captured = true;
+            const response = await route.fetch();
+            entered();
+            await gate;
+            await route.fulfill({response});
+            completed();
+        });
+        await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        await held;
+        try {
+            await closeButton(page).click();
+            await modal(page).waitFor({state:'hidden'});
+        } finally { release(); }
+        await delivered;
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.equal(await page.evaluate(()=>routingStale),false);
+        assert.equal((await saved(page)).mode,'custom');
+    });
+
+    await scenario('A conflicting tab keeps staged settings and cannot be overwritten by Retry',async(page,context)=>{
+        await login(page,true);
+        await page.locator('#tools-toggle').click();
+        await mode(page,'Custom');
+        const posts = writes(page);
+        const other = await context.newPage();
+        await other.goto(base+'/?conversation_id=1');
+        await other.locator('#model-selector').selectOption('gemini-3.8-flash');
+        await other.waitForFunction(()=>!modelSaving && chatPageConfig.globalRouting.primary==='gemini-3.8-flash');
+        await page.waitForFunction(()=>routingStale);
+        await page.keyboard.press('Escape');
+        await recovery(page).getByText(/changed in another tab/).waitFor();
+        await recovery(page).getByRole('button',{name:'Retry'}).click();
+        await recovery(page).getByText(/changed in another tab/).waitFor();
+        assert.equal(posts.length,0);
+        assert.equal(await page.locator('#fallback-mode').inputValue(),'custom');
+        assert.equal((await saved(page)).primary,'gemini-3.8-flash');
+        await recovery(page).getByRole('button',{name:'Discard changes'}).click();
+        await modal(page).waitFor({state:'hidden'});
+        assert.equal(await page.locator('#model-selector').inputValue(),'gemini-3.8-flash');
+        await other.close();
     });
 
     await scenario('Auto Repeat and Quick Prompts indicators track actual edits, pending saves and explicit discard',async page=>{
@@ -261,6 +384,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
             await page.getByRole('tab',{name:sections.models}).click();
             await page.getByRole('radio',{name:'Automatic',exact:true}).check();
             await save(page);
+            await openModels(page);
             await shot(sections.models,'Models');
             if(width===1440)await shot(sections.quick,'Quick-Prompts');
             if(width===390)await shot(sections.repeat,'Auto-Repeat');

@@ -320,7 +320,7 @@
                     </div>
                 {% endfor %}
                     <button type="button" id="fallback-add-backup">+ Add backup</button>
-                    <p id="fallback-reorder-help" class="tools-hint">Drag a handle to reorder. Touch: hold, then drag. Keyboard: Alt + ↑/↓. Save to keep changes.</p>
+                    <p id="fallback-reorder-help" class="tools-hint">Drag a handle to reorder. Touch: hold, then drag. Keyboard: Alt + ↑/↓. Close Tools to save changes.</p>
                     <p id="fallback-reorder-status" role="status" aria-live="polite" class="tools-hint"></p>
                 </div>
             </div>
@@ -343,7 +343,7 @@
             </details>
             <div class="tools-footer">
                 <p id="fallback-status" role="status" aria-live="polite"></p>
-                <button type="button" id="fallback-save">Save global settings</button>
+                <span id="fallback-save">Model settings</span>
             </div>
         </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
@@ -515,6 +515,7 @@
 </details>
     </aside>
     </dialog>
+    <p id="fallback-saved-notice" role="status"></p>
     <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
         <form method="dialog">
             <h2 id="tools-close-heading"></h2>
@@ -522,7 +523,7 @@
             <div class="tools-close-actions">
                 <button value="save" id="tools-close-save">Save changes</button>
                 <button value="discard" id="tools-close-discard">Discard changes</button>
-                <button value="keep" autofocus>Keep editing</button>
+                <button id="tools-close-keep" value="keep" autofocus>Keep editing</button>
             </div>
         </form>
     </dialog>

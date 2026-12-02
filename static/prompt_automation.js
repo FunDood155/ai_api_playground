@@ -112,11 +112,12 @@
         schedule();
     }
 
-    function chooseClose(title, detail, saveLabel, discardLabel) {
+    function chooseClose(title, detail, saveLabel, discardLabel, cancelLabel = 'Keep editing') {
         $('tools-close-heading').textContent = title;
         $('tools-close-detail').textContent = detail;
         $('tools-close-save').textContent = saveLabel;
         $('tools-close-discard').textContent = discardLabel;
+        $('tools-close-keep').textContent = cancelLabel;
         closeReview.returnValue = 'keep';
         return new Promise(resolve => {
             closeReview.addEventListener('close', () => resolve(closeReview.returnValue), {once:true});
@@ -133,15 +134,19 @@
         const invoker = document.activeElement;
         closing = true;
         try {
-            const model = models.state();
-            if (model.dirty) {
+            if (models.state().dirty || models.state().pending) {
                 selectSection('fallback-settings');
-                const choice = await chooseClose('Unsaved model settings', 'Save or discard your staged model changes before closing Tools.', 'Save changes', 'Discard changes');
-                if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
-                const current = models.state();
-                if (current.saving || current.dirty !== model.dirty || current.review !== model.review) return;
-                if (choice === 'save' && !await models.save()) return;
-                if (choice === 'discard' && model.dirty && !await models.discard()) return;
+                let outcome = await models.save(close);
+                while (outcome === 'failed' && !departed && toolsWindow.open) {
+                    const choice = await chooseClose('Model settings could not be saved', models.state().error,
+                        'Retry', 'Discard changes', 'Cancel');
+                    if (departed || !toolsWindow.open || !['save','discard'].includes(choice)) return;
+                    if (choice === 'discard') {
+                        if (!await models.discard()) continue;
+                        outcome = 'saved';
+                    } else outcome = await models.save(close);
+                }
+                if (outcome !== 'saved') return;
             }
             if (dirty && !departed && !panel.hidden) {
                 selectSection('tools-auto-section');
@@ -170,7 +175,10 @@
         }
     }
     window.tarvxTools = {
-        close:transferTools,
+        close(focus) {
+            const model = models.state();
+            if (!closing && !model.dirty && !model.pending && !model.saving) transferTools(focus);
+        },
         canPreview:() => !toolsWindow.open && !pendingWrite && !binding && !closing && !run,
         open(section) {
             return showTools(section === 'export' ? 'export-menu' : section === 'shortcuts' ? 'keyboard-shortcuts-guide' : section);
@@ -273,7 +281,7 @@
         if (active) {
             document.querySelectorAll('#fallback-settings input, #fallback-settings select, #fallback-settings button').forEach(n=>disabled(n,true));
             disabled($('send-button'),true);
-            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts'), $('fallback-save')]
+            [$('model-selector'), $('fallback-mode'), $('fallback-first'), $('fallback-second'), $('fallback-third'), $('fallback-fourth'), $('fallback-fifth'), $('fallback-max-attempts')]
                 .filter(Boolean).forEach(n => { disabled(n,true); });
         }
         if (!navigator.locks && (stores.global || stores.local)) say('Auto Repeat needs browser tab coordination (Web Locks). Quick Prompts remain available.');
@@ -488,7 +496,7 @@
         // Restore through existing model/fallback guards, then let their renderers refresh.
         if (!busy().busy) {
             modelSelector.disabled = modelSaving || fallbackSaving;
-            [fallbackModeSelect,fallbackFirst,fallbackSecond,fallbackSaveButton].forEach(n => { n.disabled=false; });
+            [fallbackModeSelect,fallbackFirst,fallbackSecond].forEach(n => { n.disabled=false; });
             updateManualSendButton();
         }
         updateFallbackDirty();changed();schedule();
@@ -593,7 +601,7 @@
     });
     // Mutating chat/model controls cannot interleave during the entire sequence,
     // including retry countdowns and Armed. Draft text itself remains editable.
-    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-third, #fallback-fourth, #fallback-fifth, #fallback-max-attempts, #fallback-save, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
+    const mutationControls = '#send-button, #model-selector, #fallback-mode, #fallback-first, #fallback-second, #fallback-third, #fallback-fourth, #fallback-fifth, #fallback-max-attempts, .retry-button, .user-message-actions button:not(.copy-message-button), .regenerate-response-button, .regeneration-controls button, .exchange-editor button';
     for (const name of ['click','change','submit']) document.addEventListener(name,event => {
         if (!run) return;
         if (event.target.closest(mutationControls) || (name==='submit' && event.target.id==='prompt-form')) {

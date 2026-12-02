@@ -112,7 +112,7 @@ main(async({scenario,open})=>{
     await page.waitForFunction(()=>window.mockAudio.every(a=>a.paused));
   });
   for(const model of ['groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'])await scenario(model+' newly generated reply has independent Orpheus Read aloud without changing model or draft',async(page,context)=>{
-    await setup(page,context);await page.locator('#model-selector').selectOption(model);await page.locator('#fallback-save').click();await page.waitForFunction(()=>!modelSaving&&!fallbackSaving&&!fallbackDirty);if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
+    await setup(page,context);await page.locator('#model-selector').selectOption(model);await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,model);
     await page.locator('#prompt-input').fill('Groq turn');await page.locator('#send-button').click();await page.waitForFunction(()=>!isRequestInProgress);
     await page.getByRole('button',{name:'Read Aloud',exact:true}).nth(1).waitFor();await page.locator('#prompt-input').fill('Untouched draft');
     await play(page,1);assert.equal((await control(page,'inspect')).chunks.at(-1),'Synthetic Groq reply');
