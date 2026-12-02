@@ -1,6 +1,8 @@
 <div id="workspace-backdrop" hidden></div>
 <aside id="workspace-dialog" aria-labelledby="workspace-title" hidden>
-  <header><div><small id="workspace-project-label" hidden>PROJECT DETAILS</small><h2 id="workspace-title">Memory</h2></div><button id="workspace-reload" type="button" aria-label="Refresh workspace state">Refresh</button><button id="workspace-tools" type="button">Tools</button><button id="workspace-close" type="button" aria-label="Close memory panel">×</button></header>
+  <header>
+    <svg id="workspace-project-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" hidden><path d="M3 7V5h7l2 2h9v13H3Z"/></svg>
+    <div><small id="workspace-project-label" hidden>PROJECT DETAILS</small><h2 id="workspace-title">Memory</h2></div><button id="workspace-reload" type="button" aria-label="Refresh workspace state">Refresh</button><button id="workspace-tools" type="button">Tools</button><button id="workspace-close" type="button" aria-label="Close memory panel">×</button></header>
   <div id="workspace-run-slot"></div>
   <nav id="workspace-general-nav" aria-label="Memory destinations"><button type="button" data-workspace-view="memory">Chat Memory</button><button type="button" data-workspace-view="files">Common Dropbox</button></nav>
   <p id="workspace-status" role="status" aria-live="polite">Checking workspace availability…</p>
@@ -8,8 +10,21 @@
     <section id="workspace-projects">
       <p id="workspace-project-empty" class="workspace-empty" hidden>Project unavailable. Refresh Projects in the sidebar and choose an owned project.</p>
       <div id="workspace-project-content" hidden>
-        <section class="workspace-card"><div class="workspace-section-title"><h3>Project Memory</h3><button id="workspace-project-memory-add" type="button">+ Add memory</button></div><p class="workspace-note">Automatically used in this project's chats.</p><div id="workspace-project-memory-list"></div></section>
-        <section class="workspace-card"><div class="workspace-section-title"><h3>Project Dropbox</h3><button id="workspace-project-upload-add" type="button">+ Upload file</button></div><p class="workspace-note">Private reference files. AI access requires consent for one manual send.</p><div id="workspace-project-file-list"></div></section>
+        <nav id="workspace-project-nav" role="tablist" aria-label="Project Details">
+            <button id="workspace-project-memory-tab" type="button" role="tab" data-project-tab="memory" aria-controls="workspace-project-memory" aria-selected="true">Project Memory</button>
+            <button id="workspace-project-files-tab" type="button" role="tab" data-project-tab="files" aria-controls="workspace-project-files" aria-selected="false" tabindex="-1">Project Dropbox</button>
+        </nav>
+        <section id="workspace-project-memory" role="tabpanel" aria-labelledby="workspace-project-memory-tab">
+            <div class="workspace-section-title"><h3 id="workspace-project-memory-count">Memory entries</h3><button id="workspace-project-memory-add" type="button">+ Add memory</button></div>
+            <p class="workspace-note">Automatically used in this project's conversations.</p>
+            <div id="workspace-project-memory-list"></div>
+        </section>
+        <section id="workspace-project-files" role="tabpanel" aria-labelledby="workspace-project-files-tab" hidden>
+            <div class="workspace-section-title"><h3>Private files</h3><button id="workspace-project-upload-add" type="button">+ Upload file</button></div>
+            <p class="workspace-note">Attach a file to share it on your next manual Send.</p>
+            <div id="workspace-project-upload-slot"></div>
+            <div id="workspace-project-file-list"></div>
+        </section>
       </div>
     </section>
     <section id="workspace-memory" hidden>
@@ -20,6 +35,7 @@
     <section id="workspace-files" hidden>
         <div class="workspace-section-title"><h3>Common Dropbox</h3><button id="workspace-common-upload-add" type="button">+ Upload file</button></div>
         <p class="workspace-note">Private files. Attach a file to share it on your next manual Send.</p>
+        <div id="workspace-common-upload-slot"><div id="workspace-upload-controls">
         <details class="common-upload-help">
             <summary>File types and limits</summary>
             <p>TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF and DOCX. Up to 5 MiB per file and 50 MiB per account. Scanned PDFs need selectable text for AI use.</p>
@@ -35,19 +51,19 @@
                 <button id="workspace-common-upload-save" type="button" disabled>Upload</button>
             </div>
         </section>
+        </div></div>
         <div id="workspace-file-list"></div>
     </section>
     <section id="workspace-memory-editor" class="workspace-card" hidden>
         <h3 id="workspace-memory-heading">Memory entry</h3>
         <p class="workspace-note project-memory-limit">12 entries per scope · 4,000 characters each · 16,000 effective characters per send.</p>
         <p class="workspace-note chat-memory-limit">12 entries · Up to 16,000 memory characters per send.</p>
-        <label for="workspace-memory-title">Title <small class="chat-memory-limit">120 characters max</small></label>
+        <label for="workspace-memory-title">Title <small class="chat-memory-limit">120 characters max</small><small id="workspace-project-title-count" class="project-memory-limit"></small></label>
         <input id="workspace-memory-title" maxlength="120">
-        <label for="workspace-memory-content"><span id="workspace-memory-content-label">Exact memory content</span> <small class="chat-memory-limit">4,000 characters max</small></label>
+        <label for="workspace-memory-content"><span id="workspace-memory-content-label">Exact memory content</span> <small class="chat-memory-limit">4,000 characters max</small><small id="workspace-project-content-count" class="project-memory-limit"></small></label>
         <textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea>
         <div class="workspace-row"><button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel</button></div>
     </section>
-    <section id="workspace-upload-editor" class="workspace-card" hidden><h3 id="workspace-upload-heading">Upload a file</h3><p class="workspace-note">5 MiB/file · 50 MiB/account. TXT, MD/Markdown, CSV, JSON, source, PDF and DOCX; no OCR.</p><label for="workspace-upload">Local file</label><input id="workspace-upload" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx"><div class="workspace-row"><button id="workspace-upload-save" type="button">Upload once</button><button id="workspace-upload-cancel" type="button">Cancel</button></div></section>
     <section id="workspace-preview" class="workspace-card" hidden><div class="workspace-section-title"><h3>File preview</h3><button id="workspace-preview-close" type="button">Close preview</button></div><pre id="workspace-file-preview" tabindex="0"></pre></section>
   </div>
 </aside>

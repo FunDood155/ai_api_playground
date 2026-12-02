@@ -27,12 +27,34 @@
         channel?.postMessage({type: "manual-rename", conversationId: match[1]});
     }, true);
 
+    function updateTitle(id, expected, title) {
+        if (manuallyRenamed.has(id)) return;
+        let updated = false;
+        for (const item of document.querySelectorAll(`.conversation-item[data-conversation-id="${id}"]`)) {
+            const link = item.querySelector(".conversation-row a");
+            if (!link || (link.dataset.searchOriginalTitle || link.textContent.trim()) !== expected) continue;
+            link.textContent = title;
+            link.dataset.searchOriginalTitle = title;
+            item.querySelector(".conversation-actions")?.setAttribute("aria-label", "Actions for " + title);
+            const input = item.querySelector('.rename-form [name="title"]');
+            if (input) {
+                const value = input.value;
+                input.defaultValue = title;
+                if (value !== expected || document.activeElement === input) input.value = value;
+                else input.value = title;
+            }
+            updated = true;
+        }
+        if (updated) document.dispatchEvent(new Event("conversation-title-updated"));
+    }
+
     window.requestConversationTitle = async function (data) {
-        if (!data.is_new_conversation || !data.title_ticket || !config.csrf) return;
         const id = String(data.conversation_id);
-        if (!/^\d+$/.test(id) || requested.has(id) || manuallyRenamed.has(id)) return;
-        requested.add(id);
+        if (!/^\d+$/.test(id) || manuallyRenamed.has(id)) return;
         const fallback = data.conversation_title;
+        if (data.workspace_title_saved && typeof fallback === "string") updateTitle(id, "New chat", fallback);
+        if (!data.title_ticket || !config.csrf || requested.has(id)) return;
+        requested.add(id);
         try {
             const response = await fetch("/conversation/" + encodeURIComponent(id) + "/title", {
                 method: "POST",
@@ -43,20 +65,8 @@
             });
             if (!response.ok) return;
             const result = await response.json();
-            if (String(result.conversation_id) !== id || typeof result.title !== "string" || !result.title || manuallyRenamed.has(id)) return;
-            const form = document.getElementById("rename-form-" + id);
-            const item = form?.closest(".conversation-item");
-            const link = item?.querySelector(".conversation-row a");
-            if (!link || link.textContent.trim() !== fallback) return;
-            link.textContent = result.title;
-            link.dataset.searchOriginalTitle = result.title;
-            item.querySelector(".conversation-actions")?.setAttribute("aria-label", "Actions for " + result.title);
-            const input = form.querySelector('[name="title"]');
-            // Do not overwrite an in-progress manual edit, even before it is saved.
-            if (input && input.value === fallback && document.activeElement !== input) {
-                input.value = result.title;
-            }
-            document.dispatchEvent(new Event("conversation-title-updated"));
+            if (String(result.conversation_id) !== id || typeof result.title !== "string" || !result.title) return;
+            updateTitle(id, fallback, result.title);
         } catch (error) {
             // The successful chat remains usable; do not retry a title request.
         }

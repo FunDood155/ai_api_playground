@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from postgrest.exceptions import APIError
+
 from backend.conversation_titles import (
     TitleAttempts, fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, validate_title,
@@ -68,6 +70,9 @@ class TitleQuery:
         rows = rows[self.span]
         if self.updates is not None:
             for row in rows:
+                if (self.name == 'conversations' and 'title' in self.updates
+                        and 'workspace_title_state' in row and 'workspace_title_state' not in self.updates):
+                    row['workspace_title_state'] = None
                 row.update(self.updates)
         return SimpleNamespace(data=deepcopy(rows))
 
@@ -78,13 +83,29 @@ class TitleDatabase(Database):
         self.queries, self.rpc_calls = [], []
         self.before_execute = None
         self.complete = True
+        self.workspace_titles_migrated = True
 
     def table(self, name):
         return TitleQuery(self, name)
 
     def rpc(self, name, params):
+        if name == 'tarvx_workspace_first_title':
+            if not self.workspace_titles_migrated:
+                raise APIError({"code": "PGRST202", "message": "Missing workspace title migration"})
+            def save():
+                cid = params['p_conversation_id']
+                messages = [m['id'] for m in self.records['messages'] if m['conversation_id'] == cid
+                            and m['role'] == 'user' and m['status'] == 'completed']
+                if not messages or min(messages) != params['p_message_id']:
+                    return SimpleNamespace(data=False)
+                saved = self.table('conversations').update({
+                    'title': params['p_title'], 'workspace_title_state': 'fallback',
+                }).eq('id', cid).eq('user_id', params['p_user_id']).eq('title', 'New chat').eq(
+                    'workspace_title_state', 'pending',
+                ).execute().data
+                return SimpleNamespace(data=bool(saved))
+            return SimpleNamespace(execute=save)
         if name.startswith("tarvx_regen_"):
-            from postgrest.exceptions import APIError
             raise APIError({"code": "PGRST202", "message": "Missing synthetic function"})
         self.rpc_calls.append((name, deepcopy(params)))
         def execute():
@@ -350,6 +371,89 @@ class TitleRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json['title_ticket'])
         self.assertEqual(len(self.db.records['messages']), 2)
+
+    def precreated_chat(self, **changes):
+        from backend.model_fallback import DEFAULT_GEMINI_MODEL
+        row = dict(id=1, user_id=1, title='New chat', workspace_title_state='pending',
+                   model_id=DEFAULT_GEMINI_MODEL, fallback_mode='off', fallback_models=[],
+                   created_at='2026-10-24T10:00:00Z')
+        row.update(changes)
+        self.db.records['conversations'].append(row)
+        return row
+
+    def test_precreated_chat_titles_first_completed_prompt_after_failed_turn(self):
+        row = self.precreated_chat()
+        self.db.records['messages'].append(dict(
+            id=1, conversation_id=1, role='user', status='failed', content='Earlier failed prompt',
+            created_at='2026-10-24T09:59:00Z',
+        ))
+        first = self.new_chat(conversation_id=1, prompt='hi').json
+        self.assertFalse(first['is_new_conversation'])
+        self.assertTrue(first['workspace_title_saved'])
+        self.assertTrue(first['title_ticket'])
+        self.assertEqual(row['title'], 'Hi')
+        self.assertTrue(self.title_request(first).json['updated'])
+        self.assertIn(b'Java Inheritance Types and Examples', self.client.get('/?conversation_id=1').data)
+        later = self.new_chat(conversation_id=1, prompt='follow up').json
+        self.assertFalse(later['workspace_title_saved'])
+        self.assertIsNone(later['title_ticket'])
+        self.provider.models.generate_content.assert_called_once()
+
+    def test_precreated_chat_provider_failure_keeps_fallback_across_workers(self):
+        row = self.precreated_chat()
+        data = self.new_chat(conversation_id=1).json
+        self.provider.models.generate_content.side_effect = TimeoutError()
+        self.assertFalse(self.title_request(data).json['updated'])
+        self.assertEqual(row['title'], fallback_title(self.prompt))
+        self.module.title_attempts = TitleAttempts()
+        self.assertFalse(self.title_request(data).json['updated'])
+        self.provider.models.generate_content.assert_called_once()
+
+    def test_same_placeholder_manual_rename_cancels_first_title(self):
+        row = self.precreated_chat()
+        before_fallback = self.db.before_execute
+        def rename_before_fallback(query):
+            if query.updates == {'title': fallback_title(self.prompt), 'workspace_title_state': 'fallback'}:
+                self.db.before_execute = before_fallback
+                self.db.table('conversations').update({'title': 'New chat'}).eq('id', 1).execute()
+        self.db.before_execute = rename_before_fallback
+        data = self.new_chat(conversation_id=1).json
+        self.assertFalse(data['workspace_title_saved'])
+        self.assertIsNone(data['title_ticket'])
+        self.assertEqual(row['title'], 'New chat')
+        self.assertIsNone(row['workspace_title_state'])
+
+    def test_manual_rename_to_same_fallback_during_ai_call_wins(self):
+        row = self.precreated_chat()
+        data = self.new_chat(conversation_id=1).json
+        def generate(**kwargs):
+            self.db.table('conversations').update({'title': data['conversation_title']}).eq('id', 1).execute()
+            return SimpleNamespace(text='Competing Generated Title')
+        self.provider.models.generate_content.side_effect = generate
+        self.assertFalse(self.title_request(data).json['updated'])
+        self.assertEqual(row['title'], data['conversation_title'])
+        self.assertIsNone(row['workspace_title_state'])
+
+    def test_precreated_title_skips_legacy_untitled_and_unconfirmed_completion(self):
+        row = self.precreated_chat(workspace_title_state=None)
+        legacy = self.new_chat(conversation_id=1).json
+        self.assertFalse(legacy['workspace_title_saved'])
+        self.assertEqual(row['title'], 'New chat')
+        row.update(workspace_title_state='pending')
+        self.db.complete = False
+        failed = self.new_chat(conversation_id=1)
+        self.assertEqual(failed.status_code, 409)
+        self.assertNotIn('title_ticket', failed.json)
+        self.assertEqual(row['workspace_title_state'], 'pending')
+
+    def test_missing_title_migration_does_not_fail_saved_chat(self):
+        row = self.precreated_chat(workspace_title_state=None)
+        self.db.workspace_titles_migrated = False
+        response = self.new_chat(conversation_id=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['outcome'], 'saved')
+        self.assertIsNone(response.json['title_ticket'])
+        self.assertEqual(row['title'], 'New chat')
 
     def test_auth_csrf_and_bad_ticket_rejected_before_database_reads(self):
         self.db.queries.clear()

@@ -7,6 +7,28 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  async function launch(page,view){if(view==='projects'){const id=await page.locator('[data-sidebar-project]').first().getAttribute('data-sidebar-project');return require('./project_test_helpers.cjs')(page).details(id);}if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();await menuLaunch(page);if(view!=='projects')await page.locator('[data-workspace-view="'+view+'"]').click();}
  async function menuLaunch(page){if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();if(await page.locator('#account-menu').isHidden())await page.locator('#account-trigger').click();await page.locator('.workspace-launch').click();}
  async function commonActions(page,name='notes.md'){await page.getByRole('button',{name:'Actions for '+name,exact:true}).click();}
+ const projectMemory=page=>page.getByRole('tabpanel',{name:'Project Memory',exact:true});
+ const projectFiles=page=>page.getByRole('tabpanel',{name:'Project Dropbox',exact:true});
+ const projectTab=(page,name)=>page.getByRole('tab',{name,exact:true});
+ const documentFile=(name,text)=>({name,mimeType:'text/markdown',buffer:Buffer.from(text)});
+ async function chooseFile(page,button,file){
+  const pending=page.waitForEvent('filechooser');
+  await page.locator(button).click();
+  const chooser=await pending;
+  assert.equal(await chooser.element().getAttribute('id'),'workspace-common-upload');
+  if(file!==undefined)await chooser.setFiles(file);
+  return chooser;
+ }
+ async function uploadProject(page,name,text){
+  await projectTab(page,'Project Dropbox').click();
+  await chooseFile(page,'#workspace-project-upload-add',documentFile(name,text));
+  await page.locator('#workspace-common-upload-save').click();
+  await page.locator('#workspace-project-file-list').getByText(name,{exact:true}).waitFor();
+ }
+ async function projectMenu(panel,name){
+  if(await panel.getByRole('button',{name:'Actions for '+name,exact:true}).getAttribute('aria-expanded')!=='true')
+   await panel.getByRole('button',{name:'Actions for '+name,exact:true}).click();
+ }
  async function workspaceFromTools(page){
   if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
   await menuLaunch(page);
@@ -15,7 +37,10 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  async function moveCurrent(page,id){if(await page.locator('#workspace-dialog').isVisible())await page.locator('#workspace-close').click();const h=require('./project_test_helpers.cjs')(page);await h.move('1',id);await h.details(id);}
 
  async function upload(page,name='notes.md',text='PRIVATE FILE ✓'){
-  await page.locator('[data-workspace-view="files"]').click();await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-common-upload').setInputFiles({name,mimeType:'text/markdown',buffer:Buffer.from(text)});await page.locator('#workspace-common-upload-save').click();await page.locator('.workspace-item').filter({hasText:name}).waitFor();
+  if(await page.locator('[data-workspace-view="files"]').getAttribute('aria-pressed')!=='true')await page.locator('[data-workspace-view="files"]').click();
+  await chooseFile(page,'#workspace-common-upload-add',documentFile(name,text));
+  await page.locator('#workspace-common-upload-save').click();
+  await page.locator('#workspace-file-list .workspace-item').filter({hasText:name}).waitFor();
  }
  await scenario('Common Dropbox opens the native picker and validates before confirmation',async page=>{
   await open(page);await launch(page,'files');
@@ -39,13 +64,12 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await pick(replace);
   assert.equal(await editor.locator('#workspace-common-upload-name').textContent(),'notes.TXT');
   assert.equal(await save.isEnabled(),true);
-  const input=page.locator('#workspace-common-upload');
   for(const ext of ['txt','md','markdown','csv','json','py','js','java','pdf','docx']){
-   await input.setInputFiles({name:'document.'+ext,mimeType:'application/octet-stream',buffer:Buffer.from('Selection only')});
+   await pick(replace,{name:'document.'+ext,mimeType:'application/octet-stream',buffer:Buffer.from('Selection only')});
    assert.equal(await save.isEnabled(),true,ext);
   }
   for(const [name,size,message] of [['bad.exe',2,/Unsupported file type/],['empty.md',0,/This file is empty/],['large.pdf',5*1024*1024+1,/up to 5 MiB/]]){
-   await input.setInputFiles({name,mimeType:'application/octet-stream',buffer:Buffer.alloc(size)});
+   await pick(replace,{name,mimeType:'application/octet-stream',buffer:Buffer.alloc(size)});
    assert.equal(await save.isDisabled(),true);
    assert.match(await editor.locator('#workspace-common-upload-status').textContent(),message);
   }
@@ -57,7 +81,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('Confirmed Common upload prevents duplicates and retains the file after a quota error',async page=>{
   await open(page);await launch(page,'files');
   const editor=page.locator('#workspace-common-upload-editor'),save=editor.getByRole('button',{name:'Upload',exact:true});
-  await page.locator('#workspace-common-upload').setInputFiles({name:'pending.md',mimeType:'text/markdown',buffer:Buffer.from('PRIVATE FILE')});
+  await chooseFile(page,'#workspace-common-upload-add',documentFile('pending.md','PRIVATE FILE'));
   let writes=0,entered,release;
   const started=new Promise(resolve=>{entered=resolve;});
   const hold=new Promise(resolve=>{release=resolve;});
@@ -159,7 +183,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('inspect edit/delete scoped memory and inject only authorized context',async page=>{
   await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);
   await page.locator('#workspace-project-memory-add').click();await page.locator('#workspace-memory-title').fill('Preference');await page.locator('#workspace-memory-content').fill('Use concise examples');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('Use concise examples',{exact:true}).waitFor();
-  await page.locator('#workspace-project-memory-list').getByRole('button',{name:'Edit',exact:true}).click();await page.locator('#workspace-memory-content').fill('Use short examples');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('Use short examples',{exact:true}).waitFor();
+  await projectMenu(projectMemory(page),'Preference');await projectMemory(page).getByRole('button',{name:'Edit',exact:true}).click();await page.locator('#workspace-memory-content').fill('Use short examples');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('Use short examples',{exact:true}).waitFor();
   await page.locator('#workspace-close').click();await send(page,'Memory question');assert((await control(page)).history.includes('Use short examples'));
  });
  await scenario('private upload preview/download and no default AI access',async page=>{
@@ -353,17 +377,109 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal((await control(page)).members?.['1'],undefined);
   assert.equal(await page.locator('#workspace-project-label').isVisible(),true);
   assert.equal(await page.locator('#workspace-title').innerText(),await page.locator('[data-sidebar-project="'+pid+'"] .sidebar-project-name').innerText());
-  assert.equal(await page.getByText("Automatically used in this project's chats.",{exact:true}).isVisible(),true);
+  assert.equal(await page.getByText("Automatically used in this project's conversations.",{exact:true}).isVisible(),true);
   await page.locator('#workspace-project-memory-add').click();await page.locator('#workspace-memory-title').fill('Project note');await page.locator('#workspace-memory-content').fill('PROJECT ONLY');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('PROJECT ONLY',{exact:true}).waitFor();
-  await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT FILE')});await page.locator('#workspace-upload-save').click();await page.locator('#workspace-project-file-list').getByText('project.md',{exact:true}).waitFor();
+  await uploadProject(page,'project.md','PROJECT FILE');await projectMenu(projectFiles(page),'project.md');await page.locator('#workspace-project-file-list').getByText('project.md',{exact:true}).waitFor();
   await page.locator('#workspace-project-file-list').getByRole('button',{name:'Preview',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#workspace-file-preview').textContent==='PROJECT FILE');
-  page.once('dialog',d=>d.accept('renamed.md'));await page.locator('#workspace-project-file-list').getByRole('button',{name:'Rename',exact:true}).click();await page.locator('#workspace-project-file-list').getByText('renamed.md',{exact:true}).waitFor();
+  await projectMenu(projectFiles(page),'project.md');page.once('dialog',d=>d.accept('renamed.md'));await page.locator('#workspace-project-file-list').getByRole('button',{name:'Rename',exact:true}).click();await page.locator('#workspace-project-file-list').getByText('renamed.md',{exact:true}).waitFor();
   if(process.env.WORKSPACE_SCREENSHOT_DIR)await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/project-workspace.png'});await page.locator('#workspace-close').click();await launch(page,'files');assert.equal(await page.locator('#workspace-file-list .workspace-item').count(),0);
   await page.locator('[data-workspace-view="memory"]').click();assert.equal(await page.locator('#workspace-memory-list').getByText('PROJECT ONLY',{exact:true}).count(),0);
   await page.locator('#workspace-close').click();await require('./project_test_helpers.cjs')(page).details(pid);assert.equal(await page.locator('#workspace-dialog').getAttribute('data-project-id'),pid);
-  page.once('dialog',d=>d.accept());await page.locator('#workspace-project-file-list').getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#workspace-project-file-list .workspace-item').length===0);
-  page.once('dialog',d=>d.accept());await page.locator('#workspace-project-memory-list').getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#workspace-project-memory-list .workspace-item').length===0);
+  await projectTab(page,'Project Dropbox').click();await projectMenu(projectFiles(page),'renamed.md');page.once('dialog',d=>d.accept());await page.locator('#workspace-project-file-list').getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#workspace-project-file-list .workspace-item').length===0);
+  await projectTab(page,'Project Memory').click();await projectMenu(projectMemory(page),'Project note');page.once('dialog',d=>d.accept());await page.locator('#workspace-project-memory-list').getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#workspace-project-memory-list .workspace-item').length===0);
   await page.locator('#workspace-close').click();const h=require('./project_test_helpers.cjs')(page);await h.move('1',pid);await h.conversation('1','Remove from Project');await page.getByRole('dialog',{name:'Remove from Project?',exact:true}).getByRole('button',{name:'Remove from Project',exact:true}).click();await page.locator('#sidebar-recent-content [data-conversation-id="1"]').waitFor({state:'attached'});
+ });
+ await scenario('Project Dropbox native picker validates and cannot carry a selection into another project',async page=>{
+  await open(page);
+  const h=require('./project_test_helpers.cjs')(page),alpha=await h.create('Project Alpha'),beta=await h.create('Project Beta');
+  await h.details(alpha);
+  await projectTab(page,'Project Dropbox').click();
+  const add='#workspace-project-upload-add',editor=page.locator('#workspace-common-upload-editor'),save=editor.getByRole('button',{name:'Upload',exact:true});
+  let writes=0;
+  page.on('request',request=>{if(request.url()===base+'/workspace/upload-url')writes++;});
+  await chooseFile(page,add,[]);
+  assert(await editor.isHidden());
+  for(const [name,size,message] of [['invalid.exe',3,/Unsupported/],['empty.txt',0,/empty/],['large.txt',5*1024*1024+1,/5 MiB/]]){
+   await chooseFile(page,add,{name,mimeType:'text/plain',buffer:Buffer.alloc(size)});
+   assert(await save.isDisabled());
+   assert.match(await editor.innerText(),message);
+  }
+  await chooseFile(page,'#workspace-common-upload-replace',documentFile('scope.md','Project file'));
+  assert(await save.isEnabled());
+  assert.match(await editor.innerText(),/scope.md[\s\S]*12 B/);
+  await chooseFile(page,'#workspace-common-upload-replace',[]);
+  assert(await save.isEnabled());
+  await h.details(beta);
+  await projectTab(page,'Project Dropbox').click();
+  assert(await editor.isHidden());
+  assert.equal(writes,0);
+  await chooseFile(page,add,documentFile('beta.md','Beta only'));
+  await save.click();
+  await page.locator('#workspace-project-file-list').getByText('beta.md',{exact:true}).waitFor();
+  assert.equal(writes,1);
+  assert.equal((await control(page)).files.find(f=>f.name==='beta.md').project_id,beta);
+  await h.details(alpha);
+  await projectTab(page,'Project Dropbox').click();
+  await projectFiles(page).getByText('No files yet.',{exact:true}).waitFor();
+ });
+ await scenario('Project Dropbox keeps pending recovery tied to the original project',async page=>{
+  await open(page);
+  const h=require('./project_test_helpers.cjs')(page),alpha=await h.create('Upload Alpha'),beta=await h.create('Upload Beta');
+  await h.details(alpha);
+  await projectTab(page,'Project Dropbox').click();
+  const add='#workspace-project-upload-add',save=page.locator('#workspace-common-upload-save');
+  await chooseFile(page,add,documentFile('pending.md','Alpha only'));
+  const reads=[],writes=[];
+  page.on('request',request=>{
+   if(request.url()===base+'/workspace/action'&&request.postDataJSON()?.action==='files')reads.push(request.postDataJSON().project_id);
+  });
+  let release,entered;
+  const hold=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});
+  await page.route(base+'/workspace/upload-complete',async route=>{
+   writes.push(route.request().postDataJSON().project_id);entered();await hold;
+   await route.fulfill({status:503,json:{error:'Upload outcome is uncertain.'}});
+  });
+  try{
+   await save.click();await started;
+   assert(await save.isDisabled());
+   await page.locator('#workspace-close').click();
+  }finally{release();}
+  await page.locator('#workspace-status').filter({hasText:'Upload to Upload Alpha is uncertain'}).waitFor({state:'attached'});
+  await h.details(beta);
+  await projectTab(page,'Project Dropbox').click();
+  await projectFiles(page).getByText('No files yet.',{exact:true}).waitFor();
+  assert(await page.locator(add).isDisabled());
+  const before=reads.length;
+  await page.locator('#workspace-reload').click();
+  await page.locator('#workspace-status').filter({hasText:'Inspect Upload Alpha'}).waitFor();
+  assert.deepEqual(reads.slice(before),[beta,alpha]);
+  assert.deepEqual(writes,[alpha]);
+  assert(await page.locator(add).isEnabled());
+ });
+ await scenario('Precreated project conversation updates fallback and AI title on both sidebar rows',async page=>{
+  await open(page);
+  const h=require('./project_test_helpers.cjs')(page),project=await h.create();
+  await h.action(project,'New conversation');
+  await page.waitForURL(base+'/?conversation_id=2');
+  await page.waitForFunction(()=>window.tarvxSidebarProjects.ready());
+  await h.conversation('2','Pin');
+  await page.waitForFunction(()=>document.querySelectorAll('.conversation-item[data-conversation-id="2"]').length===2);
+  const rows=page.locator('.conversation-item[data-conversation-id="2"]');
+  assert.deepEqual(await rows.locator('.conversation-row > a').allTextContents(),['New chat','New chat']);
+  let release;
+  const hold=new Promise(resolve=>{release=resolve;});
+  await page.route(base+'/conversation/2/title',async route=>{await hold;await route.continue();});
+  try{
+   await send(page,'plan the launch schedule');
+   await page.waitForFunction(()=>[...document.querySelectorAll('.conversation-item[data-conversation-id="2"] .conversation-row > a')].every(link=>link.textContent==='Plan the launch schedule'));
+   assert.deepEqual(await rows.locator('.conversation-actions').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Actions for Plan the launch schedule','Actions for Plan the launch schedule']);
+  }finally{release();}
+  await page.waitForFunction(()=>[...document.querySelectorAll('.conversation-item[data-conversation-id="2"] .conversation-row > a')].every(link=>link.textContent==='Synthetic Browser Chat Title'));
+  assert.equal(await rows.count(),2);
+  assert.equal(await page.locator('#rename-form-2 input[name="title"]').inputValue(),'Synthetic Browser Chat Title');
+  assert.equal(new URL(page.url()).searchParams.get('conversation_id'),'2');
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('#rename-form-2 input[name="title"]').value==='Synthetic Browser Chat Title');
  });
  await scenario('Tools keeps staged fields when navigating and transfers to Workspace after close',async page=>{
   await open(page);await page.locator('#tools-toggle').click();
@@ -384,7 +500,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  });
  await scenario('new chat keeps Projects/Common usable and exposes honest Chat Memory/Export empty states',async page=>{
   await open(page);await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'memory');assert.equal(await page.locator('#workspace-chat-memory-add').isDisabled(),true);assert.match(await page.locator('#workspace-memory-list').innerText(),/saved conversation/);
-  await page.locator('[data-workspace-view="files"]').click();assert.equal(await page.locator('#workspace-common-upload-add').isEnabled(),true);await page.locator('#workspace-tools').click();await page.keyboard.press('Alt+x');assert.equal(await page.locator('#tools-export-empty').isVisible(),true);assert.equal(await page.locator('#export-menu .export-options').isHidden(),true);
+  await page.locator('[data-workspace-view="files"]').click();await page.waitForFunction(()=>!document.querySelector('#workspace-common-upload-add').disabled);await page.locator('#workspace-tools').click();await page.keyboard.press('Alt+x');assert.equal(await page.locator('#tools-export-empty').isVisible(),true);assert.equal(await page.locator('#export-menu .export-options').isHidden(),true);
   await page.keyboard.press('Alt+/');assert.equal(await page.locator('#keyboard-shortcuts-guide').evaluate(e=>e.open),true);
  });
  await scenario('desktop workspace is nonmodal and chat sends still work',async page=>{
@@ -406,14 +522,14 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await open(page);await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'memory');assert.equal(await page.locator('#workspace-chat-memory-add').isDisabled(),true);await send(page,'First saved question');await page.waitForFunction(()=>!document.querySelector('#workspace-chat-memory-add').disabled);assert.equal(await page.locator('#workspace-dialog').isVisible(),true);await page.waitForFunction(()=>document.querySelector('#workspace-memory-list').textContent.includes('No memories yet'));assert.match(await page.locator('#workspace-memory-list').innerText(),/No memories yet/);
  });
  await scenario('uncertain upload stays guarded across destination changes until explicit refresh',async page=>{
-  await open(page);await launch(page,'files');await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-common-upload').setInputFiles({name:'uncertain.md',mimeType:'text/markdown',buffer:Buffer.from('PRIVATE FILE')});let writes=0,aborts=0;
+  await open(page);await launch(page,'files');await chooseFile(page,'#workspace-common-upload-add',documentFile('uncertain.md','PRIVATE FILE'));let writes=0,aborts=0;
   page.on('request',request=>{if(request.url()===base+'/workspace/upload-abort')aborts++;});
   await page.route(base+'/workspace/upload-complete',route=>{writes++;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Upload outcome is uncertain. Inspect existing items.'})});});
   await page.locator('#workspace-common-upload-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.includes('uncertain'));assert.equal(await page.locator('#workspace-common-upload-save').isDisabled(),true);await page.locator('[data-workspace-view="memory"]').click();assert.equal(writes,1);assert.match(await page.locator('#workspace-status').innerText(),/Refresh workspace state/);await page.locator('#workspace-reload').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.startsWith('Refreshed'));assert.equal(writes,1);assert.equal(aborts,0);
  });
  await scenario('mobile project memory, files and explicit membership stay inside Projects',async page=>{
   await open(page);await createProject(page);await page.locator('#workspace-project-memory-add').click();await page.locator('#workspace-memory-title').fill('Mobile note');await page.locator('#workspace-memory-content').fill('MOBILE PROJECT');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('MOBILE PROJECT',{exact:true}).waitFor();
-  await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'mobile.md',mimeType:'text/markdown',buffer:Buffer.from('MOBILE FILE')});await page.locator('#workspace-upload-save').click();await page.locator('#workspace-project-file-list').getByRole('button',{name:'Preview',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#workspace-file-preview').textContent==='MOBILE FILE');
+  await uploadProject(page,'mobile.md','MOBILE FILE');await projectMenu(projectFiles(page),'mobile.md');await page.locator('#workspace-project-file-list').getByRole('button',{name:'Preview',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#workspace-file-preview').textContent==='MOBILE FILE');
   await moveCurrent(page,await page.locator('#workspace-dialog').getAttribute('data-project-id'));assert.equal(await page.locator('#workspace-general-nav').isHidden(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  },{viewport:{width:390,height:700}});
  await scenario('removed composer launcher leaves one-send indicator and Remove revocation intact',async page=>{
@@ -435,8 +551,49 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.unroute(base+'/workspace/action');await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'files');assert.match(await page.locator('.common-file-row').innerText(),/Open a saved chat/);await commonActions(page);assert.equal(await page.getByRole('button',{name:'Use once with AI…',exact:true}).isDisabled(),true);
  });
  await scenario('Project Dropbox keeps inline actions and one-send file consent',async page=>{
-  await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);await page.locator('#workspace-close').click();await launch(page,'projects');await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project-once.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT ONCE')});await page.locator('#workspace-upload-save').click();const files=page.locator('#workspace-project-file-list');await files.getByRole('button',{name:'Use once with AI…',exact:true}).click();assert.equal(await files.locator('.common-file-trigger').count(),0);await page.locator('#prompt-input').fill('Use project file');await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('project-once.md'));await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PROJECT ONCE'));await send(page,'Later project turn');assert(!(await control(page)).history.includes('PROJECT ONCE'));
+  await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);await page.locator('#workspace-close').click();await launch(page,'projects');await uploadProject(page,'project-once.md','PROJECT ONCE');await projectMenu(projectFiles(page),'project-once.md');const files=page.locator('#workspace-project-file-list');await files.getByRole('button',{name:'Attach to chat',exact:true}).click();assert.equal(await files.locator('.common-file-trigger').count(),1);await page.locator('#prompt-input').fill('Use project file');await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('project-once.md'));await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PROJECT ONCE'));await send(page,'Later project turn');assert(!(await control(page)).history.includes('PROJECT ONCE'));
  });
+ for(const [theme,width] of [['graphite',1366],['porcelain',390],['dark',320],['espresso',1366],['forest',390],['plum',320]])await scenario('Project Details fits '+theme+' at '+width,async page=>{
+  await open(page);
+  await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+  const h=require('./project_test_helpers.cjs')(page),id=await h.create('Project handoff and implementation reference');
+  await h.details(id);
+  assert(await projectMemory(page).isVisible());
+  assert(await page.locator('#workspace-project-icon').isVisible());
+  await page.locator('#workspace-project-memory-add').click();
+  const title=page.locator('#workspace-memory-title'),body=page.locator('#workspace-memory-content'),save=page.locator('#workspace-memory-save');
+  await title.fill('Design decisions');
+  await body.fill('Use the agreed layout and preserve private workspace scope.');
+  assert.match(await page.locator('#workspace-project-title-count').innerText(),/16 \/ 120/);
+  assert.equal(await title.getAttribute('maxlength'),'120');
+  assert.equal(await body.getAttribute('maxlength'),'4000');
+  await projectTab(page,'Project Memory').press('ArrowRight');
+  await page.waitForFunction(()=>!document.querySelector('#workspace-project-upload-add').disabled);
+  assert(await projectFiles(page).isVisible());
+  assert(await projectTab(page,'Project Dropbox').evaluate(tab=>tab===document.activeElement));
+  await projectTab(page,'Project Dropbox').press('ArrowLeft');
+  assert.equal(await title.inputValue(),'Design decisions');
+  await save.click();
+  await projectMemory(page).getByText('Design decisions',{exact:true}).waitFor();
+  assert.match(await page.locator('#workspace-project-memory-count').innerText(),/1 \/ 12/);
+  if(process.env.WORKSPACE_SCREENSHOT_DIR&&['graphite','porcelain','dark'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/Project-Memory-'+theme+'-'+width+'.png'});
+  await projectTab(page,'Project Dropbox').click();
+  await chooseFile(page,'#workspace-project-upload-add',documentFile('Project decisions and scope.md','Project evidence'));
+  const upload=page.locator('#workspace-common-upload-save');
+  assert(await upload.evaluate(button=>{
+   const swatch=document.createElement('span');
+   swatch.style.color='var(--accent)';button.append(swatch);
+   const matches=getComputedStyle(button).backgroundColor===getComputedStyle(swatch).color;swatch.remove();
+   return matches;
+  }));
+  assert(await page.locator('#workspace-dialog').evaluate(panel=>panel.scrollWidth<=panel.clientWidth));
+  if(process.env.WORKSPACE_SCREENSHOT_DIR&&['graphite','porcelain','dark'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/Project-Dropbox-'+theme+'-'+width+'.png'});
+  await upload.click();
+  await page.locator('#workspace-project-file-list').getByText('Project decisions and scope.md',{exact:true}).waitFor();
+  await projectMenu(projectFiles(page),'Project decisions and scope.md');
+  await page.keyboard.press('Escape');
+  assert(await page.locator('#workspace-dialog').isVisible());
+ },{viewport:{width,height:844},hasTouch:width<700,isMobile:width<700});
  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const touch of [false,true])await scenario(theme+' action geometry, tabs and Common file menu '+(touch?'touch':'desktop'),async page=>{
   await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
   const message=page.locator('#message-2');await message.hover();
@@ -461,7 +618,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [320,1366,480])await scenario(theme+' workspace dialog and scope controls fit '+width,async page=>{
   await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await launch(page,'files');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);const box=await page.locator('#workspace-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
-  await page.locator('#workspace-common-upload').setInputFiles({name:'Quarterly notes.md',mimeType:'text/markdown',buffer:Buffer.from('theme check')});
+  await chooseFile(page,'#workspace-common-upload-add',documentFile('Quarterly notes.md','theme check'));
   const uploadButton=page.locator('#workspace-common-upload-save');
   await uploadButton.waitFor();
   assert(await uploadButton.evaluate(node=>{

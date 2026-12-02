@@ -308,9 +308,19 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal(requests[0],requests[1]);
         assert.equal((await control(page)).files.length,1);
         await ready(page);
+        await page.route(base+'/conversation/2/title',route=>route.fulfill({status:503,json:{error:'Title unavailable.'}}));
+        const reply=page.waitForResponse(response=>response.url()===base+'/'&&response.request().method()==='POST');
         await page.locator('#send-button').click();
         await page.waitForFunction(()=>!window.tarvxChat.state().busy);
         assert.match((await control(page)).history,/Synthetic source text 42/);
+        const data=await (await reply).json();
+        assert.equal(data.is_new_conversation,false);
+        assert.equal(data.workspace_title_saved,true);
+        assert.ok(data.title_ticket);
+        const row=page.locator('.conversation-item[data-conversation-id="2"] .conversation-row > a');
+        await row.filter({hasText:'Preserve the unsent New Chat draft'}).waitFor();
+        await page.reload();
+        assert.equal(await row.textContent(),'Preserve the unsent New Chat draft');
     });
 
     await scenario('local audio requires consent and inserts only editable reviewed text',async page=>{

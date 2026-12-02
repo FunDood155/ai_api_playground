@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id), cid=()=>String($('conversation-id')?.value||'').trim()||null;
 const dialog=$('workspace-dialog'),active=$('workspace-active'),status=$('workspace-status'),narrow=matchMedia('(max-width:1199px)');
-let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,memoryPlan=null,uploadPlan=undefined,responsePlan=null,returnFocus=null,responseReturn=null;
+let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,projectTab='memory',memoryPlan=null,responsePlan=null,returnFocus=null,responseReturn=null;
 let boundCid=cid(),overviewPending=null;
 let availabilityPending=null;
 let attachment=null,attachmentMessage='';
@@ -12,7 +12,8 @@ const commonPicker=$('workspace-common-upload'),commonEditor=$('workspace-common
 const commonSave=$('workspace-common-upload-save'),commonReplace=$('workspace-common-upload-replace'),commonCancel=$('workspace-common-upload-cancel');
 const memoryTitle=$('workspace-memory-title'),memoryContent=$('workspace-memory-content'),memorySave=$('workspace-memory-save');
 const maxFileSize=5*1024*1024;
-let commonSelection=null;
+let uploadSelection=null,pickerScope=null,panelVersion=0,uploadRecovery=null;
+const projectTabs=[...document.querySelectorAll('[data-project-tab]')];
 const nonce=()=>crypto.randomUUID();
 function say(text){status.textContent=text;}
 async function api(url,data,form=false,signal,keepalive=false){
@@ -22,13 +23,16 @@ async function api(url,data,form=false,signal,keepalive=false){
  if(!r.ok)throw Object.assign(Error(value.error||'Workspace unavailable.'),{status:r.status,code:value.error_code});return value;
 }
 const action=data=>api('/workspace/action',data);
-function btn(text,run){const b=document.createElement('button');b.type='button';b.textContent=text;b.addEventListener('click',()=>perform(run));return b;}
+function btn(text,run,after){
+ const button=document.createElement('button');button.type='button';button.textContent=text;
+ button.addEventListener('click',()=>perform(run).then(after));return button;
+}
 function option(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 function item(title,body){const box=document.createElement('div');box.className='workspace-item';const strong=document.createElement('strong');strong.textContent=title;box.append(strong);if(body){const p=document.createElement('p');p.textContent=body;box.append(p);}return box;}
 function empty(target,text){const p=document.createElement('p');p.className='workspace-empty';p.textContent=text;target.append(p);}
-async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;updateEditorActions();try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if(propagate)throw e;}finally{busy=false;updateEditorActions();}}
+async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;updateEditorActions();try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button:not([role=tab])').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if(propagate)throw e;}finally{busy=false;updateEditorActions();}}
 function pid(){return selectedProject;}
-function hideEditors(){closeFileMenu(false);resetCommonUpload();memoryPlan=null;uploadPlan=undefined;['workspace-memory-editor','workspace-upload-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
+function hideEditors(){closeFileMenu(false);resetUpload();memoryPlan=null;['workspace-memory-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
 function chatInert(value){[...document.querySelector('.chat-main').children].filter(n=>!n.matches('.chat-toolbar, dialog')).forEach(n=>n.inert=value);}
 function layout(){
  const opened=!dialog.hidden,modal=opened&&narrow.matches;
@@ -37,7 +41,7 @@ function layout(){
  if(opened){chatInert(modal);$('conversation-sidebar').inert=modal||(matchMedia('(max-width:700px)').matches?!document.body.classList.contains('sidebar-open'):document.body.classList.contains('sidebar-collapsed'));document.body.style.overflow=modal?'hidden':'';}
 }
 function closePanel(focus=true){
- if(dialog.hidden)return;closeFileMenu(false);resetCommonUpload();dialog.hidden=true;document.body.classList.remove('workspace-open');$('workspace-backdrop').hidden=true;
+ if(dialog.hidden)return;panelVersion++;hideEditors();dialog.hidden=true;document.body.classList.remove('workspace-open');$('workspace-backdrop').hidden=true;
  chatInert(false);$('conversation-sidebar').inert=matchMedia('(max-width:700px)').matches?!document.body.classList.contains('sidebar-open'):document.body.classList.contains('sidebar-collapsed');
  document.body.style.overflow=document.body.classList.contains('sidebar-open')?'hidden':'';launch.setAttribute('aria-expanded','false');
  document.querySelector('.tools-launcher').append($('tools-run-indicator'));
@@ -48,9 +52,10 @@ async function open(v='memory',project=null){
  if(window.tarvxTourActive||document.querySelector('dialog[open]'))return;
  returnFocus=document.activeElement;window.tarvxTools?.close(false);
  if(document.body.classList.contains('sidebar-open'))$('sidebar-close')?.click();
- view=project?'projects':(v==='files'?'files':'memory');selectedProject=project;hideEditors();['projects','memory','files'].forEach(id=>$('workspace-'+id).hidden=true);$('workspace-title').textContent=project?'Project details':'Memory';$('workspace-project-label').hidden=!project;dialog.dataset.projectId=project||'';dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
+ panelVersion++;const version=panelVersion;
+ view=project?'projects':(v==='files'?'files':'memory');selectedProject=project;projectTab='memory';hideEditors();['projects','memory','files'].forEach(id=>$('workspace-'+id).hidden=true);$('workspace-title').textContent=project?'Project details':'Memory';$('workspace-project-label').hidden=!project;$('workspace-project-icon').toggleAttribute('hidden',!project);dialog.dataset.projectId=project||'';dialog.hidden=false;document.body.classList.add('workspace-open');launch.setAttribute('aria-expanded','true');
  $('workspace-run-slot').append($('tools-run-indicator'));layout();$('workspace-close').focus({preventScroll:true});
- if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Loading workspace…');await loadOverview();if(project){if(!overview.projects.some(p=>p.id===project))throw Object.assign(Error('Project unavailable. Refresh and choose an owned project.'),{status:404});selectedProject=project;}await render();say('');
+ if(!available){say('Workspace is inactive or its availability could not be confirmed. Ordinary chat remains available.');return;}say('Loading workspace…');await loadOverview();if(version!==panelVersion)return;await render();if(version===panelVersion)say(uploadRecovery?.message||(uncertain?'Refresh and inspect existing items before repeating a save.':''));
 }
 window.addEventListener('resize',layout);
 new MutationObserver(()=>{if(!dialog.hidden&&(window.tarvxTourActive||document.querySelector('dialog[open]')))closePanel(false);}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
@@ -83,21 +88,23 @@ function validMemoryText(field){
  return Boolean(value.trim())&&value.length<=field.maxLength&&!value.includes('\0');
 }
 function updateMemorySave(){
- if(memoryPlan?.scope.cid)memorySave.disabled=busy||uncertain||!validMemoryText(memoryTitle)||!validMemoryText(memoryContent);
+ if(!memoryPlan)return;
+ memorySave.disabled=busy||uncertain||!validMemoryText(memoryTitle)||!validMemoryText(memoryContent);
+ $('workspace-project-title-count').textContent=memoryTitle.value.length+' / '+memoryTitle.maxLength;
+ $('workspace-project-content-count').textContent=memoryContent.value.length+' / '+memoryContent.maxLength;
 }
 function editMemory(scope,entry=null){
  if(!scope.cid&&!scope.project_id){say('Open or start a saved conversation first.');return;}
  const editor=$('workspace-memory-editor'),project=Boolean(scope.project_id);
  memoryPlan={scope,entry};
- if(project)$('workspace-project-memory-list').parentElement.append(editor);
+ if(project)$('workspace-project-memory-list').before(editor);
  else $('workspace-memory-list').before(editor);
- $('workspace-memory-heading').textContent=project?'Project memory entry':entry?'Edit memory':'Add memory';
+ $('workspace-memory-heading').textContent=entry?'Edit memory':'Add memory';
  $('workspace-memory-content-label').textContent=project?'Exact memory content':'Memory';
  memoryTitle.value=entry?.title||'';memoryContent.value=entry?.content||'';
  memorySave.disabled=uncertain;
  editor.hidden=false;updateMemorySave();memoryTitle.focus();
 }
-function editProjectUpload(project){uploadPlan=project;$('workspace-project-file-list').parentElement.append($('workspace-upload-editor'));$('workspace-upload-heading').textContent='Upload to selected Project Dropbox';$('workspace-upload-editor').hidden=false;$('workspace-upload').focus();}
 function hasMemorySource(value){
  if(typeof value==='string')return value.trim().length>0;
  if(value&&typeof value==='object')return Object.values(value).some(hasMemorySource);
@@ -105,14 +112,36 @@ function hasMemorySource(value){
 }
 async function memories(target,scope){
  target.replaceChildren();if(!scope.cid&&!scope.project_id){empty(target,'Open or start a saved conversation to manage its private chat memory.');return;}
- const data=await action({action:'memories',...scope});if(!data.entries.length)empty(target,scope.cid?'No memories yet.':'No memories yet. Add only the context you want AI to use in this scope.');
- data.entries.forEach(m=>{const box=item(m.title,m.content);if(hasMemorySource(m.source)){const details=document.createElement('small');details.textContent='Source: '+JSON.stringify(m.source);box.append(details);}box.append(btn('Edit',()=>editMemory(scope,m)),btn('Delete',async()=>{if(!confirm('Delete this scoped memory entry?'))return;await action({action:'memory_delete',...scope,id:m.id});await render();say('Memory deleted.');}));target.append(box);});
+ const project=Boolean(scope.project_id);
+ if(project){$('workspace-project-memory-count').textContent='Memory entries';$('workspace-project-memory-add').disabled=true;}
+ const version=panelVersion,data=await action({action:'memories',...scope});
+ if(version!==panelVersion)return;
+ if(project){
+  $('workspace-project-memory-count').textContent='Memory entries · '+data.entries.length+' / 12';
+  $('workspace-project-memory-add').disabled=data.entries.length>=12;
+  $('workspace-project-memory-add').dataset.ineligible=String(data.entries.length>=12);
+ }
+ if(!data.entries.length)empty(target,'No memories yet.');
+ data.entries.forEach(m=>{
+  const box=item(m.title,m.content);
+  if(hasMemorySource(m.source)){const details=document.createElement('small');details.textContent='Source: '+JSON.stringify(m.source);box.append(details);}
+  const edit=btn('Edit',()=>{closeFileMenu(true);editMemory(scope,m);});
+  const remove=btn('Delete',async()=>{closeFileMenu(true);if(!confirm('Delete this scoped memory entry?'))return;await action({action:'memory_delete',...scope,id:m.id});await render();say('Memory deleted.');});
+  if(project){
+   box.classList.add('project-memory-row');
+   const heading=document.createElement('div');heading.className='project-memory-entry-heading';
+   const menu=actionMenu(box,m.title,'memory-'+m.id,'Memory');
+   heading.append(box.firstElementChild,menu.button);box.prepend(heading);
+   menu.panel.append(edit,remove);box.append(menu.panel);
+  }else box.append(edit,remove);
+  target.append(box);
+ });
 }
 let openFileMenu=null;
 function closeFileMenu(focus=false){if(!openFileMenu)return;const current=openFileMenu;openFileMenu=null;current.panel.hidden=true;current.button.setAttribute('aria-expanded','false');if((focus||current.panel.contains(document.activeElement))&&current.button.isConnected)current.button.focus({preventScroll:true});}
-function fileMenu(row,name,id){
- const button=document.createElement('button');button.type='button';button.className='common-file-trigger';button.textContent='⋯';button.setAttribute('aria-label','Actions for '+name);button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','common-actions-'+id);
- const panel=document.createElement('div');panel.className='common-file-actions';panel.id='common-actions-'+id;panel.hidden=true;panel.setAttribute('role','group');panel.setAttribute('aria-label','File actions for '+name);
+function actionMenu(row,name,id,label){
+ const button=document.createElement('button');button.type='button';button.className='common-file-trigger';button.textContent='⋯';button.setAttribute('aria-label','Actions for '+name);button.setAttribute('aria-expanded','false');button.setAttribute('aria-controls','workspace-actions-'+id);
+ const panel=document.createElement('div');panel.className='common-file-actions';panel.id='workspace-actions-'+id;panel.hidden=true;panel.setAttribute('role','group');panel.setAttribute('aria-label',label+' actions for '+name);
  function show(last=false){closeFileMenu(false);panel.hidden=false;button.setAttribute('aria-expanded','true');openFileMenu={row,button,panel};const nodes=[...panel.querySelectorAll('button:not(:disabled),a[href]')];(last?nodes.at(-1):nodes[0])?.focus();}
  button.onclick=()=>{if(openFileMenu?.button===button)closeFileMenu(true);else show();};
  row.addEventListener('keydown',event=>{
@@ -134,75 +163,119 @@ function documentValidation(file){
  if(file.size>maxFileSize)return 'Choose a file up to 5 MiB.';
  return '';
 }
-function resetCommonUpload(){
- commonSelection=null;
+function currentUploadScope(){
+ if(dialog.hidden)return undefined;
+ if(view==='files')return null;
+ if(view==='projects'&&projectTab==='files')return pid();
+}
+const uploadAdd=project=>$(project===null?'workspace-common-upload-add':'workspace-project-upload-add');
+function resetUpload(){
+ uploadSelection=pickerScope=null;
  commonPicker.value='';
  commonEditor.hidden=true;
  commonSave.disabled=true;
 }
 function updateEditorActions(){
  updateMemorySave();
- $('workspace-common-upload-add').disabled=uncertain||Boolean(busy&&commonSelection);
- commonSave.disabled=busy||uncertain||!commonSelection||Boolean(documentValidation(commonSelection));
+ const project=currentUploadScope(),selected=uploadSelection;
+ if(project!==undefined)uploadAdd(project).disabled=uncertain||busy;
+ commonSave.disabled=busy||uncertain||!selected||project!==selected.project||Boolean(documentValidation(selected.file));
  commonReplace.disabled=commonCancel.disabled=busy||uncertain;
 }
-function showCommonSelection(message){
- if(!commonSelection)return;
- $('workspace-common-upload-name').textContent=commonSelection.name;
- $('workspace-common-upload-size').textContent=fileSize(commonSelection.size);
- $('workspace-common-upload-status').textContent=documentValidation(commonSelection)||message||'';
- updateEditorActions();
+function showUploadSelection(message){
+ if(!uploadSelection)return;
+ const {file}=uploadSelection;
+ $('workspace-common-upload-name').textContent=file.name;
+ $('workspace-common-upload-size').textContent=fileSize(file.size);
+ $('workspace-common-upload-status').textContent=documentValidation(file)||message||'';
  commonEditor.hidden=false;
+ updateEditorActions();
 }
-function pickCommonFile(){
- if((busy&&commonSelection)||uncertain||dialog.hidden||view!=='files')return;
+function pickUpload(){
+ const project=currentUploadScope();
+ if(project===undefined||busy||uncertain)return;
+ pickerScope={project,version:panelVersion};
  commonPicker.value='';
  commonPicker.click();
 }
-function restoreFileFocus(id){const trigger=[...$('workspace-file-list').querySelectorAll('.common-file-trigger')].find(b=>b.closest('[data-file-id]').dataset.fileId===id);if(document.activeElement===document.body||document.activeElement.closest('[hidden]'))(trigger||$('workspace-common-upload-add')).focus({preventScroll:true});}
+function restoreFileFocus(target,id,project){
+ if(dialog.hidden||currentUploadScope()!==project)return;
+ const trigger=[...target.querySelectorAll('.common-file-trigger')].find(b=>b.closest('[data-file-id]').dataset.fileId===id);
+ if(document.activeElement===document.body||document.activeElement.closest('[hidden]'))(trigger||uploadAdd(project)).focus({preventScroll:true});
+}
 async function files(target,project){
- closeFileMenu(false);target.replaceChildren();const data=await action({action:'files',project_id:project});if(!data.files.length)empty(target,project===null?'No files yet.':'No files yet. Upload a document or save a complete AI response or conversation export here.');
+ closeFileMenu(false);target.replaceChildren();
+ const version=panelVersion,data=await action({action:'files',project_id:project});
+ if(version!==panelVersion)return;
+ if(!data.files.length)empty(target,'No files yet.');
  data.files.forEach(f=>{
- const common=project===null;let box,controls,menu;
- if(common){
-  box=document.createElement('div');box.className='workspace-item common-file-row';box.dataset.fileId=f.id;
+ const common=project===null,attachLabel=common?'Use once with AI…':'Attach to chat';
+  const box=document.createElement('div');box.className='workspace-item common-file-row';box.dataset.fileId=f.id;
   const heading=document.createElement('div');heading.className='common-file-heading';const icon=document.createElement('span');icon.className='common-file-icon';icon.textContent='▤';icon.setAttribute('aria-hidden','true');const name=document.createElement('strong');name.textContent=f.name;name.title=f.name;
   const metadata=document.createElement('p');metadata.className='common-file-meta';metadata.textContent=fileSize(f.size)+' · '+(f.state==='ready'?'Ready':f.state==='uploading'?'Upload pending':'Deletion pending');
   const info=document.createElement('div');info.className='common-file-info';info.append(name,metadata);
-  menu=fileMenu(box,f.name,f.id);heading.append(icon,info,menu.button);box.append(heading);
+  const menu=actionMenu(box,f.name,'file-'+f.id,'File');heading.append(icon,info,menu.button);box.append(heading);
   if(f.state==='ready'&&!f.extractable){const note=document.createElement('p');note.className='common-file-note';note.textContent=f.reason||'Text extraction is unavailable.';box.append(note);}
-  if(f.state==='ready'&&f.extractable&&!cid()){const note=document.createElement('p');note.className='common-file-note';note.textContent='Open a saved chat to use this file with AI.';box.append(note);}
-  controls=menu.panel;box.append(controls);
- }else{box=item(f.name,`${f.size} bytes · ${f.state} · ${f.extractable?'Text extraction available':f.reason||'No AI text extraction'}`);controls=box;}
+  if(f.state==='ready'&&f.extractable&&(!cid()||(!common&&project!==overview.project_id))){const note=document.createElement('p');note.className='common-file-note';note.textContent=common?'Open a saved chat to use this file with AI.':'Open a conversation in this project to attach this file.';box.append(note);}
+  const controls=menu.panel;box.append(controls);
  if(f.state!=='ready')empty(box,f.state==='uploading'?'Upload pending or uncertain. Ask the operator to reconcile it before retrying or cleanup.':'Deletion pending. Access is disabled; retry Delete on this same file after checking Storage.');
- const operation=(label,run)=>btn(label,async()=>{if(common)closeFileMenu(true);await run();if(common&&!document.querySelector('dialog[open]'))restoreFileFocus(f.id);});
+ const operation=(label,run)=>btn(label,()=>{
+  closeFileMenu(true);return run();
+ },()=>{if(!document.querySelector('dialog[open]'))restoreFileFocus(target,f.id,project);});
  if(f.state==='ready'){
-  controls.append(operation('Preview',async()=>{const p=await api('/workspace/file/'+f.id+'?preview=1');target.parentElement.append($('workspace-preview'));$('workspace-file-preview').textContent=p.text||p.reason;$('workspace-preview').hidden=false;$('workspace-file-preview').focus();}));
-  const a=document.createElement('a');a.textContent='Download';a.href='/workspace/file/'+f.id;a.className='workspace-download';if(common)a.addEventListener('click',()=>closeFileMenu(true));controls.append(a);
+  controls.append(operation('Preview',async()=>{const version=panelVersion,p=await api('/workspace/file/'+f.id+'?preview=1');if(version!==panelVersion)return;target.parentElement.append($('workspace-preview'));$('workspace-file-preview').textContent=p.text||p.reason;$('workspace-preview').hidden=false;$('workspace-file-preview').focus();}));
+  const a=document.createElement('a');a.textContent='Download';a.href='/workspace/file/'+f.id;a.className='workspace-download';a.addEventListener('click',()=>closeFileMenu(true));controls.append(a);
   controls.append(operation('Rename',async()=>{const name=prompt('Display filename (keep its extension)',f.name);if(name){await action({action:'file_rename',id:f.id,version:f.version,name});if(attachment?.id===f.id){attachment.changed=true;renderAttachment();}await render();say('File renamed.');}}));
-  const use=operation('Use once with AI…',()=>stageFile(f,project));
+  const use=operation(attachLabel,()=>stageFile(f,project));
   if(!f.extractable||!cid()||(project&&project!==overview.project_id)){use.disabled=true;use.dataset.ineligible='true';use.title=!f.extractable?(f.reason||'Text extraction is unavailable.'):'Open a saved chat in this scope first.';}
   controls.append(use);
- }else if(common){
-  for(const label of ['Preview','Download','Rename','Use once with AI…']){const unavailable=document.createElement('button');unavailable.type='button';unavailable.textContent=label;unavailable.disabled=true;unavailable.dataset.ineligible='true';unavailable.title='Unavailable while this file operation is pending. See the visible recovery guidance.';controls.append(unavailable);}
+ }else{
+  for(const label of ['Preview','Download','Rename',attachLabel]){const unavailable=document.createElement('button');unavailable.type='button';unavailable.textContent=label;unavailable.disabled=true;unavailable.dataset.ineligible='true';unavailable.title='Unavailable while this file operation is pending. See the visible recovery guidance.';controls.append(unavailable);}
  }
  controls.append(operation('Delete',async()=>{if(!confirm('Disable access and delete this private file? Pending failures may require repeating Delete on this same file.'))return;if(attachment?.id===f.id)clearAttachment();await api('/workspace/file/'+f.id+'/delete',{});await render();say('File deleted.');}));target.append(box);
  });
 }
 async function render(){
- closeFileMenu(false);
+ if(dialog.hidden)return;
+ closeFileMenu(false);updateEditorActions();
  ['projects','memory','files'].forEach(v=>$('workspace-'+v).hidden=view!==v);
  $('workspace-general-nav').hidden=view==='projects';
  document.querySelectorAll('[data-workspace-view]').forEach(tab=>tab.setAttribute('aria-pressed',String(view===tab.dataset.workspaceView)));
  $('workspace-chat-memory-add').disabled=!cid();
  const project=overview.projects.find(p=>p.id===pid());
- $('workspace-title').textContent=view==='projects'?(project?.name||'Project unavailable'):'Memory';
+ const title=$('workspace-title');
+ title.textContent=view==='projects'?(project?.name||'Project unavailable'):'Memory';
+ title.title=view==='projects'?title.textContent:'';
  if(view==='projects'){
  $('workspace-project-empty').hidden=!!project;$('workspace-project-content').hidden=!project;
  if(!project)return;
- await memories($('workspace-project-memory-list'),{project_id:project.id});await files($('workspace-project-file-list'),project.id);
+ for(const tab of projectTabs){
+  const selected=tab.dataset.projectTab===projectTab;
+  tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+  $(tab.getAttribute('aria-controls')).hidden=!selected;
+ }
+ if(projectTab==='memory')await memories($('workspace-project-memory-list'),{project_id:project.id});
+ else{
+  $('workspace-project-upload-slot').append($('workspace-upload-controls'));
+  await files($('workspace-project-file-list'),project.id);
+ }
  }else if(view==='memory')await memories($('workspace-memory-list'),{cid:cid()});
- else await files($('workspace-file-list'),null);
+ else{
+  $('workspace-common-upload-slot').append($('workspace-upload-controls'));
+  await files($('workspace-file-list'),null);
+ }
+}
+async function finishRecovery(){
+ const recovery=uploadRecovery;
+ if(recovery&&currentUploadScope()!==recovery.project&&
+    (recovery.project===null||overview.projects.some(project=>project.id===recovery.project))){
+  await action({action:'files',project_id:recovery.project});
+ }
+ if(uncertain)resetUpload();
+ uncertain=false;
+ uploadRecovery=null;
+ return recovery?'Refreshed. Inspect '+recovery.destination+' before repeating the upload.':
+  'Refreshed. Inspect listed items before repeating an uncertain operation.';
 }
 function revokeGrant(token){
  if(token)api('/workspace/action',{action:'grant_revoke',id:token},false,undefined,true).catch(()=>{});
@@ -324,9 +397,11 @@ async function organize(data){
 async function refreshProjects(recovery=false){return perform(async()=>{
  if(!available&&recovery)await checkAvailability();
  if(!available)throw Object.assign(Error('Workspace is inactive or unavailable. Verify its approved activation.'),{status:503});
- await loadOverview();if(!dialog.hidden)await render();uncertain=false;attachmentMessage='';renderAttachment();responseButtons();
- document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);
- window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain operation.');
+ await loadOverview();
+ document.querySelectorAll('#workspace-active button:not([data-ineligible=true])').forEach(b=>b.disabled=false);
+ if(!dialog.hidden)await render();
+ const message=await finishRecovery();attachmentMessage='';renderAttachment();responseButtons();
+ window.tarvxProjectOrganization?.recovered();say(message);
 },recovery,true);}
 async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
 async function uploadFile(file,project,signal,progress=()=>{}){
@@ -350,7 +425,7 @@ async function stageCommon(file,expectedCid,isCurrent){
  if(!isCurrent()||cid()!==expectedCid||!available||window.tarvxChat.state().busy||window.tarvxChat.state().unknown)return false;
  return stageFile(file,null);
 }
-window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,available:()=>available,organize,refreshProjects,startProject,attachmentReady,prepareGrant,revokeGrant,clearAttachment,renderAttachment,
+window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p),true),close:closePanel,available:()=>available,organize,refreshProjects,startProject,attachmentReady,prepareGrant,revokeGrant,clearAttachment,renderAttachment,
  selection:()=>attachment,
  readyForUpload:()=>available?Promise.resolve(true):checkAvailability(),
  hasAttachment:()=>attachment!==null,documentValidation,
@@ -364,16 +439,39 @@ window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p)),close:closePanel,avail
  stageCommon};
 launch.onclick=()=>{
  $('account-menu').hidden=true;$('account-trigger').setAttribute('aria-expanded','false');
- perform(()=>open('memory'));
+ perform(()=>open('memory'),true);
 };
-$('workspace-reload').onclick=()=>perform(async()=>{document.querySelectorAll('#workspace-active button:not([data-ineligible])').forEach(b=>b.disabled=false);await loadOverview();await render();if(uncertain)resetCommonUpload();uncertain=false;attachmentMessage='';renderAttachment();window.tarvxProjectOrganization?.recovered();say('Refreshed. Inspect listed items before repeating an uncertain save.');},true);
+$('workspace-reload').onclick=()=>refreshProjects(true).catch(()=>{});
 $('workspace-close').onclick=()=>closePanel();$('workspace-backdrop').onclick=()=>closePanel();
 $('workspace-tools').onclick=()=>window.tarvxTools.open();
 $('workspace-response-close').onclick=()=>$('workspace-response-dialog').close();
 document.querySelectorAll('[data-workspace-view]').forEach(b=>b.onclick=()=>perform(async()=>{view=b.dataset.workspaceView;hideEditors();await render();}));
+function selectProjectTab(tab){
+ if(view!=='projects'||projectTab===tab.dataset.projectTab)return;
+ return perform(async()=>{
+  projectTab=tab.dataset.projectTab;
+  panelVersion++;resetUpload();$('workspace-preview').hidden=true;
+  await render();
+ },true);
+}
+for(const tab of projectTabs){
+ tab.onclick=()=>selectProjectTab(tab);
+ tab.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||busy)return;
+  event.preventDefault();
+  const next=event.key==='Home'?projectTabs[0]:event.key==='End'?projectTabs.at(-1):projectTabs.find(other=>other!==tab);
+  selectProjectTab(next);next.focus();
+ });
+}
 $('workspace-project-memory-add').onclick=()=>editMemory({project_id:pid()});
 $('workspace-chat-memory-add').onclick=()=>editMemory({cid:cid()});
-$('workspace-memory-cancel').onclick=()=>{$('workspace-memory-editor').hidden=true;memoryPlan=null;};
+$('workspace-memory-cancel').onclick=()=>{
+ const project=memoryPlan?.scope.project_id,entry=memoryPlan?.entry;
+ $('workspace-memory-editor').hidden=true;memoryPlan=null;
+ const trigger=project&&entry&&[...$('workspace-project-memory-list').querySelectorAll('.common-file-trigger')]
+  .find(button=>button.getAttribute('aria-controls')==='workspace-actions-memory-'+entry.id);
+ (trigger||$(project?'workspace-project-memory-add':'workspace-chat-memory-add')).focus();
+};
 for(const field of [memoryTitle,memoryContent])field.addEventListener('input',updateMemorySave);
 memorySave.onclick=()=>{
  if(!memoryPlan||memorySave.disabled)return;
@@ -383,39 +481,44 @@ memorySave.onclick=()=>{
   $('workspace-memory-editor').hidden=true;memoryPlan=null;await render();say(scope.cid?'Memory saved.':'Memory saved in its selected scope.');
  });
 };
-$('workspace-common-upload-add').onclick=commonReplace.onclick=pickCommonFile;
+for(const control of [$('workspace-common-upload-add'),$('workspace-project-upload-add'),commonReplace])control.onclick=pickUpload;
+commonPicker.addEventListener('cancel',()=>{pickerScope=null;});
 commonPicker.addEventListener('change',()=>{
- const file=commonPicker.files[0];
- if(!file||dialog.hidden||view!=='files'||uncertain)return;
- commonSelection=file;say('');showCommonSelection();
+ const file=commonPicker.files[0],scope=pickerScope;
+ pickerScope=null;
+ if(!file||!scope||scope.version!==panelVersion||scope.project!==currentUploadScope()||uncertain)return;
+ uploadSelection={file,...scope};
+ say('');showUploadSelection();
  (commonSave.disabled?commonReplace:commonSave).focus();
 });
-commonCancel.onclick=()=>{resetCommonUpload();$('workspace-common-upload-add').focus();};
+commonCancel.onclick=()=>{
+ const project=uploadSelection?.project;
+ resetUpload();if(project!==undefined)uploadAdd(project).focus();
+};
 commonSave.onclick=async()=>{
- const file=commonSelection;
- if(!file||commonSave.disabled||busy||uncertain||documentValidation(file))return;
+ const selected=uploadSelection;
+ if(!selected||commonSave.disabled||busy||uncertain||documentValidation(selected.file))return;
+ const {file,project,version}=selected;
+ if(version!==panelVersion||project!==currentUploadScope())return;
+ const destination=project===null?'Common Dropbox':overview.projects.find(item=>item.id===project)?.name||'Project Dropbox';
  try{
   await perform(async()=>{
-   showCommonSelection('Uploading privately…');
-   await uploadFile(file,null,undefined,message=>{if(commonSelection===file)showCommonSelection(message);});
-   if(commonSelection===file)resetCommonUpload();
-   if(!dialog.hidden&&view==='files'){
-    await render();say('File uploaded to Common Dropbox.');
+   showUploadSelection('Uploading privately…');
+   await uploadFile(file,project,undefined,message=>{if(uploadSelection===selected)showUploadSelection(message);});
+   if(uploadSelection===selected)resetUpload();
+   if(version===panelVersion){
+    await render();say('File uploaded.');
    }
   },false,true);
-  if(!dialog.hidden&&view==='files')$('workspace-common-upload-add').focus({preventScroll:true});
+  if(version===panelVersion)uploadAdd(project).focus({preventScroll:true});
  }catch(error){
-  if(commonSelection===file)showCommonSelection(error.message);
+  if(uncertain){
+   uploadRecovery={project,destination,message:`Upload to ${destination} is uncertain. Refresh and inspect that Dropbox before retrying.`};
+   say(uploadRecovery.message);window.tarvxProjectOrganization?.recovery(uploadRecovery.message);
+  }
+  if(uploadSelection===selected)showUploadSelection(error.message);
  }
 };
-$('workspace-project-upload-add').onclick=()=>editProjectUpload(pid());
-$('workspace-upload-cancel').onclick=()=>{$('workspace-upload-editor').hidden=true;uploadPlan=undefined;};
-$('workspace-upload-save').onclick=()=>perform(async()=>{
- if(uploadPlan===undefined)throw Error('Choose a Dropbox destination first.');
- const file=$('workspace-upload').files[0];if(!file)throw Error('Choose one local file.');
- await uploadFile(file,uploadPlan||null);
- $('workspace-upload').value='';$('workspace-upload-editor').hidden=true;uploadPlan=undefined;await render();say('File uploaded to the selected Dropbox.');
-});
 $('workspace-response-dialog').addEventListener('close',()=>{if(!document.querySelector('dialog[open]'))(responseReturn?.isConnected?responseReturn:$('tools-toggle')).focus({preventScroll:true});});
 $('workspace-preview-close').onclick=()=>{$('workspace-preview').hidden=true;};
 window.addEventListener('pagehide',clearAttachment);

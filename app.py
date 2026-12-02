@@ -694,11 +694,26 @@ def home():
             # Only a successfully persisted first reply grants title eligibility.
             # Issuing this optional ticket cannot turn a saved chat into an error.
             title_ticket = None
-            if is_new_conversation and session.get("dashboard_csrf"):
+            workspace_title_saved = False
+            if not is_new_conversation and conversation_title == "New chat":
+                proposed = fallback_title(prompt)[:60]
+                try:
+                    workspace_title_saved = supabase.rpc("tarvx_workspace_first_title", {
+                        "p_user_id": session["user_id"], "p_conversation_id": conversation_id,
+                        "p_message_id": message_id, "p_title": proposed,
+                    }).execute().data is True
+                    if workspace_title_saved:
+                        conversation_title = proposed
+                except PostgrestAPIError as error:
+                    if error.code != "PGRST202":
+                        TITLE_LOG.warning("[AI Title] Workspace fallback could not be confirmed")
+                except Exception:
+                    TITLE_LOG.warning("[AI Title] Workspace fallback could not be confirmed")
+            if (is_new_conversation or workspace_title_saved) and session.get("dashboard_csrf"):
                 try:
                     title_ticket = issue_title_ticket(
                         app.secret_key, session["dashboard_csrf"], session["user_id"],
-                        conversation_id, message_id, conversation_title,
+                        conversation_id, message_id, conversation_title, workspace=workspace_title_saved,
                     )
                 except Exception:
                     pass
@@ -709,6 +724,7 @@ def home():
                 "conversation_title": conversation_title,
                 "is_new_conversation": is_new_conversation,
                 "title_ticket": title_ticket,
+                "workspace_title_saved": workspace_title_saved,
                 "user_message": prompt,
                 "outcome": "saved",
                 "ai_message": response.text,
@@ -843,9 +859,11 @@ def generate_conversation_title(conversation_id):
 
     user_id = session["user_id"]
     key = (user_id, conversation_id)
+    workspace = ticket.get("workspace") is True
 
     def owned_conversation():
-        rows = supabase.table("conversations").select("id, title").eq(
+        columns = "id, title, workspace_title_state" if workspace else "id, title"
+        rows = supabase.table("conversations").select(columns).eq(
             "id", conversation_id
         ).eq("user_id", user_id).execute().data
         return rows[0] if rows else None
@@ -858,33 +876,55 @@ def generate_conversation_title(conversation_id):
         conversation = owned_conversation()
         if conversation is None:
             return jsonify({"error": "Conversation not found."}), 404
+        if workspace and conversation.get("workspace_title_state") != "fallback":
+            return unchanged(conversation)
         if conversation["title"] != ticket.get("fallback"):
             TITLE_LOG.warning("[AI Title] Skipped: current title differs from fallback")
             return unchanged(conversation)
 
         # Read only the owned chat's first user message, never a client prompt.
-        rows = supabase.table("messages").select("id, content, status").eq(
+        first_prompt = supabase.table("messages").select("id, content, status").eq(
             "conversation_id", conversation_id
-        ).eq("role", "user").order("id").limit(1).execute().data
+        ).eq("role", "user")
+        if workspace:
+            first_prompt = first_prompt.eq("status", "completed")
+        rows = first_prompt.order("id").limit(1).execute().data
         if not rows or rows[0]["id"] != ticket.get("message_id") or rows[0].get("status") != "completed":
             TITLE_LOG.warning("[AI Title] Skipped: first prompt not eligible")
             return unchanged(conversation)
         prompt = rows[0].get("content")
-        if not isinstance(prompt, str) or fallback_title(prompt) != conversation["title"]:
+        expected = fallback_title(prompt) if isinstance(prompt, str) else None
+        if workspace and expected is not None:
+            expected = expected[:60]
+        if expected != conversation["title"]:
             TITLE_LOG.warning("[AI Title] Skipped: first-prompt fallback mismatch")
             return unchanged(conversation)
         if not title_attempts.claim(key):
             TITLE_LOG.warning("[AI Title] Skipped: duplicate or cancelled attempt")
             return unchanged(conversation)
 
+        def update_owned_title(changes):
+            return supabase.table("conversations").update(changes).eq(
+                "id", conversation_id
+            ).eq("user_id", user_id).eq("title", ticket["fallback"])
+
+        if workspace and not update_owned_title({"workspace_title_state": "attempted"}).eq(
+            "workspace_title_state", "fallback"
+        ).execute().data:
+            return unchanged(owned_conversation() or conversation)
+
         title = generate_title(key_service.title_client(f"title:{conversation_id}:{rows[0]['id']}"), prompt)
         if title is None:
             return unchanged(owned_conversation() or conversation)
 
         def save():
-            return supabase.table("conversations").update({"title": title}).eq(
-                "id", conversation_id
-            ).eq("user_id", user_id).eq("title", ticket["fallback"]).execute().data
+            changes = {"title": title}
+            if workspace:
+                changes["workspace_title_state"] = None
+            update = update_owned_title(changes)
+            if workspace:
+                update = update.eq("workspace_title_state", "attempted")
+            return update.execute().data
 
         updated = title_attempts.finish(key, save)
         if updated is None:

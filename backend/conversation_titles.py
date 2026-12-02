@@ -118,10 +118,10 @@ def title_serializer(secret, csrf):
     return URLSafeTimedSerializer(secret, salt="conversation-title-v1:" + csrf)
 
 
-def issue_title_ticket(secret, csrf, user_id, conversation_id, message_id, title):
+def issue_title_ticket(secret, csrf, user_id, conversation_id, message_id, title, workspace=False):
     return title_serializer(secret, csrf).dumps({
         "user_id": user_id, "conversation_id": conversation_id,
-        "message_id": message_id, "fallback": title,
+        "message_id": message_id, "fallback": title, "workspace": workspace,
     })
 
 

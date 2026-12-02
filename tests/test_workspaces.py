@@ -505,7 +505,23 @@ class WorkspaceTests(TestCase):
         self.db.records['users'][0].update(default_model_id=Q,default_fallback_mode='custom',default_fallback_models=[G,O])
         pid=self.project();result=self.post('/workspace/start-chat',{'project_id':pid});self.assertEqual(result.status_code,200,result.json)
         row=self.db.records['conversations'][-1]
+        self.assertEqual(row['workspace_title_state'],'pending')
         self.assertEqual(row['model_id'],Q);self.assertEqual(row['fallback_models'],[G,O]);self.assertEqual(self.ws.members[row['id']],pid)
+
+    def test_workspace_chat_can_still_start_before_title_migration(self):
+        from postgrest.exceptions import APIError
+
+        def reject_unknown_column(query):
+            if query.name=='conversations' and query.inserts and 'workspace_title_state' in query.inserts:
+                raise APIError({'code':'PGRST204','message':"Column workspace_title_state is absent from schema cache"})
+        self.db.before_execute=reject_unknown_column
+        project=self.project()
+        response=self.post('/workspace/start-chat',{'project_id':project})
+        self.assertEqual(response.status_code,200,response.json)
+        conversation=self.db.records['conversations'][-1]
+        self.assertEqual(len(self.db.records['conversations']),3)
+        self.assertNotIn('workspace_title_state',conversation)
+        self.assertEqual(self.ws.members[conversation['id']],project)
 
     def test_attachment_chat_receipt_is_idempotent_and_owner_bound(self):
         from uuid import uuid4
@@ -516,6 +532,7 @@ class WorkspaceTests(TestCase):
         replay=self.post('/workspace/start-chat',fields)
         self.assertEqual(replay.json,first.json)
         self.assertEqual(len(self.db.records['conversations']),initial+1)
+        self.assertEqual(self.db.records['conversations'][-1]['workspace_title_state'],'pending')
         self.assertNotEqual(self.db.records['conversations'][-1]['new_chat_request_id'],fields['attachment_request_id'])
         self.assertEqual(self.post('/workspace/start-chat',{**fields,'project_id':self.project()}).status_code,400)
         self.assertEqual(self.post('/workspace/start-chat',{'attachment_request_id':'bad'}).status_code,400)

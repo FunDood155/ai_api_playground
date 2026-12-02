@@ -87,12 +87,12 @@
 #workspace-memory #workspace-memory-editor p.chat-memory-limit{display:block;margin:4px 0 8px;}
 #workspace-memory #workspace-memory-editor label{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:600;}
 #workspace-memory #workspace-memory-editor label small{font-size:11px;color:var(--muted);font-weight:400;}
-#workspace-memory #workspace-memory-editor .workspace-row,
+:is(#workspace-memory,#workspace-project-memory) #workspace-memory-editor .workspace-row,
 #workspace-common-upload-editor .workspace-row{justify-content:flex-end;margin-bottom:0;}
-#workspace-dialog :is(#workspace-common-upload-save,#workspace-memory #workspace-memory-save):not(:disabled){
+#workspace-dialog :is(#workspace-common-upload-save,#workspace-memory-save):not(:disabled){
  background:var(--accent);border-color:var(--accent);color:var(--on-accent);
 }
-#workspace-dialog :is(#workspace-files,#workspace-memory)>.workspace-note{margin:4px 0 8px;}
+#workspace-dialog :is(#workspace-files,#workspace-memory,#workspace-project-memory,#workspace-project-files)>.workspace-note{margin:4px 0 8px;}
 #workspace-dialog .common-upload-help{margin:0 0 8px;}
 .common-upload-help p{margin:5px 0 0;color:var(--muted);font-size:12px;}
 #workspace-common-upload-editor{margin:10px 0;}
@@ -106,25 +106,48 @@
 #workspace-common-upload-status:empty{margin:0;}
 
 /* Common Dropbox filename, metadata and row actions stay aligned as names wrap. */
-#workspace-file-list .common-file-row{padding:12px 0;}
-#workspace-file-list .common-file-heading{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;}
-#workspace-file-list .common-file-info{display:grid;gap:2px;min-width:0;}
-#workspace-file-list .common-file-heading strong{overflow-wrap:anywhere;font-size:13px;line-height:1.4;}
-#workspace-file-list .common-file-icon{color:var(--muted);font-size:17px;text-align:center;}
-#workspace-file-list .common-file-trigger{min-width:32px;padding:4px;font-size:20px;line-height:1;}
-#workspace-file-list .common-file-meta,#workspace-file-list .common-file-note{margin:4px 40px 0 28px;font-size:11px;line-height:1.45;color:var(--muted);white-space:normal;max-height:none;}
-#workspace-file-list .common-file-meta{margin:0;overflow:visible;}
-#workspace-file-list .common-file-note{color:var(--text);}
-#workspace-file-list .common-file-actions{display:grid;gap:3px;width:min(210px,100%);box-sizing:border-box;margin:8px 0 0 auto;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised,var(--panel));}
-#workspace-file-list .common-file-actions[hidden]{display:none;}
-#workspace-file-list .common-file-actions :is(button,a){box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:32px;margin:0;padding:7px 9px;border:0;border-radius:5px;background:transparent;color:var(--text);font:inherit;font-size:12px;text-align:left;text-decoration:none;}
-#workspace-file-list .common-file-actions :is(button,a):hover{background:var(--hover);}
-#workspace-file-list .common-file-actions button:disabled{opacity:.5;cursor:default;}
-@media(hover:none),(pointer:coarse),(any-pointer:coarse){#workspace-file-list .common-file-trigger,#workspace-file-list .common-file-actions :is(button,a){min-height:44px;}#workspace-file-list .common-file-trigger{min-width:44px;}}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-row{padding:12px 0;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-heading{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-info{display:grid;gap:2px;min-width:0;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-heading strong{overflow-wrap:anywhere;font-size:13px;line-height:1.4;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-icon{color:var(--muted);font-size:17px;text-align:center;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-trigger{min-width:32px;padding:4px;font-size:20px;line-height:1;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-meta,:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-note{margin:4px 40px 0 28px;font-size:11px;line-height:1.45;color:var(--muted);white-space:normal;max-height:none;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-meta{margin:0;overflow:visible;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-note{color:var(--text);}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions{display:grid;gap:3px;width:min(210px,100%);box-sizing:border-box;margin:8px 0 0 auto;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised,var(--panel));}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions[hidden]{display:none;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions :is(button,a){box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:32px;margin:0;padding:7px 9px;border:0;border-radius:5px;background:transparent;color:var(--text);font:inherit;font-size:12px;text-align:left;text-decoration:none;}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions :is(button,a):hover{background:var(--hover);}
+:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions button:disabled{opacity:.5;cursor:default;}
+@media(hover:none),(pointer:coarse),(any-pointer:coarse){:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-trigger,:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-actions :is(button,a){min-height:44px;}:is(#workspace-file-list,#workspace-project-file-list,#workspace-project-memory-list) .common-file-trigger{min-width:44px;}}
 
 #workspace-dialog #workspace-general-nav { grid-template-columns:repeat(2,minmax(0,1fr)); }
 #workspace-dialog #workspace-general-nav[hidden] { display:none; }
 #workspace-title { overflow-wrap:anywhere; }
+
+/* Project Details shares the memory and Dropbox controls inside a two-tab panel. */
+#workspace-project-icon{flex:none;width:24px;height:24px;color:var(--accent);}
+#workspace-project-icon[hidden]{display:none;}
+#workspace-dialog[data-project-id]:not([data-project-id=""]) #workspace-title{
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.3;
+}
+#workspace-dialog #workspace-project-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
+#workspace-project-nav button[aria-selected=true]{
+ background:var(--panel-raised);border-color:var(--border);color:var(--accent);font-weight:600;
+}
+#workspace-project-memory #workspace-memory-editor label{
+ display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:600;
+}
+#workspace-project-memory #workspace-memory-editor label small{color:var(--muted);font-size:11px;font-weight:400;}
+#workspace-project-memory #workspace-memory-editor textarea{min-height:5em;resize:vertical;}
+.project-memory-entry-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.project-memory-row{position:relative;}
+#workspace-dialog .common-file-trigger:hover:not(:disabled){background:var(--hover);}
+@media(max-width:420px){
+ #workspace-project-icon{width:19px;height:19px;}
+ #workspace-dialog[data-project-id]:not([data-project-id=""]) header>button{padding-inline:5px;}
+}
 
 /* Compact Project Delete only; no global dialog or palette overrides. */
 #project-delete-dialog { width:min(400px,calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 32px); box-sizing:border-box; overflow:auto; overscroll-behavior:contain; padding:20px; border:1px solid var(--border); border-radius:14px; background:var(--panel); color:var(--text); }

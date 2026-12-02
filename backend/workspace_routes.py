@@ -130,7 +130,14 @@ def install_workspaces(app,service,database,exporter):
         if receipt:
             values['new_chat_request_id']=receipt
         try:
-            cid=conversations('conversations').insert(values).execute().data[0]['id']
+            try:
+                created=conversations('conversations').insert(dict(values,workspace_title_state='pending')).execute()
+            except APIError as error:
+                # A missing cached column is rejected before the insert runs.
+                if error.code!='PGRST204' or 'workspace_title_state' not in error.message:
+                    raise
+                created=conversations('conversations').insert(values).execute()
+            cid=created.data[0]['id']
         except APIError as error:
             if not receipt or error.code!='23505':
                 raise
