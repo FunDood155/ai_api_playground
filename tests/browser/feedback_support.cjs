@@ -282,43 +282,114 @@ async function main() {
     await scenario('Help and About stay readable and keyboard accessible in seven themes',async page=>{
       await login(page);
       const dialog=page.locator('#help-about-dialog'), guide=dialog.getByRole('region',{name:'Guide content'});
-      const launcher=page.locator('#account-trigger');
+      const launcher=page.locator('#account-trigger'), topics=dialog.locator('.help-topic');
+      const names=['Getting started','Conversations & Projects','Models & Fallback','Personal API Keys',
+        'Messages & Productivity','Memory & Dropbox','File Attachments','Voice & Audio','Personalization','Keyboard Shortcuts','Support & Privacy'];
       const launch=async()=>{
         if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
         await launcher.click();await page.locator('#help-about-launcher').click();
         await dialog.waitFor();
       };
-      for(const [width,height] of [[1366,768],[768,435],[390,550],[320,480],[384,260]]){
+      const themes=['tarvx','dark','light','espresso','aqua','forest','plum'];
+      const dimensions=[[1440,900],[1920,1080],[768,560],[390,844],[320,720],[384,260]];
+      const checkLayout=()=>guide.evaluate(n=>{
+        const shell=n.closest('dialog').getBoundingClientRect();
+        const header=n.previousElementSibling.getBoundingClientRect();
+        return n.clientHeight>0&&n.scrollWidth<=n.clientWidth+1&&shell.left>=0&&shell.right<=innerWidth&&
+          shell.top>=0&&shell.bottom<=innerHeight&&header.bottom<=n.getBoundingClientRect().top+1;
+      });
+      const contrast=selector=>guide.locator(selector).first().evaluate(node=>{
+        function rgb(value){return value.match(/[\d.]+/g).slice(0,3).map(Number);}
+        function luminance(values){return values.map(v=>v/255).map(v=>v<0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4))
+          .reduce((sum,value,index)=>sum+value*[0.2126,0.7152,0.0722][index],0);}
+        const foreground=luminance(rgb(getComputedStyle(node).color));
+        let background=node;
+        while(getComputedStyle(background).backgroundColor==='rgba(0, 0, 0, 0)')background=background.parentElement;
+        const base=luminance(rgb(getComputedStyle(background).backgroundColor));
+        return (Math.max(foreground,base)+0.05)/(Math.min(foreground,base)+0.05);
+      });
+      let newExternalImages=0;
+      page.on('request',r=>{if(r.resourceType()==='image'&&new URL(r.url()).origin!==base)newExternalImages++;});
+      for(const [width,height] of dimensions){
         await page.setViewportSize({width,height});
         await launch();
-        assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).getAttribute('aria-pressed'),'true');
-        assert.equal(await dialog.getByRole('heading',{level:3}).count(),7);
-        assert.equal(await guide.evaluate(n=>n.scrollTop),0);
-        assert.match(await guide.innerText(),/60 seconds/);
-        for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']){
-          await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-          assert(await guide.evaluate(n=>n.clientHeight>0&&n.scrollWidth<=n.clientWidth));
-        }
-        await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
-        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'help-'+width+'.png')});
-        if(height<=550){
-          await guide.focus();await page.keyboard.press('End');
-          await page.waitForFunction(()=>{const n=document.querySelector('.help-about-content');return n.scrollTop+n.clientHeight>=n.scrollHeight-1;});
-        }
+        const help=dialog.getByRole('button',{name:'Help',exact:true});
         const about=dialog.getByRole('button',{name:'About',exact:true});
-        await about.focus();await page.keyboard.press('Enter');
+        assert.equal(await help.getAttribute('aria-pressed'),'true');
+        assert.deepEqual(await topics.locator('summary strong').allTextContents(),names);
+        assert.equal(await dialog.locator('.help-topic[open]').count(),0);
         assert.equal(await guide.evaluate(n=>n.scrollTop),0);
+        assert(await dialog.getByRole('button',{name:/Take a guided tour/}).isVisible());
+        for(const theme of themes){
+          await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+          assert(await checkLayout(),theme+' Help '+width);
+          assert(await contrast('.help-topic .guide-row-label > span')>=4.5,theme+' Help contrast');
+          await about.click();
+          assert(await checkLayout(),theme+' About '+width);
+          assert(await contrast('.about-stack li > span')>=4.5,theme+' About contrast');
+          assert(await dialog.locator('.about-providers strong').last().evaluate(element=>
+            element.getBoundingClientRect().height<=parseFloat(getComputedStyle(element).lineHeight)+1),theme+' OpenRouter label '+width);
+          await help.click();
+        }
+        await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===320?'light':'tarvx');
+        const fileTopic=topics.nth(6);
+        const voiceTopic=topics.nth(7);
+        await fileTopic.locator('summary').press('Enter');
+        assert(await fileTopic.evaluate(e=>e.open));
+        assert.match(await fileTopic.innerText(),/12,000 extracted characters/);
+        if(width===390)await voiceTopic.locator('summary').tap();
+        else await voiceTopic.locator('summary').press('Space');
+        assert.equal(await fileTopic.evaluate(e=>e.open),false);
+        assert.match(await voiceTopic.innerText(),/60 seconds/);
+        assert.equal(await dialog.locator('.help-topic[open]').count(),1);
+        const keys=topics.nth(3);
+        await keys.locator('summary').click();
+        assert.deepEqual(await keys.getByRole('link').evaluateAll(links=>links.map(a=>[a.href,a.target,a.rel])),
+          ['https://aistudio.google.com/apikey','https://console.groq.com/keys','https://openrouter.ai/settings/keys']
+            .map(href=>[href,'_blank','noopener noreferrer']));
+        await keys.locator('summary').click();
+        await guide.focus();await page.keyboard.press('Home');
+        await page.waitForFunction(()=>document.querySelector('.help-about-content').scrollTop===0);
+        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1440,320].includes(width)){
+          await page.mouse.move(0,0);
+          await dialog.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'TARVX-Help-'+width+'.png')});
+        }
+        await guide.focus();await page.keyboard.press('End');
+        await page.waitForFunction(()=>{const n=document.querySelector('.help-about-content');return n.scrollTop+n.clientHeight>=n.scrollHeight-1;});
+        const before=await dialog.boundingBox();
+        await about.press('Enter');
+        assert.deepEqual(await dialog.boundingBox(),before);
+        assert.equal(await guide.evaluate(n=>n.scrollTop),0);
+        assert.deepEqual(await dialog.locator('.about-providers strong').allTextContents(),['Gemini','Groq','OpenRouter']);
+        assert.equal(await dialog.locator('.about-features li').count(),10);
+        assert.deepEqual(await dialog.locator('.about-stack strong').allTextContents(),['Python','Flask','JavaScript','Supabase','Vercel','GitHub']);
+        assert.deepEqual(await dialog.locator('img').evaluateAll(images=>images.map(i=>[new URL(i.src).pathname,i.naturalWidth>0])),
+          [['/static/tarvx-mark.svg',true],['/static/tarvx-wordmark.svg',true]]);
+        const engineering=dialog.locator('.about-engineering');
+        assert.equal(await engineering.evaluate(e=>e.open),false);
         const link=dialog.getByRole('link',{name:'View TARVX on GitHub'});
         assert.equal(await link.getAttribute('href'),'https://github.com/FunDood155/ai_api_playground');
-        assert.match(await link.getAttribute('rel'),/noopener/);
-        assert.match(await guide.innerText(),/Supabase PostgreSQL/);
-        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'about-'+width+'.png')});
-        if(width===1366)await dialog.getByRole('button',{name:'Close'}).click();
+        assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
+        if(process.env.SUPPORT_SCREENSHOT_DIR&&[1440,320].includes(width))
+          await dialog.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'TARVX-About-'+width+'.png')});
+        await engineering.locator('summary').press('Enter');
+        assert.match(await engineering.innerText(),/AES-GCM/);
+        if(width===1440)await dialog.getByRole('button',{name:'Close'}).click();
         else await page.keyboard.press('Escape');
         await dialog.waitFor({state:'hidden'});
-        assert(await launcher.evaluate(n=>n===document.activeElement));
+        await page.waitForFunction(()=>document.activeElement.id==='account-trigger');
       }
-    });
+      assert.equal(newExternalImages,0);
+      await page.locator('#prompt-input').fill('Draft kept through Help and Support');
+      const posts=[];page.on('request',request=>{if(request.method()==='POST')posts.push(request.url());});
+      await launch();
+      await dialog.getByRole('link',{name:'Feedback & Support'}).click();
+      await page.waitForURL(base+'/support');
+      assert.equal(await page.locator('h1').textContent(),'Feedback & Support');
+      await page.goBack();
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Draft kept through Help and Support');
+      assert.deepEqual(posts,[]);
+    },{hasTouch:true,reducedMotion:'reduce'});
     for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
       await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
       const paint=await page.locator('body').evaluate(n=>{

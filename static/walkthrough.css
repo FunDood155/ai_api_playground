@@ -74,12 +74,6 @@
     #walkthrough-actions button { min-height: 44px; }
 }
 
-.guided-tour-help-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.guided-tour-help-entry h3 { margin: 0; }
-.help-about-dialog #guided-tour-launcher { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; min-height: 32px; font-size: 12px; background: transparent; color: var(--accent); border-color: transparent; }
-.help-about-dialog #guided-tour-launcher:hover { border-color: var(--border); background: var(--panel-raised); }
-#guided-tour-launch-feedback:empty { display: none; }
-
 /* The Tools preview is temporarily hosted inside the guided tour. Its only
    enabled app controls are the section headings handled by the tour. */
 #walkthrough-tools #tools-sidebar {

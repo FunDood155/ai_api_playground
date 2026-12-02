@@ -990,72 +990,7 @@
 
     </div>
 
-<dialog id="help-about-dialog" class="help-about-dialog" aria-labelledby="help-about-title">
-    <header class="help-about-heading">
-        <h2 id="help-about-title">Help &amp; About</h2>
-        <form method="dialog">
-            <button type="submit" autofocus>Close</button>
-        </form>
-    </header>
-    <div class="help-about-sections" role="group" aria-label="Help and About sections">
-        <button type="button" aria-pressed="true" aria-controls="help-section">Help</button>
-        <button type="button" aria-pressed="false" aria-controls="about-section">About</button>
-    </div>
-    <div class="help-about-content" role="region" aria-label="Guide content" tabindex="0">
-        <section id="help-section" aria-label="Help">
-            <div class="guided-tour-help-entry">
-                <h3>Getting started</h3>
-                <button type="button" id="guided-tour-launcher">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>
-                    Take a guided tour
-                </button>
-            </div>
-            <p id="guided-tour-launch-feedback" role="status"></p>
-            <p>Start a New Chat or choose a starter prompt to fill the composer. Pick a model, check your message, and send when you’re ready.</p>
-            <div class="help-topic">
-                <h3>Conversations &amp; Projects</h3>
-                <p>Search chat titles and messages from the sidebar. Open a result to jump to the highlighted match. Rename, pin, or archive chats from their menus. Group related chats in Projects and manage Chat or Project Memory in the Memory drawer.</p>
-                <p>Unsent drafts are kept separately for each chat in this browser tab. They don’t sync across devices and may be lost when you close the tab.</p>
-            </div>
-            <div class="help-topic">
-                <h3>AI Models &amp; Fallback</h3>
-                <p>Choose your primary model directly in the composer. Use Tools → Models &amp; Fallback to manage backups. Off uses one model, Custom follows your eligible saved backups, and Automatic adds eligible Groq and OpenRouter backups after your primary. Provider availability and quotas still apply.</p>
-            </div>
-            <div class="help-topic">
-                <h3>Messages &amp; Productivity</h3>
-                <p>Copy or regenerate a reply, browse its saved versions, or edit or delete a sent prompt. Use Export to save a conversation and Improve Prompt to refine a draft.</p>
-                <p><kbd>Enter</kbd> sends and <kbd>Shift</kbd> + <kbd>Enter</kbd> adds a line. Open the full guide with <kbd>Alt</kbd> + <kbd>/</kbd> or Tools → Keyboard Shortcuts.</p>
-            </div>
-            <div class="help-topic">
-                <h3>Composer attachments</h3>
-                <p>Use + → Upload file to save one document to private Common Dropbox, where you can manage or delete it. Removing it from the composer leaves the saved file in Dropbox. Type a message and approve the listed AI recipients for one send. On New Chat, adding a usable document creates an empty chat only after you agree.</p>
-                <p>Supported documents are TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF and DOCX. Files must be nonempty and at most 5 MiB. AI use requires no more than 12,000 extracted characters. PDF is limited to 100 pages, with no OCR or encrypted or active content support.</p>
-            </div>
-            <div class="help-topic">
-                <h3>Audio Features</h3>
-                <p>Voice Input records up to 60 seconds. Stop to transcribe and review the text before sending it yourself. Use Read Aloud on eligible replies to listen where audio is available.</p>
-                <p>Use + → Upload audio to transcribe a nonempty WAV, OGG, WebM, MP4 or M4A audio file up to 8 MiB. Review Groq and key usage before transcription, then edit, insert or discard the transcript. Only inserted text can become part of your chat prompt.</p>
-            </div>
-            <div class="help-topic">
-                <h3>Personalization &amp; Settings</h3>
-                <p>Use Dashboard → Profile to manage your saved theme, response tone, and welcome messages. Choose the transcription model for this page in Settings → Voice Input.</p>
-            </div>
-            <div class="help-topic">
-                <h3>Support &amp; Privacy</h3>
-                <p>Open Feedback &amp; Support from the account menu to report an error or share feedback. Keep private prompts, passwords, and API keys out of reports. Verify important information in AI replies.</p>
-            </div>
-        </section>
-        <section id="about-section" aria-labelledby="about-title" hidden>
-            <h3 id="about-title"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="32" height="32"> TARVX — AI API Playground</h3>
-            <p class="about-lead">One workspace. Multiple AI models. Your way of working.</p>
-            <p>TARVX is an AI playground built for people who want more control over their AI experience. Chat with different models, organize conversations, work with projects, and explore ideas in one focused workspace.</p>
-            <p>What started as a hands-on development project continues to grow through experimentation, feedback, and plenty of refinement. The goal is to make powerful AI tools feel practical, organized, and enjoyable to use.</p>
-            <h3>Built with</h3>
-            <p>Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS, and vanilla JavaScript.</p>
-            <p><a href="https://github.com/FunDood155/ai_api_playground" target="_blank" rel="noopener noreferrer">View TARVX on GitHub</a></p>
-        </section>
-    </div>
-</dialog>
+{% include "_help_about.html" %}
 
 
 

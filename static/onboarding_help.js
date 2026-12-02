@@ -41,7 +41,7 @@
     const account = document.getElementById("account-trigger");
     const sidebar = document.getElementById("conversation-sidebar");
     const content = dialog.querySelector(".help-about-content");
-    const sections = Array.from(dialog.querySelectorAll("[aria-controls]"));
+    const sections = Array.from(dialog.querySelectorAll(".help-about-sections > button[aria-controls]"));
 
     function showSection(active) {
         for (const button of sections) {
@@ -59,13 +59,20 @@
     function openHelp(resetSection = false) {
         if (document.querySelector("dialog[open]")) return;
         closeAccountMenu();
+        dialog.querySelectorAll("details[open]").forEach(topic => { topic.open = false; });
+        document.getElementById("guided-tour-launch-feedback").textContent = "";
         dialog.showModal();
-        if (resetSection) showSection(sections[0]);
+        showSection(resetSection ? sections[0] : sections.find(button => button.getAttribute("aria-pressed") === "true"));
     }
     window.tarvxHelp = {open: openHelp};
     launcher.addEventListener("click", () => openHelp(true));
 
+    document.getElementById("help-support-link").addEventListener("click", event => {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) dialog.close();
+    });
+
     dialog.addEventListener("close", () => {
+        if (window.tarvxTourActive) return;
         const target = sidebar.inert ? document.getElementById("sidebar-toggle") : account;
         target.focus({ preventScroll: true });
     });

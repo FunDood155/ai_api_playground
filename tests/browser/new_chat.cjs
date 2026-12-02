@@ -787,9 +787,8 @@ async function main() {
           const box=await dialog.boundingBox();
           assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height);
           assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).getAttribute('aria-pressed'),'true');
-          assert.equal(await dialog.getByRole('listitem').count(),5);
-          assert.equal(await dialog.getByRole('heading',{name:'Chat and drafts'}).count(),1);
-          assert.match(await dialog.locator('#help-section').innerText(),/session storage/);
+          assert.equal(await dialog.locator('#help-section .help-topic').count(),11);
+          assert.equal(await dialog.locator('#help-section details[open]').count(),0);
           await page.keyboard.press('Tab');
           assert.equal(await dialog.getByRole('button',{name:'Help',exact:true}).evaluate(e=>e===document.activeElement),true);
           if(height===360){
@@ -803,8 +802,8 @@ async function main() {
           const about=dialog.getByRole('button',{name:'About',exact:true});
           await about.focus();await page.keyboard.press('Space');
           assert.equal(await about.getAttribute('aria-pressed'),'true');
-          assert.equal(await dialog.getByRole('heading',{name:'TARVX — AI API Playground'}).isVisible(),true);
-          assert.match(await dialog.locator('#about-section').innerText(),/Python, Flask, Google Gemini API, GroqCloud, OpenRouter, Supabase PostgreSQL, Jinja2, HTML, CSS and vanilla JavaScript/);
+          assert.equal(await dialog.getByRole('heading',{name:'Multi-Provider AI Workspace'}).isVisible(),true);
+          assert.equal(await dialog.locator('.about-stack li').count(),6);
           assert.equal(await dialog.getByRole('region',{name:'Guide content'}).evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
           await page.keyboard.press('Alt+/');
           assert.equal(await page.locator('dialog[open]').count(),1);
@@ -818,7 +817,7 @@ async function main() {
           await page.keyboard.press('Alt+/');
           await page.locator('#tools-sidebar').waitFor();
           assert.equal(await page.locator('#keyboard-shortcuts-guide').evaluate(e=>e.open),true);
-          assert.equal(await page.locator('dialog[open]').count(),0);
+          assert.deepEqual(await page.locator('dialog[open]').evaluateAll(items=>items.map(item=>item.id)),['tools-window']);
           await page.keyboard.press('Escape');
         }
       });
