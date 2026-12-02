@@ -141,7 +141,7 @@
             show('Finish the current chat, model review, or audio operation before attaching a file.');
             return;
         }
-        if (!/\.(txt|md|markdown|csv|json|py|js|java|pdf|docx)$/i.test(file.name) || !file.size || file.size>5*1024*1024) {
+        if (workspace.documentValidation(file)) {
             show('Select a nonempty TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF or DOCX file up to 5 MiB.');
             return;
         }

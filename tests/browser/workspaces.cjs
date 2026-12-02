@@ -15,8 +15,72 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  async function moveCurrent(page,id){if(await page.locator('#workspace-dialog').isVisible())await page.locator('#workspace-close').click();const h=require('./project_test_helpers.cjs')(page);await h.move('1',id);await h.details(id);}
 
  async function upload(page,name='notes.md',text='PRIVATE FILE ✓'){
-  await page.locator('[data-workspace-view="files"]').click();await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name,mimeType:'text/markdown',buffer:Buffer.from(text)});await page.locator('#workspace-upload-save').click();await page.locator('.workspace-item').filter({hasText:name}).waitFor();
+  await page.locator('[data-workspace-view="files"]').click();await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-common-upload').setInputFiles({name,mimeType:'text/markdown',buffer:Buffer.from(text)});await page.locator('#workspace-common-upload-save').click();await page.locator('.workspace-item').filter({hasText:name}).waitFor();
  }
+ await scenario('Common Dropbox opens the native picker and validates before confirmation',async page=>{
+  await open(page);await launch(page,'files');
+  const add=page.locator('#workspace-common-upload-add'),editor=page.locator('#workspace-common-upload-editor');
+  const save=editor.getByRole('button',{name:'Upload',exact:true}),replace=editor.getByRole('button',{name:'Replace'});
+  let requests=0;
+  page.on('request',request=>{if(request.url()===base+'/workspace/upload-url')requests++;});
+  async function pick(button,file){
+   const pending=page.waitForEvent('filechooser');
+   await button.click();
+   const chooser=await pending;
+   assert.equal(await chooser.element().getAttribute('id'),'workspace-common-upload');
+   await chooser.setFiles(file??[]);
+  }
+  await pick(add);
+  assert.equal(await editor.isHidden(),true);
+  await pick(add,{name:'notes.TXT',mimeType:'text/plain',buffer:Buffer.from('hello')});
+  assert.equal(await editor.isVisible(),true);
+  assert.equal(await editor.locator('#workspace-common-upload-name').textContent(),'notes.TXT');
+  assert.equal(await editor.locator('#workspace-common-upload-size').textContent(),'5 B');
+  await pick(replace);
+  assert.equal(await editor.locator('#workspace-common-upload-name').textContent(),'notes.TXT');
+  assert.equal(await save.isEnabled(),true);
+  const input=page.locator('#workspace-common-upload');
+  for(const ext of ['txt','md','markdown','csv','json','py','js','java','pdf','docx']){
+   await input.setInputFiles({name:'document.'+ext,mimeType:'application/octet-stream',buffer:Buffer.from('Selection only')});
+   assert.equal(await save.isEnabled(),true,ext);
+  }
+  for(const [name,size,message] of [['bad.exe',2,/Unsupported file type/],['empty.md',0,/This file is empty/],['large.pdf',5*1024*1024+1,/up to 5 MiB/]]){
+   await input.setInputFiles({name,mimeType:'application/octet-stream',buffer:Buffer.alloc(size)});
+   assert.equal(await save.isDisabled(),true);
+   assert.match(await editor.locator('#workspace-common-upload-status').textContent(),message);
+  }
+  await editor.getByRole('button',{name:'Cancel'}).click();
+  assert.equal(await editor.isHidden(),true);
+  assert.equal(await add.evaluate(node=>node===document.activeElement),true);
+  assert.equal(requests,0);
+ },{viewport:{width:390,height:824},hasTouch:true,isMobile:true});
+ await scenario('Confirmed Common upload prevents duplicates and retains the file after a quota error',async page=>{
+  await open(page);await launch(page,'files');
+  const editor=page.locator('#workspace-common-upload-editor'),save=editor.getByRole('button',{name:'Upload',exact:true});
+  await page.locator('#workspace-common-upload').setInputFiles({name:'pending.md',mimeType:'text/markdown',buffer:Buffer.from('PRIVATE FILE')});
+  let writes=0,entered,release;
+  const started=new Promise(resolve=>{entered=resolve;});
+  const hold=new Promise(resolve=>{release=resolve;});
+  const intercept=async route=>{
+   writes++;entered();await hold;
+   await route.fulfill({status:413,json:{error:'The account storage limit is 50 MiB.'}});
+  };
+  await page.route(base+'/workspace/upload-url',intercept);
+  assert.equal(writes,0);await save.click();
+  try{
+   await started;
+   assert.equal(await save.isDisabled(),true);
+   assert.equal(await editor.getByRole('button',{name:'Replace'}).isDisabled(),true);
+   await save.evaluate(button=>button.click());
+   assert.equal(writes,1);
+  }finally{release();}
+  await editor.getByText('The account storage limit is 50 MiB.',{exact:true}).waitFor();
+  assert.equal(await save.isEnabled(),true);
+  await page.unroute(base+'/workspace/upload-url',intercept);
+  await save.click();
+  await editor.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Actions for pending.md'}).waitFor();
+ });
  await scenario('Memory header, feedback and source metadata stay useful at every width',async page=>{
   await open(page);
   let release;
@@ -35,11 +99,16 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await page.unroute(base+'/workspace/action',holdMemories);
   assert.equal(await drawer.getByRole('heading',{name:'Memory',exact:true}).count(),1);
   assert.equal(await drawer.getByText('YOUR MEMORY',{exact:true}).isVisible(),false);
-  assert.equal(await drawer.getByText('Automatically used in this chat only.',{exact:true}).isVisible(),true);
+  assert.equal(await drawer.getByText('Used automatically in this chat only.',{exact:true}).isVisible(),true);
   assert.equal(await status.isVisible(),false);
 
   await page.locator('#workspace-chat-memory-add').click();
+  assert.equal(await page.locator('#workspace-memory-save').isDisabled(),true);
+  assert.equal(await drawer.getByText('4,000 characters max',{exact:true}).isVisible(),true);
   await page.locator('#workspace-memory-title').fill('Manual note');
+  assert.equal(await page.locator('#workspace-memory-save').isDisabled(),true);
+  await page.locator('#workspace-memory-content').fill('   ');
+  assert.equal(await page.locator('#workspace-memory-save').isDisabled(),true);
   await page.locator('#workspace-memory-content').fill('Keep this in the current chat.');
   await page.locator('#workspace-memory-save').click();
   const manual=page.locator('#workspace-memory-list .workspace-item').filter({hasText:'Manual note'});
@@ -347,10 +416,10 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await open(page);await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'memory');assert.equal(await page.locator('#workspace-chat-memory-add').isDisabled(),true);await send(page,'First saved question');await page.waitForFunction(()=>!document.querySelector('#workspace-chat-memory-add').disabled);assert.equal(await page.locator('#workspace-dialog').isVisible(),true);await page.waitForFunction(()=>document.querySelector('#workspace-memory-list').textContent.includes('No memories yet'));assert.match(await page.locator('#workspace-memory-list').innerText(),/No memories yet/);
  });
  await scenario('uncertain upload stays guarded across destination changes until explicit refresh',async page=>{
-  await open(page);await launch(page,'files');await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'uncertain.md',mimeType:'text/markdown',buffer:Buffer.from('PRIVATE FILE')});let writes=0,aborts=0;
+  await open(page);await launch(page,'files');await page.locator('#workspace-common-upload-add').click();await page.locator('#workspace-common-upload').setInputFiles({name:'uncertain.md',mimeType:'text/markdown',buffer:Buffer.from('PRIVATE FILE')});let writes=0,aborts=0;
   page.on('request',request=>{if(request.url()===base+'/workspace/upload-abort')aborts++;});
   await page.route(base+'/workspace/upload-complete',route=>{writes++;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Upload outcome is uncertain. Inspect existing items.'})});});
-  await page.locator('#workspace-upload-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.includes('uncertain'));assert.equal(await page.locator('#workspace-upload-save').isDisabled(),true);await page.locator('[data-workspace-view="memory"]').click();assert.equal(writes,1);assert.match(await page.locator('#workspace-status').innerText(),/Refresh workspace state/);await page.locator('#workspace-reload').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.startsWith('Refreshed'));assert.equal(writes,1);assert.equal(aborts,0);
+  await page.locator('#workspace-common-upload-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.includes('uncertain'));assert.equal(await page.locator('#workspace-common-upload-save').isDisabled(),true);await page.locator('[data-workspace-view="memory"]').click();assert.equal(writes,1);assert.match(await page.locator('#workspace-status').innerText(),/Refresh workspace state/);await page.locator('#workspace-reload').click();await page.waitForFunction(()=>document.querySelector('#workspace-status').textContent.startsWith('Refreshed'));assert.equal(writes,1);assert.equal(aborts,0);
  });
  await scenario('mobile project memory, files and explicit membership stay inside Projects',async page=>{
   await open(page);await createProject(page);await page.locator('#workspace-project-memory-add').click();await page.locator('#workspace-memory-title').fill('Mobile note');await page.locator('#workspace-memory-content').fill('MOBILE PROJECT');await page.locator('#workspace-memory-save').click();await page.locator('#workspace-project-memory-list').getByText('MOBILE PROJECT',{exact:true}).waitFor();
@@ -373,7 +442,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('Common pending states retain recovery guidance and a missing saved chat denies file use',async page=>{
   await open(page);await launch(page,'files');await upload(page);const file=(await control(page)).files[0];let state='uploading';await page.route(base+'/workspace/action',async route=>{const data=route.request().postDataJSON();if(data.action==='files')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({files:[{...file,state}]})});return route.continue();});
   for(state of ['uploading','deleting']){await page.locator('#workspace-reload').click();await page.waitForFunction(s=>document.querySelector('.common-file-meta')?.textContent.includes(s),state==='uploading'?'Upload pending':'Deletion pending');const row=page.locator('.common-file-row');assert.match(await row.innerText(),state==='uploading'?/operator to reconcile/:/retry Delete/);await commonActions(page);for(const name of ['Preview','Download','Rename','Use once with AI…'])assert.equal(await row.getByRole('button',{name,exact:true}).isDisabled(),true);assert.equal(await row.getByRole('button',{name:'Delete',exact:true}).isEnabled(),true);page.once('dialog',d=>d.dismiss());await row.getByRole('button',{name:'Delete',exact:true}).click();}
-  await page.unroute(base+'/workspace/action');await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'files');assert.match(await page.locator('.common-file-row').innerText(),/Open or start a saved conversation/);await commonActions(page);assert.equal(await page.getByRole('button',{name:'Use once with AI…',exact:true}).isDisabled(),true);
+  await page.unroute(base+'/workspace/action');await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'files');assert.match(await page.locator('.common-file-row').innerText(),/Open a saved chat/);await commonActions(page);assert.equal(await page.getByRole('button',{name:'Use once with AI…',exact:true}).isDisabled(),true);
  });
  await scenario('Project Dropbox keeps inline actions and one-send file consent',async page=>{
   await open(page);const projectId=await createProject(page);await moveCurrent(page,projectId);await page.locator('#workspace-close').click();await launch(page,'projects');await page.locator('#workspace-project-upload-add').click();await page.locator('#workspace-upload').setInputFiles({name:'project-once.md',mimeType:'text/markdown',buffer:Buffer.from('PROJECT ONCE')});await page.locator('#workspace-upload-save').click();const files=page.locator('#workspace-project-file-list');await files.getByRole('button',{name:'Use once with AI…',exact:true}).click();assert.equal(await files.locator('.common-file-trigger').count(),0);assert.equal(await page.locator('#workspace-consent-dialog').isVisible(),false);await page.locator('#prompt-input').fill('Use project file');await page.getByRole('button',{name:'Review access',exact:true}).click();await page.locator('#workspace-file-consent').check();await page.locator('#workspace-consent-save').click();await page.waitForFunction(()=>document.querySelector('#workspace-attachment').textContent.includes('project-once.md'));await page.locator('#send-button').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert((await control(page)).history.includes('PROJECT ONCE'));await send(page,'Later project turn');assert(!(await control(page)).history.includes('PROJECT ONCE'));
@@ -401,6 +470,17 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(await page.locator('#workspace-common-upload-add').evaluate(e=>e===document.activeElement),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1366,480])await scenario(theme+' workspace dialog and scope controls fit '+width,async page=>{
-  await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await launch(page,'files');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);const box=await page.locator('#workspace-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/'+theme+'-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await page.locator('#workspace-dialog').isVisible(),false);await page.locator('#tools-toggle').click();await page.getByRole('tab',{name:'Export Conversation'}).click();assert.equal(await page.getByRole('tabpanel').count(),1);assert.equal(await page.locator('#export-menu').evaluate(e=>e.scrollWidth<=e.clientWidth),true);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/tools-'+theme+'-'+width+'.png'});await page.locator('#tools-close').click();
+  await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await launch(page,'files');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);const box=await page.locator('#workspace-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
+  await page.locator('#workspace-common-upload').setInputFiles({name:'Quarterly notes.md',mimeType:'text/markdown',buffer:Buffer.from('theme check')});
+  const uploadButton=page.locator('#workspace-common-upload-save');
+  await uploadButton.waitFor();
+  assert(await uploadButton.evaluate(node=>{
+   const style=getComputedStyle(node),sample=document.createElement('span');
+   sample.style.color='var(--accent)';node.append(sample);
+   const same=style.backgroundColor===getComputedStyle(sample).color;sample.remove();return same;
+  }));
+  assert(await page.locator('#workspace-common-upload-editor').evaluate(node=>node.scrollWidth<=node.clientWidth));
+  await page.locator('#workspace-common-upload-cancel').click();
+  if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/'+theme+'-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await page.locator('#workspace-dialog').isVisible(),false);await page.locator('#tools-toggle').click();await page.getByRole('tab',{name:'Export Conversation'}).click();assert.equal(await page.getByRole('tabpanel').count(),1);assert.equal(await page.locator('#export-menu').evaluate(e=>e.scrollWidth<=e.clientWidth),true);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/tools-'+theme+'-'+width+'.png'});await page.locator('#tools-close').click();
  },{viewport:{width,height:width===480?360:844},hasTouch:width<700,isMobile:width<700});
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

@@ -79,13 +79,41 @@
  #workspace-attachment button,#workspace-attachment .workspace-attachment-remove{min-width:40px;min-height:40px;}
 }
 
-/* Only Common Dropbox uses filename-led rows and an action disclosure. */
+#workspace-dialog #workspace-common-upload[hidden],
+#workspace-dialog #workspace-common-upload-editor[hidden],
+#workspace-memory-editor .chat-memory-limit,
+#workspace-memory #workspace-memory-editor .project-memory-limit{display:none;}
+#workspace-memory #workspace-memory-editor .chat-memory-limit{display:inline;}
+#workspace-memory #workspace-memory-editor p.chat-memory-limit{display:block;margin:4px 0 8px;}
+#workspace-memory #workspace-memory-editor label{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-weight:600;}
+#workspace-memory #workspace-memory-editor label small{font-size:11px;color:var(--muted);font-weight:400;}
+#workspace-memory #workspace-memory-editor .workspace-row,
+#workspace-common-upload-editor .workspace-row{justify-content:flex-end;margin-bottom:0;}
+#workspace-dialog :is(#workspace-common-upload-save,#workspace-memory #workspace-memory-save):not(:disabled){
+ background:var(--accent);border-color:var(--accent);color:var(--on-accent);
+}
+#workspace-dialog :is(#workspace-files,#workspace-memory)>.workspace-note{margin:4px 0 8px;}
+#workspace-dialog .common-upload-help{margin:0 0 8px;}
+.common-upload-help p{margin:5px 0 0;color:var(--muted);font-size:12px;}
+#workspace-common-upload-editor{margin:10px 0;}
+.common-upload-file{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:8px;
+ margin:7px 0;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);
+}
+#workspace-common-upload-name{overflow-wrap:anywhere;}
+#workspace-common-upload-size{color:var(--muted);font-size:12px;}
+#workspace-common-upload-status{margin:5px 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere;}
+#workspace-common-upload-status:empty{margin:0;}
+
+/* Common Dropbox filename, metadata and row actions stay aligned as names wrap. */
 #workspace-file-list .common-file-row{padding:12px 0;}
 #workspace-file-list .common-file-heading{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;}
-#workspace-file-list .common-file-heading strong{min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.4;}
+#workspace-file-list .common-file-info{display:grid;gap:2px;min-width:0;}
+#workspace-file-list .common-file-heading strong{overflow-wrap:anywhere;font-size:13px;line-height:1.4;}
 #workspace-file-list .common-file-icon{color:var(--muted);font-size:17px;text-align:center;}
 #workspace-file-list .common-file-trigger{min-width:32px;padding:4px;font-size:20px;line-height:1;}
 #workspace-file-list .common-file-meta,#workspace-file-list .common-file-note{margin:4px 40px 0 28px;font-size:11px;line-height:1.45;color:var(--muted);white-space:normal;max-height:none;}
+#workspace-file-list .common-file-meta{margin:0;overflow:visible;}
 #workspace-file-list .common-file-note{color:var(--text);}
 #workspace-file-list .common-file-actions{display:grid;gap:3px;width:min(210px,100%);box-sizing:border-box;margin:8px 0 0 auto;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--panel-raised,var(--panel));}
 #workspace-file-list .common-file-actions[hidden]{display:none;}

@@ -12,9 +12,41 @@
         <section class="workspace-card"><div class="workspace-section-title"><h3>Project Dropbox</h3><button id="workspace-project-upload-add" type="button">+ Upload file</button></div><p class="workspace-note">Private reference files. AI access requires consent for one manual send.</p><div id="workspace-project-file-list"></div></section>
       </div>
     </section>
-    <section id="workspace-memory" hidden><div class="workspace-section-title"><h3>Chat Memory</h3><button id="workspace-chat-memory-add" type="button">+ Add memory</button></div><p class="workspace-note">Automatically used in this chat only.</p><div id="workspace-memory-list"></div></section>
-    <section id="workspace-files" hidden><div class="workspace-section-title"><h3>Common Dropbox</h3><button id="workspace-common-upload-add" type="button">+ Upload file</button></div><p class="workspace-note">Account-wide private files · AI access needs one-time consent.</p><div id="workspace-file-list"></div></section>
-    <section id="workspace-memory-editor" class="workspace-card" hidden><h3 id="workspace-memory-heading">Memory entry</h3><p class="workspace-note">12 entries per scope · 4,000 characters each · 16,000 effective characters per send.</p><label for="workspace-memory-title">Title</label><input id="workspace-memory-title" maxlength="120"><label for="workspace-memory-content">Exact memory content</label><textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea><div class="workspace-row"><button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel</button></div></section>
+    <section id="workspace-memory" hidden>
+        <div class="workspace-section-title"><h3>Chat Memory</h3><button id="workspace-chat-memory-add" type="button">+ Add memory</button></div>
+        <p class="workspace-note">Used automatically in this chat only.</p>
+        <div id="workspace-memory-list"></div>
+    </section>
+    <section id="workspace-files" hidden>
+        <div class="workspace-section-title"><h3>Common Dropbox</h3><button id="workspace-common-upload-add" type="button">+ Upload file</button></div>
+        <p class="workspace-note">Private files. AI access requires one-time consent.</p>
+        <details class="common-upload-help">
+            <summary>File types and limits</summary>
+            <p>TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF and DOCX. Up to 5 MiB per file and 50 MiB per account. Scanned PDFs need selectable text for AI use.</p>
+        </details>
+        <input id="workspace-common-upload" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx" hidden>
+        <section id="workspace-common-upload-editor" class="workspace-card" aria-labelledby="workspace-common-upload-title" hidden>
+            <h3 id="workspace-common-upload-title">Confirm upload</h3>
+            <div class="common-upload-file"><strong id="workspace-common-upload-name"></strong><span id="workspace-common-upload-size"></span></div>
+            <p id="workspace-common-upload-status" role="status"></p>
+            <div class="workspace-row">
+                <button id="workspace-common-upload-replace" type="button">Replace</button>
+                <button id="workspace-common-upload-cancel" type="button">Cancel</button>
+                <button id="workspace-common-upload-save" type="button" disabled>Upload</button>
+            </div>
+        </section>
+        <div id="workspace-file-list"></div>
+    </section>
+    <section id="workspace-memory-editor" class="workspace-card" hidden>
+        <h3 id="workspace-memory-heading">Memory entry</h3>
+        <p class="workspace-note project-memory-limit">12 entries per scope · 4,000 characters each · 16,000 effective characters per send.</p>
+        <p class="workspace-note chat-memory-limit">12 entries · Up to 16,000 memory characters per send.</p>
+        <label for="workspace-memory-title">Title <small class="chat-memory-limit">120 characters max</small></label>
+        <input id="workspace-memory-title" maxlength="120">
+        <label for="workspace-memory-content"><span id="workspace-memory-content-label">Exact memory content</span> <small class="chat-memory-limit">4,000 characters max</small></label>
+        <textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea>
+        <div class="workspace-row"><button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel</button></div>
+    </section>
     <section id="workspace-upload-editor" class="workspace-card" hidden><h3 id="workspace-upload-heading">Upload a file</h3><p class="workspace-note">5 MiB/file · 50 MiB/account. TXT, MD/Markdown, CSV, JSON, source, PDF and DOCX; no OCR.</p><label for="workspace-upload">Local file</label><input id="workspace-upload" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx"><div class="workspace-row"><button id="workspace-upload-save" type="button">Upload once</button><button id="workspace-upload-cancel" type="button">Cancel</button></div></section>
     <section id="workspace-preview" class="workspace-card" hidden><div class="workspace-section-title"><h3>File preview</h3><button id="workspace-preview-close" type="button">Close preview</button></div><pre id="workspace-file-preview" tabindex="0"></pre></section>
   </div>
