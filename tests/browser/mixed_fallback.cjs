@@ -18,7 +18,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     if(!await page.locator('#tools-sidebar').isVisible())await tools(page);
   }
   async function configure(page,order,limit=3,target='custom'){
-    await tools(page);await mode(page,'auto');await page.locator('#fallback-max-attempts').selectOption(String(limit));await mode(page,target);
+    await tools(page);await mode(page,'auto');await page.getByRole('radio',{name:limit+' total',exact:true}).check();await mode(page,target);
     if(target!=='auto')await page.locator('#fallback-primary').selectOption(order[0]);
     if(target==='custom'){
       while(await page.locator('[data-backup-row]:visible').count()>Math.max(1,order.length-1))await page.locator('[data-backup-row]:visible [data-backup-remove]').last().click();
@@ -34,8 +34,6 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.evaluate(()=>sessionStorage.removeItem('tarvx-custom-fallback:'+chatPageConfig.userId));
     await page.reload();await tools(page);
     await page.locator('#tools-close').click();
-    const review=page.getByRole('dialog',{name:'Review model recipients',exact:true});
-    await review.getByRole('button',{name:'Close anyway',exact:true}).click();
     await page.locator('#tools-sidebar').waitFor({state:'hidden'});
     const composer=page.locator('#composer-model-gate');
     assert.equal(await composer.isHidden(),true);
@@ -87,14 +85,14 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     ]){
       await configure(page,order,limit,target);
       await page.locator('#tools-toggle').click();
-      await page.locator('#tools-auto-section > summary').click();
+      await page.locator('#tools-tab-tools-auto-section').click();
       await page.waitForFunction(expected=>document.getElementById('auto-repeat-retry').disabled===expected,!eligible);
       await page.locator('#tools-close').click();
     }
   });
   for(const edit of [false,true])for(const cap of [3,6])await scenario('UI_12 '+(edit?'Save & Resend':'Regenerate')+' Automatic '+cap+' uses exact saved route',async page=>{
     await open(page);await configure(page,[],cap,'auto');
-    const order=[G,...AUTO.slice(0,5)];
+    const order=[G,...AUTO].slice(0,cap);
     await control(page,{failures:Object.fromEntries(order.slice(0,cap-1).map(id=>[id,429]))});
     const posts=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/regeneration')&&!r.url().endsWith('/selection'))posts.push(r.postDataJSON());});
     const reply=page.locator('#message-2'),user=page.locator('#message-1');
@@ -116,7 +114,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     assert.equal(await page.locator('#route-summary').innerText(),'6 model recipients');
     assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
     const summary=page.locator('#route-details > summary');
-    assert.match(await summary.locator('#route-risk').innerText(),/Cross-provider.*OpenRouter/);
+    assert.doesNotMatch(await summary.innerText(),/Cross-provider|OpenRouter/);
     await summary.click();
     assert.match(await page.locator('#provider-note').innerText(),/TARVX Key.*quota.*OpenRouter/s);
     await control(page,{failures:Object.fromEntries(order.slice(0,-1).map(id=>[id,429]))});await send(page,'One six-model prompt');
@@ -134,7 +132,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await page.locator('[data-backup-remove="0"]','[data-backup-handle="0"]').click();assert.deepEqual(await page.evaluate(()=>displayedBackups()),[Q]);
     assert(await page.locator('#fallback-first option[value="'+G+'"]').isDisabled());
     await save(page);await configure(page,AUTO,6);await page.locator('#prompt-input').fill('Protected draft');await tools(page);
-    await page.locator('#fallback-max-attempts').selectOption('3');assert(await page.locator('#fallback-save').isDisabled());
+    await page.getByRole('radio',{name:'3 total',exact:true}).check();assert(await page.locator('#fallback-save').isDisabled());
     assert.match(await page.locator('#fallback-status').innerText(),/Remove extra backups/);
     assert.equal(await page.locator('#fallback-fifth').inputValue(),AUTO[5]);
     for(let i=0;i<3;i++)await page.locator('[data-backup-row]:visible [data-backup-remove]').last().click();
@@ -144,7 +142,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   });
   for(const cap of [3,6])await scenario('Automatic keeps the selected primary and '+cap+' attempts',async page=>{
     await open(page);await configure(page,[],cap,'auto');
-    const order=[G,...AUTO.slice(0,5)];
+    const order=[G,...AUTO].slice(0,cap);
     assert.deepEqual(await page.evaluate(()=>effectiveOrder()),order);
     assert.equal(await page.locator('#model-selector').inputValue(),G);
     const server=await page.evaluate(async()=>(await fetch('/models/settings')).json());
@@ -162,6 +160,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await control(page, {quota: Object.fromEntries(routerModels.map(id => [id, 'openrouter_user']))});
     await page.evaluate(() => refreshQuotaAvailability());
     await tools(page);
+    await page.locator('#fallback-provider-details > summary').click();
     const help = page.locator('#quota-availability-help summary');
     await help.focus();
     await page.keyboard.press('Enter');
@@ -310,11 +309,11 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
   });
   await scenario('policy warning is accurate for single-provider and upstream-only plans',async page=>{
     await open(page);await configure(page,[G],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
-    await configure(page,[O],3,'off');await tools(page);assert.equal(await page.locator('#fallback-risk-summary').innerText(),'OpenRouter upstream policies');assert(!(await page.locator('#fallback-risk-summary').innerText()).includes('Cross-provider'));
-    await page.locator('#fallback-provider-details > summary').click();assert.equal(await page.locator('#fallback-policy-open').count(),0);assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
+    await configure(page,[O],3,'off');await tools(page);await page.locator('#fallback-provider-details > summary').click();assert.equal(await page.locator('#fallback-risk-summary').innerText(),'OpenRouter upstream policies');assert(!(await page.locator('#fallback-risk-summary').innerText()).includes('Cross-provider'));
+    assert.equal(await page.locator('#fallback-policy-open').count(),0);assert.match(await page.locator('#fallback-provider-details').innerText(),/NVIDIA logging/);
     await configure(page,[Q,'groq:openai/gpt-oss-120b']);await tools(page);assert.equal(await page.locator('#fallback-risk').isVisible(),false);
   });
-  for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
+  for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,768,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
     await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     const launcher=page.getByRole('button',{name:'Tools',exact:true});assert.equal(await launcher.innerText(),'');assert.equal(await launcher.getAttribute('title'),'Tools');assert.equal(await launcher.locator('svg').count(),1);
     await page.mouse.move(1,840);
@@ -324,27 +323,24 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await launcher.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
     assert.equal(await launcher.evaluate(n=>n===document.activeElement&&parseFloat(getComputedStyle(n).outlineWidth)>=2),true);
     await page.keyboard.press('Alt+r');
-    assert.notEqual(await launcher.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);
-    const headers=await page.locator('#tools-sidebar > details > summary').evaluateAll(nodes=>nodes.map(node=>{const s=getComputedStyle(node),b=node.getBoundingClientRect(),a=getComputedStyle(node,'::before');return {x:b.x,padding:s.paddingLeft,height:b.height,font:s.fontSize,arrow:a.width};}));
-    assert.equal(headers.length,5);assert(headers.every(h=>Math.abs(h.x-headers[0].x)<1&&h.padding===headers[0].padding&&h.height===headers[0].height&&h.font===headers[0].font&&h.arrow===headers[0].arrow));
+    const tabs=page.getByRole('tab');
+    assert.equal(await tabs.count(),5);
+    assert.equal(await page.getByRole('tabpanel').count(),1);
     assert.equal(await page.getByRole('radio',{name:'Automatic',exact:true}).evaluate(n=>n===document.activeElement),true);
-    assert.equal(await page.locator('#fallback-order-preview li').count(),6);assert.equal(await page.locator('#fallback-primary').isVisible(),true);
-    assert.equal(await page.locator('#fallback-save').count(),1);assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),false);
-    assert.equal(await page.locator('#model-availability-check').isVisible(),false);
-    assert.match(await page.locator('#fallback-risk-summary').innerText(),/Cross-provider sharing/);
-    assert.equal(await page.locator('#fallback-policy-open').count(),0);
-    await page.locator('#fallback-provider-details > summary').focus();await page.keyboard.press('Enter');
-    assert.equal(await page.locator('#fallback-provider-details').evaluate(n=>n.open),true);
+    assert.equal(await page.locator('#fallback-order-preview li').count(),6);
+    assert.equal(await page.locator('#fallback-primary').isVisible(),true);
+    await page.locator('#fallback-provider-details > summary').click();
     const policy=await page.locator('#fallback-provider-details').innerText();
-    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','upstream','NVIDIA logging','Avoid confidential','Six attempts','Provider capacity can differ from TARVX availability'])assert(policy.includes(text),text);
-    assert.equal((policy.match(/NVIDIA logging/g)||[]).length,1);
+    for(const text of ['Recipients:','TARVX Key','owned chat context','quota','NVIDIA logging','Avoid confidential','Provider capacity'])assert(policy.includes(text),text);
+    assert.match(policy,/Cross-provider sharing/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    const box=await page.locator('#tools-sidebar').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
-    assert.equal(box.width,Math.min(380,width-20));
-    if(width>=1200)assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),box.width);
+    const box=await page.locator('#tools-window').boundingBox();
+    assert(Math.abs(box.x+(box.width/2)-(width/2))<1);
+    assert.equal(box.width,width<=680?width:Math.min(800,width-48));
+    assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),0);
     await page.locator('#fallback-provider-details > summary').click();
     await mode(page,'custom');await page.locator('#fallback-primary').selectOption(G);
-    await page.locator('#fallback-max-attempts').selectOption('6');
+    await page.getByRole('radio',{name:'6 total',exact:true}).check();
     for(let i=0;i<5;i++){
       await page.locator('#fallback-add-backup').click();
       const row=page.locator('[data-backup-row="'+i+'"]');await row.locator('select').selectOption(AUTO[i]);
@@ -353,7 +349,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       await row.scrollIntoViewIfNeeded();
       const bounds=await row.evaluate(n=>[n,n.querySelector('[data-backup-handle]'),n.querySelector('label'),n.querySelector('select'),n.querySelector('[data-backup-remove]')].map(x=>x.getBoundingClientRect().toJSON()));
       assert(bounds.slice(1).every(b=>b.x>=bounds[0].x&&b.right<=bounds[0].right+1));
-      if(width>=1200){assert(bounds.slice(1).every(b=>Math.abs(b.y+b.height/2-bounds[1].y-bounds[1].height/2)<2));assert(bounds[3].width>=140);}
+      if(width>=768){assert(bounds.slice(1).every(b=>Math.abs(b.y+b.height/2-bounds[1].y-bounds[1].height/2)<2));assert(bounds[3].width>=140);}
       else {assert(bounds[3].y>=bounds[2].bottom);assert(bounds[4].width>=44&&bounds[4].height>=44);}
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

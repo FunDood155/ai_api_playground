@@ -338,8 +338,9 @@ class MultiProviderRegenerationTests(TestCase):
                 quota = PermissiveUsageDatabase()
                 quota.blocked[order[1]] = 'openrouter_user'
                 self.module.app.extensions['shared_usage'].database = lambda: quota
-                self.failures = {order[0]: self.failure(429), order[2]: self.failure(503)}
-                self.assert_saved(self.post(editing), [order[0], order[2], order[3]], editing)
+                self.assertEqual(len(order), 3)
+                self.failures = {order[0]: self.failure(429)}
+                self.assert_saved(self.post(editing), [order[0], order[2]], editing)
                 self.assertEqual([fields['model'] for name, fields in self.protocol.calls
                                   if name == 'lifetime_step' and fields['phase'] == 'skip'], [order[1]])
 

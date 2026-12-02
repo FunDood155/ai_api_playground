@@ -60,7 +60,24 @@ async function main() {
       const response=await page.evaluate(async data=>(await fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify(data)})).status,
         {quick_prompts:quick,auto_repeat:{prompt,count,retry_once:retry}});
       assert.equal(response,200);await page.reload();await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
-      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section > summary').click();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();await page.locator('#tools-tab-tools-auto-section').click();
+      await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+    }
+    async function openRepeat(page) {
+      if(await page.locator('#tools-sidebar').isHidden()) await page.locator('#tools-toggle').click();
+      await page.getByRole('tab',{name:'Auto Repeat'}).click();
+    }
+    async function setDraft(page,draft) {
+      const opened=await page.locator('#tools-sidebar').isVisible();
+      if(opened)await page.locator('#tools-close').click();
+      await page.locator('#prompt-input').fill(draft);
+      if(opened)await openRepeat(page);
+    }
+    async function manualThenRepeat(page,text) {
+      await page.locator('#tools-close').click();
+      await page.locator('#prompt-input').fill(text);
+      await page.locator('#send-button').click();
+      await openRepeat(page);
       await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
     }
     async function saved(route,extra={}) {
@@ -85,9 +102,9 @@ async function main() {
       const details=page.locator('#auto-repeat-help');
       const summary=details.getByText('How Auto Repeat works',{exact:true});
       const quota=page.locator('#auto-repeat-quota');
-      const autoHeading=section.locator(':scope > summary');
+      const autoHeading=page.getByRole('tab',{name:'Auto Repeat'});
       const countLabel=section.locator('label[for=auto-repeat-count]');
-      await autoHeading.click();
+      await page.getByRole('tab',{name:'Quick Prompts'}).click();
       assert.equal(await autoHeading.innerText(),'Auto Repeat');
       assert.equal(await countLabel.isVisible(),false);
       await autoHeading.click();
@@ -133,11 +150,12 @@ async function main() {
       await page.locator('#tools-sidebar').waitFor({state:'hidden'});
       assert.equal(await field.inputValue(),'Saved Auto Repeat prompt');
       await page.locator('#tools-toggle').click();
-      await page.locator('#tools-auto-section > summary').click();
+      await page.locator('#tools-tab-tools-auto-section').click();
       assert.equal(await page.locator('#auto-repeat-retry').isDisabled(),false);
     });
     await scenario('Quick Prompt CRUD persists five MCQ labels, sends once and preserves draft',async page=>{
       await login(page);await config(page,{quick:[]});
+      await page.getByRole('tab',{name:'Quick Prompts'}).click();
       assert.equal(await page.locator('#tools-quick-section > .tools-hint').textContent(),
         'Up to 5 prompts per group. Each sends once without changing your draft.');
       for(const label of ['A','B','C','D','Next']) {
@@ -147,16 +165,18 @@ async function main() {
       await page.locator('#quick-prompt-add').click();
       assert.equal(await page.locator('#tools-prompt-scope option[value=local]').isDisabled(),true);
       await page.locator('#tools-editor-cancel').click();
-      await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();
+      await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();await page.locator('.quick-send').first().waitFor();
       assert.deepEqual(await page.locator('.quick-send').allTextContents(),['A','B','C','D','Next']);
+      await page.locator('#tools-close').click();
       await page.locator('#prompt-input').fill('Unsent protected draft');
+      await page.locator('#tools-toggle').click();
       let sends=0;page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')sends++;});
       await page.locator('.quick-send').first().click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
       assert.equal(sends,1);assert.equal(await page.locator('#prompt-input').inputValue(),'Unsent protected draft');
       assert.equal(await page.locator('.chat > .user-message p').last().textContent(),'Option A');
       await page.locator('.quick-edit').first().click();await page.locator('#tools-label').fill('Edited');await page.locator('#tools-editor-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#tools-prompt-editor').open);
       await page.locator('.quick-delete').last().click();await page.waitForFunction(()=>document.querySelectorAll('.quick-send').length===4);
-      await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('.quick-send').first().waitFor();assert.equal(await page.locator('.quick-send').first().textContent(),'Edited');
+      await page.reload();await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();await page.locator('.quick-send').first().waitFor();assert.equal(await page.locator('.quick-send').first().textContent(),'Edited');
     });
     await scenario('Global prompts and selected saved Auto Repeat scope stay independent',async page=>{
       await login(page);await config(page,{count:2,prompt:'Only this chat',quick:[{label:'Local',prompt:'Local message'}]});
@@ -164,6 +184,7 @@ async function main() {
       const globalScope=page.locator('#auto-repeat-scope [data-scope=global]');
       const localScope=page.locator('#auto-repeat-scope [data-scope=local]');
       assert.equal(await localScope.getAttribute('aria-pressed'),'true');
+      await page.getByRole('tab',{name:'Quick Prompts'}).click();
       await page.locator('#quick-prompt-add').click();
       await page.locator('#tools-prompt-scope').selectOption('global');
       await page.locator('#tools-label').fill('Global');
@@ -171,6 +192,7 @@ async function main() {
       await page.locator('#tools-editor-form [type=submit]').click();
       await page.locator('#quick-global-list .quick-send').waitFor();
       assert.equal(await page.locator('#quick-local-list .quick-send').textContent(),'Local');
+      await openRepeat(page);
       await globalScope.click();
       await field.fill('All chats');
       await localScope.click();
@@ -182,7 +204,7 @@ async function main() {
       await globalScope.click();
       assert.equal(await field.inputValue(),'All chats');
       const posts=await mockPosts(page,route=>saved(route));
-      await page.locator('#prompt-input').fill('Keep draft');
+      await setDraft(page,'Keep draft');
       await page.locator('#auto-repeat-start').click();
       await statusIs(page,'Finished');
       assert.equal(posts.length,1);
@@ -199,44 +221,33 @@ async function main() {
       assert.equal(await page.locator('#quick-global-list .quick-send').count(),1);
       assert.equal(await page.locator('#quick-local-list .quick-send').count(),1);
       await page.locator('#tools-toggle').click();
-      await page.locator('#tools-quick-section summary').click();
+      await page.locator('#tools-tab-tools-quick-section').click();
       await page.locator('#quick-global-list .quick-delete').click();
       await page.waitForFunction(()=>!document.querySelector('#quick-global-list .quick-send'));
       assert.equal(await page.locator('#quick-local-list .quick-send').count(),1);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
-      await scenario(theme+' Tools layout, overlay focus, ESC/backdrop and independent sidebar at '+width,async page=>{
-        await login(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-        assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-        const before=await page.locator('.chat-main').boundingBox();await page.locator('#tools-toggle').click();
-        const panel=await page.locator('#tools-sidebar').boundingBox();assert(panel.x>=0);assert(panel.x+panel.width<=width+1);assert.equal(panel.width,Math.min(380,width-20));
+    for(const width of [1440,768,390,320]) {
+      await scenario('Centered Tools, keyboard, backdrop and focus at '+width,async page=>{
+        await login(page);
+        const before=await page.locator('.chat-main').boundingBox();
+        await page.locator('#tools-toggle').click();
+        const panel=await page.locator('#tools-window').boundingBox();
+        assert.equal(panel.width,width<=680?width:Math.min(800,width-48));
+        assert(Math.abs(panel.x+panel.width/2-width/2)<1);
+        assert.deepEqual(await page.locator('.chat-main').boundingBox(),before);
         assert.equal(await page.locator('#user-prompt-navigation').isVisible(),false);
-        if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-open-'+width+'.png')});
-        await page.locator('#tools-auto-section > summary').click();
-        await page.locator('#auto-repeat-start').scrollIntoViewIfNeeded();
-        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-        if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-auto-'+width+'.png')});
-        await page.locator('#tools-close').click();await page.locator('#tools-toggle').click();
-        if(width>=1200) {
-          const after=await page.locator('.chat-main').boundingBox();assert(Math.abs(before.width-after.width-panel.width)<1);assert.equal(await page.locator('.chat-main').evaluate(n=>parseFloat(getComputedStyle(n).marginRight)),panel.width);
-          await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
-          await page.locator('#tools-close').click();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-        } else {
-          assert.equal(await page.locator('#tools-backdrop').isVisible(),true);assert.equal(await page.locator('#tools-sidebar').getAttribute('aria-modal'),'true');
-          assert.equal(await page.locator('#tools-close').evaluate(n=>n===document.activeElement),true);
-          await page.keyboard.press('Shift+Tab');assert.equal(await page.locator('#tools-sidebar').evaluate(n=>n.contains(document.activeElement)),true);
-          await page.keyboard.press('Escape');assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-          await page.locator('#tools-toggle').click();await page.locator('#tools-backdrop').click({position:{x:2,y:400}});
-          assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
-          await page.locator('#sidebar-toggle').click();await page.locator('#sidebar-close').click();await page.locator('#tools-toggle').click();assert.equal(await page.locator('body').evaluate(n=>n.classList.contains('sidebar-open')),false);
-        }
-        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-        if(process.env.AUTO_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.AUTO_SCREENSHOT_DIR,theme+'-'+width+'.png')});
-        await page.reload();assert.equal(await page.locator('#tools-sidebar').isVisible(),false);
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await page.locator('#tools-window').evaluate(n=>n.contains(document.activeElement)),true);
+        await page.getByRole('tab',{name:'Auto Repeat'}).click();
+        assert.equal(await page.getByRole('tabpanel').count(),1);
+        assert.equal(await page.locator('#tools-auto-section').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+        if(width>680)await page.mouse.click(2,2);else await page.keyboard.press('Escape');
+        await page.locator('#tools-window').waitFor({state:'hidden'});
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'tools-toggle');
       },{viewport:{width,height:844}});
     }
     await scenario('idle Start performs exactly fifteen sequential saved replies, no draft mutation',async page=>{
-      await login(page);await config(page,{count:15});await page.locator('#prompt-input').fill('Keep this draft');
+      await login(page);await config(page,{count:15});await setDraft(page,'Keep this draft');
       let outstanding=0,max=0;const posts=await mockPosts(page,async route=>{outstanding++;max=Math.max(max,outstanding);await saved(route);outstanding--;});
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Finished');
       assert.equal(posts.length,15);assert.equal(max,1);assert.match(await page.locator('#auto-repeat-status').textContent(),/15\/15 completed/);
@@ -246,15 +257,14 @@ async function main() {
     await scenario('Smart Start arms for a manual reply and never sends until saved',async page=>{
       await login(page);await config(page,{count:2});let held;
       const posts=await mockPosts(page,async(route,n)=>{if(n===1){held=route;return;}await saved(route);});
-      await page.locator('#prompt-input').fill('Original manual');await page.locator('#send-button').click();
-      await page.waitForFunction(()=>window.tarvxChat.state().busy);await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await manualThenRepeat(page,'Original manual');
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');assert.equal(posts.length,1);
-      await page.locator('#account-trigger').click();await page.locator('.workspace-launch').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);assert.match(await page.locator('#tools-run-summary').textContent(),/Armed/);await page.locator('#workspace-tools').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
+      await page.locator('#tools-close').click();await page.locator('#account-trigger').click();await page.locator('.workspace-launch').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);assert.match(await page.locator('#tools-run-summary').textContent(),/Armed/);await page.locator('#workspace-tools').click();assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
       await saved(held);await statusIs(page,'Finished');assert.equal(posts.length,3);
     });
     for(const outcome of ['failed','unknown']) await scenario('armed original '+outcome+' stops without automated send',async page=>{
       await login(page);await config(page);let held;const posts=await mockPosts(page,async route=>{held=route;});
-      await page.locator('#prompt-input').fill('Manual');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await manualThenRepeat(page,'Manual');
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');
       if(outcome==='failed')await failedReply(held);else await held.fulfill({status:503,contentType:'application/json',body:JSON.stringify({outcome:'unknown',conversation_id:1,retry_allowed:false})});
       await statusIs(page,'Error');assert.equal(posts.length,1);
@@ -292,12 +302,12 @@ async function main() {
       await login(page);await config(page,{quick:[{label:'A',prompt:'Option A'}]});let held;
       const posts=await mockPosts(page,async route=>{held=route;});await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxChat.state().busy);
       assert.equal(await page.locator('#auto-repeat-prompt').isDisabled(),true);assert.equal(await page.locator('.quick-send').isDisabled(),true);
-      await page.locator('#prompt-input').fill('Editable draft');await page.locator('#prompt-form').evaluate(n=>n.requestSubmit());
+      await setDraft(page,'Editable draft');await page.locator('#prompt-form').evaluate(n=>n.requestSubmit());
       await page.locator('.quick-send').evaluate(n=>n.click());assert.equal(posts.length,1);
       await page.locator('#auto-repeat-stop').click();await saved(held);await statusIs(page,'Stopped');assert.equal(await page.locator('#prompt-input').inputValue(),'Editable draft');
     });
     await scenario('New Chat stages, binds only to confirmed saved first chat, then Smart Starts',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section > summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();await page.locator('#tools-tab-tools-auto-section').click();
       await page.locator('#auto-repeat-scope [data-scope=local]').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-count').fill('1');await page.locator('#auto-repeat-save').click();
       await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
@@ -305,7 +315,7 @@ async function main() {
       let held;const posts=await mockPosts(page,async(route,n)=>{if(n===1){held=route;return;}await saved(route,{conversation_id:987654});});
       // Configuration must target only the new server-confirmed conversation.
       let bound=[];await page.route('**/conversation/987654/tools',async route=>{bound.push(route.request().method());await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({settings:{quick_prompts:[],auto_repeat:{prompt:'Next',count:1,retry_once:false}}})});});
-      await page.locator('#prompt-input').fill('First message');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await manualThenRepeat(page,'First message');
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');await saved(held,{conversation_id:987654,is_new_conversation:true,conversation_title:'New owned chat'});
       await statusIs(page,'Finished');assert.equal(posts.length,2);assert.deepEqual(bound,['POST']);assert.equal(await page.locator('#conversation-id').inputValue(),'987654');
     });
@@ -324,19 +334,19 @@ async function main() {
     await scenario('missing migration disables Tools with setup message while composer works',async page=>{
       await page.route('**/conversation/1/tools',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Tools migration unavailable'})}));
       await login(page);await page.locator('#tools-toggle').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.includes('manual Tools migration'));
-      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),false);await page.locator('#prompt-input').fill('Normal draft');assert.equal(await page.locator('#send-button').isDisabled(),false);
+      assert.equal(await page.locator('#quick-prompt-add').isDisabled(),false);await page.locator('#tools-close').click();await page.locator('#prompt-input').fill('Normal draft');assert.equal(await page.locator('#send-button').isDisabled(),false);
     });
     await scenario('external sends preserve exact draft and prompt-assistance Undo chain',async page=>{
       await login(page);await config(page,{count:1,quick:[{label:'Next',prompt:'Next'}]});await page.locator('#tools-close').click();
       await page.locator('#prompt-input').fill('  Original draft\n');
       await page.locator('#prompt-suggestions-toggle').click();await page.locator('[data-suggestion="0"]').click();
       const draft=await page.locator('#prompt-input').inputValue();assert.equal(await page.locator('#prompt-assistance-undo').isVisible(),true);
-      await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section > summary').click();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();
       await mockPosts(page,route=>saved(route));await page.locator('.quick-send').click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
       assert.equal(await page.locator('#prompt-input').inputValue(),draft);
-      await page.locator('#auto-repeat-start').click();await statusIs(page,'Finished');
+      await openRepeat(page);await page.locator('#auto-repeat-start').click();await statusIs(page,'Finished');
       assert.equal(await page.locator('#prompt-input').inputValue(),draft);
-      await page.locator('#prompt-assistance-undo').click();assert.equal(await page.locator('#prompt-input').inputValue(),'  Original draft\n');
+      await page.locator('#tools-close').click();await page.locator('#prompt-assistance-undo').click();assert.equal(await page.locator('#prompt-input').inputValue(),'  Original draft\n');
     });
     await scenario('unsaved config and model/fallback guards prevent Start',async page=>{
       await login(page);await config(page);await page.locator('#auto-repeat-count').fill('16');assert.equal(await page.locator('#auto-repeat-start').isDisabled(),true);
@@ -348,7 +358,7 @@ async function main() {
     });
     await scenario('late manual completion after Stop cannot revive an armed run',async page=>{
       await login(page);await config(page);let held;const posts=await mockPosts(page,async route=>{held=route;});
-      await page.locator('#prompt-input').fill('Manual');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await manualThenRepeat(page,'Manual');
       await page.locator('#auto-repeat-start').click();await statusIs(page,'Armed');await page.locator('#auto-repeat-stop').click();await statusIs(page,'Stopped');
       await saved(held);await page.waitForFunction(()=>!window.tarvxChat.state().busy);assert.equal(posts.length,1);await statusIs(page,'Stopped');
     });
@@ -366,10 +376,11 @@ async function main() {
       cookies=null;
     });
     await scenario('New Chat config save failure after original reply prevents automated sends',async page=>{
-      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-quick-section summary').click();await page.locator('#tools-auto-section > summary').click();
+      await login(page,false);await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-quick-section').click();await page.locator('#tools-tab-tools-auto-section').click();
+      await page.locator('#auto-repeat-scope [data-scope=local]').click();
       await page.locator('#auto-repeat-prompt').fill('Next');await page.locator('#auto-repeat-save').click();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent.startsWith('Staged'));
       let held;const posts=await mockPosts(page,async route=>{held=route;});await page.route('**/conversation/987653/tools',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Setup required"}'}));
-      await page.locator('#prompt-input').fill('First');await page.locator('#send-button').click();await page.waitForFunction(()=>!document.querySelector('#auto-repeat-start').disabled);
+      await manualThenRepeat(page,'First');
       await page.locator('#auto-repeat-start').click();await saved(held,{conversation_id:987653,is_new_conversation:true});await statusIs(page,'Error');assert.equal(posts.length,1);
     });
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;

@@ -229,14 +229,29 @@
         hidden
     ></div>
 
-    <div id="tools-backdrop" hidden></div>
-    <aside id="tools-sidebar" aria-labelledby="tools-heading" hidden>
-        <header><h2 id="tools-heading">Tools</h2><button type="button" id="tools-stop-header" hidden>Stop</button><button type="button" id="tools-close" aria-label="Close Tools">×</button></header>
-        <p id="tools-settings-status" role="status">Loading settings…</p>
-        <button type="button" id="tools-reload" hidden>Reload settings</button>
+    <dialog id="tools-window" aria-labelledby="tools-heading">
+    <aside id="tools-sidebar" hidden>
+        <header>
+            <h2 id="tools-heading">Tools</h2>
+            <div class="tools-header-actions">
+                <span id="tools-header-run" role="status" hidden></span>
+                <button type="button" id="tools-stop-header" hidden>Stop</button>
+                <button type="button" id="tools-close" aria-label="Close Tools">×</button>
+            </div>
+        </header>
+        <nav class="tools-nav" role="tablist" aria-label="Tool sections">
+            {% for section, label in [('fallback-settings','Models & Fallback'),('tools-quick-section','Quick Prompts'),('tools-auto-section','Auto Repeat'),('export-menu','Export Conversation'),('keyboard-shortcuts-guide','Keyboard Shortcuts')] %}
+                <button id="tools-tab-{{ section }}" type="button" role="tab" aria-controls="{{ section }}" aria-selected="false" tabindex="-1">{{ label }}</button>
+            {% endfor %}
+        </nav>
+        <div class="tools-notice">
+            <p id="tools-settings-status" role="status">Loading settings…</p>
+            <button type="button" id="tools-reload" hidden>Reload settings</button>
+        </div>
         <details id="fallback-settings" class="fallback-settings">
             <summary>Models &amp; Fallback</summary>
-            <p class="tools-hint">One global plan for future sends in all chats.</p>
+            <h3 class="tools-section-title">Models &amp; Fallback</h3>
+            <div class="tools-routing-options">
             <fieldset class="fallback-mode-segments">
                 <legend>Mode</legend>
                 {% for mode, label in [('auto','Automatic'),('custom','Custom'),('off','Off')] %}
@@ -246,9 +261,13 @@
             <select id="fallback-mode" hidden aria-label="Fallback mode state" tabindex="-1">
                 <option value="auto">Automatic</option><option value="custom">Custom</option><option value="off">Off</option>
             </select>
-            <div id="fallback-limit-control" class="fallback-limit-control">
-                <label for="fallback-max-attempts">Maximum attempts</label>
-                <select id="fallback-max-attempts"><option value="3">3 total</option><option value="6">6 total</option></select>
+            <fieldset id="fallback-limit-control" class="fallback-mode-segments">
+                <legend>Recipient limit</legend>
+                {% for limit in [3, 6] %}
+                <label><input type="radio" name="fallback-limit-choice" value="{{ limit }}"><span>{{ limit }} total</span></label>
+                {% endfor %}
+                <select id="fallback-max-attempts" hidden tabindex="-1" aria-label="Saved recipient limit"><option value="3">3 total</option><option value="6">6 total</option></select>
+            </fieldset>
             </div>
             <p id="fallback-mode-help" class="tools-hint"></p>
             <div class="fallback-sequence">
@@ -286,28 +305,30 @@
                     <p id="fallback-reorder-status" role="status" aria-live="polite" class="tools-hint"></p>
                 </div>
             </div>
-            <p class="fallback-effective-label">Effective primary: <strong id="global-primary-label"></strong></p>
             <p id="fallback-preview-count" class="tools-hint"></p>
             <ol id="fallback-order-preview" class="fallback-order-preview" aria-label="Model attempt order"></ol>
-            <details id="quota-availability-help" hidden>
-                <summary>Why models are unavailable</summary>
-                <ul id="quota-availability-list"></ul>
-            </details>
-            <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
-            <details id="fallback-provider-details">
-                <summary>Provider details &amp; data use</summary>
+            <details id="fallback-provider-details" class="fallback-advanced">
+                <summary>Advanced &amp; provider information</summary>
+                <p id="fallback-risk" class="fallback-risk" hidden><span id="fallback-risk-summary"></span></p>
                 <p id="fallback-provider-summary"></p>
-                <p>Attempts are sequential. Failed attempts may consume quota. Six attempts may take longer. Provider capacity can differ from TARVX availability.</p>
-            </details>
-            <button type="button" id="fallback-save">Save global settings</button>
-            <p id="fallback-status" role="status" aria-live="polite"></p>
-            <details class="fallback-advanced"><summary>Advanced</summary>
-                <button type="button" id="model-availability-check">Check model availability</button>
-                <button type="button" id="global-routing-reload">Reload saved global settings</button>
+                <p>Attempts are sequential. Quota-blocked recipients are skipped within the approved limit. Failed attempts may consume quota. Six attempts may take longer. Provider capacity can differ from TARVX availability.</p>
+                <details id="quota-availability-help" hidden>
+                    <summary>Why models are unavailable</summary>
+                    <ul id="quota-availability-list"></ul>
+                </details>
+                <div class="tools-actions">
+                    <button type="button" id="model-availability-check">Check model availability</button>
+                    <button type="button" id="global-routing-reload">Reload saved settings</button>
+                </div>
                 <div id="model-availability-results" aria-live="polite"></div>
             </details>
+            <div class="tools-footer">
+                <p id="fallback-status" role="status" aria-live="polite"></p>
+                <button type="button" id="fallback-save">Save global settings</button>
+            </div>
         </details>
         <details id="tools-quick-section"><summary>Quick Prompts</summary>
+            <h3 class="tools-section-title">Quick Prompts</h3>
             <p class="tools-hint">Up to 5 prompts per group. Each sends once without changing your draft.</p>
             <div id="quick-prompt-list">
                 <div role="group" aria-labelledby="quick-global-heading">
@@ -319,10 +340,11 @@
                     <div id="quick-local-list"></div>
                 </div>
             </div>
-            <button type="button" id="quick-prompt-add">Add Quick Prompt</button>
+            <div class="tools-footer"><button type="button" id="quick-prompt-add">Add Quick Prompt</button></div>
         </details>
         <details id="tools-auto-section">
             <summary>Auto Repeat</summary>
+            <h3 class="tools-section-title">Auto Repeat</h3>
             <div id="auto-repeat-scope" role="group" aria-label="Auto Repeat settings scope">
                 <button type="button" data-scope="global" aria-pressed="true">Global</button>
                 <button type="button" data-scope="local" aria-pressed="false">This Chat</button>
@@ -334,11 +356,6 @@
             <input id="auto-repeat-count" type="number" min="1" max="15" value="1">
             <label class="tools-check"><input type="checkbox" id="auto-repeat-retry"> Retry once after 30s (safe failures only)</label>
             <p class="tools-hint auto-repeat-quota" id="auto-repeat-quota">Runs in this tab. Each repeat may consume API quota.</p>
-            <div class="auto-repeat-actions">
-                <button type="button" id="auto-repeat-save">Save settings</button>
-                <button type="button" id="auto-repeat-start" aria-describedby="auto-repeat-source auto-repeat-quota" disabled>Start</button>
-                <button type="button" id="auto-repeat-stop" disabled>Stop</button>
-            </div>
             <button type="button" id="auto-repeat-discard" hidden>Discard edits</button>
             <button type="button" id="auto-repeat-remove-override" hidden>Remove override</button>
             <p id="auto-repeat-status" role="status" aria-live="polite" aria-atomic="true">Stopped · 0/1 completed</p>
@@ -352,12 +369,18 @@
                     <li>Stop prevents further repeats. A request already sent to a provider may still finish and be saved.</li>
                 </ul>
             </details>
+            <div class="tools-footer auto-repeat-actions">
+                <button type="button" id="auto-repeat-save">Save settings</button>
+                <button type="button" id="auto-repeat-start" aria-describedby="auto-repeat-source auto-repeat-quota" disabled>Start</button>
+                <button type="button" id="auto-repeat-stop" disabled>Stop</button>
+            </div>
         </details>
             <details
                 class="export-menu"
                 id="export-menu"
             >
                 <summary>Export Conversation</summary>
+                <h3 class="tools-section-title">Export Conversation</h3>
                 <p id="tools-export-empty" class="tools-hint" {% if conversation_id is not none %}hidden{% endif %}>Open or start a saved conversation to export it.</p>
 
                 <div class="export-options" {% if conversation_id is none %}hidden{% endif %}>
@@ -389,21 +412,24 @@
                         hidden>
                     </p>
 
+                    <div class="tools-actions">
                     <button
                         type="button"
                         id="select-messages-button"
                         class="select-messages-button"
                     >
-                        ☑ Select messages...
+                        Select messages…
                     </button>
                     <button
                         type="button"
                         id="preview-full-export"
                         class="select-messages-button"
                     >
-                        ◉ Preview export...
+                        Preview export…
                     </button>
 
+                    </div>
+                    <div class="tools-downloads">
                     <a
                         id="export-txt"
                         href="/export-conversation/{{ conversation_id }}?format=txt"
@@ -430,9 +456,11 @@
                     >
                         JSON data (.json)
                     </a>
+                    </div>
                 </div>
             </details>
 <details id="keyboard-shortcuts-guide"><summary id="keyboard-shortcuts-launcher">Keyboard Shortcuts</summary>
+    <h3 class="tools-section-title">Keyboard Shortcuts</h3>
     <p id="keyboard-shortcuts-description">Hold Alt and press the listed key.</p>
     <h3 class="shortcut-section">Chat &amp; Navigation</h3>
     <dl class="keyboard-shortcuts-list">
@@ -467,6 +495,7 @@
     </dl>
 </details>
     </aside>
+    </dialog>
     <dialog id="tools-close-review" aria-labelledby="tools-close-heading" aria-describedby="tools-close-detail">
         <form method="dialog">
             <h2 id="tools-close-heading"></h2>
@@ -510,7 +539,7 @@
             <h1 class="tarvx-brand"><img class="tarvx-mark" src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="36" height="36"><img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="122" height="26"><span class="tarvx-subtitle">AI API Playground</span></h1>
 
     <div class="tools-launcher">
-        <button type="button" id="tools-toggle" aria-label="Tools" title="Tools" aria-controls="tools-sidebar" aria-expanded="false">
+        <button type="button" id="tools-toggle" aria-label="Tools" title="Tools" aria-controls="tools-window" aria-haspopup="dialog" aria-expanded="false">
             <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h2m4 0h12"/><path d="M8 3v6m6 0v6M5 15v6"/></svg>
         </button>
         <div id="tools-run-indicator" hidden><span id="tools-run-summary"></span>
@@ -831,7 +860,6 @@
                     <summary>
                         <span id="route-summary">Model recipients</span>
                         <span class="route-details-label">Details <span aria-hidden="true">⌄</span></span>
-                        <span id="route-risk" class="route-risk" role="status" hidden></span>
                     </summary>
                     <p id="provider-note" class="model-feedback" role="status" hidden></p>
                 </details>

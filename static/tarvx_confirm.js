@@ -35,7 +35,7 @@
     });
 
     window.tarvxConfirm = ({ title: heading, message: description, confirmLabel, danger = false, invoker = document.activeElement }) => {
-        if (pending || document.querySelector("dialog[open]") || !dialog.showModal) return Promise.resolve(false);
+        if (pending || document.querySelector("dialog[open]:not(#tools-window)") || !dialog.showModal) return Promise.resolve(false);
 
         title.textContent = heading;
         message.textContent = description;

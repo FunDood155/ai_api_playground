@@ -212,7 +212,7 @@ async function main() {
     await scenario('missing schema and failed status writes remain truthful and leave chat usable',async(page,context)=>{
       await trackTourDisplays(context);await login(page);await control(page,{schema:'missing'});await page.goto(base+'/?tour=1');
       await page.locator('#walkthrough-progress').filter({hasText:'Step 1'}).waitFor();
-      assert.ok((await page.locator('#walkthrough-error').textContent()).includes('migration'));
+      await page.locator('#walkthrough-error').filter({hasText:'first_time_walkthrough.sql'}).waitFor();
       assert.deepEqual(await page.evaluate(()=>window.tourDisplays),['showModal']);
       assert.equal(await page.evaluate(()=>window.tourModes.includes('invite')),false);
       await finish(page);assert.equal(await page.locator('#walkthrough-feedback').isVisible(),true);
@@ -344,7 +344,7 @@ async function main() {
       page.on('request',request=>{
         const url=new URL(request.url());
         if(request.method()!=='GET'&&url.pathname!=='/walkthrough') requests.push(url.pathname);
-        if(url.pathname==='/models/availability') requests.push(url.pathname);
+        if(url.pathname==='/models/availability' && url.searchParams.get('quota_only')!=='1') requests.push(url.pathname);
       });
       return requests;
     }
@@ -495,7 +495,7 @@ async function main() {
       await tool('Export Conversation');await select('Sample format','Markdown');await select('Sample content','Selected');await result(/Markdown preview · One selected exchange/);
       await screenshot(page,'tools-export');
       const keyboard=page.locator('#keyboard-shortcuts-guide > summary');
-      await keyboard.focus();await page.keyboard.press('Enter');await page.locator('#walkthrough-tools .keyboard-shortcuts-list').waitFor();await screenshot(page,'tools-shortcuts');
+      await keyboard.focus();await page.keyboard.press('Enter');await page.locator('#walkthrough-tools .keyboard-shortcuts-list').first().waitFor();await screenshot(page,'tools-shortcuts');
       await page.keyboard.press('Alt+n');
       await page.evaluate(()=>{
         const forged=document.createElement('button');
@@ -525,7 +525,7 @@ async function main() {
       await click('Preview deletion');await click('Delete sample exchange');await result(/Sample exchange removed/);
       await click('Next');
       await dialog(page).getByLabel('Search sample conversations').fill('exam');await click('Study plan · exam practice');
-      await dialog(page).locator('mark').waitFor();await page.locator('#walkthrough-tools .keyboard-shortcuts-list').waitFor();
+      await dialog(page).locator('mark').waitFor();await page.locator('#walkthrough-tools .keyboard-shortcuts-list').first().waitFor();
       await click('Next');
       await click('Simulate record');await click('Pause sample recording');await click('Resume sample recording');
       await click('Stop sample recording');await result(/Editable transcript/);
@@ -557,7 +557,7 @@ async function main() {
       await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
       await dialog(page).waitFor({state:'hidden'});
     });
-    await scenario('pre-opened live drawer and focus restore across move, Skip and exit',async(page)=>{
+    await scenario('automatic tour defers to the open Tools modal and leaves the active tab intact',async page=>{
       await login(page);await control(page,{status:'pending'});
       let release;
       const held=new Promise(resolve=>{release=resolve;});
@@ -567,25 +567,17 @@ async function main() {
       });
       await page.reload();
       await page.locator('#tools-toggle').click();
-      const quick=page.locator('#tools-quick-section > summary');
-      if(!await quick.evaluate(node=>node.parentElement.open))await quick.click();
-      await quick.focus();
-      const snapshot=()=>page.locator('#tools-sidebar').evaluate(node=>({
-        hidden:node.hidden,scroll:node.scrollTop,sections:[...node.querySelectorAll(':scope > details')].map(d=>[d.id,d.open,d.hidden]),
-        parent:node.parentElement.id,focus:document.activeElement.textContent
-      }));
-      const before=await snapshot();
-      release();await dialog(page).waitFor();
-      await action(page,'Explore TARVX').click();await action(page,'Next').click();await action(page,'Next').click();
-      await page.locator('#tools-auto-section > summary').click();
-      await action(page,'Skip tour').click();await action(page,'Cancel').click();
-      assert(await page.locator('#walkthrough-tools #tools-sidebar').isVisible());
-      await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
-      await dialog(page).waitFor({state:'hidden'});
-      await quick.evaluate(node=>{if(node!==document.activeElement)throw Error('Drawer heading did not regain focus');});
-      assert.deepEqual(await snapshot(),before);
-      await page.locator('#tools-close').click();
-      assert(await page.locator('#tools-sidebar').isHidden());
+      const quick=page.getByRole('tab',{name:'Quick Prompts'});
+      await quick.click();
+      const response=page.waitForResponse(r=>r.url()===base+'/walkthrough'&&r.request().method()==='GET');
+      release();await response;
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.equal(await dialog(page).isHidden(),true);
+      assert.equal(await quick.getAttribute('aria-selected'),'true');
+      assert.equal((await state(page)).status,'pending');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#tools-window').isHidden(),true);
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'tools-toggle');
     });
     await scenario('a hidden tab exits the preview and keeps a typed draft intact',async(page)=>{
       await login(page);await control(page);await page.reload();

@@ -31,8 +31,7 @@ class GlobalRouting:
         # Saved backup preferences can include a model temporarily promoted to primary.
         normalize_backup_models(None,c.get('backups'),c['max_attempts'])
     def order(self, c, keys):
-        args = c['primary'], c['mode'], c['backups'], c['max_attempts']
-        return keys.order(*args, full_automatic=True) if self.quota_aware else keys.order(*args)
+        return keys.order(c['primary'], c['mode'], c['backups'], c['max_attempts'])
     def current(self, uid):
         c=self.read(uid); keys=self.keys.read(uid)
         try: order=self.order(c,keys)

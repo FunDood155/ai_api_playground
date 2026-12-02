@@ -80,15 +80,18 @@
 .help-about-dialog #guided-tour-launcher:hover { border-color: var(--border); background: var(--panel-raised); }
 #guided-tour-launch-feedback:empty { display: none; }
 
-/* A real drawer is temporarily hosted inside the native modal. Its only
+/* The Tools preview is temporarily hosted inside the guided tour. Its only
    enabled app controls are the section headings handled by the tour. */
 #walkthrough-tools #tools-sidebar {
-    width:min(380px, 45vw); max-width:none; z-index:2;
-    border-color:var(--accent); box-shadow:-8px 0 28px var(--shadow);
+    position:fixed; inset:0 0 0 auto; box-sizing:border-box; width:min(380px,45vw);
+    height:100dvh; padding:16px; overflow:auto; overscroll-behavior:contain; z-index:2;
+    border-inline-start:1px solid var(--accent); background:var(--panel); color:var(--text);
+    box-shadow:-8px 0 28px var(--shadow);
 }
 #walkthrough-tools #tools-sidebar > :not(header, details),
 #walkthrough-tools #tools-sidebar > header > :not(h2),
 #walkthrough-tools #tools-sidebar > details:not(#keyboard-shortcuts-guide, .walkthrough-show-models) > :not(summary, .walkthrough-tool-demo) { display:none; }
+#walkthrough-tools .tools-section-title { display:none; }
 #walkthrough-tools #tools-sidebar > details[open] { border-inline-start:2px solid var(--accent); padding-inline:8px; }
 #walkthrough-tools #tools-sidebar > details[hidden] { display:none; }
 #walkthrough-tools #tools-sidebar .walkthrough-tool-demo { margin-top:10px; }

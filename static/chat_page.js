@@ -427,8 +427,6 @@ if (
     document.getElementById(
         "select-messages-button"
     ).addEventListener("click", function () {
-        exportMenu.open = false;
-
         selectedExportMode.value = exportModeSelect.value;
 
         selectedExportDateFrom.value = exportDateFrom.value;
@@ -817,8 +815,6 @@ if (
         previewReturnToSelection = false;
 
         previewFormat.value = "pdf";
-        exportMenu.open = false;
-
         previewDialog.showModal();
         loadExportPreview();
     });
@@ -893,24 +889,6 @@ if (
         }
     });
 
-
-    // Close when clicking outside
-    document.addEventListener("click", function (event) {
-        if (!exportMenu.closest("#tools-sidebar") && !exportMenu.contains(event.target)) {
-            exportMenu.open = false;
-        }
-    });
-
-    // Close with Escape
-    document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape" && exportMenu.open) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-
-            exportMenu.open = false;
-            exportMenu.querySelector("summary").focus();
-        }
-    }, true);
 
     // -------------------------
     // Title + message search
@@ -1937,7 +1915,6 @@ if (
     const modelDescription = document.getElementById("model-description");
     const routeDetails = document.getElementById("route-details");
     const routeSummary = document.getElementById("route-summary");
-    const routeRisk = document.getElementById("route-risk");
     routeDetails.addEventListener("toggle", () => scheduleComposerAlignment());
     const modelInfoToggle = document.getElementById("model-info-toggle");
     modelInfoToggle.addEventListener("click", () => {
@@ -1949,6 +1926,7 @@ if (
     const fallbackSelectors = [...document.querySelectorAll("[data-fallback-slot]")];
     const fallbackPrimary = document.getElementById("fallback-primary");
     const fallbackModes = [...document.querySelectorAll('[name="fallback-mode-choice"]')];
+    const fallbackLimits = [...document.querySelectorAll('[name="fallback-limit-choice"]')];
     const fallbackAdd = document.getElementById("fallback-add-backup");
     let backupCount = 0;
     let routingState = chatPageConfig.globalRouting;
@@ -2042,7 +2020,7 @@ if (
         if (mode === "off") return [primary];
         const backups = mode === "auto" ? (routingState?.automatic_backups || []) : displayedBackups();
         return [primary, ...backups.filter(id => id !== primary && automaticBackupOrder.includes(id))]
-            .slice(0, mode === "auto" ? 6 : Number(fallbackLimit.value));
+            .slice(0, Number(fallbackLimit.value));
     }
     function providerUnavailable() {
         const order = effectiveOrder();
@@ -2105,9 +2083,6 @@ if (
         const crossProvider = new Set(order.filter(Boolean).map(id => modelCatalog[id]?.provider || "gemini")).size > 1;
         const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
         routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" : invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
-        const warning = [invalid ? "Review route" : "", crossProvider ? "Cross-provider" : "", upstream ? "OpenRouter policies" : ""].filter(Boolean).join(" / ");
-        if (routeRisk.textContent !== warning) routeRisk.textContent = warning;
-        routeRisk.hidden = !warning;
         const risk = document.getElementById("fallback-risk");
         document.getElementById("fallback-risk-summary").textContent = crossProvider
             ? "Cross-provider sharing" + (upstream ? " · OpenRouter" : "")
@@ -2121,7 +2096,7 @@ if (
         if (note) { note.hidden = false; note.textContent = details; }
         document.getElementById("fallback-provider-summary").textContent = details;
         const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
-        [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
+        [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackLimits, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
         fallbackPanel.querySelectorAll("[data-backup-handle], [data-backup-remove]").forEach(button => {
             button.disabled = busy || routingStale || (button.hasAttribute("data-backup-handle") && backupCount < 2);
         });
@@ -2152,6 +2127,7 @@ if (
     function setFallbackControls() {
         const mode = fallbackModeSelect.value;
         fallbackModes.forEach(input => { input.checked = input.value === mode; });
+        fallbackLimits.forEach(input => { input.checked = input.value === fallbackLimit.value; });
         fallbackCustomList.hidden = mode !== "custom";
         document.getElementById("fallback-limit-control").hidden = mode === "off";
         document.getElementById("fallback-mode-help").textContent = mode === "auto"
@@ -2174,9 +2150,9 @@ if (
         }));
         document.getElementById("quota-availability-help").hidden = !unavailableList.children.length;
         const order = effectiveOrder();
-        document.getElementById("global-primary-label").textContent = order[0] ? modelName(order[0]) : "None available";
-        document.getElementById("fallback-preview-count").textContent = mode === "auto"
-            ? order.filter(id => !quotaAvailability[id]).length + " available candidates · up to " + fallbackLimit.value + " attempts" : mode === "off" ? "At most one attempt" : order.length + " candidates · up to " + fallbackLimit.value + " attempts";
+        const quotaBlocked = order.filter(id => quotaAvailability[id]).length;
+        document.getElementById("fallback-preview-count").textContent = order.length + " model recipient" +
+            (order.length === 1 ? "" : "s") + (quotaBlocked ? " · " + quotaBlocked + " quota-blocked" : "");
         fallbackOrderPreview.replaceChildren(...order.map((id, index) => {
             const row = document.createElement("li");
             const position = document.createElement("span"); position.className = "fallback-position"; position.textContent = index ? "Backup " + index : "Primary";
@@ -2220,7 +2196,7 @@ if (
         if (editorHasChanges()) window.addEventListener("beforeunload", warnBeforeLosingModelEdits);
         setFallbackControls();
         fallbackStatus.textContent = routingStale ? "Global or key settings changed/unavailable. Reload and review; your draft is kept."
-            : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "Saved globally.");
+            : error || (fallbackDirty ? "Unsaved global changes — save before sending." : "");
         if (!fallbackDirty && fallbackReviewOutstanding()) fallbackStatus.textContent = "Review fallback recipients from Tools or when sending.";
         if (fallbackSaveError) fallbackStatus.textContent = fallbackSaveError + " Reload saved settings if the save was not confirmed.";
         providerControls();
@@ -2437,6 +2413,11 @@ if (
         if (!input.checked) return;
         fallbackModeSelect.value = input.value; editorChanged();
     }));
+    fallbackLimits.forEach(input => input.addEventListener("change", () => {
+        if (!input.checked) return;
+        fallbackLimit.value = input.value;
+        editorChanged();
+    }));
     [fallbackModeSelect, fallbackPrimary, ...fallbackSelectors, fallbackLimit].forEach(control => control.addEventListener("change", editorChanged));
     fallbackAdd.addEventListener("click", () => {
         if (fallbackAdd.disabled || backupCount >= 5) return;
@@ -2457,7 +2438,7 @@ if (
     function backupMutationLocked() {
         return document.hidden || !fallbackPanel.open || isRequestInProgress || modelSaving || fallbackSaving || routingStale ||
             Boolean(window.tarvxAutomationActive) || fallbackModeSelect.value !== "custom" ||
-            Boolean(document.querySelector("dialog[open]")) || Boolean(fallbackPanel.closest("[hidden]"));
+            Boolean(document.querySelector("dialog[open]:not(#tools-window)")) || Boolean(fallbackPanel.closest("[hidden]"));
     }
     function backupSnapshot() {
         return JSON.stringify([displayedBackups(), fallbackPrimary.value, fallbackLimit.value, fallbackModeSelect.value, routingState?.revision, keySettingsRevision]);
@@ -2508,7 +2489,7 @@ if (
     function dragScroll(drag) {
         if (backupDrag !== drag || !drag.active) return;
         if (document.hidden || backupMutationLocked() || backupSnapshot() !== drag.snapshot) { cancelBackupDrag(); return; }
-        const panel = document.getElementById("tools-sidebar"), bounds = panel.getBoundingClientRect();
+        const panel = fallbackPanel, bounds = panel.getBoundingClientRect();
         const amount = drag.y < bounds.top + 28 ? -8 : drag.y > bounds.bottom - 28 ? 8 : 0;
         if (amount) { panel.scrollTop += amount; dragTarget(drag); }
         drag.frame = requestAnimationFrame(() => dragScroll(drag));
@@ -2547,7 +2528,7 @@ if (
             drag.x = event.clientX; drag.y = event.clientY; drag.lastY = event.clientY;
             const moved = Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 8;
             if (drag.touch && moved && !drag.armed) { drag.scrolling = true; clearTimeout(drag.armTimer); }
-            if (drag.scrolling) { document.getElementById("tools-sidebar").scrollTop -= delta; event.preventDefault(); return; }
+            if (drag.scrolling) { fallbackPanel.scrollTop -= delta; event.preventDefault(); return; }
             if (!drag.armed || !moved) return;
             event.preventDefault();
             if (!drag.active) { drag.active = true; handle.closest("[data-backup-row]").classList.add("is-dragging"); dragScroll(drag); }
@@ -2556,7 +2537,7 @@ if (
         handle.addEventListener("pointerup", event => {
             const drag = backupDrag;
             if (!drag || drag.id !== event.pointerId) return;
-            const bounds = document.getElementById("tools-sidebar").getBoundingClientRect();
+            const bounds = fallbackPanel.getBoundingClientRect();
             const commit = drag.active && !document.hidden && !backupMutationLocked() && drag.snapshot === backupSnapshot() &&
                 event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
             if (commit) { drag.y = event.clientY; dragTarget(drag); }
@@ -2629,7 +2610,6 @@ if (
     applySavedFallback(savedFallbackMode, savedBackups);
     refreshQuotaAvailability();
     if(chatPageConfig.globalRoutingError)modelStatus.textContent=chatPageConfig.globalRoutingError;
-    window.addEventListener("load",()=>{if(new URLSearchParams(location.search).get("tools")==="models")revealOpenFallbackPanel();});
     showModelDescription();
 
     modelSelector.addEventListener("change", async () => {

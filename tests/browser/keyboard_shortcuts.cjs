@@ -60,7 +60,7 @@ async function main() {
     const blur=page=>page.evaluate(()=>document.activeElement.blur());
     const focusId=page=>page.evaluate(()=>document.activeElement.id);
     const guide=page=>page.locator('#keyboard-shortcuts-guide');
-    const launcher=page=>page.locator('#keyboard-shortcuts-launcher');
+    const launcher=page=>page.getByRole('tab',{name:'Keyboard Shortcuts',exact:true});
     const themes=['tarvx','dark','light','espresso','aqua','forest','plum'];
 
     await scenario('new chat, dashboard, composer, model, fallback and export shortcuts',async(page,context)=>{
@@ -80,7 +80,7 @@ async function main() {
       await page.getByRole('radio',{name:'Off',exact:true}).check(); // Retire the deliberately unsaved mode edit before navigation.
       await blur(page);await chord(page,'x');
       assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),true);
-      assert.equal(await page.evaluate(()=>document.activeElement.tagName),'SUMMARY');
+      assert.equal(await focusId(page),'tools-tab-export-menu');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);
       await chord(page,'m');assert.equal(await focusId(page),'prompt-input');
@@ -159,7 +159,8 @@ async function main() {
       await open(page,context);
       await page.goto(base+'/?conversation_id=1');
       await chord(page,'t');await page.locator('#tools-sidebar').waitFor();
-      await chord(page,'t');await page.locator('#tools-sidebar').waitFor({state:'hidden'});
+      await chord(page,'t');await page.locator('#tools-window').waitFor({state:'hidden'});
+      await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
       for(const [key,id] of [['s','settings-dialog'],['h','help-about-dialog']]){
         await chord(page,key);await page.locator('#'+id+'[open]').waitFor();await page.keyboard.press('Escape');
       }
@@ -180,7 +181,7 @@ async function main() {
           assert.deepEqual(await guide(page).locator('dd').allTextContents(),[
             ...'NAMQLJKTGSH/XPRU'.split('').map(key=>'Alt + '+key),'Esc','Enter','Shift + Enter',
           ]);
-          assert.equal(await guide(page).evaluate(e=>e.open&&e.contains(document.activeElement)),true);
+          assert.equal(await guide(page).evaluate(e=>e.open&&document.activeElement.getAttribute('aria-controls')===e.id),true);
           if(process.env.SHORTCUT_SCREENSHOT_DIR && theme==='tarvx')await page.screenshot({path:path.join(process.env.SHORTCUT_SCREENSHOT_DIR,'guide-'+width+'.png')});
           const box=await guide(page).boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=width);assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
@@ -196,7 +197,7 @@ async function main() {
         await page.locator('#tools-close').click();
         await guide(page).waitFor({state:'hidden'});
         await page.locator('#tools-toggle').click();await launcher(page).click();await guide(page).waitFor();
-        if(width<1200)await page.locator('#tools-backdrop').click({position:{x:2,y:2}});else await page.locator('#tools-close').click();await guide(page).waitFor({state:'hidden'});
+        if(width>680)await page.mouse.click(2,2);else await page.locator('#tools-close').click();await guide(page).waitFor({state:'hidden'});
         await page.waitForFunction(()=>document.activeElement.id==='tools-toggle');
       },{viewport:{width,height:740},isMobile:width<700,hasTouch:width<700});
     }
@@ -256,7 +257,7 @@ async function main() {
       await page.locator('#shortcut-test-editor').evaluate(e=>e.remove());
       await page.locator('#model-selector').evaluate(e=>e.disabled=true);
       await chord(page,'p');assert.notEqual(await focusId(page),'model-selector');
-      await page.locator('#tools-toggle').click();await page.locator('#export-menu summary').click();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-tab-export-menu').click();
       await chord(page,'/');assert.equal(await guide(page).evaluate(e=>e.open),true);
       await page.keyboard.press('Escape');await page.keyboard.press('Escape');
       await page.locator('#selected-export-dialog').evaluate(e=>e.showModal());

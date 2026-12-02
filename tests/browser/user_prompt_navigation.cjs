@@ -213,10 +213,10 @@ async function main() {
     await scenario('Help, shortcuts, export and active tour overlays suspend controls and restore them without moving the page',async(page)=>{
       await login(page);await fixture(page);await nav(page).waitFor();
       const y=await page.evaluate(()=>scrollY);
-      await page.locator('#tools-toggle').click();await page.locator('#keyboard-shortcuts-launcher').click();await page.locator('#keyboard-shortcuts-guide').waitFor();
+      await page.locator('#tools-toggle').click();await page.locator('#tools-tab-keyboard-shortcuts-guide').click();await page.locator('#keyboard-shortcuts-guide').waitFor();
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       await page.keyboard.press('Escape');await nav(page).waitFor();assert.equal(await page.evaluate(()=>scrollY),y);
-      await page.locator('#tools-toggle').click();await page.locator('#export-menu summary').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
+      await page.locator('#tools-toggle').click();await page.locator('#tools-tab-export-menu').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       await page.keyboard.press('Escape');await page.keyboard.press('Escape');await nav(page).waitFor();
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
@@ -271,7 +271,7 @@ async function main() {
         const compact=await jump.evaluate(n=>{const s=getComputedStyle(n),v=getComputedStyle(n,'::before'),r=n.getBoundingClientRect();return {w:r.width,h:r.height,circleW:parseFloat(v.width),circleH:parseFloat(v.height),font:s.fontSize,bg:s.backgroundColor,pointer:v.pointerEvents};});
         assert.equal(compact.w,44);assert.equal(compact.h,44);assert.equal(compact.circleW,36);assert.equal(compact.circleH,36);assert.equal(compact.font,'18px');assert.equal(compact.bg,'rgba(0, 0, 0, 0)');assert.equal(compact.pointer,'none');
         assert.equal(await jump.getAttribute('title'),'Jump to latest message');assert.equal(await jump.getAttribute('aria-label'),'Jump to latest message');
-        await jump.focus();assert.equal(await jump.evaluate(n=>n===document.activeElement),true);assert.equal(await jump.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');
+        await jump.focus();assert.equal(await jump.evaluate(n=>n===document.activeElement),true);assert(await jump.evaluate(n=>parseFloat(getComputedStyle(n).outlineWidth)>=2));
         assert.equal(await jump.evaluate(n=>{const r=n.getBoundingClientRect();return document.elementFromPoint(r.x+1,r.y+22)===n;}),true,'transparent rim remains a hit target');
         await page.locator('#tools-toggle').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

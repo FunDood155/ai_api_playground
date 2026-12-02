@@ -129,7 +129,7 @@
         });
         if (!drawer || sections.some(({node,summary}) => node?.parentElement !== drawer || !summary)) return false;
 
-        const position = document.createComment("Tools drawer position");
+        const position = document.createComment("Tools preview position");
         drawer.before(position);
         const saved = {hidden:drawer.hidden, scroll:drawer.scrollTop, tabindex:drawer.getAttribute("tabindex")};
         const sectionState = sections.map(({node}) => [node, node.open, node.hidden]);

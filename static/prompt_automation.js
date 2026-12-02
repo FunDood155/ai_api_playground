@@ -3,7 +3,11 @@
     'use strict';
     const $ = id => document.getElementById(id);
     const panel = $('tools-sidebar'), toggle = $('tools-toggle'), close = $('tools-close');
-    const backdrop = $('tools-backdrop'), editor = $('tools-prompt-editor');
+    const toolsWindow = $('tools-window'), editor = $('tools-prompt-editor');
+    const tabs = [...panel.querySelectorAll('[role=tab]')];
+    const otherDialog = () => document.querySelector('dialog[open]:not(#tools-window)');
+    const mobileTools = matchMedia('(max-width:680px)');
+    const tabList = panel.querySelector('.tools-nav');
     const quickLists = {global:$('quick-global-list'), local:$('quick-local-list')};
     const add = $('quick-prompt-add'), status = $('tools-settings-status');
     const scopeSelect = $('tools-prompt-scope'), autoScopes = $('auto-repeat-scope');
@@ -11,9 +15,8 @@
     const prompt = $('auto-repeat-prompt'), count = $('auto-repeat-count'), retry = $('auto-repeat-retry');
     const start = $('auto-repeat-start'), stop = $('auto-repeat-stop'), outsideStop = $('tools-stop-outside'), headerStop = $('tools-stop-header');
     const saveAuto = $('auto-repeat-save'), reload = $('tools-reload');
-    const narrow = matchMedia('(max-width:1199px)');
     const closeReview = $('tools-close-review'), models = window.tarvxToolsModels;
-    let closing = false, drawerLayoutDeferred = false;
+    let closing = false, pressedBackdrop = false, activeSection = 'fallback-settings', toolsInvoker;
     const emptyAuto = () => ({prompt:'', count:1, retry_once:false});
     const emptySettings = () => ({quick_prompts:[], auto_repeat:emptyAuto()});
     let boundId = window.tarvxChat.state().conversationId;
@@ -35,47 +38,63 @@
     function setStatus(label, job = run) {
         if (job) hasRunStatus = true;
         const text = label + ' · ' + (job?.completed ?? 0) + '/' + (job?.config.count ?? (config()?.count ?? 1)) + ' completed';
-        for (const id of ['auto-repeat-status', 'tools-run-summary']) {
+        for (const id of ['auto-repeat-status', 'tools-run-summary', 'tools-header-run']) {
             if ($(id).textContent !== text) $(id).textContent = text;
         }
     }
-    function chatInert(value) {
-        [...document.querySelector('.chat-main').children].filter(n => !n.matches('.chat-toolbar, dialog')).forEach(n => { n.inert=value; });
-    }
-    function showTools(open, focus = true) {
-        const fresh=panel.hidden && open;
-        if (open && (window.tarvxTourActive || document.querySelector('dialog[open]'))) return;
-        if (open) {
-            window.tarvxWorkspace?.close(false);
-            if (fresh) panel.querySelectorAll(':scope > details').forEach(d => {
-                d.open = d.id === 'fallback-settings' && models.state().dirty ||
-                    dirty && d.contains(prompt);
-            });
-            if (!$('prompt-suggestions-menu').hidden) $('prompt-suggestions-toggle').click();
+    function selectSection(id, focus = false) {
+        const chosen = tabs.find(tab => tab.getAttribute('aria-controls') === id);
+        if (!chosen) return;
+        activeSection = id;
+        for (const tab of tabs) {
+            const section = $(tab.getAttribute('aria-controls'));
+            const selected = tab === chosen;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+            section.hidden = !selected;
+            section.open = selected;
+            section.setAttribute('role', 'tabpanel');
+            section.setAttribute('aria-labelledby', tab.id);
         }
-        if (open && narrow.matches && document.body.classList.contains('sidebar-open')) $('sidebar-toggle').click();
-        panel.hidden = !open;document.body.classList.toggle('tools-open', open);
-        if (open) $('user-prompt-navigation').hidden = true;
-        syncDrawerLayout();
-        window.dispatchEvent(new Event('resize'));
-        if (focus) (open ? close : toggle).focus({preventScroll:true});
+        if (focus) chosen.focus({preventScroll:true});
     }
-    function syncDrawerLayout() {
-        const open = !panel.hidden;
-        document.body.style.overflow = (open && narrow.matches) || document.body.classList.contains('sidebar-open') ? 'hidden' : '';
-        toggle.setAttribute('aria-expanded', String(open));
-        backdrop.hidden = !open || !narrow.matches;
-        panel.setAttribute('role', narrow.matches ? 'dialog' : 'complementary');
-        if (open && narrow.matches) panel.setAttribute('aria-modal', 'true');else panel.removeAttribute('aria-modal');
-        // Modal-like inertness without moving or rebuilding existing content.
-        chatInert(open && narrow.matches);
-        $('conversation-sidebar').inert = open && narrow.matches ? true :
-            (matchMedia('(max-width:700px)').matches ? !document.body.classList.contains('sidebar-open') : document.body.classList.contains('sidebar-collapsed'));
+    function showTools(section) {
+        if (window.tarvxTourActive || otherDialog()) return false;
+        if (!toolsWindow.open) {
+            toolsInvoker = document.activeElement;
+            window.tarvxWorkspace?.close(false);
+            if (!$('prompt-suggestions-menu').hidden) $('prompt-suggestions-toggle').click();
+            if (matchMedia('(max-width:700px)').matches && document.body.classList.contains('sidebar-open')) $('sidebar-toggle').click();
+            panel.hidden = false;
+            toolsWindow.showModal();
+            toggle.setAttribute('aria-expanded', 'true');
+            document.body.classList.add('tools-open');
+            $('user-prompt-navigation').hidden = true;
+        }
+        selectSection(section || activeSection, Boolean(section));
+        if (!section) close.focus({preventScroll:true});
+        schedule();
+        return true;
     }
-    function transferTools(focus) {
-        if (panel.hidden) return;
-        if (dirty) say('Auto Repeat changes are still in Tools. Reopen Tools to save or discard them.');
-        showTools(false,focus);
+    function transferTools(focus = true) {
+        if (!toolsWindow.open) return;
+        toolsWindow.close();
+        panel.hidden = true;
+        for (const tab of tabs) {
+            const section = $(tab.getAttribute('aria-controls'));
+            section.open = false;
+            section.removeAttribute('role');
+            section.removeAttribute('aria-labelledby');
+        }
+        toggle.setAttribute('aria-expanded', 'false');
+        document.body.classList.remove('tools-open');
+        if (focus) {
+            const target = toolsInvoker?.isConnected && toolsInvoker.tabIndex >= 0 && toolsInvoker.getClientRects().length && !toolsInvoker.disabled
+                ? toolsInvoker : toggle;
+            target.focus({preventScroll:true});
+        }
+        document.dispatchEvent(new Event('tarvx-chat-updated'));
+        schedule();
     }
 
     function chooseClose(title, detail, saveLabel, discardLabel) {
@@ -91,7 +110,7 @@
     }
 
     async function requestToolsClose() {
-        if (panel.hidden || closing || document.querySelector('dialog[open]')) return;
+        if (!toolsWindow.open || closing || otherDialog()) return;
         if (saving || models.state().saving) {
             say('Wait for settings to finish saving before closing Tools.');
             return;
@@ -100,11 +119,9 @@
         closing = true;
         try {
             const model = models.state();
-            if (model.dirty || model.review) {
-                $('fallback-settings').open = true;
-                const choice = model.dirty
-                    ? await chooseClose('Unsaved model settings', 'Save or discard your staged model changes before closing Tools.', 'Save changes', 'Discard changes')
-                    : await chooseClose('Review model recipients', 'Your saved Custom route still needs recipient review before you can send.', 'Review & save', 'Close anyway');
+            if (model.dirty) {
+                selectSection('fallback-settings');
+                const choice = await chooseClose('Unsaved model settings', 'Save or discard your staged model changes before closing Tools.', 'Save changes', 'Discard changes');
                 if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
                 const current = models.state();
                 if (current.saving || current.dirty !== model.dirty || current.review !== model.review) return;
@@ -112,7 +129,7 @@
                 if (choice === 'discard' && model.dirty && !await models.discard()) return;
             }
             if (dirty && !departed && !panel.hidden) {
-                prompt.closest('details').open = true;
+                selectSection('tools-auto-section');
                 const choice = await chooseClose('Unsaved Auto Repeat settings', 'Save or discard your staged Auto Repeat changes before closing Tools.', 'Save changes', 'Discard changes');
                 if (departed || panel.hidden || !['save','discard'].includes(choice)) return;
                 if (choice === 'save' && !await saveAutoSettings()) return;
@@ -127,54 +144,71 @@
                     }
                 }
             }
-            if (!departed && !panel.hidden) showTools(false);
+            if (!departed) transferTools();
         } finally {
             closing = false;
-            if (!panel.hidden && !document.querySelector('dialog[open]')) {
+            if (toolsWindow.open && !otherDialog()) {
                 const focus = invoker?.isConnected && invoker.getClientRects().length && !invoker.disabled ? invoker : close;
                 focus.focus({preventScroll:true});
             }
             schedule();
         }
     }
-    window.tarvxTools={close:transferTools,canPreview:()=>!pendingWrite && !binding && !closing && !run,open(section){
-        showTools(true,false);if(panel.hidden)return false;
-        const target=$(section==='export'?'export-menu':section==='shortcuts'?'keyboard-shortcuts-guide':section);
-        if(target){target.open=true;target.querySelector('summary').focus({preventScroll:true});}else close.focus({preventScroll:true});
-        return true;
-    }};
-    toggle.addEventListener('click', () => panel.hidden ? showTools(true) : void requestToolsClose());
-    ['selected-export-dialog','export-preview-dialog'].forEach(id=>$(id).addEventListener('close',()=>setTimeout(()=>{
-        if(!document.querySelector('dialog[open]')&&!window.tarvxTourActive)window.tarvxTools.open('export');
-    },0)));
+    window.tarvxTools = {
+        close:transferTools,
+        canPreview:() => !toolsWindow.open && !pendingWrite && !binding && !closing && !run,
+        open(section) {
+            return showTools(section === 'export' ? 'export-menu' : section === 'shortcuts' ? 'keyboard-shortcuts-guide' : section);
+        }
+    };
+    toggle.addEventListener('click', () => toolsWindow.open ? void requestToolsClose() : showTools());
     close.addEventListener('click', requestToolsClose);
-    backdrop.addEventListener('click', requestToolsClose);
-    narrow.addEventListener('change', () => {
-        if (window.tarvxTourActive) drawerLayoutDeferred = true;
-        else if (!panel.hidden) syncDrawerLayout();
+    toolsWindow.addEventListener('cancel', event => {
+        event.preventDefault();
+        void requestToolsClose();
     });
-    document.addEventListener('keydown', event => {
-        if (panel.hidden || editor.open || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-        if (event.key === 'Escape') { event.preventDefault();void requestToolsClose(); }
-        if (event.key === 'Tab' && narrow.matches) {
-            const nodes = [...panel.querySelectorAll('button, textarea, input, select, summary, a[href]')].filter(n => !n.disabled && n.getClientRects().length);
-            const first = nodes[0], last = nodes[nodes.length-1];
-            if (event.shiftKey && document.activeElement === first) { event.preventDefault();last.focus(); }
-            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault();first.focus(); }
+    toolsWindow.addEventListener('pointerdown', event => { pressedBackdrop = event.target === toolsWindow; });
+    toolsWindow.addEventListener('click', event => {
+        if (pressedBackdrop && event.target === toolsWindow) void requestToolsClose();
+        pressedBackdrop = false;
+    });
+    toolsWindow.addEventListener('keydown', event => {
+        if (event.key !== 'Tab' || event.defaultPrevented) return;
+        const controls = [...panel.querySelectorAll('button, input, select, textarea, summary, a[href]')]
+            .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
+        const first = controls[0], last = controls.at(-1);
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
         }
     });
-    // Opening a different modal/sidebar wins; no simultaneous narrow overlays.
-    document.addEventListener('sidebar-state-changed', () => {
-        if (!window.tarvxTourActive && narrow.matches && document.body.classList.contains('sidebar-open') && !panel.hidden) transferTools(false);
+    function orientTabs() {
+        tabList.setAttribute('aria-orientation', mobileTools.matches ? 'horizontal' : 'vertical');
+    }
+    mobileTools.addEventListener('change', orientTabs);
+    orientTabs();
+    window.addEventListener('load', () => {
+        const target = new URLSearchParams(location.search).get('tools');
+        const sections = {models:'fallback-settings', quick:'tools-quick-section', repeat:'tools-auto-section',
+            export:'export-menu', shortcuts:'keyboard-shortcuts-guide'};
+        if (Object.hasOwn(sections, target)) showTools(sections[target]);
     });
+    for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectSection(tab.getAttribute('aria-controls')));
+        tab.addEventListener('keydown', event => {
+            const steps = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1};
+            if (!(event.key in steps) && event.key !== 'Home' && event.key !== 'End') return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                : (index + steps[event.key] + tabs.length) % tabs.length;
+            selectSection(tabs[next].getAttribute('aria-controls'), true);
+        });
+    }
     function sync() {
         queued = false;if (departed || window.tarvxTourActive) return;
-        if (drawerLayoutDeferred) {
-            drawerLayoutDeferred = false;
-            if (!panel.hidden) syncDrawerLayout();
-        }
-        if (!panel.hidden && !closing && !models.state().saving &&
-            document.querySelector('dialog[open]:not(#tools-prompt-editor), #prompt-suggestions-menu:not([hidden])')) transferTools(false);
         const state = busy(), active = Boolean(run);
         const guarded = departed || state.blocked || state.busy || saving || binding || active || !activeChat();
         for (const [scope, list] of Object.entries(quickLists)) {
@@ -203,9 +237,9 @@
         const canBindNew = !boundId && !state.conversationId && canArm && (autoScope === 'global' || staged);
         disabled(start,active || saving || binding || dirty || !config()?.prompt ||
             (!activeChat() && !canBindNew) || (!canArm && (state.busy || state.blocked)) ||
-            !navigator.locks || window.tarvxTourActive || Boolean(document.querySelector('dialog[open]')));
+            !navigator.locks || window.tarvxTourActive || Boolean(otherDialog()));
         start.textContent = canArm ? 'Start after current reply' : 'Start';
-        disabled(stop,!active || run.stop);disabled(outsideStop,stop.disabled);disabled(headerStop,stop.disabled);hidden(headerStop,!active);
+        disabled(stop,!active || run.stop);disabled(outsideStop,stop.disabled);disabled(headerStop,stop.disabled);hidden(headerStop,!active);hidden($('tools-header-run'),!active);
         hidden($('tools-run-indicator'),!active);
         // Leave the draft editable. Its Send path is separately gated as well.
         if (active) {
@@ -321,7 +355,7 @@
             }
             renderQuick();
             say(failures.length ? failures.join(' and ') + ' settings unavailable. Check the manual Tools migration and reload.' :
-                id ? 'Global and This Chat settings loaded.' : 'Global settings are available. This Chat settings can be staged for the first saved conversation.');
+                id ? '' : 'Global settings are available. This Chat settings can be staged for the first saved conversation.');
             reload.hidden = failures.length === 0 && Boolean(stores.global) && Boolean(stores.local);
         } finally { if (serial === loadSerial) { saving = false;schedule(); } }
     }
@@ -456,7 +490,7 @@
                     for (let attempt=0;attempt<2;attempt++) {
                         const allowed=await awaitSendGate(job);
                         if (job.stop || departed) break;
-                        if (!allowed || window.tarvxTourActive || document.querySelector('dialog[open]')) {
+                        if (!allowed || window.tarvxTourActive || otherDialog()) {
                             job.reason='Error — conversation or send state changed';job.stop=true;break;
                         }
                         job.inFlight=true;setStatus('Running');schedule();

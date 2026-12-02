@@ -94,7 +94,7 @@
     }
 
     function overlayOpen() {
-        return !!document.querySelector('dialog[open], #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
+        return !!document.querySelector('dialog[open]:not(#tools-window), #account-menu:not([hidden]), #conversation-action-menu:not([hidden])') ||
             Array.from(sidebar.querySelectorAll(".rename-form")).some(available);
     }
 
@@ -112,6 +112,7 @@
         if (!event.altKey || overlayOpen()) return;
 
         const key = event.code === "Slash" ? "/" : event.key.toLowerCase();
+        if (get("tools-window").open && !["t", "r", "x", "/"].includes(key)) return;
         if (['t','g','s','h'].includes(key) && document.body.classList.contains('workspace-open')) return;
         if (document.body.classList.contains("sidebar-open") && !sidebarCommands.has(key)) return;
         if (Object.hasOwn(commands,key)) {

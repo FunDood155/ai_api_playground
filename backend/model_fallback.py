@@ -143,7 +143,7 @@ def normalize_backup_models(primary, raw_models, max_attempts=3):
     return list(raw_models)
 
 
-def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3, *, full_automatic=False):
+def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, eligible=None, max_attempts=3):
     """Keep the selected primary first and resolve eligible, distinct backups."""
     validate_attempt_limit(max_attempts)
     if not isinstance(primary, str) or primary not in MODEL_CATALOG:
@@ -156,8 +156,7 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
         raise ValueError("This model is disabled or its selected API key is unavailable. Choose another model or review My API Keys.")
     if fallback_mode == "auto":
         order = [primary] + [model for model in automatic_backup_models(allowed) if model != primary]
-        # The deployed regeneration protocol can track at most six candidates.
-        return order[:6 if full_automatic else max_attempts]
+        return order[:max_attempts]
     if fallback_mode == "off":
         return [primary]
     backups = normalize_backup_models(None, custom_models, max_attempts)

@@ -366,6 +366,27 @@ class WorkspaceTests(TestCase):
             outgoing.assert_called_once()
         self.assertEqual(result.json['model_used'],Q)
 
+    def test_saving_a_smaller_recipient_limit_invalidates_earlier_file_consent(self):
+        self.db.records['users'][0].update(default_model_id=G, default_fallback_mode='auto',
+            default_fallback_models=[], default_fallback_max_attempts=6)
+        fid=self.file()
+        settings=self.user.get('/models/settings').json
+        earlier=self.grant(fid, order=settings['order'])
+        self.assertEqual(earlier.status_code, 200, earlier.json)
+        self.assertEqual(len(settings['order']), 6)
+        narrow=settings['automatic_orders']['3']
+        save=self.post('/models/settings', dict(primary=G, mode='auto', backups=[], max_attempts=3,
+            revision=settings['revision'], key_revision=settings['key_revision'], confirmed_models=narrow))
+        self.assertEqual(save.status_code, 200, save.json)
+        self.assertEqual(save.json['order'], narrow)
+        self.assertEqual(len(narrow), 3)
+        with patch.object(self.module, 'create_conversation_chat') as outgoing:
+            denied=self.send(workspace_grant=earlier.json['grant'], confirmed_models=narrow)
+            self.assertEqual(denied.status_code, 409, denied.json)
+            outgoing.assert_not_called()
+        self.assertEqual(self.grant(fid, order=settings['order']).status_code, 409)
+        self.assertEqual(self.grant(fid, order=narrow).status_code, 200)
+
     def test_automatic_six_file_recipients_include_the_selected_primary(self):
         from backend.model_fallback import AUTO_BACKUP_ORDER
         order=[G,*AUTO_BACKUP_ORDER[:5]]

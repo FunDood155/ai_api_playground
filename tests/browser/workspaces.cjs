@@ -6,16 +6,9 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  async function open(page){await login(page);await control(page,'reset');await page.goto(base+'/?conversation_id=1');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');}
  async function launch(page,view){if(view==='projects'){const id=await page.locator('[data-sidebar-project]').first().getAttribute('data-sidebar-project');return require('./project_test_helpers.cjs')(page).details(id);}if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();await menuLaunch(page);if(view!=='projects')await page.locator('[data-workspace-view="'+view+'"]').click();}
  async function menuLaunch(page){if(page.viewportSize().width<=700&&!await page.evaluate(()=>document.body.classList.contains('sidebar-open')))await page.locator('#sidebar-toggle').click();if(await page.locator('#account-menu').isHidden())await page.locator('#account-trigger').click();await page.locator('.workspace-launch').click();}
- async function exportChevron(page){
-  return page.locator('#export-menu > summary').evaluate(summary=>{
-   const marker=getComputedStyle(summary,'::before');
-   if(marker.content==='none'||marker.display==='none')return null;
-   return marker.transform;
-  });
- }
  async function commonActions(page,name='notes.md'){await page.getByRole('button',{name:'Actions for '+name,exact:true}).click();}
  async function workspaceFromTools(page){
-  if(page.viewportSize().width<1200){await page.locator('#tools-close').click();if(page.viewportSize().width<=700)await page.locator('#sidebar-toggle').click();}
+  if(await page.locator('#tools-sidebar').isVisible())await page.locator('#tools-close').click();
   await menuLaunch(page);
  }
  async function createProject(page){const h=require('./project_test_helpers.cjs')(page);const id=await h.create();await h.details(id);return id;}
@@ -272,10 +265,10 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await send(page,'Later turn');assert(!(await control(page)).history.includes('PRIVATE FILE'));assert.equal(await page.locator('#workspace-attachment').innerText(),'');
  });
  await scenario('Automatic one-send file consent follows the exact route and a direct switch revokes it',async page=>{
-  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.locator('#fallback-max-attempts').selectOption('6');await page.locator('#fallback-save').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
+  await open(page);await page.evaluate(()=>revealOpenFallbackPanel());await page.getByRole('radio',{name:'Automatic',exact:true}).check();await page.getByRole('radio',{name:'6 total',exact:true}).check();await page.locator('#fallback-save').click();await page.getByRole('button',{name:'Save these recipients',exact:true}).click();await page.waitForFunction(()=>!fallbackSaving&&!fallbackDirty);
   const saved=await page.evaluate(async()=>(await fetch('/models/settings')).json());
   assert.deepEqual(saved.order,['gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b']);
-  assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 available candidates · up to 6 attempts');
+  assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 model recipients');
   await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
   await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
   const preview=await page.locator('#workspace-recipient-order').innerText();assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
@@ -293,7 +286,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   const file=await page.request.get(base+'/workspace/file/'+state.files[0].id);assert.equal(await file.text(),exact);
  });
  await scenario('existing export preview saves its selected format to Common Dropbox',async page=>{
-  await open(page);await page.locator('#tools-toggle').click();await page.locator('#export-menu summary').click();await page.locator('#preview-full-export').click();await page.waitForFunction(()=>!document.querySelector('#export-preview-download').disabled);await page.getByRole('button',{name:'Save to Common Dropbox',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#export-preview-status').textContent==='Saved to Dropbox.');const state=await control(page);assert.equal(state.files.length,1);assert(state.files[0].name.endsWith('.pdf'));
+  await open(page);await page.locator('#tools-toggle').click();await page.locator('#tools-tab-export-menu').click();await page.locator('#preview-full-export').click();await page.waitForFunction(()=>!document.querySelector('#export-preview-download').disabled);await page.getByRole('button',{name:'Save to Common Dropbox',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#export-preview-status').textContent==='Saved to Dropbox.');const state=await control(page);assert.equal(state.files.length,1);assert(state.files[0].name.endsWith('.pdf'));
  });
  await scenario('project workspace manages memory and Dropbox without changing destinations or membership implicitly',async page=>{
   await open(page);const pid=await createProject(page);
@@ -312,16 +305,22 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   page.once('dialog',d=>d.accept());await page.locator('#workspace-project-memory-list').getByRole('button',{name:'Delete',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('#workspace-project-memory-list .workspace-item').length===0);
   await page.locator('#workspace-close').click();const h=require('./project_test_helpers.cjs')(page);await h.move('1',pid);await h.conversation('1','Remove from Project');await page.getByRole('dialog',{name:'Remove from Project?',exact:true}).getByRole('button',{name:'Remove from Project',exact:true}).click();await page.locator('#sidebar-recent-content [data-conversation-id="1"]').waitFor({state:'attached'});
  });
- await scenario('Tools sections start collapsed, expand independently and retain fields',async page=>{
-  await open(page);await page.locator('#tools-toggle').click();assert.equal(await page.locator('#tools-workspace').count(),0);assert.equal(await page.locator('.workspace-attach').count(),0);const sections=page.locator('#tools-sidebar > details');assert.equal(await sections.count(),5);assert.deepEqual(await sections.evaluateAll(es=>es.map(e=>e.open)),[false,false,false,false,false]);
-  const closedChevron=await exportChevron(page);assert(closedChevron&&closedChevron!=='none');for(const id of ['fallback-settings','tools-quick-section','tools-auto-section','export-menu','keyboard-shortcuts-guide'])await page.locator('#'+id+' > summary').click();
-  assert.deepEqual(await sections.evaluateAll(es=>es.map(e=>e.open)),[true,true,true,true,true]);const openChevron=await exportChevron(page);assert(openChevron&&openChevron!=='none');assert.notEqual(openChevron,closedChevron);await page.locator('#auto-repeat-prompt').fill('Preserved form');await page.locator('#tools-quick-section > summary').click();assert.equal(await page.locator('#auto-repeat-prompt').inputValue(),'Preserved form');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),true);
+ await scenario('Tools keeps staged fields when navigating and transfers to Workspace after close',async page=>{
+  await open(page);await page.locator('#tools-toggle').click();
+  assert.equal(await page.getByRole('tab').count(),5);
+  assert.equal(await page.getByRole('tabpanel',{name:'Models & Fallback'}).isVisible(),true);
+  await page.getByRole('tab',{name:'Auto Repeat'}).click();
+  await page.locator('#auto-repeat-prompt').fill('Preserved form');
+  await page.getByRole('tab',{name:'Quick Prompts'}).click();
+  assert.equal(await page.locator('#auto-repeat-prompt').inputValue(),'Preserved form');
+  assert.equal(await page.getByRole('tabpanel').count(),1);
   await page.locator('#tools-close').click();
   await page.locator('#tools-close-review').getByRole('button',{name:'Discard changes',exact:true}).click();
   await page.locator('#tools-sidebar').waitFor({state:'hidden'});
-  await page.locator('#tools-toggle').click();assert.deepEqual(await sections.evaluateAll(es=>es.map(e=>e.open)),[false,false,false,false,false]);
-  await workspaceFromTools(page);await page.waitForFunction(()=>!document.querySelector('#workspace-dialog').hidden);assert.equal(await page.locator('#tools-sidebar').isHidden(),true);
-  await page.locator('#workspace-tools').click();assert.equal(await page.locator('#workspace-dialog').isHidden(),true);assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
+  await menuLaunch(page);await page.locator('#workspace-dialog').waitFor();
+  await page.locator('#workspace-tools').click();
+  assert.equal(await page.locator('#workspace-dialog').isHidden(),true);
+  assert.equal(await page.locator('#tools-sidebar').isVisible(),true);
  });
  await scenario('new chat keeps Projects/Common usable and exposes honest Chat Memory/Export empty states',async page=>{
   await open(page);await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('[data-workspace-launch-label]').textContent==='Memory');await launch(page,'memory');assert.equal(await page.locator('#workspace-chat-memory-add').isDisabled(),true);assert.match(await page.locator('#workspace-memory-list').innerText(),/saved conversation/);
@@ -334,7 +333,8 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('running Auto Repeat survives panel switches and Stop stays accessible',async page=>{
   await open(page);await page.evaluate(async()=>fetch('/conversation/1/tools',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({quick_prompts:[],auto_repeat:{prompt:'Next',count:3,retry_once:false}})}));await page.reload();await page.waitForFunction(()=>document.querySelector('#tools-settings-status').textContent!=='Loading settings…');
   let pending=[],count=0;await page.route(base+'/',async route=>{if(route.request().method()!=='POST')return route.continue();count++;await new Promise(resolve=>pending.push(async()=>{await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({outcome:'saved',conversation_id:1,user_message_id:String(900+count),ai_message:'Saved synthetic reply'})});resolve();}));});
-  await page.locator('#tools-toggle').click();await page.locator('#tools-auto-section > summary').click();await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxAutomationActive);for(let i=0;!pending.length&&i<200;i++)await page.waitForTimeout(20);assert(pending.length,'Expected the next automatic send');
+  await page.locator('#tools-toggle').click();await page.locator('#tools-tab-tools-auto-section').click();await page.locator('#auto-repeat-start').click();await page.waitForFunction(()=>window.tarvxAutomationActive);for(let i=0;!pending.length&&i<200;i++)await page.waitForTimeout(20);assert(pending.length,'Expected the next automatic send');
+  await page.getByRole('tab',{name:'Quick Prompts'}).click();assert.equal(await page.locator('#tools-stop-header').isVisible(),true);assert.match(await page.locator('#tools-header-run').innerText(),/Running/);
   await workspaceFromTools(page);assert.equal(await page.locator('#tools-sidebar').isHidden(),true);assert.equal(await page.locator('#workspace-run-slot #tools-stop-outside').isVisible(),true);assert.equal(await page.evaluate(()=>window.tarvxAutomationActive),true);
   await pending.shift()();for(let i=0;!pending.length&&i<200;i++)await page.waitForTimeout(20);assert(pending.length,'Expected the next automatic send');assert.equal(count,2);await page.locator('#workspace-run-slot #tools-stop-outside').click();await pending.shift()();await page.waitForFunction(()=>!window.tarvxAutomationActive);assert.equal(count,2);
  });
@@ -400,6 +400,6 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(await page.locator('#workspace-common-upload-add').evaluate(e=>e===document.activeElement),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [320,1366,480])await scenario(theme+' workspace dialog and scope controls fit '+width,async page=>{
-  await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await launch(page,'files');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);const box=await page.locator('#workspace-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/'+theme+'-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await page.locator('#workspace-dialog').isVisible(),false);await page.locator('#tools-toggle').click();assert.deepEqual(await page.locator('#tools-sidebar > details').evaluateAll(es=>es.map(e=>e.open)),[false,false,false,false,false]);for(const section of ['fallback-settings','tools-quick-section','tools-auto-section','export-menu','keyboard-shortcuts-guide'])await page.locator('#'+section+' > summary').click();const openChevron=await exportChevron(page);assert(openChevron&&openChevron!=='none');await page.locator('#export-menu summary').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#export-menu').evaluate(e=>e.open),false);const closedChevron=await exportChevron(page);assert(closedChevron&&closedChevron!=='none');assert.notEqual(openChevron,closedChevron);await page.keyboard.press('Enter');assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.scrollWidth<=e.clientWidth),true);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/tools-'+theme+'-'+width+'.png'});await page.locator('#tools-close').click();
+  await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await launch(page,'files');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.waitForFunction(()=>document.querySelector('#workspace-dialog').getBoundingClientRect().right<=innerWidth+1);const box=await page.locator('#workspace-dialog').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/'+theme+'-'+width+'.png'});await page.keyboard.press('Escape');assert.equal(await page.locator('#workspace-dialog').isVisible(),false);await page.locator('#tools-toggle').click();await page.getByRole('tab',{name:'Export Conversation'}).click();assert.equal(await page.getByRole('tabpanel').count(),1);assert.equal(await page.locator('#export-menu').evaluate(e=>e.scrollWidth<=e.clientWidth),true);if(process.env.WORKSPACE_SCREENSHOT_DIR&&['light','tarvx'].includes(theme))await page.screenshot({path:process.env.WORKSPACE_SCREENSHOT_DIR+'/tools-'+theme+'-'+width+'.png'});await page.locator('#tools-close').click();
  },{viewport:{width,height:width===480?360:844},hasTouch:width<700,isMobile:width<700});
 }}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});

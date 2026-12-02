@@ -247,21 +247,40 @@ class RoutingQuotaTests(TestCase):
         return self.user.post('/', data=dict(routing_fields(self.module), csrf_token='token',
                                              prompt='Synthetic prompt', **kwargs))
 
-    def test_automatic_skips_do_not_use_three_or_six_attempt_slots(self):
-        order = self.models[:6]
-        for cap in (3, 6):
-            self.calls.clear()
-            self.route(order[0], 'auto', cap=cap)
-            self.usage.blocked = {order[0]: 'provider_budget', order[1]: 'openrouter_app'}
-            expected = order[2:2+cap]
-            self.failures = set(expected[:-1])
-            response = self.send()
-            self.assertEqual(response.status_code, 200, response.json)
-            self.assertEqual(self.calls, expected)
-            self.assertEqual(response.json['attempt_count'], len(expected))
-            self.assertEqual(response.json['preferred_model'], order[0])
-            self.assertEqual(response.json['model_used'], expected[-1])
-            self.assertEqual([row['model_id'] for row in response.json['skipped_models']], order[:2])
+    def test_automatic_quota_skips_stay_inside_recipient_cap(self):
+        for primary in (self.models[0], self.models[1], next(m for m in MODEL_CATALOG if model_provider(m) == 'gemini')):
+            ranked = [primary, *(m for m in self.models if m != primary)]
+            for cap in (3, 6):
+                with self.subTest(primary=primary, cap=cap):
+                    self.calls.clear()
+                    self.route(primary, 'auto', cap=cap)
+                    approved = ranked[:cap]
+                    settings = self.user.get('/models/settings').json
+                    self.assertEqual(settings['order'], approved)
+                    self.assertEqual(settings['effective_primary'], primary)
+                    self.assertEqual(settings['automatic_orders'], {'3': ranked[:3], '6': ranked[:6]})
+                    self.usage.blocked = {approved[0]: 'provider_budget', approved[1]: 'openrouter_app'}
+                    expected = approved[2:]
+                    self.failures = set(expected[:-1])
+                    response = self.send()
+                    self.assertEqual(response.status_code, 200, response.json)
+                    self.assertEqual(self.calls, expected)
+                    self.assertEqual(response.json['attempt_count'], len(expected))
+                    self.assertEqual(response.json['preferred_model'], primary)
+                    self.assertEqual(response.json['model_used'], expected[-1])
+                    self.assertEqual([row['model_id'] for row in response.json['skipped_models']], approved[:2])
+
+    def test_automatic_rejects_extra_recipient_and_does_not_extend_exhausted_plan(self):
+        approved = self.models[:3]
+        self.route(approved[0], 'auto')
+        forged = dict(routing_fields(self.module), confirmed_models=self.models[:4])
+        response = self.user.post('/', data=dict(forged, csrf_token='token', prompt='Synthetic prompt'))
+        self.assertEqual(response.status_code, 409, response.json)
+        self.assertEqual(self.calls, [])
+        self.usage.blocked = dict.fromkeys(approved, 'provider_budget')
+        response = self.send()
+        self.assertEqual(response.status_code, 429, response.json)
+        self.assertEqual(self.calls, [])
 
     def test_mid_fallback_exhaustion_preserves_custom_order(self):
         groq = self.models[0]
