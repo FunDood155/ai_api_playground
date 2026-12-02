@@ -390,7 +390,7 @@ async function main() {
         await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement.id),id);
       }
     }
-    for(const theme of ['tarvx','light']) for(const width of [1366,320,375,390]) {
+    for(const theme of ['graphite','porcelain']) for(const width of [1366,320,375,390]) {
       await scenario(theme+' shared compact composer before/after first send and saved-chat refresh at '+width,async(page)=>{
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
         await draft(page,'Comparable draft');const empty=await compactState(page);
@@ -418,7 +418,7 @@ async function main() {
         await page.waitForFunction(count=>document.querySelectorAll('.ai-response').length>count,replies);
       },{viewport:{width,height:844},reducedMotion:'reduce'});
     }
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' compact assistance and dropdown fit narrow themes without changing Send behavior',async(page)=>{
         await login(page);await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
         await draft(page,'Theme draft');
@@ -429,7 +429,7 @@ async function main() {
           }
           await toggle(page).click();const box=await page.locator('#prompt-suggestions-menu').boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=844,'menu clipped');
-          if(process.env.PROMPT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'prompt-menu-'+theme+'-'+width+'.png')});
+          if(process.env.PROMPT_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'prompt-menu-'+theme+'-'+width+'.png')});
           await page.keyboard.press('Escape');
         }
         if(process.env.PROMPT_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'prompt-'+theme+'.png')});

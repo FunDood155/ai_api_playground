@@ -97,7 +97,7 @@ async function main(exchangeScenarios, options={}) {
       assert.equal(await page.locator('.chat > .regeneration-status').count(),0);
       if(position){const box=await page.locator('#prompt-form').boundingBox();assert(Math.abs(box.y-position.y)<1&&Math.abs(box.height-position.height)<1);}
     }
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320]) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1648,1366,390,320]) {
       await scenario(theme+' silent initial/focus/visibility/online/restored-page status checks '+width,async(page,context)=>{
         const status=await delayedStatus(page);await open(page,context);await status.next();
         await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
@@ -247,7 +247,7 @@ async function main(exchangeScenarios, options={}) {
       assert.equal(starts,2);
     });
 
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' version controls fit and accept keyboard focus at 320px',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
@@ -271,7 +271,7 @@ async function main(exchangeScenarios, options={}) {
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       },{viewport:{width:320,height:700},hasTouch:true});
     }
-    for(const theme of ['tarvx','light']) {
+    for(const theme of ['graphite','porcelain']) {
       await scenario(theme+' desktop version navigation reveals with all reply actions',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();

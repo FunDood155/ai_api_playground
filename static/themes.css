@@ -1,4 +1,50 @@
 /* Shared authenticated themes. Auth pages do not load this stylesheet. */
+[data-theme="graphite"] {
+    --bg: #141414;
+    --sidebar: #1B1B1B;
+    --panel: #232323;
+    --panel-raised: #2B2B2B;
+    --border: #484848;
+    --control-border: #767676;
+    --accent: #DEDEDE;
+    --text: #F5F5F5;
+    --muted: #ADADAD;
+    --accent-soft: #343434;
+    --on-accent: #141414;
+    --grid: #686868;
+    --highlight: #DEDEDE;
+    --highlight-text: #141414;
+    --danger: #F7AAAA;
+    --danger-soft: #3B2020;
+    --warning: #E9C46A;
+    --warning-soft: #392F19;
+    --scheme: dark;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .28);
+}
+[data-theme="porcelain"] {
+    --bg: #F5F5F3;
+    --sidebar: #FFFFFF;
+    --panel: #FFFFFF;
+    --panel-raised: #E8E8E5;
+    --border: #C5C5C2;
+    --control-border: #7C7C7C;
+    --accent: #373737;
+    --text: #181818;
+    --muted: #656565;
+    --accent-soft: #E0E0DE;
+    --on-accent: #FFFFFF;
+    --grid: #C5C5C2;
+    --highlight: #373737;
+    --highlight-text: #FFFFFF;
+    --danger: #9D2525;
+    --danger-soft: #FCEAEA;
+    --warning: #785000;
+    --warning-soft: #FFF2CC;
+    --scheme: light;
+    --overlay: rgba(0, 0, 0, .65);
+    --shadow: rgba(0, 0, 0, .18);
+}
 [data-theme="dark"] {
     --bg: #101214;
     --panel: #1A1D20;
@@ -20,27 +66,6 @@
     --overlay: rgba(0, 0, 0, .65);
     --shadow: rgba(0, 0, 0, .25);
 }
-[data-theme="light"] {
-    --bg: #F4F6F8;
-    --panel: #FFFFFF;
-    --accent: #176B43;
-    --text: #18212A;
-    --muted: #576575;
-    --border: #B6C1CB;
-    --panel-raised: #E9EEF2;
-    --accent-soft: #E4F3E9;
-    --danger: #9D2525;
-    --danger-soft: #FCEAEA;
-    --warning: #785000;
-    --warning-soft: #FFF2CC;
-    --on-accent: #F4F6F8;
-    --grid: #B6C1CB;
-    --highlight: #176B43;
-    --highlight-text: #F4F6F8;
-    --scheme: light;
-    --overlay: rgba(0, 0, 0, .65);
-    --shadow: rgba(0, 0, 0, .25);
-}
 [data-theme="espresso"] {
     --bg: #241C19;
     --panel: #392D26;
@@ -59,27 +84,6 @@
     --highlight: #D9B98F;
     --highlight-text: #241C19;
     --scheme: dark;
-    --overlay: rgba(0, 0, 0, .65);
-    --shadow: rgba(0, 0, 0, .25);
-}
-[data-theme="aqua"] {
-    --bg: #EAF8FA;
-    --panel: #FFFFFF;
-    --accent: #087E8B;
-    --text: #12323D;
-    --muted: #416773;
-    --border: #96BFC7;
-    --panel-raised: #DDF0F3;
-    --accent-soft: #D5EFF1;
-    --danger: #A02738;
-    --danger-soft: #FCE8EC;
-    --warning: #795100;
-    --warning-soft: #FFF1CB;
-    --on-accent: #FFFFFF;
-    --grid: #96BFC7;
-    --highlight: #087E8B;
-    --highlight-text: #FFFFFF;
-    --scheme: light;
     --overlay: rgba(0, 0, 0, .65);
     --shadow: rgba(0, 0, 0, .25);
 }
@@ -134,6 +138,10 @@
 }
 html[data-theme] { color-scheme: var(--scheme); }
 html[data-theme] body { accent-color: var(--accent); }
+html:is([data-theme="graphite"], [data-theme="porcelain"]) ::selection {
+    background: var(--highlight);
+    color: var(--highlight-text);
+}
 html[data-theme] :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 html[data-theme] .chat-main a { color: var(--accent); }
 html[data-theme] :is(.rename-form input, .rename-form button, #prompt-form > button) { color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); }
@@ -150,29 +158,6 @@ html[data-theme="espresso"] .prompt-composer {
 html[data-theme="forest"] .prompt-composer {
     background: #38594A;
     border-color: #739681;
-}
-
-/* Seventh palette. Landscape and component styles are scoped to the page root. */
-[data-theme="tarvx"] {
-    --bg: #090f15;
-    --panel: #101a23;
-    --accent: #7EA6C9;
-    --text: #edf3f8;
-    --muted: #b2c1ce;
-    --border: #4a647a;
-    --panel-raised: #1b2b3a;
-    --accent-soft: #1c3549;
-    --danger: #ffb6ba;
-    --danger-soft: #46262f;
-    --warning: #f3cd86;
-    --warning-soft: #3f3020;
-    --on-accent: #08121c;
-    --grid: #405568;
-    --highlight: #b7dbf5;
-    --highlight-text: #0c1824;
-    --scheme: dark;
-    --overlay: rgba(0, 0, 0, .7);
-    --shadow: rgba(0, 0, 0, .38);
 }
 
 /* A readable, quieter thumb derived from each authenticated palette. */

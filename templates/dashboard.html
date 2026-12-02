@@ -532,7 +532,7 @@
             <p id="theme-preview-status" class="panel-intro profile-visually-hidden" role="status" aria-live="polite">Your saved theme is selected.</p>
             <div class="form-actions theme-actions">
                 <button data-loading-label="Saving..." class="button primary" type="submit" {% if not appearance_ready %}disabled{% endif %}><span class="dashboard-button-idle">Save Theme</span><span class="dashboard-button-loading" aria-hidden="true"><span class="dashboard-button-spinner"></span>Saving...</span></button>
-                <button class="button" id="restore-theme" type="button" title="Preview TARVX Stealth; select Save Theme to keep it">Restore Default</button>
+                <button class="button" id="restore-theme" type="button" title="Preview {{ themes[default_appearance] }}. Select Save Theme to keep it">Restore Default</button>
             </div>
         </form>
     </section>

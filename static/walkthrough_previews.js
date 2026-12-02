@@ -203,12 +203,13 @@ window.tarvxWalkthroughPreview = (() => {
         stopPlayback.disabled = true;
     }
     function preferences(root) {
-        const themes = ['tarvx','dark','light','espresso','aqua','forest','plum'];
-        const names = ['TARVX Stealth','Midnight Dark','Classic Light','Espresso & Sandal','Arctic Aqua','Forest & Sage','Velvet Plum'];
+        const themes = new Map(Array.from(document.querySelectorAll('#settings-theme-grid label'), label =>
+            [label.textContent.trim(), label.querySelector('input').value]));
+        const names = [...themes.keys()];
         const sample = element(root, 'div', 'Sample palette');
         sample.className = 'walkthrough-sample-palette';
-        select(root, 'Sample theme', names, value => { sample.dataset.theme = themes[names.indexOf(value)]; });
-        sample.dataset.theme = themes[0];
+        select(root, 'Sample theme', names, value => { sample.dataset.theme = themes.get(value); });
+        sample.dataset.theme = themes.get(names[0]);
         const show = output(root, 'Balanced · Welcome back.');
         const tone = select(root, 'Sample tone', ['Balanced', 'Friendly', 'Professional', 'Concise'], update);
         const greeting = select(root, 'Sample greeting', ['Welcome back.', 'Ready to explore?'], update);

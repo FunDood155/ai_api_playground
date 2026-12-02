@@ -61,7 +61,7 @@ async function main() {
     const focusId=page=>page.evaluate(()=>document.activeElement.id);
     const guide=page=>page.locator('#keyboard-shortcuts-guide');
     const launcher=page=>page.getByRole('tab',{name:'Keyboard Shortcuts',exact:true});
-    const themes=['tarvx','dark','light','espresso','aqua','forest','plum'];
+    const themes=['graphite','porcelain','dark','espresso','forest','plum'];
 
     await scenario('new chat, dashboard, composer, model, fallback and export shortcuts',async(page,context)=>{
       await open(page,context);
@@ -169,7 +169,7 @@ async function main() {
       await chord(page,'g');await page.locator('#workspace-dialog').waitFor();
     });
     for(const width of [1366,390,320]){
-      await scenario('guide, focus and seven palettes at '+width+'px',async(page,context)=>{
+      await scenario('guide, focus and six palettes at '+width+'px',async(page,context)=>{
         await open(page,context);
         await page.goto(base+'/?conversation_id=1');
         for(const theme of themes){
@@ -182,7 +182,7 @@ async function main() {
             ...'NAMQLJKTGSH/XPRU'.split('').map(key=>'Alt + '+key),'Esc','Enter','Shift + Enter',
           ]);
           assert.equal(await guide(page).evaluate(e=>e.open&&document.activeElement.getAttribute('aria-controls')===e.id),true);
-          if(process.env.SHORTCUT_SCREENSHOT_DIR && theme==='tarvx')await page.screenshot({path:path.join(process.env.SHORTCUT_SCREENSHOT_DIR,'guide-'+width+'.png')});
+          if(process.env.SHORTCUT_SCREENSHOT_DIR && theme==='graphite')await page.screenshot({path:path.join(process.env.SHORTCUT_SCREENSHOT_DIR,'guide-'+width+'.png')});
           const box=await guide(page).boundingBox();
           assert.ok(box.x>=0&&box.x+box.width<=width);assert.equal(await page.locator('#tools-sidebar').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
           assert.equal(await guide(page).evaluate(e=>e.scrollWidth<=e.clientWidth),true);

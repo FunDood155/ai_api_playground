@@ -171,7 +171,7 @@ await scenario('confirmed choice becomes immutable during cleanup before respons
  const navigation=page.waitForNavigation();release();await navigation;
  assert.equal(calls.filter(c=>c.action==='begin').length,1);assert.equal(calls.find(c=>c.action==='begin').delete_conversations,true);
 });
-for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1440,390,320])await scenario(theme+' project deletion dialog fits '+width+'px and returns focus',async page=>{
+for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1440,390,320])await scenario(theme+' project deletion dialog fits '+width+'px and returns focus',async page=>{
  await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
  await mock(page);await launch(page);await page.waitForFunction(()=>!document.querySelector('#project-delete-submit').disabled);
  const d=page.locator('#project-delete-dialog'),b=await d.boundingBox();

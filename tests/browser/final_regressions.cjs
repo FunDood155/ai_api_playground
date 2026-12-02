@@ -281,7 +281,7 @@ main(async({scenario,open,base})=>{
     });
   }
 
-  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
     await scenario(theme+' export download rows retain links, focus, disabled dates and narrow fit',async(page,context)=>{
       const csrf=await reset(page,context);
       assert.equal((await context.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:theme}})).status(),200);

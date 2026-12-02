@@ -110,11 +110,11 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(self.db.records["users"][1], original_other)
         self.assertIn(b'data-theme="forest"', self.client.get("/dashboard?tab=profile").data)
         self.db.fail_save = True
-        self.assertEqual(self.client.post(endpoint, headers=headers, json={"appearance": "aqua"}).status_code, 503)
+        self.assertEqual(self.client.post(endpoint, headers=headers, json={"appearance": "porcelain"}).status_code, 503)
         self.assertEqual(self.db.records["users"][0]["appearance"], "forest")
 
-    def test_all_seven_themes_save_and_render_on_both_pages(self):
-        self.assertEqual(set(APPEARANCES), {"dark", "light", "espresso", "aqua", "forest", "plum", "tarvx"})
+    def test_all_six_themes_save_and_render_on_both_pages(self):
+        self.assertEqual(APPEARANCES, ("graphite", "porcelain", "dark", "espresso", "forest", "plum"))
         for theme in APPEARANCES:
             with self.subTest(theme=theme):
                 self.assertEqual(validate_appearance(theme), {"appearance": theme})
@@ -130,18 +130,26 @@ class ThemeTests(unittest.TestCase):
     def test_missing_invalid_and_legacy_values(self):
         for value in (None, "", "unknown", '<script>', [], {}):
             with self.subTest(value=value):
-                self.assertEqual(safe_preferences({"appearance": value})["appearance"], "dark")
+                self.assertEqual(safe_preferences({"appearance": value})["appearance"], "graphite")
                 with self.assertRaises(ValueError):
                     validate_appearance(value)
-        self.assertEqual(safe_preferences(None)["appearance"], "dark")
-        for value in ("dark", "light"):
-            self.assertEqual(safe_preferences({"appearance": value})["appearance"], value)
+        self.assertEqual(safe_preferences(None)["appearance"], "graphite")
+        for legacy, canonical in (("tarvx", "graphite"), ("light", "porcelain"), ("aqua", "porcelain")):
+            with self.subTest(legacy=legacy):
+                self.db.records["users"][0]["appearance"] = legacy
+                for path in ("/", "/new-chat", "/dashboard?tab=profile", "/support"):
+                    response = self.client.get(path, follow_redirects=True)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn(f'data-theme="{canonical}"'.encode(), response.data)
+                self.assertEqual(self.db.records["users"][0]["appearance"], legacy)
+                with self.assertRaises(ValueError):
+                    validate_appearance(legacy)
 
     def test_invalid_save_rejected_without_changes(self):
         before = dict(self.db.records["users"][0])
-        for value in ("", "neon", 'dark" onclick="alert(1)', "DARK"):
+        for value in ("", "neon", 'dark" onclick="alert(1)', "DARK", "tarvx", "light", "aqua"):
             response = self.save(value)
-            self.assertIn(b"Choose one of the seven supported themes", response.data)
+            self.assertIn(b"Choose one of the six supported themes", response.data)
             self.assertEqual(self.db.records["users"][0], before)
 
     def test_accounts_and_ai_preferences_are_isolated(self):
@@ -150,7 +158,7 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(self.db.records["users"][0], {**before[0], "appearance": "forest"})
         self.assertEqual(self.db.records["users"][1], before[1])
         self.sign_in(2)
-        self.assertIn(b'data-theme="aqua"', self.client.get("/").data)
+        self.assertIn(b'data-theme="porcelain"', self.client.get("/").data)
         self.save("plum")
         self.client.post("/logout", data={"csrf_token": "test-csrf"})
         self.sign_in(1)
@@ -189,7 +197,7 @@ class ThemeTests(unittest.TestCase):
 
     def test_missing_appearance_column_does_not_attempt_migration(self):
         del self.db.records["users"][0]["appearance"]
-        self.assertIn(b'data-theme="dark"', self.client.get("/").data)
+        self.assertIn(b'data-theme="graphite"', self.client.get("/").data)
         self.save("plum")
         self.assertNotIn("appearance", self.db.records["users"][0])
 

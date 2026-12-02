@@ -548,7 +548,7 @@ class AdminRouteTests(unittest.TestCase):
 
     def test_all_theme_templates_render_without_mutations(self):
         before = deepcopy(self.db.records)
-        for theme in ('dark', 'light', 'tarvx', 'espresso', 'aqua', 'forest', 'plum'):
+        for theme in ('graphite', 'porcelain', 'dark', 'espresso', 'forest', 'plum'):
             self.db.records['users'][0]['appearance'] = theme
             response = self.client.get('/dashboard?tab=admin')
             self.assertEqual(response.status_code, 200)

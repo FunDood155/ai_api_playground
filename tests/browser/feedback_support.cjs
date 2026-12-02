@@ -108,11 +108,11 @@ async function main() {
       await page.locator('#support-submit').click();await page.locator('#support-success').waitFor();assert.equal(sent.include_diagnostics,false);assert.equal(sent.include_conversation,false);
     });
     await scenario('contextual recovery Report action is manual, bounded and has no sensitive URL',async page=>{
-      await login(page);await saveStealth(page);let submissions=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')submissions++;});
+      await login(page);await saveGraphite(page);let submissions=0;page.on('request',r=>{if(r.url()===base+'/support/submissions')submissions++;});
       await page.evaluate(()=>{const n=document.createElement('div');n.className='recovery-notice';n.textContent='Private prompt and stack must not be attached';document.querySelector('.chat').append(n);});
       await page.locator('.report-support-issue').waitFor();assert.equal(submissions,0);
       await page.locator('.report-support-issue').click();await page.waitForURL(base+'/support/context');
-      assert.match((await mountain(page))[0],/tarvx-landscape\.webp/);
+      assert.deepEqual(await pagePaint(page),['none','rgb(20, 20, 20)']);
       assert.equal(await page.locator('#support-feature').inputValue(),'chat');assert.equal(await page.locator('#include-conversation').isChecked(),false);
       await page.locator('#include-conversation').check();assert.equal(submissions,0);
       let sent;page.on('request',r=>{if(r.url()===base+'/support/submissions')sent=r.postDataJSON();});
@@ -248,36 +248,34 @@ async function main() {
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').tap()]);
       assert.equal(await page.locator('#support-title').inputValue(),'');assert.equal(await page.locator('#support-submit').isEnabled(),true);
     },{viewport:{width:320,height:844},hasTouch:true,isMobile:true});
-    async function saveStealth(page) {
+    async function saveGraphite(page) {
       const csrf=await page.evaluate(()=>chatPageConfig.csrfToken);
-      const saved=await page.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:'tarvx'}});
+      const saved=await page.request.post(base+'/dashboard/profile',{form:{csrf_token:csrf,action:'appearance',appearance:'graphite'}});
       assert.equal(saved.status(),200);
     }
-    async function mountain(page) {
+    async function pagePaint(page) {
       return page.locator('body').evaluate(node=>{
         const css=getComputedStyle(node);
-        return [css.backgroundImage,css.backgroundPosition,css.backgroundSize];
+        return [css.backgroundImage,css.backgroundColor];
       });
     }
-    for(const width of [1366,390]) await scenario('Stealth landscape matches chat and stays through Support at '+width,async page=>{
+    for(const width of [1366,390]) await scenario('Graphite stays solid across chat and Support at '+width,async page=>{
       await login(page);
-      await saveStealth(page);
+      await saveGraphite(page);
       await page.reload();
-      assert.equal(await page.locator('html').getAttribute('data-theme'),'tarvx');
-      const expected=await mountain(page);
-      assert.match(expected[0],/tarvx-landscape\.webp/);
-      assert.equal((await page.request.get(base+'/static/tarvx-landscape.webp')).status(),200);
+      assert.equal(await page.locator('html').getAttribute('data-theme'),'graphite');
+      const expected=await pagePaint(page);
+      assert.deepEqual(expected,['none','rgb(20, 20, 20)']);
       if(process.env.SUPPORT_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'chat-'+width+'.png')});
-      await page.goto(base+'/support');assert.deepEqual(await mountain(page),expected);
-      await fill(page,'review');assert.deepEqual(await mountain(page),expected);
+      await page.goto(base+'/support');assert.deepEqual(await pagePaint(page),expected);
+      await fill(page,'review');assert.deepEqual(await pagePaint(page),expected);
       await page.reload();
       await fill(page,'review');await page.locator('#support-submit').scrollIntoViewIfNeeded();
-      assert.deepEqual(await mountain(page),expected);
-      assert.match(await page.locator('body').evaluate(n=>getComputedStyle(n).backgroundAttachment),/^fixed, fixed/);
+      assert.deepEqual(await pagePaint(page),expected);
       await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
-      assert.deepEqual(await mountain(page),expected);
+      assert.deepEqual(await pagePaint(page),expected);
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.locator('#support-success-done').click()]);
-      assert.deepEqual(await mountain(page),expected);
+      assert.deepEqual(await pagePaint(page),expected);
     },{viewport:{width,height:768}});
     await scenario('Support centers when it fits and scrolls to the submit action on short screens',async page=>{
       await page.setViewportSize({width:1440,height:1000});
@@ -331,7 +329,7 @@ async function main() {
       }
     },{hasTouch:true});
 
-    await scenario('Help and About stay readable and keyboard accessible in seven themes',async page=>{
+    await scenario('Help and About stay readable and keyboard accessible in six themes',async page=>{
       await login(page);
       const dialog=page.locator('#help-about-dialog'), guide=dialog.getByRole('region',{name:'Guide content'});
       const launcher=page.locator('#account-trigger'), topics=dialog.locator('.help-topic');
@@ -342,7 +340,7 @@ async function main() {
         await launcher.click();await page.locator('#help-about-launcher').click();
         await dialog.waitFor();
       };
-      const themes=['tarvx','dark','light','espresso','aqua','forest','plum'];
+      const themes=['graphite','porcelain','dark','espresso','forest','plum'];
       const dimensions=[[1440,900],[1920,1080],[768,560],[390,844],[320,720],[384,260]];
       const checkLayout=()=>guide.evaluate(n=>{
         const shell=n.closest('dialog').getBoundingClientRect();
@@ -383,7 +381,7 @@ async function main() {
             element.getBoundingClientRect().height<=parseFloat(getComputedStyle(element).lineHeight)+1),theme+' OpenRouter label '+width);
           await help.click();
         }
-        await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===320?'light':'tarvx');
+        await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===320?'porcelain':'graphite');
         const fileTopic=topics.nth(6);
         const voiceTopic=topics.nth(7);
         await fileTopic.locator('summary').press('Enter');
@@ -442,14 +440,13 @@ async function main() {
       assert.equal(await page.locator('#prompt-input').inputValue(),'Draft kept through Help and Support');
       assert.deepEqual(posts,[]);
     },{hasTouch:true,reducedMotion:'reduce'});
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) for(const width of [1366,320,390]) await scenario(theme+' Support fits '+width+'px, keyboard controls and light/dark contrast',async page=>{
       await open(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
       const paint=await page.locator('body').evaluate(n=>{
         const style=getComputedStyle(n);
         return {image:style.backgroundImage,base:style.backgroundColor,theme:style.getPropertyValue('--bg').trim()};
       });
-      if(theme==='tarvx')assert.match(paint.image,/tarvx-landscape\.webp/);
-      else assert.equal(paint.image,'none');
+      assert.equal(paint.image,'none');
       const baseColor=await page.evaluate(themeColor=>{
         const sample=document.createElement('span');sample.style.color=themeColor;
         document.body.append(sample);
@@ -459,12 +456,12 @@ async function main() {
       await page.locator('#share-feedback').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#support-title').evaluate(n=>n===document.activeElement),true);
       await page.locator('#report-error').click();await fill(page);
       for(const id of ['support-title','support-details','support-feature','support-submit']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
-      if(process.env.SUPPORT_SCREENSHOT_DIR&&theme==='tarvx'&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'error-'+width+'.png'),fullPage:true});
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&theme==='graphite'&&[1366,320].includes(width))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'error-'+width+'.png'),fullPage:true});
       await fill(page,'review');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const contrast=await page.locator('#support-kind').evaluate(n=>{const s=getComputedStyle(n);return s.color!==s.backgroundColor;});assert.equal(contrast,true);
       for(const id of ['support-title','support-details','support-kind']){const box=await page.locator('#'+id).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);}
-      if(process.env.SUPPORT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
       const back=page.locator('.support-back');assert.equal(await back.getAttribute('href'),'/');
       assert((await back.boundingBox()).height>=44);
       await page.locator('#support-submit').click();await page.locator('#support-success-dialog[open]').waitFor();
@@ -472,7 +469,7 @@ async function main() {
       assert(box.x>=0&&box.y>=0&&box.x+box.width<=width+1&&box.y+box.height<=844+1);
       assert(Math.abs(box.x+box.width/2-width/2)<=2);assert(Math.abs(box.y+box.height/2-844/2)<=2);
       assert.equal(await page.locator('#support-success-done').evaluate(n=>n===document.activeElement),true);
-      if(process.env.SUPPORT_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'success-'+theme+'-'+width+'.png')});
+      if(process.env.SUPPORT_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.SUPPORT_SCREENSHOT_DIR,'success-'+theme+'-'+width+'.png')});
       await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.keyboard.press('Escape')]);
       assert.equal(await page.locator('#support-submit').isEnabled(),true);
     },{viewport:{width,height:844}});

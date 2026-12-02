@@ -186,7 +186,7 @@ class ActivityPageTests(unittest.TestCase):
 
     def test_empty_historic_state_in_all_six_themes(self):
         stats = build_dashboard([], [], window_from_args({}, NOW), {}, NOW)
-        for theme in ("dark", "light", "espresso", "aqua", "forest", "plum"):
+        for theme in ("graphite", "porcelain", "dark", "espresso", "forest", "plum"):
             with self.subTest(theme=theme):
                 self.db.records["users"][0]["appearance"] = theme
                 html = self.render(stats)

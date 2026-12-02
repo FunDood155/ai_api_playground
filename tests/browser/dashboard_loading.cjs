@@ -359,7 +359,7 @@ async function main() {
       }
       await page.setViewportSize({width:320,height:800});
       await page.locator('.model-count span').first().evaluate(node=>node.textContent='SyntheticLongModel'.repeat(15));
-      for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']){
+      for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']){
         await page.locator('html').evaluate((node,theme)=>node.dataset.theme=theme,theme);
         for(const selector of ['.model-count','.analytics-reports','#attempt-controls']){
           assert.ok(await page.locator(selector).first().evaluate(node=>node.scrollWidth<=node.clientWidth+1));

@@ -360,7 +360,7 @@ main(async({scenario,open,base})=>{
     assert.equal((await control(page,'inspect')).calls,0);assert.equal(await page.locator('#voice-stop').isVisible(),false);
     await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#prompt-input').inputValue(),'Saved draft');
   });
-  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' compact voice controls fit '+width+'px with keyboard recording',async(page,context)=>{
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' compact voice controls fit '+width+'px with keyboard recording',async(page,context)=>{
     await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     if(width<=700)await page.locator('#sidebar-toggle').click();
     await page.locator('#account-trigger').click();await page.locator('#settings-launcher').click();
@@ -380,7 +380,7 @@ main(async({scenario,open,base})=>{
     const timer=await page.locator('#voice-duration').boundingBox();
     assert(timer.x>=clearText && timer.y>=bounds.y && timer.y+timer.height<=cluster.y);
     for(const id of ['voice-stop','voice-cancel']){const b=await page.locator('#'+id).boundingBox();assert(b.x>=0&&b.x+b.width<=width+1);}
-    if(process.env.VOICE_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.VOICE_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+    if(process.env.VOICE_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.VOICE_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
     await page.locator('#voice-cancel').click();await quiet(page);await stable(page,before);
     assert.equal((await control(page,'inspect')).calls,0);
     // Permission and transcription also occupy the same two icon slots.

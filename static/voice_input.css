@@ -97,9 +97,10 @@
 #settings-theme-grid legend { padding:0; margin-bottom:7px; }
 #settings-theme-grid label {
     display:flex; align-items:center; gap:7px; min-height:38px; box-sizing:border-box;
-    padding:6px 8px; border:1px solid var(--border); border-radius:8px;
+    padding:6px 8px; border:1px solid var(--control-border, var(--border)); border-radius:8px;
     font-size:13px; font-weight:400; cursor:pointer;
 }
+#settings-theme-grid label:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:1px; }
 #settings-theme-grid label:has(:checked) { border-color:var(--accent); background:var(--accent-soft); }
 #settings-dialog input[type=radio] { flex:none; margin:0; width:auto; accent-color:var(--accent); }
 .settings-palette {
@@ -161,8 +162,10 @@
     #settings-dialog { --settings-inset: 12px; }
     #settings-dialog [role=tablist] { grid-template-columns:1fr 1.22fr 1fr; }
     #settings-dialog [role=tab] { font-size:12px; }
-    #settings-theme-grid { grid-template-columns:minmax(0,1fr); }
+    #settings-theme-grid label { padding-inline:6px; gap:5px; overflow-wrap:anywhere; }
+    .settings-palette { width:18px; }
 }
+@media (max-width:280px) { #settings-theme-grid { grid-template-columns:minmax(0,1fr); } }
 @media (any-pointer:coarse) {
     #settings-dialog :is(button,select), #settings-theme-grid label { min-height:44px; }
     #settings-dialog .settings-row-actions button { width:44px; }

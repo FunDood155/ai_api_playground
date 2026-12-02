@@ -31,19 +31,14 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     assert(boxes.every(b=>Math.abs(b.y-boxes[0].y)<1));
     for(let i=1;i<boxes.length;i++)assert(Math.abs(boxes[i].x-boxes[i-1].x-boxes[i-1].width-6)<1);
   }
-  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320])await scenario(theme+' borderless prompts, icons and header '+width,async page=>{
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1648,1366,390,320])await scenario(theme+' borderless prompts, icons and header '+width,async page=>{
     await open(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await promptGeometry(page,page.locator('#message-1'));await icons(page.locator('#message-2'),width<700);
     assert.equal(await page.locator('#tools-toggle').getAttribute('aria-label'),'Tools');assert.equal(await page.locator('#tools-toggle').getAttribute('title'),'Tools');assert.equal(await page.locator('#tools-toggle').innerText(),'');
     const header=await page.locator('.chat-toolbar').evaluate(n=>{const s=getComputedStyle(n),before=getComputedStyle(n,'::before');return {bg:s.backgroundColor,cover:parseFloat(before.height),position:s.position,top:s.top,boxes:[n.querySelector('#sidebar-toggle'),n.querySelector('.tarvx-brand'),n.querySelector('#tools-toggle')].map(x=>{const r=x.getBoundingClientRect();return {x:r.x,y:r.y,h:r.height,right:r.right};})};});
     assert(!header.bg.startsWith('rgba'));assert.equal(header.position,'sticky');assert.equal(header.top,'0px');assert.equal(header.cover,width<700?14:30);
     const surfaces=await page.locator('.chat-toolbar').evaluate(n=>[getComputedStyle(document.body),getComputedStyle(n),getComputedStyle(n,'::before')].map(s=>({image:s.backgroundImage,position:s.backgroundPosition,size:s.backgroundSize,attachment:s.backgroundAttachment,color:s.backgroundColor})));
-    if(theme==='tarvx'){
-      assert.match(surfaces[0].image,/tarvx-landscape/);assert.match(surfaces[0].image,/linear-gradient/);
-      assert(surfaces.every(s=>!s.color.startsWith('rgba')));
-      for(const key of ['image','position','size','attachment'])assert(surfaces.every(s=>s[key]===surfaces[0][key]),key);
-      assert(surfaces[0].attachment.split(',').every(s=>s.trim()==='fixed'));
-    }else assert(surfaces.slice(1).every(s=>s.image==='none'&&!s.color.startsWith('rgba')));
+    assert(surfaces.every(s=>s.image==='none'&&!s.color.startsWith('rgba')&&s.color===surfaces[0].color));
     assert(header.boxes.every(b=>Math.abs(b.y+b.h/2-header.boxes[0].y-header.boxes[0].h/2)<2));assert(header.boxes.every(b=>b.x>=0&&b.right<=width+1));
     const text=('A multiline prompt\n'+('Readable text and https://example.test/a_very_long_path/ '.repeat(18))).trim();await send(page,text);
     const last=page.locator('.user-message').last();assert.equal(await last.locator(':scope > p').innerText(),text);await promptGeometry(page,last);
@@ -51,8 +46,8 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     await page.keyboard.press('Alt+r');await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor({state:'visible'});assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);await page.keyboard.press('Escape');
     await page.locator('#sidebar-toggle').click();if(width<700)await page.locator('#sidebar-close').click();else await page.locator('#sidebar-toggle').click();assert.equal(await page.locator('#model-selector').isVisible(),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   },{viewport:{width,height:844},hasTouch:width<700,isMobile:width<700});
-  await scenario('wallpaper mask is opaque over long text, tables and code with both drawers and resizing',async page=>{
-    await open(page);await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+  await scenario('solid sticky header is opaque over long text, tables and code with both drawers and resizing',async page=>{
+    await open(page);await page.evaluate(()=>document.documentElement.dataset.theme='graphite');
     await page.locator('.ai-response').first().evaluate(n=>{
       for(let i=0;i<18;i++){
         const p=document.createElement('p');p.textContent='Synthetic scrolling context '.repeat(35);n.append(p);

@@ -367,7 +367,7 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
       assert.equal(policy.includes('NVIDIA logging'),upstream);
     }
   });
-  for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,768,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [320,390,768,1366,1648])await scenario(theme+' compact Tools '+width,async page=>{
     await open(page);await configure(page,[],6,'auto');await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     const launcher=page.getByRole('button',{name:'Tools',exact:true});assert.equal(await launcher.innerText(),'');assert.equal(await launcher.getAttribute('title'),'Tools');assert.equal(await launcher.locator('svg').count(),1);
     await page.mouse.move(1,840);

@@ -128,7 +128,7 @@ async function main() {
       await page.getByRole('button',{name:'Apply window',exact:true}).click();
       assert.equal(await page.locator('#admin-activity-details table').first().locator('tbody tr').count(),7);
     });
-    for (const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for (const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       for (const width of [1648,1366,390,320]) await scenario(theme+' '+width+' responsive tables and native disclosures',async page => {
         await page.goto(config.url+'/dashboard?tab=admin');
         await page.evaluate(t => {document.documentElement.dataset.theme=t;},theme);

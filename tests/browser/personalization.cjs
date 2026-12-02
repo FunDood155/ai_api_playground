@@ -101,7 +101,7 @@ async function main() {
       await login(page);
       await openSettings(page);
       const initial=await page.locator('html').getAttribute('data-theme');
-      const theme=initial==='aqua'?'forest':'aqua';
+      const theme=initial==='porcelain'?'forest':'porcelain';
       const pick=value=>page.locator('[name=settings-theme][value='+value+']').check();
       await pick(theme);await page.keyboard.press('Escape');
       assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
@@ -162,7 +162,7 @@ async function main() {
     await scenario('Settings theme rejection, in-flight guard and uncertain response',async page=>{
       await login(page);await openSettings(page);
       const initial=await page.locator('html').getAttribute('data-theme');
-      const other=initial==='forest'?'light':'forest';
+      const other=initial==='forest'?'porcelain':'forest';
       let calls=0, release;
       await page.route('**/dashboard/appearance',async route=>{
         calls++;
@@ -205,12 +205,12 @@ async function main() {
       await page.mouse.move(box.x+15,box.y+15);
       await page.mouse.down();await page.mouse.move(2,2,{steps:4});await page.mouse.up();
       assert(await settings.isVisible());
-      const other=initial==='light'?'forest':'light';
+      const other=initial==='porcelain'?'forest':'porcelain';
       await page.locator('[name=settings-theme][value='+other+']').check();
       await page.mouse.click(2,2);await settings.waitFor({state:'hidden'});
       assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
       await openSettings(page);await page.locator('#settings-theme-default').click();
-      assert.equal(await page.locator('html').getAttribute('data-theme'),'tarvx');
+      assert.equal(await page.locator('html').getAttribute('data-theme'),'graphite');
       await page.locator('#settings-tab-personal').click();
       const editor=page.locator('#settings-editor');
       await editor.fill('Keep or discard this text');
@@ -225,14 +225,76 @@ async function main() {
       assert.equal(await page.locator('html').getAttribute('data-theme'),initial);
       assert.equal(writes,0);
     });
-    await scenario('Settings palette geometry stays stable in seven themes',async page=>{
+    await scenario('Both appearance selectors keep the ordered six themes, preview and restore Graphite',async page=>{
+      const ids=['graphite','porcelain','dark','espresso','forest','plum'];
+      const labels=['Graphite','Porcelain','Midnight Dark','Espresso','Forest','Plum'];
+      const getTheme=()=>page.locator('html').getAttribute('data-theme');
+      const layout=async cards=>{
+        const rows=await cards.evaluateAll(list=>list.map(node=>{
+          const {left,top}=node.getBoundingClientRect();
+          return {left,top,value:node.querySelector('input').value,label:node.innerText.replace('✓','').trim()};
+        }));
+        assert.deepEqual(rows.map(row=>row.value),ids);
+        assert.deepEqual(rows.map(row=>row.label),labels);
+        for(let row=0;row<3;row++){
+          const left=rows[row*2],right=rows[row*2+1];
+          assert(Math.abs(left.top-right.top)<=1&&right.left>left.left);
+          if(row)assert(left.top>rows[(row-1)*2].top);
+        }
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      };
+      let landscape=0;
+      page.on('request',request=>{if(request.url().endsWith('/tarvx-landscape.webp'))landscape++;});
+      await login(page);
+      const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+      assert.equal((await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:'graphite',csrf_token:csrf}})).status(),200);
+      await page.reload();
+      await openSettings(page);
+      for(const width of [1440,768,390,320]){
+        await page.setViewportSize({width,height:840});
+        await layout(page.locator('#settings-theme-grid label'));
+      }
+      const setting=theme=>page.locator('#settings-theme-grid input[value='+theme+']');
+      await setting('porcelain').check();
+      assert.equal(await getTheme(),'porcelain');
+      await page.locator('#settings-theme-default').click();
+      assert.equal(await getTheme(),'graphite');
+      await setting('porcelain').check();
+      await page.locator('#settings-theme-save').click();
+      await page.getByText('Saved.',{exact:true}).waitFor();
+      await page.goto(base+'/dashboard?tab=profile');
+      assert.equal(await getTheme(),'porcelain');
+      for(const width of [1440,768,390,320]){
+        await page.setViewportSize({width,height:840});
+        await layout(page.locator('.theme-gallery .theme-card'));
+        if(process.env.SETTINGS_SCREENSHOT_DIR&&[1440,320].includes(width)){
+          await page.locator('#profile-appearance').scrollIntoViewIfNeeded();
+          await page.locator('#profile-appearance').screenshot({path:path.join(process.env.SETTINGS_SCREENSHOT_DIR,'TARVX-Profile-'+width+'.png')});
+        }
+      }
+      await page.locator('#restore-theme').click();
+      assert.equal(await getTheme(),'graphite');
+      await page.reload();
+      assert.equal(await getTheme(),'porcelain');
+      await page.locator('#restore-theme').click();
+      await page.locator('#theme-form').getByRole('button',{name:'Save Theme'}).click();
+      await page.waitForFunction(()=>document.documentElement.dataset.theme==='graphite'&&document.querySelector('#theme-form').dataset.savedTheme==='graphite');
+      for(const path of ['/new-chat','/?conversation_id=1','/dashboard?tab=analytics','/dashboard?tab=activity','/support']){
+        await page.goto(base+path);
+        assert.equal(await getTheme(),'graphite');
+        assert.equal(await page.locator('body').evaluate(node=>getComputedStyle(node).backgroundImage),'none');
+      }
+      assert.equal(landscape,0);
+    });
+
+    await scenario('Settings palette geometry stays stable in six themes',async page=>{
       await login(page);await openSettings(page);
       const settings=page.locator('#settings-dialog');
       for(const [width,height] of [[1366,768],[768,620],[390,720],[320,620],[384,260]]) {
         await page.setViewportSize({width,height});
         const initial=await settings.boundingBox();
         const radios=await page.locator('[name=settings-theme]').all();
-        assert.equal(radios.length,7);
+        assert.equal(radios.length,6);
         for(const radio of radios) {
           await radio.check();
           const theme=await radio.getAttribute('value');
@@ -286,12 +348,12 @@ async function main() {
         await page.locator('#settings-close').click();await settings.waitFor({state:'hidden'});
       }
     });
-    await scenario('Voice preference renders in Light and Stealth at desktop and mobile widths',async page=>{
+    await scenario('Voice preference renders in Porcelain and Graphite at desktop and mobile widths',async page=>{
       await login(page);
       for(const width of [1366,390,320]) {
         await page.setViewportSize({width,height:720});
         await openSettings(page);
-        for(const theme of ['light','tarvx']) {
+        for(const theme of ['porcelain','graphite']) {
           await page.locator('#settings-tab-appearance').click();
           await page.locator('[name=settings-theme][value='+theme+']').check();
           await page.locator('#settings-tab-voice').click();
@@ -410,7 +472,7 @@ async function main() {
       assert.equal(await page.locator('#response-tone-value').textContent(),'Friendly');
       assert.equal(await page.locator('.personalization-preview').getAttribute('open'),null);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']){
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']){
       await scenario('Tone picker fits desktop and mobile in '+theme,async page=>{
         await profile(page);
         await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
@@ -635,7 +697,7 @@ async function main() {
       await page.locator('#prompt-input').fill('Storage-safe draft');
       assert.equal(await page.locator('#send-button').isEnabled(),true);
     });
-    for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' mobile Profile and 100-character welcome fit without overflow',async(page)=>{
         await login(page);const token=await page.locator('[name=csrf_token]').first().inputValue();
         assert.equal((await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:token}})).status(),200);

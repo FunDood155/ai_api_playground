@@ -214,7 +214,7 @@ class DashboardProfileTests(unittest.TestCase):
     def test_defaults_before_migration(self):
         pref = safe_preferences({"username": "demo"})
         self.assertEqual(pref["mode"], "auto")
-        self.assertEqual(pref["appearance"], "dark")
+        self.assertEqual(pref["appearance"], "graphite")
 
     def test_custom_backup_validation(self):
         valid = Form({

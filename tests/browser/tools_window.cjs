@@ -388,7 +388,7 @@ harness({openrouter:true,mixed:true,run:async({scenario,login,send,base})=>{
 
     for(const width of [1440,768,390,320])await scenario('Tools sections fit and scroll independently at '+width,async page=>{
         await login(page,true);
-        await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+        await page.evaluate(()=>document.documentElement.dataset.theme='graphite');
         const before = await page.locator('.chat-main').boundingBox();
         await page.locator('#tools-toggle').click();
         const initial=await modal(page).boundingBox();

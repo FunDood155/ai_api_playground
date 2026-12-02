@@ -353,7 +353,7 @@ class SecurityRouteTests(unittest.TestCase):
             response = self.post('/register', {'username': name, 'password': 'valid-password'})
             self.assertEqual(response.status_code, 302)
             self.assertEqual(self.db.records['users'][-1]['username'], name.strip())
-            self.assertEqual(self.db.records['users'][-1]['appearance'], 'tarvx')
+            self.assertEqual(self.db.records['users'][-1]['appearance'], 'graphite')
             self.assertEqual(self.post('/login', {'username': name, 'password': 'valid-password'}).status_code, 302)
             self.anonymous()
         html = self.client.get('/register').get_data(as_text=True)
@@ -385,7 +385,7 @@ class SecurityRouteTests(unittest.TestCase):
                 username = f'Legacy registration {index}'
                 response = self.post('/register', {'username': username, 'password': 'valid-password'})
                 self.assertEqual(response.status_code, 302 if retry else 503)
-                self.assertEqual(inserts[0]['appearance'], 'tarvx')
+                self.assertEqual(inserts[0]['appearance'], 'graphite')
                 self.assertEqual(len(inserts), 2 if retry else 1)
                 rows = [row for row in self.db.records['users'] if row['username'] == username]
                 if retry:

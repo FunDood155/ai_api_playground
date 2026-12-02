@@ -176,7 +176,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await scenario('composer plus keyboard, theme and bounds at '+viewport.width, async page => {
             await open(page);
             const controls=['#composer-attachment-toggle','#model-selector','#improve-prompt','#prompt-suggestions-toggle','#send-button'];
-            for (const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+            for (const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
                 await page.evaluate(theme => document.documentElement.dataset.theme=theme,theme);
                 const boxes=await Promise.all(controls.map(selector=>page.locator(selector).boundingBox()));
                 const [attach,model,improve,suggestions,send]=boxes;
@@ -192,7 +192,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
                 assert.equal(new Set(radii).size,1,theme+' border radius');
             }
             if(process.env.COMPOSER_SCREENSHOT_DIR) {
-                await page.evaluate(()=>document.documentElement.dataset.theme='tarvx');
+                await page.evaluate(()=>document.documentElement.dataset.theme='graphite');
                 await page.locator('.prompt-composer').screenshot({path:process.env.COMPOSER_SCREENSHOT_DIR+'/composer-'+viewport.width+'.png'});
             }
             await plus(page).focus();

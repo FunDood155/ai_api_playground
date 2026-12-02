@@ -60,8 +60,7 @@ html[data-theme] .chat > .user-message > .copy-message-button {
     margin: 6px 0 0 auto;
 }
 
-html:is([data-theme="dark"], [data-theme="light"], [data-theme="espresso"],
-        [data-theme="aqua"], [data-theme="forest"], [data-theme="plum"]) .chat > .ai-message {
+html[data-theme] .chat > .ai-message {
     background: transparent;
     border: 0;
     padding-inline: 0;
@@ -264,7 +263,7 @@ button {
     box-sizing: border-box;
     padding: 20px 12px;
     margin: 0;
-    background: var(--panel, #1b1b1b);
+    background: var(--sidebar, var(--panel, #1b1b1b));
     border-right: 1px solid var(--border, #303030);
 
     display: flex;
@@ -405,7 +404,6 @@ html[data-theme] .conversation-row :is(a, button):focus-visible { outline-offset
 }
 #conversation-action-menu button:hover { background: var(--hover); }
 #conversation-action-menu [data-row-action="delete"] { color: var(--danger); }
-html[data-theme="tarvx"] #conversation-action-menu { border-radius: 4px; }
 .conversation-title-tooltip {
     position: fixed;
     z-index: 1200;
@@ -1238,7 +1236,7 @@ body.sidebar-collapsed .conversation-menu {
 
 .prompt-composer {
     background: var(--panel, #242424);
-    border: 1px solid var(--border, #484848);
+    border: 1px solid var(--control-border, var(--border, #484848));
     border-radius: 16px;
     padding: 12px;
     transition: border-color 0.2s;
@@ -2338,7 +2336,7 @@ html[data-theme] .jump-to-latest:focus-visible {
 }
 .chat-main #prompt-form .model-selector-group {
     display:inline-flex; align-items:center; flex:1 1 160px;
-    min-width:0; max-width:250px; border:1px solid var(--border);
+    min-width:0; max-width:250px; border:1px solid var(--control-border, var(--border));
     border-radius:8px; background:var(--panel);
 }
 .chat-main #prompt-form #model-selector {
@@ -2707,10 +2705,6 @@ html[data-theme] .jump-to-latest:focus-visible {
     .help-about-dialog button { min-height: 44px; }
 }
 
-html[data-theme="tarvx"] :is(.starter-prompts button, .help-about-dialog, .help-about-dialog button) {
-    border-radius: 4px;
-}
-
 /* Keep response version controls close to the reply without moving the composer. */
 .ai-message-actions {
     display: flex;
@@ -2873,7 +2867,6 @@ html[data-theme] .chat > .user-message > .user-message-actions {
     gap:6px var(--composer-column-gap);
     min-width:0;
 }
-html[data-theme="tarvx"] .chat-main #prompt-form .composer-control-row { --composer-control-radius:4px; }
 .chat-main #prompt-form .composer-control-row :is(#composer-attachment-toggle, .model-selector-group, #model-selector, .model-info-toggle, #improve-prompt, #prompt-suggestions-toggle, #send-button) {
     box-sizing:border-box;
     min-height:var(--composer-control-height);
@@ -2917,7 +2910,7 @@ html[data-theme="tarvx"] .chat-main #prompt-form .composer-control-row { --compo
 }
 @media (prefers-reduced-motion:reduce) { .prompt-navigation-target { transition:none; } }
 
-/* Compact account-scoped sidebar disclosures; all seven themes use existing tokens. */
+/* Compact account-scoped sidebar disclosures; all themes use existing tokens. */
 .sidebar-group-toggle,.sidebar-project-toggle,.sidebar-project-manage { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
 .sidebar-group-toggle { display:flex; align-items:center; gap:8px; justify-content:space-between; width:100%; min-height:32px; margin:0; padding:3px 0; box-sizing:border-box; text-align:left; font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--text); }
 [data-sidebar-group] > h4 { margin:14px 8px 3px; }

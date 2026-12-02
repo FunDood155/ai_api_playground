@@ -253,7 +253,7 @@ async function main() {
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       assert.deepEqual(requestsBefore,[]);
     },{viewport:{width:320,height:700},reducedMotion:'reduce'});
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) for(const width of [1648,1366,320,390]) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' right-edge centered controls fit at '+width+'px and sidebar/modal behavior stays independent',async(page)=>{
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);await fixture(page,4);await nav(page).waitFor();
         const before=await nav(page).boundingBox();
@@ -284,7 +284,7 @@ async function main() {
           await page.locator('#sidebar-close').click();await nav(page).waitFor();
           await page.waitForFunction(()=>document.querySelector('#conversation-sidebar').getBoundingClientRect().right<=0);
         }
-        if(process.env.PROMPT_NAV_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.PROMPT_NAV_SCREENSHOT_DIR,'navigation-'+theme+'-'+width+'.png')});
+        if(process.env.PROMPT_NAV_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.PROMPT_NAV_SCREENSHOT_DIR,'navigation-'+theme+'-'+width+'.png')});
         await page.setViewportSize({width,height:500});
         await page.waitForFunction(()=>{
           const node=document.querySelector('#user-prompt-navigation');return node.hidden||Math.abs(node.getBoundingClientRect().y+node.getBoundingClientRect().height/2-innerHeight/2)<2;

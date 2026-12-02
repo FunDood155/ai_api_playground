@@ -156,7 +156,7 @@ main(async ({scenario, open, base}) => {
     assert.equal(await composer.inputValue(),draft);
   });
 
-  await scenario('verified actions fit seven themes and an old RPC retains the empty conversation with a migration notice', async (page, context) => {
+  await scenario('verified actions fit six themes and an old RPC retains the empty conversation with a migration notice', async (page, context) => {
     await open(page, context);
     const csrf = await page.locator('#prompt-form [name=csrf_token]').inputValue();
     const updateTheme = async appearance => {
@@ -169,7 +169,7 @@ main(async ({scenario, open, base}) => {
       form:{action:'archive',csrf_token:csrf}
     });
     assert.ok(archived.ok());
-    for (const theme of ['dark','light','espresso','aqua','forest','plum','tarvx']) {
+    for (const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await updateTheme(theme);
       await page.goto(base+'/?conversation_id=1&view=archived');
       assert.equal(await page.locator('html').getAttribute('data-theme'),theme);

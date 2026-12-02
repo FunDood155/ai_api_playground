@@ -532,7 +532,7 @@ async function main() {
       await dialog(page).getByLabel('Sample transcript').fill('An edited sample transcript');
       await click('Simulate Read Aloud');await click('Pause sample playback');await click('Resume sample playback');await click('Stop sample playback');
       await click('Next');
-      for(const theme of ['TARVX Stealth','Midnight Dark','Classic Light','Espresso & Sandal','Arctic Aqua','Forest & Sage','Velvet Plum'])
+      for(const theme of ['Graphite','Porcelain','Midnight Dark','Espresso','Forest','Plum'])
         await select('Sample theme',theme);
       await select('Sample tone','Concise');await result(/Concise/);
       await click('Edit sample greeting');await dialog(page).getByLabel('Edit sample greeting',{exact:true}).fill('Sample edit');
@@ -630,7 +630,7 @@ async function main() {
       assert.equal(await page.locator('#prompt-input').inputValue(),draft);
       assert.equal((await state(page)).status,null);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' mobile spotlight, keyboard focus, short viewport and sidebar cleanup',async(page)=>{
         await login(page);await control(page);
         const csrf=await page.locator('[name=csrf_token]').first().inputValue();
@@ -641,7 +641,7 @@ async function main() {
           assert.ok(box.x>=0&&box.x+box.width<=320&&box.y>=0&&box.y+box.height<=300,'card clipped');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
           await geometry(page);
-          if(i===2&&['tarvx','light'].includes(theme)){
+          if(i===2&&['graphite','porcelain'].includes(theme)){
             await screenshot(page,'tools-'+theme+'-320');
             const heading=page.locator('#tools-quick-section > summary');
             await heading.tap();

@@ -41,5 +41,3 @@
     color: var(--danger);
     border-color: var(--danger);
 }
-html[data-theme="tarvx"] #tarvx-confirm,
-html[data-theme="tarvx"] #tarvx-confirm button { border-radius: 4px; }

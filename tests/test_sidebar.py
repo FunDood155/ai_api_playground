@@ -53,7 +53,7 @@ class SidebarTests(unittest.TestCase):
         return parsed, response
 
     def test_selection_and_named_buttons_in_all_themes(self):
-        for theme in ('tarvx', 'dark', 'light', 'espresso', 'aqua', 'forest', 'plum'):
+        for theme in ('graphite', 'porcelain', 'dark', 'espresso', 'forest', 'plum'):
             self.db.records['users'][0]['appearance'] = theme
             parsed, _ = self.parse('/?conversation_id=2')
             self.assertEqual([a['href'] for a in parsed.links if a.get('aria-current') == 'page'], ['/conversation/2'])

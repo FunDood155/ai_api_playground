@@ -1,4 +1,4 @@
-/* Shared identity: palette-specific presentation starts below. */
+/* Shared TARVX identity. */
 .tarvx-brand {
     display: flex;
     align-items: center;
@@ -7,9 +7,8 @@
 }
 .tarvx-mark { width: 36px; height: 36px; flex: none; }
 .tarvx-wordmark { display: block; width: 122px; height: auto; max-width: 100%; }
-html:is([data-theme="light"], [data-theme="aqua"]) .tarvx-wordmark {
-    filter: brightness(.38) saturate(.55);
-}
+html[data-theme="graphite"] :is(.tarvx-mark, .tarvx-wordmark) { filter: grayscale(1); }
+html[data-theme="porcelain"] .tarvx-wordmark { filter: grayscale(1) brightness(.38); }
 .tarvx-subtitle {
     border-inline-start: 1px solid var(--border);
     padding-inline-start: 13px;
@@ -90,98 +89,4 @@ body.auth-page {
     .auth-page .auth-identity { order:-1; padding:24px 24px 18px; border:0; border-bottom:1px solid #2c3945; }
     .auth-page .auth-panel, .auth-page .auth-card--register .auth-panel { width:100%; padding:26px 24px; }
     .auth-intro, .auth-identity::after { display:none; }
-}
-
-/* Authenticated landscape is isolated to the new theme. */
-html[data-theme="tarvx"] :is(.tarvx-chat-page, .tarvx-dashboard-page) {
-    background:
-        linear-gradient(180deg, #080d12ed 0%, #080d127a 56%, #080d1259 100%),
-        url("tarvx-landscape.webp") center bottom / cover fixed,
-        var(--bg);
-}
-html[data-theme="tarvx"] :is(.tarvx-chat-page, .tarvx-dashboard-page) {
-    --tarvx-surface: linear-gradient(140deg, #162534, #101923 45%, #0d151c);
-    --tarvx-active: linear-gradient(180deg, #304e66, #192e40);
-}
-
-html[data-theme="tarvx"] .conversation-menu {
-    background: #0b131b;
-}
-html[data-theme="tarvx"] .sidebar-header h3 {
-    color: var(--muted);
-    font-size: 12px;
-    letter-spacing: .16em;
-    text-transform: uppercase;
-}
-html[data-theme="tarvx"] .tarvx-sidebar-brand { border-image: linear-gradient(90deg, transparent, var(--border)) 1; }
-html[data-theme="tarvx"] .conversation-row:has(a[aria-current="page"]) {
-    background: var(--tarvx-active);
-    box-shadow: inset 2px 0 var(--accent), inset 0 0 0 1px var(--border);
-}
-/* The chat page and sticky mask paint the same opaque, viewport-fixed layers.
-   Matching the gradient's viewport anchor too avoids seams when the toolbar sticks.
-   Keep the base color: transparent sky pixels must never reveal scrolling messages. */
-html[data-theme="tarvx"] .tarvx-chat-page {
-    --tarvx-chat-wallpaper:
-        linear-gradient(180deg, #080d12ed 0%, #080d127a 56%, #080d1259 100%) center / cover no-repeat fixed,
-        url("tarvx-landscape.webp") center bottom / cover no-repeat fixed,
-        var(--bg);
-    background: var(--tarvx-chat-wallpaper);
-}
-html[data-theme="tarvx"] .tarvx-chat-page .chat-toolbar,
-html[data-theme="tarvx"] .tarvx-chat-page .chat-toolbar::before {
-    background: var(--tarvx-chat-wallpaper);
-}
-html[data-theme="tarvx"] .chat-toolbar {
-    border-bottom: 1px solid var(--border);
-}
-html[data-theme="tarvx"] .export-menu summary { background: var(--tarvx-active); border-radius: 4px; }
-
-html[data-theme="tarvx"] .chat > .ai-message {
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    padding-inline-start: 49px;
-    max-width: 100%;
-}
-html[data-theme="tarvx"] .chat > .ai-message::before {
-    content: "";
-    position: absolute;
-    inset: 13px auto auto 3px;
-    width: 34px;
-    height: 34px;
-    pointer-events: none;
-    background: url("tarvx-mark.svg") center / contain no-repeat;
-}
-html[data-theme="tarvx"] .ai-model-label { border-radius: 4px; }
-html[data-theme="tarvx"] .prompt-composer {
-    background: var(--tarvx-surface);
-    border-radius: 5px;
-    box-shadow: 0 3px 18px var(--shadow);
-}
-html[data-theme="tarvx"] #send-button { border-radius: 4px; }
-@media (max-width: 560px) {
-    html[data-theme="tarvx"] .chat > .ai-message { padding-inline-start: 29px; padding-inline-end: 3px; }
-    html[data-theme="tarvx"] .chat > .ai-message::before { width: 22px; height: 22px; inset-inline-start: 1px; }
-    html[data-theme="tarvx"] .chat > .user-message { max-width: 94%; }
-}
-
-/* Dashboard styling keeps charts, cards and form content in their existing grid. */
-html[data-theme="tarvx"] .dashboard :is(.metric, .panel, .record) {
-    border-radius: 5px;
-    background: var(--tarvx-surface);
-}
-html[data-theme="tarvx"] .dashboard :is(.tab, .button, .period-form select, .period-form input) { border-radius: 4px; }
-html[data-theme="tarvx"] .dashboard :is(.tab[aria-current="page"], .button.primary) {
-    background: var(--tarvx-active);
-    color: var(--text);
-}
-html[data-theme="tarvx"] .dashboard .header h1 { letter-spacing: -.035em; }
-html[data-theme="tarvx"] .dashboard :is(.tab-heading h2, .panel-header h3) {
-    text-transform: uppercase;
-    letter-spacing: .09em;
-    font-size: 15px;
-}
-html[data-theme="tarvx"] .dashboard :is(.overview-metrics .metric, .overview-chart-panel, .overview-model-panel) {
-    background-image: linear-gradient(137deg, transparent 0 89%, #45668055 89.5%, transparent 92%), var(--tarvx-surface);
 }

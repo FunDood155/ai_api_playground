@@ -111,7 +111,7 @@ async function main() {
       assert.ok(Math.abs(alignment.expected-alignment.actual)<3,'composer box is not centered in usable chat area '+JSON.stringify(alignment));
       assert.ok(alignment.greetingBottom<=alignment.boxTop+1,'welcome text overlaps composer');
     }
-    for(const theme of ['dark','light','espresso','aqua','forest','plum','tarvx'])for(const width of [320,390,1366]) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [320,390,1366]) {
       await scenario(theme+' compact composer and Tools settings '+width,async(page,context)=>{
         await open(page,context);await page.locator('html').evaluate((n,t)=>n.dataset.theme=t,theme);
         assert.equal(await page.locator('#prompt-form #fallback-settings, #fallback-settings-toggle').count(),0);
@@ -713,7 +713,7 @@ async function main() {
         assert.equal(await page.locator('.recovery-notice,.recovery-verified').count(),0);
       } finally {release();}
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])await scenario(theme+' compact recovery keeps lock at all viewport widths',async(page,context)=>{
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])await scenario(theme+' compact recovery keeps lock at all viewport widths',async(page,context)=>{
       await open(page,context);const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
       await page.request.post(base+'/dashboard/profile',{form:{action:'appearance',appearance:theme,csrf_token:csrf}});
       await page.evaluate(()=>sessionStorage.setItem('chat-draft-v1:1:new',JSON.stringify({id:'',text:'Legacy protected draft',submitted:'Legacy protected draft',unknown:true,notificationShown:true})));
@@ -725,7 +725,7 @@ async function main() {
       }
     });
 
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' starter cards and Help/About fit desktop and mobile',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
@@ -744,7 +744,7 @@ async function main() {
           assert.equal(await account.getAttribute('aria-expanded'),'false');
           assert.equal(await dialog.getByRole('button',{name:'Close'}).evaluate(e=>e===document.activeElement),true);
         };
-        for(const [width,height] of [[1366,768],[390,theme==='tarvx'?360:844],[320,844]]) {
+        for(const [width,height] of [[1366,768],[390,theme==='graphite'?360:844],[320,844]]) {
           await page.setViewportSize({width,height});
           await page.goto(base+'/new-chat');
           assert.equal(await page.locator('html').getAttribute('data-theme'),theme);

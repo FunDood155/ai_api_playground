@@ -13,16 +13,16 @@ PRESET_AVATARS = {
     "planet": "🪐",
 }
 THEMES = {
+    "graphite": "Graphite",
+    "porcelain": "Porcelain",
     "dark": "Midnight Dark",
-    "light": "Classic Light",
-    "espresso": "Espresso & Sandal",
-    "aqua": "Arctic Aqua",
-    "forest": "Forest & Sage",
-    "plum": "Velvet Plum",
-    "tarvx": "TARVX Stealth",
+    "espresso": "Espresso",
+    "forest": "Forest",
+    "plum": "Plum",
 }
 APPEARANCES = tuple(THEMES)
-DEFAULT_APPEARANCE = "tarvx"
+DEFAULT_APPEARANCE = "graphite"
+LEGACY_APPEARANCES = {"tarvx": "graphite", "light": "porcelain", "aqua": "porcelain"}
 MAX_UPLOAD = 1024 * 1024
 SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_model_id",
                   "default_fallback_mode", "default_fallback_models", "appearance", "created_at")
@@ -30,7 +30,7 @@ SCHEMA_COLUMNS = ("display_name", "avatar_preset", "avatar_image", "default_mode
 
 def validate_appearance(value):
     if value not in APPEARANCES:
-        raise ValueError("Choose one of the seven supported themes.")
+        raise ValueError("Choose one of the six supported themes.")
     return {"appearance": value}
 
 def get_account(db, user_id):
@@ -57,8 +57,11 @@ def safe_preferences(account):
         backups = normalize_backup_models(None, raw)
     except ValueError:
         backups = []
+    appearance = account.get("appearance")
+    if isinstance(appearance, str):
+        appearance = LEGACY_APPEARANCES.get(appearance, appearance)
     return {"model": model, "mode": mode, "backups": backups,
-            "appearance": account.get("appearance") if account.get("appearance") in APPEARANCES else "dark"}
+            "appearance": appearance if appearance in APPEARANCES else DEFAULT_APPEARANCE}
 
 
 def validate_preferences(form):

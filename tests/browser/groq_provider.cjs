@@ -180,12 +180,12 @@ async function main(options={}) {
       await page.goto(base+'/');assert.equal(await page.locator('#model-selector').inputValue(),model);
       await page.goto(base+'/?conversation_id=1');assert.equal(await page.locator('#model-selector').inputValue(),model);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Groq selector, explanation and Custom controls fit '+width+'px',async page=>{
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Groq selector, explanation and Custom controls fit '+width+'px',async page=>{
       await login(page);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await choose(page,models[width===320?1:2]);await page.locator('#model-info-toggle').click();await page.locator('#prompt-input').fill('Typed draft');
       assert.equal(await page.locator('#improve-prompt').isDisabled(),false);await page.evaluate(()=>revealOpenFallbackPanel());
       assert.equal(await page.locator('#improve-prompt').isDisabled(),true);assert.equal(await page.locator('#fallback-mode').isDisabled(),false);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       const box=await page.locator('#model-selector').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
-      if(process.env.GROQ_SCREENSHOT_DIR&&['tarvx','light'].includes(theme)){await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:path.join(process.env.GROQ_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});}
+      if(process.env.GROQ_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme)){await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));await page.screenshot({path:path.join(process.env.GROQ_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});}
     },{viewport:{width,height:844}});
     console.log(JSON.stringify({passed,failed,skipped:0,services:'local offline fakes'}));return failed?1:0;
   }finally{clearTimeout(timer);if(browser)await browser.close();server.kill();}

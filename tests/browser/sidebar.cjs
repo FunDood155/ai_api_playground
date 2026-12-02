@@ -110,7 +110,7 @@ async function main() {
     async function noOverflow(page) {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal page overflow');
     }
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum']) {
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' desktop sidebar readability, icons, focus and menu',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
@@ -325,21 +325,28 @@ async function main() {
       });
       assert.equal(response.status(),302);
     });
-    for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1648,1366,390,320]) {
-      await scenario(theme+' quiet search rest/hover/focus/clear '+width,async(page,context)=>{
+    for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1648,1366,390,320]) {
+      await scenario(theme+' themed search rest/hover/focus/clear '+width,async(page,context)=>{
         await open(page,context);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
         if(width<700)await page.locator('#sidebar-toggle').click();
+        await page.waitForFunction(()=>Math.abs(document.getElementById('conversation-sidebar').getBoundingClientRect().left)<1);
         const search=page.locator('#conversation-search');await page.mouse.move(width-1,800);
-        const idle=await search.evaluate(n=>{const s=getComputedStyle(n);return {bg:s.backgroundColor,border:s.borderTopColor,box:n.getBoundingClientRect().toJSON()};});
-        assert.equal(idle.bg,'rgba(0, 0, 0, 0)');assert.equal(idle.border,'rgba(0, 0, 0, 0)');
+        const idle=await search.evaluate(n=>{
+          const s=getComputedStyle(n), ctx=document.createElement('canvas').getContext('2d');
+          const normalize=value=>{ctx.fillStyle=value.trim();return ctx.fillStyle;};
+          return {bg:s.backgroundColor,box:n.getBoundingClientRect().toJSON(),
+            raised:normalize(s.backgroundColor)===normalize(s.getPropertyValue('--panel-raised')),
+            boundary:normalize(s.borderTopColor)===normalize(s.getPropertyValue('--control-border')||s.getPropertyValue('--border'))};
+        });
+        assert(idle.raised&&idle.boundary);
         assert.equal(await search.getAttribute('type'),'search');assert.equal(await search.getAttribute('aria-label'),'Search conversations');
         await aligned(page);await search.hover();assert.notEqual(await search.evaluate(n=>getComputedStyle(n).backgroundColor),idle.bg);
         await search.focus();assert.equal(await search.evaluate(n=>getComputedStyle(n).outlineWidth),'2px');
         assert.deepEqual(await search.boundingBox(),{x:idle.box.x,y:idle.box.y,width:idle.box.width,height:idle.box.height});
-        await search.fill('saved');await page.locator('[data-search-role="all"]').waitFor();
-        await search.press('Escape');assert.equal(await search.inputValue(),'');assert.equal(await page.locator('.search-role-filters').isVisible(),false);
+        await search.fill('saved');await page.locator('#conversation-sidebar .search-role-button[data-search-role="all"]').waitFor();
+        await search.press('Escape');assert.equal(await search.inputValue(),'');assert.equal(await page.locator('#conversation-sidebar .search-role-filters').isVisible(),false);
         await search.fill('saved');await search.evaluate(n=>{n.value='';n.dispatchEvent(new Event('search'));});
-        assert.equal(await page.locator('.search-role-filters').isVisible(),false);await noOverflow(page);
+        assert.equal(await page.locator('#conversation-sidebar .search-role-filters').isVisible(),false);await noOverflow(page);
       },{viewport:{width,height:844},hasTouch:width<700});
     }
     let longSidebarSeeded=false;
@@ -359,7 +366,7 @@ async function main() {
       const search=page.locator('#conversation-search'),list=page.locator('.conversation-list');await search.fill('saved');
       await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');
       for(const role of ['all','user','ai']){
-        if(role!=='all'){await page.locator('[data-search-role="'+role+'"]').click();await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');}
+        if(role!=='all'){await page.locator('#conversation-sidebar .search-role-button[data-search-role="'+role+'"]').click();await page.waitForFunction(()=>document.querySelector('#conversation-search').dataset.searchPending==='false');}
         const preview=page.locator('[data-conversation-id="1"] .search-match-preview');await preview.scrollIntoViewIfNeeded();
         const before=await list.evaluate(n=>n.scrollTop);assert(before>200);
         // Missing cache on the destination exercises final-result, not interim-DOM, restoration.
@@ -368,7 +375,7 @@ async function main() {
         const url=new URL(page.url());assert.equal(url.searchParams.get('conversation_id'),'1');assert.equal(url.searchParams.get('jump_message_id'),role==='user'?'1':'2');assert.equal(url.searchParams.get('jump_query'),'saved');
         await page.locator('.search-jump-target mark').first().waitFor();
         await page.waitForFunction(top=>{const n=document.querySelector('.conversation-list');return document.querySelector('#conversation-search').dataset.searchPending==='false'&&Math.abs(n.scrollTop-Math.min(top,n.scrollHeight-n.clientHeight))<=2;},before);
-        assert.equal(await page.locator('[data-search-role="'+role+'"]').getAttribute('aria-pressed'),'true');
+        assert.equal(await page.locator('#conversation-sidebar .search-role-button[data-search-role="'+role+'"]').getAttribute('aria-pressed'),'true');
         assert.equal(await page.evaluate(()=>sessionStorage.getItem('tarvx-sidebar-action-scroll-1')),null);
       }
       const title=page.locator('[data-conversation-id="140"] .conversation-row>a');await title.scrollIntoViewIfNeeded();const top=await list.evaluate(n=>n.scrollTop);assert(top>200);
@@ -401,8 +408,8 @@ async function main() {
       await search.fill('saved');await page.waitForSelector('.search-match-preview:not([hidden])');
       for(const role of ['user','ai','all']) {
         const response=page.waitForResponse(r=>r.url().includes('/search-messages?')&&new URL(r.url()).searchParams.get('role')===role);
-        await page.locator('[data-search-role="'+role+'"]').click();await response;
-        assert.equal(await page.locator('[data-search-role="'+role+'"]').getAttribute('aria-pressed'),'true');
+        await page.locator('#conversation-sidebar .search-role-button[data-search-role="'+role+'"]').click();await response;
+        assert.equal(await page.locator('#conversation-sidebar .search-role-button[data-search-role="'+role+'"]').getAttribute('aria-pressed'),'true');
       }
       assert.ok(roles.includes('user')&&roles.includes('ai')&&roles.includes('all'));
       await page.reload();assert.equal(await search.inputValue(),'saved');await page.waitForSelector('.search-match-preview mark');

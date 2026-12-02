@@ -120,7 +120,7 @@ main(async({scenario,open})=>{
     await page.reload();assert.equal(await page.getByRole('button',{name:'Read Aloud',exact:true}).count(),2);
     assert.equal((await control(page,'inspect')).calls,1);
   });
-  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const touch of [false,true])await scenario(theme+' Read aloud action aligns and supports '+(touch?'touch':'desktop hover and focus'),async(page,context)=>{
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const touch of [false,true])await scenario(theme+' Read aloud action aligns and supports '+(touch?'touch':'desktop hover and focus'),async(page,context)=>{
     await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     const message=page.locator('#message-2'),button=message.locator('.read-aloud-button'),copy=message.locator('.copy-message-button');
     await page.locator('#prompt-input').focus();await page.mouse.move(0,0);
@@ -134,12 +134,12 @@ main(async({scenario,open})=>{
     await page.evaluate(()=>window.mockAudio.at(-1).onerror());await page.waitForFunction(()=>document.querySelector('.read-aloud-status').textContent.startsWith('Failed:'));await page.locator('#prompt-input').focus();assert.equal(await page.locator('.read-aloud-panel').isVisible(),true);assert.equal(await button.evaluate(e=>getComputedStyle(e).opacity),'1');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   },{viewport:{width:touch?390:1366,height:844},hasTouch:touch,isMobile:touch});
-  for(const theme of ['tarvx','dark','light','espresso','aqua','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Read aloud controls fit '+width+'px with focus and draft preserved',async(page,context)=>{
+  for(const theme of ['graphite','porcelain','dark','espresso','forest','plum'])for(const width of [1366,320,390])await scenario(theme+' Read aloud controls fit '+width+'px with focus and draft preserved',async(page,context)=>{
     await setup(page,context);await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await page.locator('#prompt-input').fill('My draft');await play(page);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     const box=await page.getByRole('button',{name:'Read Aloud',exact:true}).boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);
     assert.equal(await page.locator('#prompt-input').inputValue(),'My draft');
-    if(process.env.SPEECH_SCREENSHOT_DIR&&['tarvx','light'].includes(theme))await page.screenshot({path:path.join(process.env.SPEECH_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
+    if(process.env.SPEECH_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.SPEECH_SCREENSHOT_DIR,theme+'-'+width+'.png'),fullPage:true});
   },{viewport:{width,height:844}});
 },{speech:true,groq:true}).then(code=>{process.exitCode=code;}).catch(error=>{console.error(error);process.exitCode=1;});
