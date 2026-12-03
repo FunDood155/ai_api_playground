@@ -231,6 +231,58 @@ class ReadAloudRoutes(TestCase):
     def prepare(self):
         result=self.post();self.assertEqual(result.status_code,200,result.json);return {**self.body(),'playback_id':result.json['playback_id'],'chunk_index':0}
 
+    def selection_body(self, canonical, span, start=None):
+        start = canonical.index(span) if start is None else start
+        return {**self.body(), 'selection':dict(start=start, end=start+len(span), digest=digest(canonical),
+                                               span_digest=digest(span))}
+
+    def test_selected_text_uses_saved_canonical_span_and_binds_each_chunk(self):
+        self.db.records['messages'][1]['content'] = (
+            '## Café 😀 notes\n\n- Select **the first phrase**.\n- Read [the first phrase](https://example.test) '
+            'and `a_b`.\n\n```py\nprint("<tag>")\n```'
+        )
+        canonical = 'Café 😀 notes Select the first phrase. Read the first phrase and a_b. print("<tag>")'
+        span = 'first phrase and a_'
+        body = self.selection_body(canonical, span, canonical.rindex(span))
+        before = deepcopy([self.db.records[key] for key in ('conversations', 'messages')])
+        plan = self.post(body)
+        self.assertEqual(plan.status_code, 200, plan.json)
+        chunk = dict(body, playback_id=plan.json['playback_id'], chunk_index=0)
+        other = self.selection_body(canonical, 'the first phrase')
+        self.assertEqual(self.post(dict(chunk, selection=other['selection'])).status_code, 409)
+        no_selection = dict(chunk)
+        del no_selection['selection']
+        self.assertEqual(self.post(no_selection).status_code, 409)
+        self.provider.generate.assert_not_called()
+        self.assertEqual(self.post(chunk).status_code, 200)
+        self.provider.generate.assert_called_once_with(span)
+        self.assertEqual(self.post(chunk).status_code, 409)
+        self.assertEqual([self.db.records[key] for key in ('conversations', 'messages')], before)
+
+    def test_selected_speech_rejects_tampering_foreign_stale_and_oversized(self):
+        canonical = 'Hello world.'
+        body = self.selection_body(canonical, 'world')
+        for changed in (
+            {'start':0}, {'end':99}, {'start':True}, {'digest':'0'*64}, {'span_digest':'0'*64},
+            {'text':'unsaved text'},
+        ):
+            self.assertEqual(self.post(dict(body, selection=dict(body['selection'], **changed))).status_code, 400)
+        self.assertEqual(self.post(dict(body, message_id='4'), cid=2).status_code, 404)
+        self.assertEqual(self.post(body, csrf='bad').status_code, 403)
+        self.assertEqual(self.post(body, client=self.module.app.test_client()).status_code, 401)
+        self.db.records['messages'][1]['content'] = 'Changed content'
+        self.assertEqual(self.post(body).status_code, 409)
+        long = 'Long selection. '*220
+        self.db.records['messages'][1]['content'] = long
+        self.assertEqual(self.post(self.selection_body(long.strip(), long.strip())).status_code, 400)
+        self.provider.generate.assert_not_called()
+        small = self.selection_body(long.strip(), 'selection')
+        plan = self.post(small)
+        self.assertEqual(plan.status_code, 200, plan.json)
+        self.provider.generate.side_effect = SpeechError('Synthetic speech quota', 429)
+        self.assertEqual(self.post(dict(small, playback_id=plan.json['playback_id'], chunk_index=0)).status_code, 429)
+        self.provider.generate.assert_called_once_with('selection')
+
     def test_owned_plan_and_wav_are_private_read_only_and_provider_independent(self):
         for model in ('gemini-3.6-flash','groq:openai/gpt-oss-20b','groq:openai/gpt-oss-120b','groq:qwen/qwen3.8-27b'):
             self.db.records['messages'][1]['ai_model_id']=model

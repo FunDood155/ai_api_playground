@@ -57,10 +57,60 @@ def speech_chunks(source):
     text = re.sub(r'^\s*(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)', '', text, flags=re.M)
     text = re.sub(r'[`*_~\[\]]', '', text)
     text = unicodedata.normalize('NFC', ' '.join(text.split()))
+    return bounded_chunks(text)
+
+
+def selected_speech_text(source):
+    """Project supported Markdown to the same plain text as the rendered selection."""
+    if len(source) > 100000 or '\x00' in source:
+        raise SpeechTextError('This response is too large or cannot be mapped for selected speech.')
+    literals = []
+
+    def literal(value):
+        literals.append(escape(value))
+        return f'\x00{len(literals)-1}\x00'
+
+    text = re.sub(r'(?ms)^ {0,3}(```|~~~)[^\n]*\n(.*?)^ {0,3}\1[ \t]*$', lambda m: literal(m[2]), source)
+    text = re.sub(r'(?<!`)(``?)([^`\n]+)\1(?!`)', lambda m: literal(m[2]), text)
+    text = re.sub(r'\\([!-/:-@\[-`{-~])', lambda m: literal(m[1]), text)
+    text = re.sub(r'(!?)\[([^\[\]\n]*)\]\([^\s)]*(?:[ \t]+"[^"\n]*")?\)', lambda m: '' if m[1] else m[2], text)
+
+    def heading(match):
+        value = match[1].rstrip()
+        without_closing_marks = value.rstrip('#')
+        if not without_closing_marks or without_closing_marks[-1].isspace():
+            return without_closing_marks.rstrip()
+        return value
+
+    text = re.sub(r'(?m)^ {0,3}#{1,6}[ \t]+(.*)$', heading, text)
+    text = re.sub(r'(?m)^[ \t]*(?:(?:>[ \t]*|[-+*][ \t]+|\d+[.)][ \t]+))+', '', text)
+    text = re.sub(r'(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,}|=+)[ \t]*$', '', text)
+    for marker, content in ((r'\*{1,3}', r'[^*\n]'), (r'_{1,3}', r'[^_\n]'), ('~~', r'[^~\n]')):
+        text = re.sub(rf'(?<!\w)({marker})(?=\S)({content}+)\1(?!\w)', r'\2', text)
+    text = re.sub(r'\x00(\d+)\x00', lambda m: literals[int(m[1])], text)
+    parser = PlainText()
+    parser.feed(text)
+    parser.close()
+    return unicodedata.normalize('NFC', ' '.join(''.join(parser.parts).split()))
+
+
+def selected_chunks(source, selection):
+    start, end, response_digest, span_digest = selection
+    text = selected_speech_text(source)
+    if digest(text) != response_digest or not 0 <= start < end <= len(text):
+        raise SpeechTextError('This selection could not be matched to the saved response. Select supported response text or use the full-response speaker.')
+    span = text[start:end]
+    if digest(span) != span_digest or span != span.strip() or any(unicodedata.category(c).startswith('C') for c in span):
+        raise SpeechTextError('This selection could not be matched to readable saved response text.')
+    return bounded_chunks(span, selected=True)
+
+
+def bounded_chunks(text, *, selected=False):
+    scope = 'selection' if selected else 'whole reply'
     if not text or not any(c.isalnum() for c in text):
         raise SpeechTextError('This reply has no readable speech text.')
     if len(text) > MAX_TEXT:
-        raise SpeechTextError('Read aloud supports the whole reply only up to 3,000 normalized characters and 20 chunks. Nothing was sent.')
+        raise SpeechTextError(f'Read aloud supports the {scope} only up to 3,000 normalized characters and 20 chunks. Nothing was sent.')
     if any(c.isalpha() and 'LATIN' not in unicodedata.name(c, '') for c in text):
         raise SpeechTextError('Read aloud supports English speech only. This reply contains unsupported writing; no translation or speech request was made.')
     chunks, remaining = [], text
@@ -73,7 +123,7 @@ def speech_chunks(source):
         chunks.append(remaining[:end].strip())
         remaining = remaining[end:].lstrip()
     if len(chunks) > MAX_CHUNKS:
-        raise SpeechTextError('This whole reply needs more than 20 speech chunks. Nothing was sent.')
+        raise SpeechTextError(f'This {scope} needs more than 20 speech chunks. Nothing was sent.')
     return text, chunks
 
 
@@ -124,7 +174,7 @@ class PlaybackPlans:
         self.entries = {}
         self.slots = BoundedSemaphore(8)
 
-    def prepare(self, uid, cid, mid, fingerprint, count, provider=None):
+    def prepare(self, uid, cid, mid, fingerprint, count, provider=None, selection=None):
         with self.lock:
             now = monotonic()
             self.entries = {u: e for u, e in self.entries.items() if e['busy'] or e['expires'] > now}
@@ -134,13 +184,13 @@ class PlaybackPlans:
                 raise SpeechError('Speech is busy. Please try later.')
             token = secrets.token_urlsafe(24)
             self.entries[uid] = dict(token=token, cid=cid, mid=mid, fingerprint=fingerprint,
-                                     count=count, next=0, busy=False, expires=now+600, provider=provider)
+                                     count=count, next=0, busy=False, expires=now+600, provider=provider, selection=selection)
             return token
 
-    def claim(self, uid, cid, mid, fingerprint, token, index, fallback=False):
+    def claim(self, uid, cid, mid, fingerprint, token, index, fallback=False, selection=None):
         with self.lock:
             e = self.entries.get(uid)
-            if not e or any(e[k] != v for k, v in [('cid', cid), ('mid', mid), ('fingerprint', fingerprint), ('token', token)]) or e['expires'] < monotonic():
+            if not e or any(e[k] != v for k, v in [('cid', cid), ('mid', mid), ('fingerprint', fingerprint), ('token', token), ('selection', selection)]) or e['expires'] < monotonic():
                 raise SpeechError('Playback expired or changed. Start Read aloud again deliberately.', 409)
             pending = bool(getattr(e.get('provider'), 'fallback_ready', False))
             expected = e['next'] - 1 if fallback else e['next']
@@ -185,11 +235,21 @@ def install_read_aloud(app, database, provider):
         data = request.get_json(silent=True)
         id_key = 'prompt_id' if isinstance(data, dict) and 'prompt_id' in data else 'message_id'
         base = {id_key, 'content_digest'}
-        if not isinstance(data, dict) or set(data) not in (base, base | {'playback_id', 'chunk_index'}, base | {'playback_id', 'chunk_index', 'app_fallback'}):
+        if not isinstance(data, dict) or set(data) - {'selection'} not in (base, base | {'playback_id', 'chunk_index'}, base | {'playback_id', 'chunk_index', 'app_fallback'}):
             return jsonify(error='Invalid speech request.', outcome='rejected'), 400
         mid, fingerprint = data[id_key], data['content_digest']
         if not isinstance(mid, str) or not re.fullmatch(r'[1-9][0-9]{0,18}', mid) or int(mid) > 9223372036854775807 or not isinstance(fingerprint, str) or not re.fullmatch(r'[a-f0-9]{64}', fingerprint):
             return jsonify(error='Invalid response selection.', outcome='rejected'), 400
+        selection = None
+        if 'selection' in data:
+            value = data['selection']
+            if (not isinstance(value, dict) or set(value) != {'start', 'end', 'digest', 'span_digest'} or
+                    any(type(value[key]) is not int for key in ('start', 'end')) or
+                    not 0 <= value['start'] < value['end'] <= 100000 or
+                    any(not isinstance(value[key], str) or not re.fullmatch(r'[a-f0-9]{64}', value[key])
+                        for key in ('digest', 'span_digest'))):
+                return jsonify(error='Invalid selected-text range.', outcome='rejected'), 400
+            selection = (value['start'], value['end'], value['digest'], value['span_digest'])
         uid = session['user_id']; claimed = False; failed = True
         try:
             if id_key == 'prompt_id':
@@ -201,17 +261,17 @@ def install_read_aloud(app, database, provider):
                 raise SpeechError('Completed response not found.', 404)
             if digest(source) != fingerprint:
                 raise SpeechError('The displayed response is no longer selected. Refresh or select the current saved response.', 409)
-            text, chunks = speech_chunks(source)
+            text, chunks = selected_chunks(source, selection) if selection else speech_chunks(source)
             selected_provider = provider()
             if not selected_provider.configured:
                 raise SpeechError('Read aloud is not configured. Set GROQ_API_KEY privately and restart.')
             if 'playback_id' not in data:
-                token = plans.prepare(uid, conversation_id, mid, fingerprint, len(chunks), selected_provider)
+                token = plans.prepare(uid, conversation_id, mid, fingerprint, len(chunks), selected_provider, selection)
                 return jsonify(playback_id=token, message_id=mid, chunks=len(chunks), characters=len(text))
             index, token = data['chunk_index'], data['playback_id']
             if type(index) is not int or not 0 <= index < len(chunks) or not isinstance(token, str) or len(token) > 64:
                 raise SpeechError('Invalid speech chunk.', 400)
-            playback_provider = plans.claim(uid, conversation_id, mid, fingerprint, token, index, data.get("app_fallback") is True); claimed = True
+            playback_provider = plans.claim(uid, conversation_id, mid, fingerprint, token, index, data.get("app_fallback") is True, selection); claimed = True
             if getattr(playback_provider, 'revision', None) != getattr(selected_provider, 'revision', None):
                 raise SpeechError('Key settings changed. Start Read aloud again deliberately.', 409)
             audio = playback_provider.generate(chunks[index])

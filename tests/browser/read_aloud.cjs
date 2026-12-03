@@ -30,6 +30,65 @@ main(async({scenario,open})=>{
     await button.focus();await page.keyboard.press('Enter');
     await page.waitForFunction(()=>[...document.querySelectorAll('.read-aloud-status')].some(n=>n.textContent.startsWith('Playing')));
   }
+  async function selectSpan(page) {
+    await page.locator('.ai-response').evaluate(response=>{
+      const range=document.createRange();
+      range.setStart(response.querySelector('a').firstChild,2);
+      range.setEnd(response.querySelector('code').firstChild,3);
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    });
+    const button=page.getByRole('button',{name:'Read selected text',exact:true});
+    await button.waitFor();
+    return button;
+  }
+  for(const [theme,width] of [['graphite',1366],['porcelain',390],['dark',320],['espresso',1366],['forest',390],['plum',320]]) {
+    await scenario('selected speech preserves the exact saved span and controls in '+theme,async(page,context)=>{
+      await setup(page,context,'selection');
+      await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+      const button=await selectSpan(page), box=await button.boundingBox();
+      assert(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=844);
+      assert.equal((await control(page,'inspect')).calls,0);
+      if(process.env.PATCH_SCREENSHOTS&&['graphite','porcelain'].includes(theme))
+        await page.screenshot({path:path.join(process.env.PATCH_SCREENSHOTS,'Selected-speech-'+theme+'.png')});
+      if(width===1366){await page.keyboard.press('Alt+Shift+R');assert(await button.evaluate(n=>n===document.activeElement));await page.keyboard.press('Enter');}
+      else await button.tap();
+      await page.getByText('Playing 1 / 1',{exact:true}).waitFor();
+      assert.deepEqual((await control(page,'inspect')).chunks,['peat phrase with a_b']);
+      await page.getByRole('button',{name:'Pause',exact:true}).click();
+      await page.getByRole('button',{name:'Resume',exact:true}).click();
+      await page.getByRole('button',{name:'Stop',exact:true}).click();
+      assert.equal(await page.evaluate(()=>window.mockAudio.at(-1).paused),true);
+      await play(page);
+      assert.match((await control(page,'inspect')).chunks.at(-1),/Café.*notes.*First repeat phrase/);
+    },{viewport:{width,height:844},hasTouch:width<700,isMobile:width<700});
+  }
+  await scenario('selected speech dismisses on Escape, scroll and replacement and rejects mixed selection',async(page,context)=>{
+    await setup(page,context,'selection');
+    const button=await selectSpan(page);
+    await page.keyboard.press('Escape');await button.waitFor({state:'hidden'});
+    await selectSpan(page);
+    await page.evaluate(()=>window.dispatchEvent(new Event('scroll')));
+    await button.waitFor({state:'hidden'});
+    await page.evaluate(()=>{
+      const range=document.createRange();
+      range.setStartBefore(document.querySelector('.user-message'));
+      range.setEndAfter(document.querySelector('.ai-response'));
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    });
+    assert(await button.isHidden());
+    await selectSpan(page);
+    await page.locator('#message-2').hover();
+    await page.getByRole('button',{name:'Regenerate Response',exact:true}).click();
+    await button.waitFor({state:'hidden'});
+    assert.equal((await control(page,'inspect')).calls,0);
+  });
+  await scenario('oversized selected speech is explained without posting a speech request',async(page,context)=>{
+    await setup(page,context,'long');
+    await page.locator('.ai-response').evaluate(response=>getSelection().selectAllChildren(response));
+    await page.getByText('Select up to 3,000 characters.',{exact:true}).waitFor();
+    assert(await page.getByRole('button',{name:'Read selected text',exact:true}).isHidden());
+    assert.equal((await control(page,'inspect')).calls,0);
+  });
   await scenario('definitive speech rejection needs one active browser acknowledgement before app audio',async(page,context)=>{
     await setup(page,context);let requests=0;
     await page.route('**/read-aloud',async route=>{

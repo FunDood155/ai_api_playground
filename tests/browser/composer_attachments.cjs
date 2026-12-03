@@ -48,6 +48,92 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         return chooser;
     }
 
+    function drag(page, selector, files, events) {
+        return page.evaluate(({selector,files,events})=>{
+            const transfer=new DataTransfer(), target=document.querySelector(selector);
+            for(const file of files)transfer.items.add(new File([new Uint8Array(file.size||0).fill(65)],file.name,{type:file.type||'text/plain'}));
+            if(!files.length)transfer.setData('text/plain','dragged text');
+            return events.map(type=>target.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:transfer})));
+        },{selector,files,events});
+    }
+
+    for(const [theme,cid] of [['graphite',''],['porcelain','1'],['dark','3'],['espresso','1'],['forest','3'],['plum','']]) {
+        await scenario('document drop keeps confirmation and context in '+theme,async page=>{
+            await open(page,cid?'/?conversation_id='+cid:'/new-chat');
+            await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+            let writes=0,sends=0;
+            page.on('request',r=>{if(r.url()===base+'/workspace/upload-url')writes++;if(r.method()==='POST'&&r.url()===base+'/')sends++;});
+            await prompt(page).fill('Unsent drop draft');
+            const files=[{name:'Dropped notes.txt',size:20}];
+            const target='.prompt-composer';
+            assert.deepEqual(await drag(page,'#prompt-input',files,['dragenter','dragover']),[false,false]);
+            const hint=page.getByText('Drop one document to review',{exact:true});
+            await hint.waitFor();
+            if(process.env.PATCH_SCREENSHOTS&&theme==='graphite')
+                await page.screenshot({path:process.env.PATCH_SCREENSHOTS+'/Composer-file-drop.png'});
+            await drag(page,'#prompt-input',files,['dragleave']);await hint.waitFor({state:'hidden'});
+            await drag(page,'#prompt-input',files,['dragenter','drop']);await confirmation(page).waitFor();
+            assert.equal(writes,0);assert.equal(sends,0);
+            await confirmation(page).getByRole('button',{name:'Cancel',exact:true}).click();
+            assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
+            assert.equal((await control(page)).files.length,0);
+            await drag(page,target,files,['dragenter','drop']);await approveFile(page);
+            if(!cid)await page.waitForURL(base+'/?conversation_id=2');
+            else assert.equal(await page.locator('#conversation-id').inputValue(),cid);
+            await ready(page);
+            assert.equal(writes,1);assert.equal(sends,0);assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
+            await drag(page,target,[{name:'Replacement.txt',size:24}],['dragenter','drop']);
+            await confirmation(page).getByText('Replace the attachment?',{exact:true}).waitFor();
+            await confirmation(page).getByRole('button',{name:'Cancel',exact:true}).click();
+            await ready(page);assert.match(await chip(page).innerText(),/Dropped notes/);
+            assert.equal(writes,1);assert.equal((await control(page)).files.length,1);
+        });
+    }
+    await scenario('invalid document drops and outside file drops never upload or navigate',async page=>{
+        await open(page);
+        let writes=0;
+        page.on('request',r=>{if(r.url()===base+'/workspace/upload-url')writes++;});
+        const url=page.url();
+        for(const files of [[{name:'empty.txt'}],[{name:'bad.exe',size:2}],[{name:'voice.wav',size:20}],
+                            [{name:'big.txt',size:5*1024*1024+1}],[{name:'one.md',size:2},{name:'two.md',size:2}]]) {
+            assert.deepEqual(await drag(page,'#prompt-input',files,['drop']),[false]);
+            assert(await status(page).isVisible());assert(await confirmation(page).isHidden());
+        }
+        assert.deepEqual(await drag(page,'body',[{name:'outside.txt',size:2}],['dragover','drop']),[false,false]);
+        assert.deepEqual(await drag(page,'#prompt-input',[],['dragenter','dragover','drop']),[true,true,true]);
+        assert.equal(writes,0);assert.equal(page.url(),url);
+    });
+
+    await scenario('document drop guards stale chat context and pending upload completion',async page=>{
+        await open(page);
+        const files=[{name:'Delayed completion.txt',size:20}], selector='#prompt-input';
+        await prompt(page).fill('Preserve this draft');
+        await drag(page,selector,files,['dragenter']);
+        await page.locator('#conversation-id').evaluate(node=>{node.value='3';});
+        await drag(page,selector,files,['drop']);
+        await status(page).getByText('The chat changed. Drop the file again in the intended chat.',{exact:true}).waitFor();
+        assert(await confirmation(page).isHidden());
+        await page.locator('#conversation-id').evaluate(node=>{node.value='1';});
+        let preparations=0, completions=0, arrived, release;
+        const started=new Promise(resolve=>{arrived=resolve;}), hold=new Promise(resolve=>{release=resolve;});
+        page.on('request',r=>{if(r.url()===base+'/workspace/upload-url')preparations++;});
+        await page.route(base+'/workspace/upload-complete',async route=>{
+            completions++;arrived();await hold;
+            await route.fulfill({status:503,json:{error:'Upload completion is uncertain.'}});
+        });
+        try {
+            await drag(page,selector,files,['dragenter','drop']);await approveFile(page);
+            await started;
+            await drag(page,selector,files,['dragenter','drop']);
+            assert(await confirmation(page).isHidden());
+            assert.equal(preparations,1);
+        }finally{release();}
+        await status(page).getByText(/Inspect Common Dropbox before repeating the upload/).waitFor();
+        assert.equal(completions,1);
+        assert.equal(await prompt(page).inputValue(),'Preserve this draft');
+        assert(await chip(page).isHidden());
+    });
+
     await scenario('native document chooser works while workspace readiness is pending', async page => {
         await login(page);
         await control(page, 'reset');

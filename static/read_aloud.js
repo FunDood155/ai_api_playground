@@ -3,6 +3,20 @@
     'use strict';
     const ui = new WeakMap();
     let active = null, sequence = 0, syncQueued = false;
+    let selected = null;
+    const selectionAction = document.createElement('div');
+    selectionAction.className = 'read-aloud-selection';
+    selectionAction.hidden = true;
+    const selectionButton = document.createElement('button');
+    selectionButton.type = 'button';
+    selectionButton.textContent = 'Read selected text';
+    selectionButton.title = 'Read selected text (Alt+Shift+R)';
+    selectionButton.setAttribute('aria-keyshortcuts', 'Alt+Shift+R');
+    const selectionStatus = document.createElement('span');
+    selectionStatus.setAttribute('role', 'status');
+    selectionAction.append(selectionButton, selectionStatus);
+    const skipped = '.code-header, button, input, textarea, select, [hidden], [aria-hidden="true"]';
+    const block = 'address, article, aside, blockquote, br, div, dl, dt, dd, h1, h2, h3, h4, h5, h6, hr, li, ol, p, pre, section, table, tr, td, th, ul';
     function source(message) { return originalAiMarkdown.get(message.querySelector('.ai-response')); }
     function setStatus(view, text) { if (view.status.textContent !== text) view.status.textContent = text; }
     const dismissals = new Map();
@@ -70,7 +84,11 @@
             setStatus(run.view, 'Playing '+(run.index+1)+' / '+run.count);
         } catch (error) { failed(run, error); }
     }
-    async function start(message, view) {
+    async function fingerprint(text) {
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    async function start(message, view, selection) {
         if (window.tarvxVoiceRecording || window.tarvxTourActive || document.querySelector('dialog[open]')) return;
         if (active?.message === message || Date.now()-(view.startedAt || 0)<750) return;
         view.startedAt=Date.now(); // also suppress a rapid second click after a fast rejection
@@ -83,14 +101,22 @@
         setStatus(view, 'Loading speech plan…');
         try {
             if (!globalThis.crypto?.subtle) throw Error('Read aloud requires a secure HTTPS or localhost browser context.');
-            const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+            const contentDigest = await fingerprint(text);
+            const range = selection && {start:selection.start, end:selection.end,
+                digest:await fingerprint(selection.full), span_digest:await fingerprint(selection.span)};
             if (!current(run)) return;
-            run.base = {...(message.id ? {message_id:message.id.slice(8)} : {prompt_id:message.dataset.regenerationPrompt}), content_digest:[...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('')};
+            if (source(message) !== text || conversationIdInput.value !== cid) {
+                stop('Stopped: response or conversation changed.');
+                return;
+            }
+            run.base = {...(message.id ? {message_id:message.id.slice(8)} : {prompt_id:message.dataset.regenerationPrompt}),
+                content_digest:contentDigest, ...(range ? {selection:range} : {})};
             const response = await post(run, run.base), plan = await response.json();
             if (!current(run)) return;
             if (!Number.isInteger(plan.chunks) || plan.chunks < 1 || plan.chunks > 20 || typeof plan.playback_id !== 'string') throw Error('Invalid speech plan. Nothing will be retried.');
             if (!/^[1-9]\d*$/.test(plan.message_id)) throw Error('Invalid saved response reference.');
-            run.base = {message_id:plan.message_id, content_digest:run.base.content_digest};
+            delete run.base.prompt_id;
+            run.base.message_id = plan.message_id;
             run.token = plan.playback_id; run.count = plan.chunks;
             run.audio = new Audio(); run.audio.preload = 'none';
             run.audio.onended = () => {
@@ -103,8 +129,101 @@
             await next(run);
         } catch (error) { failed(run, error); }
     }
+    function hideSelection() {
+        selected = null;
+        selectionAction.hidden = true;
+    }
+    function canonical(node) {
+        const parts = [];
+        function collect(child) {
+            if (child.nodeType === Node.TEXT_NODE) {
+                parts.push(child.data);
+                return;
+            }
+            if (child.matches?.(skipped)) return;
+            const boundary = child.matches?.(block);
+            if (boundary) parts.push(' ');
+            child.childNodes.forEach(collect);
+            if (boundary) parts.push(' ');
+        }
+        collect(node);
+        return parts.join('').trim().replace(/\s+/gu, ' ').normalize('NFC');
+    }
+    function updateSelection() {
+        if (selectionAction.contains(document.activeElement)) return;
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount !== 1 || selection.isCollapsed ||
+            document.querySelector('dialog[open]') || window.tarvxTourActive) return hideSelection();
+        const range = selection.getRangeAt(0);
+        const ancestor = range.commonAncestorContainer;
+        const response = (ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement)?.closest('.ai-response');
+        const message = response?.closest('.ai-message'), view = ui.get(message);
+        const markdown = message && source(message);
+        if (!view || !markdown || !response.contains(range.startContainer) || !response.contains(range.endContainer) ||
+            [...response.querySelectorAll(skipped)].some(node => range.intersectsNode(node))) return hideSelection();
+        const box = range.getBoundingClientRect();
+        if (!box.width || !box.height || box.bottom <= 0 || box.top >= window.innerHeight) return hideSelection();
+
+        const span = canonical(range.cloneContents());
+        if (!span) return hideSelection();
+        const prefix = document.createRange();
+        prefix.selectNodeContents(response);
+        prefix.setEnd(range.endContainer, range.endOffset);
+        const full = canonical(response), through = canonical(prefix.cloneContents());
+        const end = [...through].length, start = end - [...span].length;
+        const error = end - start > 3000 ? 'Select up to 3,000 characters.' :
+            markdown.length > 100000 || !full.startsWith(through) || !through.endsWith(span) ?
+                'This text cannot be selected for speech.' : '';
+        selected = error ? null : {message, view, markdown, cid:conversationIdInput.value, full, span, start, end};
+        selectionButton.hidden = Boolean(error);
+        if (selectionStatus.textContent !== error) selectionStatus.textContent = error;
+        selectionStatus.hidden = !error;
+        response.after(selectionAction);
+        selectionAction.hidden = false;
+        const width = selectionAction.offsetWidth, height = selectionAction.offsetHeight;
+        selectionAction.style.left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8)) + 'px';
+        const top = box.top - height - 6 >= 8 ? box.top - height - 6 : box.bottom + 6;
+        selectionAction.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) + 'px';
+    }
+    selectionButton.addEventListener('mousedown', event => event.preventDefault());
+    selectionButton.addEventListener('click', () => {
+        const snapshot = selected, focused = document.activeElement === selectionButton;
+        hideSelection();
+        if (!snapshot || !snapshot.message.isConnected || source(snapshot.message) !== snapshot.markdown ||
+            conversationIdInput.value !== snapshot.cid) return;
+        start(snapshot.message, snapshot.view, snapshot);
+        if (focused && !snapshot.view.stop.hidden) snapshot.view.stop.focus({preventScroll:true});
+    });
+    selectionButton.addEventListener('blur', hideSelection);
+    document.addEventListener('selectionchange', updateSelection);
+    document.addEventListener('pointerdown', event => {
+        if (!selectionAction.contains(event.target)) hideSelection();
+    }, true);
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            const focused = selectionButton === document.activeElement;
+            const button = selected?.view.button;
+            hideSelection();
+            if (focused) button?.focus({preventScroll:true});
+        } else if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyR' && selected) {
+            event.preventDefault();
+            selectionButton.focus({preventScroll:true});
+        }
+    });
+    document.addEventListener('scroll', hideSelection, {capture:true, passive:true});
+    window.addEventListener('scroll', hideSelection, {passive:true});
+    window.addEventListener('resize', hideSelection);
+    window.addEventListener('pagehide', hideSelection);
+    window.addEventListener('popstate', hideSelection);
+    document.addEventListener('tarvx-chat-updated', hideSelection);
+    new MutationObserver(() => {
+        if (document.querySelector('dialog[open]')) hideSelection();
+    }).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
+
     function sync() {
         syncQueued = false;
+        if (selected && (!selected.message.isConnected || source(selected.message) !== selected.markdown ||
+            conversationIdInput.value !== selected.cid)) hideSelection();
         if (active && (!active.message.isConnected || source(active.message) !== active.text || conversationIdInput.value !== active.cid)) stop('Stopped: response or conversation changed.');
         for (const [message, pending] of dismissals) {
             if (!message.isConnected || source(message) !== pending.text) hideStatus(message);
@@ -149,7 +268,10 @@
     document.addEventListener('tarvx-chat-updated',schedule);
     document.addEventListener('click',event=>{
         const target=event.target instanceof Element ? event.target : null;
-        if (target?.closest('.regeneration-controls button')) stop('Stopped: response selection changed.');
+        if (target?.closest('.regeneration-controls button')) {
+            hideSelection();
+            stop('Stopped: response selection changed.');
+        }
         const anchor=target?.closest('a[href]');
         if (anchor && new URL(anchor.href,location.href).origin===location.origin && anchor.href!==location.href) stop();
     },true);

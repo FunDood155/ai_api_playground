@@ -198,3 +198,14 @@
 #composer-attachment-toggle:hover, #composer-attachment-menu button:hover { background:var(--hover); }
 #composer-attachment-feedback { order:10; flex:1 0 100%; font-size:.85rem; overflow-wrap:anywhere; }
 #composer-attachment-feedback button { padding:4px 8px; margin:2px; }
+
+.prompt-composer .composer-drop-hint { display:none; }
+.prompt-composer.composer-file-drag {
+    outline:2px dashed var(--accent);
+    outline-offset:-3px;
+}
+.prompt-composer.composer-file-drag .composer-drop-hint {
+    display:block; position:absolute; z-index:4; inset:auto 8px 8px auto;
+    padding:5px 9px; border:1px solid var(--border); border-radius:6px;
+    background:var(--panel-raised); color:var(--text); font-size:12px; pointer-events:none;
+}

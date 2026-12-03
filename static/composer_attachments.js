@@ -1,4 +1,4 @@
-/* Local pickers share the existing private Dropbox and transcription flows. */
+/* Local documents share the existing private Dropbox flow. Audio uses its own picker. */
 (() => {
     'use strict';
     const byId = id => document.getElementById(id);
@@ -15,6 +15,9 @@
     const composer = window.tarvxChat;
     const key = 'tarvx-attachment-chat:' + chatPageConfig.userId;
     const chatId = () => composer.state().conversationId;
+    const dropTarget = toggle.closest('.prompt-composer');
+    let dragChat = null;
+    let dragDepth = 0;
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     let controller = null, busy = false, waiting = false, departed = false;
     let documentChat = null;
@@ -224,6 +227,71 @@
         }
     }
 
+    const carriesFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files') ||
+        Boolean(event.dataTransfer?.files.length);
+
+    function clearDropTarget() {
+        dragChat = null;
+        dragDepth = 0;
+        dropTarget.classList.remove('composer-file-drag');
+    }
+
+    function trackDropTarget() {
+        if (dragChat === null) dragChat = chatId();
+        dropTarget.classList.toggle('composer-file-drag', dragChat === chatId() && !busy && canBegin(true));
+    }
+
+    document.addEventListener('dragenter', event => {
+        if (!carriesFiles(event) || !dropTarget.contains(event.target)) return;
+        event.preventDefault();
+        dragDepth++;
+        trackDropTarget();
+    });
+    document.addEventListener('dragover', event => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        if (dropTarget.contains(event.target)) {
+            trackDropTarget();
+            event.dataTransfer.dropEffect = dropTarget.classList.contains('composer-file-drag') ? 'copy' : 'none';
+        } else {
+            clearDropTarget();
+            event.dataTransfer.dropEffect = 'none';
+        }
+    });
+    dropTarget.addEventListener('dragleave', event => {
+        if (!carriesFiles(event) || !dragDepth) return;
+        if (--dragDepth === 0 && !dropTarget.contains(event.relatedTarget)) clearDropTarget();
+    });
+    document.addEventListener('dragleave', event => {
+        if (!event.relatedTarget && (event.target === document.documentElement || event.target === document.body))
+            clearDropTarget();
+    });
+    document.addEventListener('dragend', clearDropTarget);
+    window.addEventListener('blur', clearDropTarget);
+
+    document.addEventListener('drop', event => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        const expectedCid = dragChat ?? chatId();
+        clearDropTarget();
+        if (!dropTarget.contains(event.target) || busy || departed) return;
+        if (!live(expectedCid)) {
+            show('The chat changed. Drop the file again in the intended chat.');
+            return;
+        }
+        closeMenu(false);
+        if (!expectedCid && pending()) {
+            show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
+            return;
+        }
+        const files = event.dataTransfer.files;
+        if (files.length !== 1) {
+            show('Drop one document at a time. Use Upload audio for recordings.');
+            return;
+        }
+        void uploadDocument(files[0], expectedCid);
+    });
+
     documentPicker.addEventListener('change', () => {
         const file = documentPicker.files[0];
         const expectedCid = documentChat ?? chatId();
@@ -277,6 +345,7 @@
     window.tarvxComposerAttachments = {blocksSend: () => waiting};
     window.addEventListener('pagehide', () => {
         departed = true;
+        clearDropTarget();
         controller?.abort();
         closeMenu(false);
     });
