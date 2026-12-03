@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs><linearGradient id="silver" x2=".23" y2="1"><stop stop-color="#fafcff"/><stop offset=".52" stop-color="#bacbd9"/><stop offset="1" stop-color="#6c8295"/></linearGradient></defs>
-  <path fill="#0c1720" stroke="#58738b" stroke-width="1.4" d="M32 3 59 17 55 43 32 61 9 43 5 17Z"/>
+  <defs>
+    <linearGradient id="silver" x2=".23" y2="1">
+      <stop stop-color="#fcfcfc"/>
+      <stop offset=".52" stop-color="#c9c9c9"/>
+      <stop offset="1" stop-color="#808080"/>
+    </linearGradient>
+  </defs>
+  <path fill="#151515" stroke="#737373" stroke-width="1.4" d="M32 3 59 17 55 43 32 61 9 43 5 17Z"/>
   <path fill="url(#silver)" d="M7 18 28 24 32 30 36 24 57 18 42 30 32 55 22 30Z"/>
-  <path fill="#172735" d="M13 21 26 28 32 49 30 30ZM51 21 38 28 32 49 34 30Z"/>
+  <path fill="#282828" d="M13 21 26 28 32 49 30 30ZM51 21 38 28 32 49 34 30Z"/>
 </svg>
