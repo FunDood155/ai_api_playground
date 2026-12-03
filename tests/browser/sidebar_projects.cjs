@@ -44,6 +44,61 @@ await scenario('tree keeps membership, pinned shortcut, active styling, archive 
  const ids=await page.locator('[id]').evaluateAll(ns=>ns.map(n=>n.id));assert.equal(new Set(ids).size,ids.length);assert.equal(await page.locator('#rename-form-4').count(),1);assert.equal(await page.locator('[data-conversation-id="3"] .conversation-actions').count(),1);
  await page.getByRole('link',{name:'Archived conversations',exact:true}).click();await page.waitForURL(/view=archived/);await page.waitForLoadState('domcontentloaded');assert.equal(await page.locator('[data-sidebar-group]').count(),0);assert.equal(await page.locator('.conversation-list [data-conversation-id="5"]').count(),1);assert.equal(await page.locator('.conversation-list [data-conversation-id="3"]').count(),0);
 });
+await scenario('title tooltip follows clipped Recent, Pinned and Project rows and dismisses on interaction',async page=>{
+ await open(page,3);await expand(page);
+ for(const id of ['recent','pinned'])if(await group(page,id).getAttribute('aria-expanded')!=='true')await group(page,id).click();
+ const tooltip=page.locator('.conversation-title-tooltip'), search=page.locator('#conversation-search');
+ const selectors=['#sidebar-recent-content [data-conversation-id="1"]','#sidebar-pinned-content [data-conversation-id="4"]',
+  '[data-project-chats] [data-conversation-id="3"]','[data-project-chats] [data-sidebar-shortcut][data-conversation-id="4"]'];
+ function row(selector){return page.locator(selector+' .conversation-row > a');}
+ const title='Shared clip check for a considerably long synthetic conversation title';
+ const short=row(selectors[0]);
+ await short.hover();await page.waitForTimeout(500);assert(await tooltip.isHidden());
+ for(const selector of selectors){
+  const link=row(selector);
+  await page.mouse.move(950,40);
+  await link.evaluate((node,text)=>{node.textContent=text;node.dataset.searchOriginalTitle=text;},title);
+  await link.hover();assert(await tooltip.isHidden());
+  await tooltip.waitFor();
+  assert.equal(await tooltip.locator('div').textContent(),title);
+  assert(Math.abs((await tooltip.boundingBox()).y-(await link.boundingBox()).y)<=1);
+ }
+ await search.fill('clip check');
+ await page.locator('[data-project-chats] [data-conversation-id="3"] mark').waitFor();
+ const project=row(selectors[2]);
+ await project.hover();await tooltip.waitFor();assert.equal(await tooltip.locator('div').textContent(),title);
+ await project.evaluate(node=>node.replaceWith(node.cloneNode(true)));
+ assert(await tooltip.isHidden(),'replacement must dismiss the old tooltip');
+ await page.mouse.move(950,40);await project.hover();await tooltip.waitFor();
+ await page.locator('.conversation-list').evaluate(node=>node.dispatchEvent(new Event('scroll')));
+ assert(await tooltip.isHidden());
+ await page.mouse.move(950,40);await project.hover();await tooltip.waitFor();
+ await page.setViewportSize({width:1280,height:720});
+ await tooltip.waitFor({state:'hidden'});
+ await page.mouse.move(950,40);await project.hover();await tooltip.waitFor();
+ await page.locator('#tools-toggle').click();
+ await tooltip.waitFor({state:'hidden'});
+ await page.locator('#tools-close').click();
+ await page.mouse.move(950,40);await project.hover();await tooltip.waitFor();
+ await project.click();await tooltip.waitFor({state:'hidden'});
+});
+await scenario('mobile touch has no hover tooltip and keyboard tooltip stays inside viewport',async page=>{
+ await open(page,3);await page.locator('#sidebar-toggle').tap();
+ const link=folder(page).locator('[data-conversation-id="3"] .conversation-row > a');
+ await link.evaluate(node=>{node.textContent='A long title for the narrow viewport covering accessibility and clipping behavior';});
+ const tooltip=page.locator('.conversation-title-tooltip');
+ await link.dispatchEvent('pointerover',{pointerType:'touch'});
+ await page.waitForTimeout(500);assert(await tooltip.isHidden());
+ await page.keyboard.press('Tab');await link.focus();await tooltip.waitFor();
+ assert.equal(await tooltip.locator('div').textContent(),await link.textContent());
+ const tip=await tooltip.boundingBox(), row=await link.boundingBox();
+ assert(tip.x>=0&&tip.y>=0&&tip.x+tip.width<=320&&tip.y+tip.height<=720);
+ assert(tip.y>=row.y+row.height||tip.y+tip.height<=row.y);
+ if(process.env.TITLE_TOOLTIP_SCREENSHOTS) {
+  await page.screenshot({path:process.env.TITLE_TOOLTIP_SCREENSHOTS+'/TARVX-title-tooltip-mobile.png'});
+ }
+ await page.locator('#sidebar-close').tap();await tooltip.waitFor({state:'hidden'});
+},{viewport:{width:320,height:720},hasTouch:true,isMobile:true});
 await scenario('collapsed tree search reveals titles and role previews; clear restores prior preferences',async page=>{
  await open(page);await folder(page).locator('[data-project-toggle]').click();await folder(page).locator('[data-project-toggle]').click();await group(page,'projects').click();const search=page.locator('#conversation-search');
  await page.route(base+'/search-messages?*',route=>{const u=new URL(route.request().url());const q=u.searchParams.get('q');return route.fulfill({json:{conversation_ids:q==='needle'?[3]:[],matches:q==='needle'?[{conversation_id:3,message_id:30,role:u.searchParams.get('role')==='user'?'user':'ai',preview:'Nested needle response'}]:[]}});});

@@ -16,7 +16,8 @@ from flask import g, jsonify, request, session, has_request_context
 from google import genai
 from google.genai import types
 from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, model_provider, resolve_model_attempts
-from backend.abuse_protection import model_dispatch
+from backend.abuse_protection import QuotaBlocked, model_dispatch
+from backend.conversation_titles import TITLE_LOG, TITLE_OUTPUT_TOKENS
 from contextlib import nullcontext
 from backend.groq_provider import GroqProvider
 from backend.openrouter_provider import OpenRouterProvider
@@ -311,7 +312,9 @@ class UserKeyService:
         eligible = state.eligible
         if not eligible:
             raise KeySettingsError('No eligible text provider is available.')
-        model = eligible[0]
+        return self._generate_auxiliary(state, eligible[0], prompt, instruction, max_tokens, timeout, operation)
+
+    def _generate_auxiliary(self, state, model, prompt, instruction, max_tokens, timeout, operation):
         provider = model_provider(model)
         client = state.client(provider)
         admission = (model_dispatch(self.admit_usage(state.uid, operation), state, model, logical=False)
@@ -344,11 +347,22 @@ class UserKeyService:
         return AudioAction(primary, app_provider, personal, audio_revision, admit if self.admit_usage else None)
 
     def title_client(self, operation=None):
-        # Preserve existing bounded prompt/title validation and ticket pipeline.
-        def generate_content(**kwargs):
-            config = kwargs['config']
-            return self.auxiliary(kwargs['contents'], getattr(config, 'system_instruction', None),
-                                  max_tokens=128, timeout=12000, operation=operation)
+        def generate_content(*, model, contents, config):
+            try:
+                state = self.current()
+                eligible = state.eligible
+                if not eligible:
+                    TITLE_LOG.warning("[AI Title] Skipped: no eligible title model")
+                    return None
+                selected = model if model in MODEL_CATALOG and model in eligible else eligible[0]
+                TITLE_LOG.info("[AI Title] Selected provider %s, model %s", model_provider(selected), selected)
+                return self._generate_auxiliary(state, selected, contents, config.system_instruction,
+                                                TITLE_OUTPUT_TOKENS, 12000, operation)
+            except QuotaBlocked as error:
+                TITLE_LOG.warning("[AI Title] Admission blocked: %s", error.reason)
+            except KeySettingsError:
+                TITLE_LOG.warning("[AI Title] Skipped: title credentials unavailable")
+            return None
         return SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
 
 

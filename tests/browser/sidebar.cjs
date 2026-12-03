@@ -125,9 +125,22 @@ async function main() {
         assert.equal(await link.evaluate(e=>getComputedStyle(e).whiteSpace),'nowrap');
         assert.equal(await link.evaluate(e=>getComputedStyle(e).textOverflow),'ellipsis');
         assert.ok(await link.evaluate(e=>e.scrollWidth>e.clientWidth));
-        await link.focus();await page.waitForSelector('.conversation-title-tooltip:not([hidden])');
-        assert.equal((await page.locator('.conversation-title-tooltip > div').textContent()).trim(),longTitle);
-        await link.hover();assert.equal(await page.locator('.conversation-title-tooltip').isVisible(),true);
+        const tooltip=page.locator('.conversation-title-tooltip');
+        await page.keyboard.press('Tab');await link.focus();await tooltip.waitFor();
+        assert.equal((await tooltip.locator('div').textContent()).trim(),longTitle);
+        await page.keyboard.press('Escape');assert(await tooltip.isHidden());
+        await page.mouse.move(900,100);
+        await link.hover();
+        assert(await tooltip.isHidden(), 'pointer activation must be delayed');
+        await tooltip.waitFor();
+        const linkBounds=await link.boundingBox(), tipBounds=await tooltip.boundingBox();
+        assert(tipBounds.x>(await sidebar.boundingBox()).width);
+        assert(Math.abs(tipBounds.y-linkBounds.y)<=1,'tooltip must align with the row');
+        if(process.env.TITLE_TOOLTIP_SCREENSHOTS&&theme==='graphite') {
+          await page.screenshot({path:path.join(process.env.TITLE_TOOLTIP_SCREENSHOTS,'TARVX-title-tooltip-desktop.png')});
+        }
+        await page.mouse.move(900,100);assert(await tooltip.isHidden());
+        await link.hover();
         await page.keyboard.press('Tab'); // restore keyboard focus visibility after the pointer test
         for(const selector of ['.new-chat']) {
           const control=page.locator(selector).first();

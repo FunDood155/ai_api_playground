@@ -215,11 +215,33 @@ class TerminalLoggingTests(unittest.TestCase):
 
     def test_safe_exception_types_and_numeric_provider_status(self):
         self.setup();logger=logging.getLogger('ai_playground.chat_titles')
-        logger.warning('[AI Title] Gemini API/SDK exception (%s, HTTP %d)','ClientError',429)
+        logger.warning('[AI Title] Provider request failed (%s, HTTP %d)','GroqHTTPError',503)
         logger.warning('[AI Title] Backend save/check exception (%s)','RuntimeError')
         output=self.output.getvalue()
-        self.assertIn('[GEMINI]',output);self.assertIn('ClientError',output)
-        self.assertIn('HTTP 429',output);self.assertIn('RuntimeError',output)
+        self.assertIn('[AI Title]',output);self.assertIn('GroqHTTPError',output)
+        self.assertIn('HTTP 503',output);self.assertIn('RuntimeError',output)
+
+    def test_title_diagnostics_only_render_known_metadata(self):
+        self.setup()
+        logger = logging.getLogger('ai_playground.chat_titles')
+        logger.info('[AI Title] Selected provider %s, model %s', 'gemini', 'gemini-3.5-flash-lite')
+        logger.info('[AI Title] Selected provider %s, model %s', 'gemini', 'private-model')
+        logger.info('[AI Title] Selected provider %s, model %s', 'private-provider', 'gemini-3.5-flash-lite')
+        for message, safe in (
+            ('Provider finish reason: %s', 'MAX_TOKENS'),
+            ('Generated title rejected by validation: %s', 'Word count outside 2-7'),
+            ('Admission blocked: %s', 'provider_budget'),
+        ):
+            logger.warning('[AI Title] ' + message, safe)
+            logger.warning('[AI Title] ' + message, 'private-payload')
+        output = self.output.getvalue()
+        self.assertIn('Selected provider gemini, model gemini-3.5-flash-lite', output)
+        self.assertIn('Provider finish reason: MAX_TOKENS', output)
+        self.assertIn('Generated title rejected by validation: Word count outside 2-7', output)
+        self.assertIn('Admission blocked: provider_budget', output)
+        self.assertNotIn('private-model', output)
+        self.assertNotIn('private-provider', output)
+        self.assertNotIn('private-payload', output)
 
     def test_root_and_unrelated_loggers_are_not_changed(self):
         root=logging.getLogger();other=logging.getLogger('unrelated_terminal_test')

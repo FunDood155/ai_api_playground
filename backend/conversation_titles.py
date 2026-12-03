@@ -16,6 +16,18 @@ TITLE_INPUT_CHARS = 400
 TITLE_OUTPUT_TOKENS = 128
 TITLE_MAX_CHARS = 80
 TITLE_TICKET_SECONDS = 600
+TITLE_FINISH_REASONS = frozenset({
+    "STOP", "LENGTH", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER",
+    "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL",
+    "TOOL_CALLS", "CONTENT_FILTER", "UNEXPECTED_TOOL_CALL", "FINISH_REASON_UNSPECIFIED",
+    "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_OTHER", "NO_IMAGE",
+    "UNKNOWN",
+})
+TITLE_REJECTION_REASONS = frozenset({
+    "Non-text response", "Raw title exceeds length limit", "Line break or control character",
+    "Empty title", "Title exceeds 80 characters", "Unsupported markup or formatting",
+    "Unsupported prefix or URL", "Word count outside 2-7", "Too few alphabetic words",
+})
 
 
 def fallback_title(prompt):
@@ -42,7 +54,7 @@ def validate_title(value, reasons=None):
     if len(value) > TITLE_MAX_CHARS + 4:
         return reject("Raw title exceeds length limit")
 
-    value = unicodedata.normalize("NFKC", value)
+    value = unicodedata.normalize("NFKC", value.strip(" \r\n"))
 
     if any(unicodedata.category(c).startswith("C") or c in "\u2028\u2029" for c in value):
         return reject("Line break or control character")
@@ -73,8 +85,22 @@ def validate_title(value, reasons=None):
     return value[:1].upper() + value[1:]
 
 
+def title_finish_reason(response):
+    # Gemini exposes this on its first candidate. Other adapters return it directly.
+    reason = getattr(response, "finish_reason", None)
+    candidates = getattr(response, "candidates", None)
+    if reason is None and isinstance(candidates, (list, tuple)) and candidates:
+        reason = getattr(candidates[0], "finish_reason", None)
+    if reason is None:
+        return None
+    reason = reason.value if isinstance(reason, types.FinishReason) else reason
+    if type(reason) is str and reason.upper() in TITLE_FINISH_REASONS:
+        return reason.upper()
+    return "UNKNOWN"
+
+
 def generate_title(client, prompt):
-    """One generateContent invocation; failures keep the fallback."""
+    """Request at most one optional completion; failures keep the fallback."""
     try:
         response = client.models.generate_content(
             model=TITLE_MODEL,
@@ -90,14 +116,25 @@ def generate_title(client, prompt):
     except Exception as exc:
         # Log numeric client status only; exception messages may contain private data.
         status = getattr(exc, "code", None)
-        if type(status) is int and 400 <= status < 500:
-            TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s, HTTP %d)",
+        if type(status) is int and 400 <= status <= 599:
+            TITLE_LOG.warning("[AI Title] Provider request failed (%s, HTTP %d)",
                               type(exc).__name__, status)
         else:
-            TITLE_LOG.warning("[AI Title] Gemini API/SDK exception (%s)", type(exc).__name__)
+            TITLE_LOG.warning("[AI Title] Provider request failed (%s)", type(exc).__name__)
         return None
 
+    if response is None:
+        return None
     try:
+        reason = title_finish_reason(response)
+        if reason:
+            TITLE_LOG.log(logging.INFO if reason == "STOP" else logging.WARNING,
+                          "[AI Title] Provider finish reason: %s", reason)
+            if reason != "STOP":
+                return None
+        if getattr(response, "authorization_final", None) is False:
+            TITLE_LOG.warning("[AI Title] Provider response was not final text")
+            return None
         raw_title = response.text
     except Exception as exc:
         TITLE_LOG.warning("[AI Title] Response text unavailable (%s)", type(exc).__name__)

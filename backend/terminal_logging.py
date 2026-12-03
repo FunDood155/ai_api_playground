@@ -6,6 +6,10 @@ import time
 
 from werkzeug.serving import WSGIRequestHandler
 
+from backend.abuse_protection import MESSAGES as QUOTA_REASONS
+from backend.conversation_titles import TITLE_FINISH_REASONS, TITLE_REJECTION_REASONS
+from backend.model_fallback import MODEL_CATALOG, model_provider
+
 # Match message templates, never interpolate arbitrary messages or their arguments.
 _EVENTS = {
     'Prompt failure cleanup unavailable': ('DATABASE', 'Prompt failure cleanup unavailable'),
@@ -27,14 +31,17 @@ for _text in (
     'Skipped: current title differs from fallback', 'Skipped: first prompt not eligible',
     'Skipped: first-prompt fallback mismatch', 'Skipped: duplicate or cancelled attempt',
     'Save skipped by manual-rename/attempt guard', 'Save did not update database row',
+    'Skipped: no eligible title model', 'Skipped: title credentials unavailable',
+    'Kept prompt-derived fallback', 'Workspace fallback could not be confirmed',
+    'Provider response was not final text',
 ):
     _EVENTS['[AI Title] ' + _text] = ('AI Title', _text)
 _SUCCESS = {'[AI Title] Valid AI title generated', '[AI Title] AI title saved successfully'}
 _EXCEPTIONS = {
     'Request failed (%s)': ('SERVER', 'Request failed'),
     '[AI Title] Backend save/check exception (%s)': ('AI Title', 'Backend save/check failed'),
-    '[AI Title] Gemini API/SDK exception (%s)': ('GEMINI', 'AI title API/SDK request failed'),
-    '[AI Title] Gemini API/SDK exception (%s, HTTP %d)': ('GEMINI', 'AI title API/SDK request failed'),
+    '[AI Title] Provider request failed (%s)': ('AI Title', 'Provider request failed'),
+    '[AI Title] Provider request failed (%s, HTTP %d)': ('AI Title', 'Provider request failed'),
     '[AI Title] Response text unavailable (%s)': ('AI Title', 'Response text unavailable'),
 }
 # Only these fixed, known exception labels may be displayed. Unknown class names
@@ -42,10 +49,18 @@ _EXCEPTIONS = {
 _EXCEPTION_NAMES = frozenset({
     'Exception', 'RuntimeError', 'ValueError', 'TypeError', 'KeyError', 'AttributeError',
     'TimeoutError', 'ConnectionError', 'OSError', 'APIError', 'ClientError', 'ServerError',
+    'GroqHTTPError', 'OpenRouterHTTPError', 'GroqUnknownOutcome', 'OpenRouterUnknownOutcome',
     'HTTPError', 'ReadTimeout', 'ConnectTimeout', 'RequestException', 'PermissionError',
 })
 _SOURCES = ('ai_playground.chat_titles', 'werkzeug')
 _COLORS = {'INFO': '\033[34m', 'SUCCESS': '\033[32m', 'WARNING': '\033[33m', 'ERROR': '\033[31m'}
+
+
+_TITLE_DIAGNOSTICS = {
+    '[AI Title] Generated title rejected by validation: %s': ('Generated title rejected by validation', TITLE_REJECTION_REASONS),
+    '[AI Title] Provider finish reason: %s': ('Provider finish reason', TITLE_FINISH_REASONS),
+    '[AI Title] Admission blocked: %s': ('Admission blocked', QUOTA_REASONS),
+}
 
 
 def _color_supported(stream):
@@ -121,8 +136,19 @@ class DevelopmentFormatter(logging.Formatter):
             if template.endswith('HTTP %d)') and len(args) == 2:
                 if type(args[1]) is int and 100 <= args[1] <= 599:
                     message += ', HTTP %d' % args[1]
-        elif template == '[AI Title] Generated title rejected by validation: %s':
-            category, message = 'AI Title', 'Generated title rejected by validation'
+        elif template in _TITLE_DIAGNOSTICS:
+            category = 'AI Title'
+            message, allowed = _TITLE_DIAGNOSTICS[template]
+            args = record.args
+            if isinstance(args, tuple) and len(args) == 1 and type(args[0]) is str and args[0] in allowed:
+                message += ': ' + args[0]
+        elif template == '[AI Title] Selected provider %s, model %s':
+            args = record.args
+            if isinstance(args, tuple) and len(args) == 2:
+                provider, model = args
+                if (type(model) is str and model in MODEL_CATALOG and
+                        type(provider) is str and provider == model_provider(model)):
+                    category, message = 'AI Title', f'Selected provider {provider}, model {model}'
         if record.exc_info and record.exc_info[0]:
             kind = getattr(record.exc_info[0], '__name__', '')
             message += ' (%s)' % (kind if kind in _EXCEPTION_NAMES else 'Exception')

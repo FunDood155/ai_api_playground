@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from contextlib import nullcontext
 from io import BytesIO
 import json
 from threading import Barrier
@@ -180,6 +181,137 @@ class SettingsTests(TestCase):
             personal.generate.side_effect=TimeoutError()
             with self.assertRaises(TimeoutError):self.s.auxiliary('Draft')
         self.clients['groq'].generate.assert_not_called();self.clients['gemini'].models.generate_content.assert_not_called()
+
+
+class TitleRoutingTests(TestCase):
+    def setUp(self):
+        from flask import Flask
+        self.app = Flask(__name__)
+        self.app.secret_key = 'synthetic'
+        self.keys, self.db, self.clients = service()
+        self.usage = Mock()
+        self.usage.dispatch.return_value = nullcontext()
+        self.keys.admit_usage = Mock(return_value=self.usage)
+
+    def request_title(self, model=None):
+        from flask import session
+        from backend.conversation_titles import generate_title
+        with self.app.test_request_context('/'):
+            session['user_id'] = 1
+            client = self.keys.title_client('title:synthetic')
+            if model is not None:
+                from google.genai import types
+                return client.models.generate_content(model=model, contents='Synthetic prompt',
+                                                      config=types.GenerateContentConfig())
+            return generate_title(client, 'Synthetic prompt')
+
+    def test_title_prefers_eligible_gemini_and_does_not_change_generic_auxiliary_order(self):
+        from google.genai import types
+        from backend.conversation_titles import TITLE_MODEL
+        from flask import session
+        gemini = self.clients['gemini'].models.generate_content
+        gemini.return_value = types.GenerateContentResponse(candidates=[
+            types.Candidate(finish_reason=types.FinishReason.STOP, content=types.Content(
+                role='model', parts=[types.Part(text='\n“Project Planning”\n')],
+            )),
+        ])
+        self.assertEqual(self.request_title(), 'Project Planning')
+        gemini.assert_called_once()
+        request = gemini.call_args.kwargs
+        self.assertEqual(request['model'], TITLE_MODEL)
+        self.assertEqual(request['config'].max_output_tokens, 128)
+        self.assertEqual(request['config'].http_options.timeout, 12000)
+        self.assertEqual(request['config'].http_options.retry_options.attempts, 1)
+        self.assertIsNone(request['config'].safety_settings)
+        self.usage.dispatch.assert_called_once_with('app', 'gemini', TITLE_MODEL, logical=False, phase='')
+        self.keys.admit_usage.assert_called_once_with(1, 'title:synthetic')
+        self.clients['groq'].generate.assert_not_called()
+        with self.app.test_request_context('/'):
+            session['user_id'] = 1
+            self.keys.auxiliary('Synthetic draft')
+        self.clients['groq'].generate.assert_called_once()
+        self.assertEqual(self.clients['groq'].generate.call_args.kwargs['model_id'], AUTO_BACKUP_ORDER[0])
+
+    def test_personal_gemini_key_has_precedence_for_title_model(self):
+        from backend.conversation_titles import TITLE_MODEL
+        mutate(self.keys, 'gemini', 'authorize', key=KEY)
+        personal = Mock()
+        personal.models.generate_content.return_value = SimpleNamespace(text='Project Planning')
+        with patch.object(self.keys, 'personal_client', return_value=personal) as factory:
+            self.assertEqual(self.request_title(), 'Project Planning')
+        factory.assert_called_once_with('gemini', KEY)
+        self.assertEqual(personal.models.generate_content.call_args.kwargs['model'], TITLE_MODEL)
+        self.usage.dispatch.assert_called_once_with('personal', 'gemini', TITLE_MODEL, logical=False, phase='')
+        self.clients['gemini'].models.generate_content.assert_not_called()
+
+    def test_disabled_preference_uses_authorized_order_and_http_response_adapter(self):
+        from backend.groq_provider import GroqProvider
+        from backend.openrouter_provider import OpenRouterProvider
+        from backend.model_fallback import GROQ_API_MODELS, OPENROUTER_API_MODELS
+        mutate(self.keys, 'gemini', 'mode', mode='disabled')
+        self.clients['groq'] = GroqProvider('synthetic')
+        self.clients['openrouter'] = OpenRouterProvider('synthetic')
+        for provider, model, adapter in (
+            ('groq', AUTO_BACKUP_ORDER[0], GROQ_API_MODELS),
+            ('openrouter', AUTO_BACKUP_ORDER[1], OPENROUTER_API_MODELS),
+        ):
+            wire_model = adapter[model]
+            with self.subTest(provider=provider), patch('backend.' + provider + '_provider.build_opener') as opener:
+                http = opener.return_value.open.return_value.__enter__.return_value
+                http.status = 200
+                for finish, refusal, expected in (('stop', None, 'Project Planning'), ('length', None, None),
+                                                  ('stop', 'synthetic refusal', None)):
+                    http.read.return_value = json.dumps({'model': wire_model, 'choices': [{
+                        'finish_reason': finish, 'message': {
+                            'role': 'assistant', 'content': '\n"Project Planning"\n', 'refusal': refusal,
+                        },
+                    }]}).encode()
+                    with self.assertLogs('ai_playground.chat_titles', level='INFO') as logs:
+                        self.assertEqual(self.request_title(), expected)
+                    self.assertTrue(any(f'Selected provider {provider}, model {model}' in line for line in logs.output))
+                    self.assertTrue(any('Provider finish reason: ' + finish.upper() in line for line in logs.output))
+                    if refusal:
+                        self.assertIn('Provider response was not final text', logs.output[-1])
+                        self.assertNotIn(refusal, logs.output[-1])
+                    opener.return_value.open.assert_called_once()
+                    request = opener.return_value.open.call_args.args[0]
+                    self.assertEqual(json.loads(request.data)['model'], wire_model)
+                    self.assertEqual(opener.return_value.open.call_args.kwargs['timeout'], 12)
+                    opener.return_value.open.reset_mock()
+                if provider == 'groq':
+                    opener.return_value.open.side_effect = HTTPError(
+                        'https://synthetic.invalid', 503, 'private failure', {}, BytesIO(b'private body'),
+                    )
+                    with self.assertLogs('ai_playground.chat_titles', level='WARNING') as logs:
+                        self.assertIsNone(self.request_title())
+                    self.assertIn('GroqHTTPError, HTTP 503', logs.output[-1])
+                    self.assertNotIn('private', logs.output[-1])
+                    opener.return_value.open.assert_called_once()
+            if provider == 'groq':
+                self.db.rows[1, 'groq'] = dict(user_id=1, provider='groq', mode='disabled', version=1, ciphertext=None)
+        self.clients['gemini'].models.generate_content.assert_not_called()
+
+    def test_quota_block_never_calls_provider_or_selects_another_title_model(self):
+        from backend.abuse_protection import QuotaBlocked
+        self.usage.dispatch.side_effect = QuotaBlocked('provider_budget')
+        with self.assertLogs('ai_playground.chat_titles', level='INFO') as logs:
+            self.assertIsNone(self.request_title())
+        self.assertIn('Admission blocked: provider_budget', logs.output[-1])
+        self.usage.dispatch.assert_called_once()
+        self.clients['gemini'].models.generate_content.assert_not_called()
+        self.clients['groq'].generate.assert_not_called()
+        self.clients['openrouter'].generate.assert_not_called()
+
+    def test_missing_eligibility_and_unknown_model_are_handled_without_forcing_a_provider(self):
+        self.keys.app_available = lambda provider: False
+        with self.assertLogs('ai_playground.chat_titles', level='WARNING') as logs:
+            self.assertIsNone(self.request_title())
+        self.assertIn('no eligible title model', logs.output[-1])
+        self.usage.dispatch.assert_not_called()
+        self.keys.app_available = lambda provider: provider == 'groq'
+        self.request_title('unlisted-model')
+        self.assertEqual(self.clients['groq'].generate.call_args.kwargs['model_id'], AUTO_BACKUP_ORDER[0])
+        self.clients['gemini'].models.generate_content.assert_not_called()
 
 
 class AudioExceptionTests(TestCase):

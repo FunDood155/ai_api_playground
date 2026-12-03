@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from postgrest.exceptions import APIError
 
 from backend.conversation_titles import (
-    TitleAttempts, fallback_title, generate_title, issue_title_ticket,
+    TITLE_MODEL, TitleAttempts, fallback_title, generate_title, issue_title_ticket,
     read_title_ticket, validate_title,
 )
 from backend.dashboard_metrics import build_dashboard, window_from_args
@@ -145,7 +145,8 @@ class TitleHelperTests(unittest.TestCase):
         self.assertLessEqual(len(fallback_title(('abcdefghij ' * 1000))), 60)
 
     def test_accepts_plain_titles_and_strips_surrounding_quotes(self):
-        for value in ('java inheritance types', ' "java inheritance types" ', '“java inheritance types”'):
+        for value in ('java inheritance types', ' "java inheritance types" ', '“java inheritance types”',
+                      '\r\n “java inheritance types” \r\n'):
             self.assertEqual(validate_title(value), 'Java inheritance types')
         self.assertEqual(validate_title('Claude Skills'), 'Claude Skills')
         self.assertEqual(validate_title('One Two Three Four Five Six Seven'), 'One Two Three Four Five Six Seven')
@@ -154,7 +155,8 @@ class TitleHelperTests(unittest.TestCase):
     def test_rejects_invalid_controls_markup_and_unbounded_output(self):
         for value in (None, 7, '', 'one', 'one two three four five six seven eight',
                       'x' * 90 + ' valid title', 'one\ntwo three', 'one\ttwo three',
-                      'one\u202etwo three four', 'one\u2028two three four',
+                      'one\u202etwo three four', 'one\u2028two three four', '\tTwo words', '\u202eTwo words',
+                      ' ' * 85 + 'Two words',
                       '<img src=x onerror=alert(1)>', '**Java inheritance types**',
                       '[Java inheritance types](https://example.com)', '--- ... !!!',
                       '1. Java inheritance types', 'Title: Java inheritance types',
@@ -209,7 +211,7 @@ class TitleHelperTests(unittest.TestCase):
         provider.models.generate_content.side_effect = RuntimeError("secret-key private prompt")
         with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
             self.assertIsNone(generate_title(provider, "user private content"))
-        self.assertIn("Gemini API/SDK exception (RuntimeError)", events.output[0])
+        self.assertIn("Provider request failed (RuntimeError)", events.output[0])
         self.assertNotIn("secret-key", events.output[0])
         self.assertNotIn("private content", events.output[0])
 
@@ -226,7 +228,7 @@ class TitleHelperTests(unittest.TestCase):
         error.code = "secret-status-text"
         with self.assertLogs("ai_playground.chat_titles", level="WARNING") as events:
             self.assertIsNone(generate_title(provider, "user private content"))
-        self.assertIn("Gemini API/SDK exception (RuntimeError)", events.output[0])
+        self.assertIn("Provider request failed (RuntimeError)", events.output[0])
         self.assertNotIn("secret-status-text", events.output[0])
 
         provider.models.generate_content.side_effect = None
@@ -330,6 +332,7 @@ class TitleRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json['updated'])
         self.assertEqual(response.json['title'], 'Java Inheritance Types and Examples')
+        self.assertEqual(self.provider.models.generate_content.call_args.kwargs['model'], TITLE_MODEL)
         self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
         self.assertEqual(
             self.provider.models.generate_content.call_args.kwargs['contents'],
@@ -406,6 +409,7 @@ class TitleRouteTests(unittest.TestCase):
         self.assertEqual(row['title'], 'Hi')
         self.assertTrue(self.title_request(first).json['updated'])
         self.assertEqual(row['title'], 'Casual Greeting')
+        self.assertEqual(self.provider.models.generate_content.call_args.kwargs['model'], TITLE_MODEL)
         self.assertIn(b'Casual Greeting', self.client.get('/?conversation_id=1').data)
         later = self.new_chat(conversation_id=1, prompt='follow up').json
         self.assertFalse(later['workspace_title_saved'])
@@ -419,6 +423,25 @@ class TitleRouteTests(unittest.TestCase):
         self.assertFalse(self.title_request(data).json['updated'])
         self.assertEqual(row['title'], fallback_title(self.prompt))
         self.module.title_attempts = TitleAttempts()
+        self.assertFalse(self.title_request(data).json['updated'])
+        self.provider.models.generate_content.assert_called_once()
+
+    def test_truncated_ai_title_keeps_workspace_fallback_and_consumes_attempt(self):
+        from google.genai import types
+        row = self.precreated_chat()
+        self.provider.models.generate_content.return_value = types.GenerateContentResponse(candidates=[
+            types.Candidate(finish_reason=types.FinishReason.MAX_TOKENS, content=types.Content(
+                role='model', parts=[types.Part(text='Plausible Partial Title')],
+            )),
+        ])
+        data = self.new_chat(conversation_id=1, prompt='explain title stability').json
+        with self.assertLogs('ai_playground.chat_titles', level='INFO') as logs:
+            response = self.title_request(data)
+        self.assertFalse(response.json['updated'])
+        self.assertIn('Provider finish reason: MAX_TOKENS', '\n'.join(logs.output))
+        self.assertIn('Kept prompt-derived fallback', '\n'.join(logs.output))
+        self.assertEqual(row['title'], 'Explain title stability')
+        self.assertEqual(row['workspace_title_state'], 'attempted')
         self.assertFalse(self.title_request(data).json['updated'])
         self.provider.models.generate_content.assert_called_once()
 

@@ -915,6 +915,7 @@ def generate_conversation_title(conversation_id):
 
         title = generate_title(key_service.title_client(f"title:{conversation_id}:{rows[0]['id']}"), prompt)
         if title is None:
+            TITLE_LOG.info("[AI Title] Kept prompt-derived fallback")
             return unchanged(owned_conversation() or conversation)
 
         def save():

@@ -4123,91 +4123,127 @@ if (
     titleTip.setAttribute("aria-hidden", "true");
     const titleTipText = document.createElement("div");
     const titleTipHint = document.createElement("small");
-    titleTipHint.textContent = "Scroll over the title or use Page Up / Page Down to read more.";
+    titleTipHint.textContent = "Focus the title and use Page Up or Page Down to read more.";
     titleTip.append(titleTipText, titleTipHint);
     document.body.append(titleTip);
     let titleTipLink = null;
-    let titlePointer = "mouse";
-    const titleHover = matchMedia("(hover: hover) and (pointer: fine)");
+    let titleTipMode = null;
+    let titleTipTimer = null;
     const titleList = sidebar.querySelector(".conversation-list");
+    const titleHoverDelay = 400;
 
     function hideTitleTip() {
+        clearTimeout(titleTipTimer);
+        titleTipTimer = null;
         titleTip.hidden = true;
         titleTipLink = null;
+        titleTipMode = null;
     }
 
-    function showTitleTip(link) {
-        if (!link || sidebar.inert || link.closest("[hidden]")) return hideTitleTip();
-        titleTipLink = link;
-        titleTipText.textContent = (link.dataset.searchOriginalTitle || link.textContent).trim();
-        titleTip.hidden = false;
-        titleTipHint.hidden = true;
+    function showTitleTip() {
+        const link = titleTipLink;
+        if (!link || !titleList.contains(link) || link.closest("[hidden],[inert]") ||
+            document.querySelector("dialog[open]") || !link.clientWidth ||
+            link.scrollWidth <= link.clientWidth ||
+            (titleTipMode === "hover" && !link.matches(":hover")) ||
+            (titleTipMode === "focus" && document.activeElement !== link)) {
+            hideTitleTip();
+            return;
+        }
         const box = link.getBoundingClientRect();
+        const listBox = titleList.getBoundingClientRect();
         const side = sidebar.getBoundingClientRect();
         const width = document.documentElement.clientWidth;
         const height = window.innerHeight;
-        const beside = width - side.right - 16 >= 180;
-        const below = height - box.bottom >= box.top;
-        const top = beside ? 8 : (below ? box.bottom + 6 : 8);
-        const room = beside ? height - 16 : (below ? height - top - 8 : box.top - 14);
-        titleTip.style.left = (beside ? side.right + 8 : 8) + "px";
-        titleTip.style.width = Math.min(360, beside ? width - side.right - 16 : width - 16) + "px";
-        titleTip.style.maxHeight = Math.max(24, room) + "px";
-        titleTip.style.top = top + "px";
-        titleTip.style.bottom = "auto";
-        if (!beside && !below) {
-            titleTip.style.top = "auto";
-            titleTip.style.bottom = (height - box.top + 6) + "px";
+        const margin = 8;
+        if (box.bottom <= Math.max(0, listBox.top) || box.top >= Math.min(height, listBox.bottom)) {
+            hideTitleTip();
+            return;
         }
-        titleTipText.scrollTop = 0;
+
+        const beside = width - side.right - 2 * margin >= 180;
+        const aboveRoom = box.top - 2 * margin;
+        const belowRoom = height - box.bottom - 2 * margin;
+        const below = belowRoom >= aboveRoom;
+        const room = beside ? height - 2 * margin : Math.max(aboveRoom, belowRoom);
+        if (room < 36) {
+            hideTitleTip();
+            return;
+        }
+        const tipWidth = Math.min(360, beside ? width - side.right - 2 * margin : width - 2 * margin);
+        const left = beside ? side.right + margin : Math.max(margin, Math.min(box.left, width - tipWidth - margin));
+        titleTipText.textContent = link.textContent.trim();
+        titleTipHint.hidden = true;
+        titleTip.style.left = left + "px";
+        titleTip.style.width = tipWidth + "px";
+        titleTip.style.maxHeight = room + "px";
+        titleTip.hidden = false;
         titleTipHint.hidden = titleTipText.scrollHeight <= titleTipText.clientHeight;
+        const tipHeight = titleTip.getBoundingClientRect().height;
+        const top = beside ? Math.max(margin, Math.min(box.top, height - tipHeight - margin)) :
+            (below ? box.bottom + margin : box.top - tipHeight - margin);
+        titleTip.style.top = top + "px";
     }
 
     function titleLinkFrom(target) {
         return target.closest?.(".conversation-row a") || null;
     }
     titleList.addEventListener("pointerover", function (event) {
-        if (event.pointerType === "mouse" && titleHover.matches) showTitleTip(titleLinkFrom(event.target));
+        const link = titleLinkFrom(event.target);
+        if (event.pointerType !== "mouse" || !link || link === titleTipLink ||
+            link.contains(event.relatedTarget)) return;
+        hideTitleTip();
+        titleTipLink = link;
+        titleTipMode = "hover";
+        titleTipTimer = setTimeout(function () {
+            titleTipTimer = null;
+            showTitleTip();
+        }, titleHoverDelay);
     });
     titleList.addEventListener("pointerout", function (event) {
-        if (titleTipLink && !titleTipLink.contains(event.relatedTarget)) hideTitleTip();
+        if (titleTipMode === "hover" && titleTipLink.contains(event.target) &&
+            !titleTipLink.contains(event.relatedTarget)) hideTitleTip();
     });
-    titleList.addEventListener("pointerdown", function (event) {
-        titlePointer = event.pointerType;
+    titleList.addEventListener("focusin", function (event) {
+        const link = titleLinkFrom(event.target);
+        if (!link?.matches(":focus-visible")) return;
         hideTitleTip();
+        titleTipLink = link;
+        titleTipMode = "focus";
+        showTitleTip();
     });
+    titleList.addEventListener("focusout", hideTitleTip);
+    titleList.addEventListener("wheel", hideTitleTip, {passive: true});
+    document.addEventListener("pointerdown", hideTitleTip, true);
+    document.addEventListener("click", hideTitleTip, true);
+    document.addEventListener("scroll", function (event) {
+        if (event.target !== titleTipText) hideTitleTip();
+    }, {capture: true, passive: true});
     document.addEventListener("keydown", function (event) {
-        titlePointer = "keyboard";
         if (event.key === "Escape") hideTitleTip();
-        if (titleTipLink === document.activeElement && ["PageDown", "PageUp"].includes(event.key)) {
+        if (!titleTip.hidden && titleTipLink === document.activeElement &&
+            ["PageDown", "PageUp"].includes(event.key) && titleTipText.scrollHeight > titleTipText.clientHeight) {
             event.preventDefault();
             titleTipText.scrollTop += (event.key === "PageDown" ? 1 : -1) * titleTipText.clientHeight;
         }
     });
-    titleList.addEventListener("focusin", function (event) {
-        if (titlePointer === "keyboard" || (titlePointer === "mouse" && titleHover.matches)) {
-            showTitleTip(titleLinkFrom(event.target));
-        }
-    });
-    titleList.addEventListener("focusout", hideTitleTip);
-    titleList.addEventListener("wheel", function (event) {
-        if (titleTipLink?.contains(event.target) && titleTipText.scrollHeight > titleTipText.clientHeight) {
-            event.preventDefault();
-            titleTipText.scrollTop += event.deltaY;
-        }
-    }, {passive: false});
-    titleList.addEventListener("scroll", hideTitleTip);
     window.addEventListener("scroll", hideTitleTip);
     window.addEventListener("resize", hideTitleTip);
     window.addEventListener("blur", hideTitleTip);
     window.addEventListener("pagehide", hideTitleTip);
     document.addEventListener("sidebar-state-changed", hideTitleTip);
-    document.addEventListener("conversation-title-updated", function () {
-        if (titleTipLink) showTitleTip(titleTipLink);
+
+    function refreshTitleTip() {
+        if (titleTipLink && !titleList.contains(titleTipLink)) hideTitleTip();
+        else if (!titleTip.hidden) showTitleTip();
+    }
+    document.addEventListener("conversation-title-updated", refreshTitleTip);
+    new MutationObserver(refreshTitleTip).observe(titleList, {
+        subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"],
     });
     new MutationObserver(function () {
-        if (titleTipLink) showTitleTip(titleTipLink);
-    }).observe(titleList, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"]});
+        if (sidebar.inert || document.querySelector("dialog[open]")) hideTitleTip();
+    }).observe(document.body, {subtree: true, attributes: true, attributeFilter: ["open", "inert"]});
 
     // Set the correct initial state.
     updateSidebarState();
