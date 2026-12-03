@@ -328,18 +328,30 @@ async function prepareGrant(file,prompt,isCurrent){
  }
  return result.grant;
 }
-const chipName=document.createElement('strong'),chipStatus=document.createElement('span'),chipNote=document.createElement('p');
-const recipients=document.createElement('p'),chipIcon=document.createElement('span');
+const chipName=document.createElement('strong'),chipStatus=document.createElement('span');
+const chipIcon=document.createElement('span'),chipMeta=document.createElement('span');
+const nameWrap=document.createElement('div'),nameTip=document.createElement('span');
+const chipNote=$('attachment-send-notice'),acceptPlan=$('attachment-accept-plan');
 chipIcon.textContent='▤';chipIcon.className='workspace-attachment-icon';chipIcon.setAttribute('aria-hidden','true');
 chipName.className='workspace-attachment-name';
+nameWrap.className='workspace-attachment-filename';
+nameTip.className='workspace-attachment-filename-tip';nameTip.setAttribute('aria-hidden','true');
+nameWrap.append(chipName,nameTip);
+function updateFilenameTooltip(){
+ const clipped=chipName.clientWidth>0&&chipName.scrollWidth>chipName.clientWidth;
+ nameWrap.toggleAttribute('data-truncated',clipped);
+ if(clipped)chipName.tabIndex=0;
+ else chipName.removeAttribute('tabindex');
+}
+new ResizeObserver(updateFilenameTooltip).observe(chipName);
+chipMeta.className='workspace-attachment-meta';
 chipStatus.className='workspace-attachment-status';chipStatus.setAttribute('role','status');
-chipNote.className='workspace-attachment-note';chipNote.setAttribute('role','status');
-recipients.className='workspace-attachment-recipients';
-const removeAttachment=document.createElement('button'),acceptPlan=document.createElement('button');
-removeAttachment.type=acceptPlan.type='button';
+const chipDetails=document.createElement('div');chipDetails.className='workspace-attachment-details';
+chipDetails.append(chipMeta,chipStatus);
+const removeAttachment=document.createElement('button');
+removeAttachment.type='button';
 removeAttachment.className='workspace-attachment-remove';
 removeAttachment.textContent='×';removeAttachment.setAttribute('aria-label','Remove');removeAttachment.title='Remove attachment';
-acceptPlan.className='workspace-attachment-accept';acceptPlan.textContent='Accept updated plan';
 removeAttachment.onclick=()=>{clearAttachment();composer.focus();};
 acceptPlan.onclick=()=>{
  const plan=recipientPlan();
@@ -351,32 +363,41 @@ acceptPlan.onclick=()=>{
 };
 function renderAttachment(){
  indicator.hidden=!attachment;
- if(!attachment)indicator.replaceChildren();
+ if(!attachment){
+  indicator.replaceChildren();
+  acceptPlan.hidden=true;
+  chipNote.hidden=true;chipNote.textContent='';
+ }
  else{
   const plan=recipientPlan(),modelBlocked=Boolean(modelSettingsBlockReason());
   const changed=Boolean(plan&&attachment.acceptedPlan!==plan.signature);
   const chatState=window.tarvxChat.state();
   const ready=attachmentReady()&&!modelBlocked&&!chatState.blocked&&!chatState.busy&&!window.tarvxAutomationActive;
-  if(!indicator.childElementCount)indicator.append(chipIcon,chipName,removeAttachment,chipStatus,acceptPlan,recipients,chipNote);
-  chipName.textContent=chipName.title=attachment.name;
+  if(!indicator.childElementCount)indicator.append(chipIcon,nameWrap,chipDetails,removeAttachment);
+  if(chipName.textContent!==attachment.name){
+   chipName.textContent=nameTip.textContent=attachment.name;
+  }
+  const type=attachment.name.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase()||'Document';
+  const metadata=type+(Number.isSafeInteger(attachment.size)&&attachment.size>0?' · '+fileSize(attachment.size):'');
+  if(chipMeta.textContent!==metadata)chipMeta.textContent=metadata;
+  updateFilenameTooltip();
   const state=attachment.changed?'File changed. Attach it again.':preparingAttachment?'Preparing file access…':
    routingStale||!plan?'Checking recipient settings':modelBlocked?'Recipient settings need attention':changed?'Attachment plan changed':
    ready?'Ready to send':'File attached';
   if(chipStatus.textContent!==state)chipStatus.textContent=state;
-  const disclosure=plan?('Shares extracted text once with '+plan.order.map(id=>modelName(id)+' ('+(isNonGeminiModel(id)?providerName(id)+' · ':'')+sourceName(id)+')').join(' → ')+'.'+
-   (plan.order.some(id=>providerName(id)==='OpenRouter')?' OpenRouter free endpoints follow upstream data-use policies.':'')):'';
-  if(recipients.textContent!==disclosure)recipients.textContent=disclosure;
-  recipients.hidden=!disclosure;
-  acceptPlan.hidden=!changed||attachment.changed||modelBlocked;
+  const showReview=changed&&!attachment.changed&&!modelBlocked;
+  if(showReview&&acceptPlan.hidden)$('route-details').open=true;
+  acceptPlan.hidden=!showReview;
   acceptPlan.disabled=chatState.busy;
   chipNote.textContent=attachmentMessage;chipNote.hidden=!attachmentMessage;
  }
+ renderComposerRecipients();
  updateManualSendButton();
 }
 function stageFile(file,project){
  if(!cid()||file.state!=='ready'||!file.extractable||!Number.isInteger(file.version)||
     (project&&project!==overview.project_id)||window.tarvxChat.state().busy)return false;
- attachment={id:file.id,name:file.name,version:file.version,cid:cid(),fileProject:project,
+ attachment={id:file.id,name:file.name,size:file.size,version:file.version,cid:cid(),fileProject:project,
   project:overview.project_id||null,acceptedPlan:null,changed:false};
  if(!routingNeedsReload&&!editorHasChanges()&&chatPageConfig.globalRouting?.key_revision===chatPageConfig.keySettingsRevision){
   attachment.acceptedPlan=recipientPlan()?.signature;

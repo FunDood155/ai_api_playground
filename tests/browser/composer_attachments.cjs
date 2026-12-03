@@ -230,7 +230,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await modelGate.getByText(/Saved model settings changed/).waitFor();
             if(method==='drop')await drag(page,'.ai-response',[{name:'project-note.txt',size:24}],['dragenter','drop']);
             else await (await chooseLocal(page,'Upload file')).setFiles(doc('project-note.txt'));
-            await chip(page).getByText('project-note.txt',{exact:true}).waitFor();
+            await chip(page).locator('.workspace-attachment-name').filter({hasText:'project-note.txt'}).waitFor();
             assert(await confirmation(page).isHidden());
             assert.equal((await control(page)).files[0].project_id,null);
             assert(await page.locator('#send-button').isDisabled());
@@ -250,7 +250,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await prompt(page).fill('Keep this draft until a model is available');
             await (await chooseLocal(page,'Upload file')).setFiles(doc('private-while-unavailable.txt'));
             await page.waitForURL(base+'/?conversation_id=2');
-            await chip(page).getByText('private-while-unavailable.txt',{exact:true}).waitFor();
+            await chip(page).locator('.workspace-attachment-name').filter({hasText:'private-while-unavailable.txt'}).waitFor();
             assert.equal(await prompt(page).inputValue(),'Keep this draft until a model is available');
             assert(await page.locator('#send-button').isDisabled());
             assert(await confirmation(page).isHidden());
@@ -274,7 +274,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await navigation;
             await prompt(page).fill('Keep waiting for verified sending');
             await drag(page,'.chat-main',staged,['drop']);
-            await chip(page).getByText('ready.txt',{exact:true}).waitFor();
+            await chip(page).locator('.workspace-attachment-name').filter({hasText:'ready.txt'}).waitFor();
             assert(await page.locator('#send-button').isDisabled());
         }finally{release();}
         await ready(page);
@@ -590,7 +590,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await open(page);
         const original='gemini-3.6-flash', alternate='gemini-3.8-flash';
         const select=page.locator('#model-selector');
-        const order=page.locator('.workspace-attachment-recipients');
+        const order=page.locator('#composer-route-order');
         async function choose(id) {
             await select.selectOption(id);
             await page.waitForFunction(id=>!modelSaving && chatPageConfig.globalRouting.primary===id,id);
@@ -601,17 +601,19 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await prompt(page).fill('Use this file only with the approved model and key');
         await (await chooseLocal(page,'Upload file')).setFiles(doc());
 
+        await ready(page);
+        await page.locator('#route-details > summary').click();
         await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
         await choose(original);
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await page.getByRole('button',{name:'Accept updated plan'}).click();
         await order.filter({hasText:'Gemini 3.6 Flash'}).waitFor();
         await ready(page);
 
         await choose(alternate);
         await chip(page).getByText('Attachment plan changed',{exact:true}).waitFor();
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await page.getByRole('button',{name:'Accept updated plan'}).click();
         await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
         await ready(page);
 
@@ -626,7 +628,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             chatPageConfig.providerSources.gemini==='personal');
         await chip(page).getByText('Attachment plan changed',{exact:true}).waitFor();
         assert.equal(await page.locator('#send-button').isDisabled(),true);
-        await chip(page).getByRole('button',{name:'Accept updated plan'}).click();
+        await page.getByRole('button',{name:'Accept updated plan'}).click();
         await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
         await ready(page);
         assert.equal((await control(page)).files.length,1);

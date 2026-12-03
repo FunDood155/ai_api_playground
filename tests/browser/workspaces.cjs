@@ -200,8 +200,13 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   await commonActions(page,filename);await page.getByRole('button',{name:'Use once with AI…'}).click();
   const chip=page.locator('#workspace-attachment'),input=page.locator('#prompt-input'),sendButton=page.locator('#send-button');
   await chip.getByText('Ready to send',{exact:true}).waitFor();
-  assert.match(await chip.innerText(),/Shares extracted text once with Gemini 3.6 Flash \(TARVX Key\)/);
-  assert.equal(await chip.locator('strong').getAttribute('title'),filename);
+  await page.locator('#attachment-sharing-summary').waitFor();
+  assert.equal(await chip.locator('.workspace-attachment-name').innerText(),filename);
+  const details=page.locator('#route-details > summary');
+  await details.click();
+  await page.locator('#composer-route-order').getByText('Gemini 3.6 Flash (Gemini · TARVX Key)',{exact:true}).waitFor();
+  assert.match(await page.locator('#attachment-sharing-details').innerText(),/next manual Send/);
+  await details.click();
   assert.equal(await page.locator('#workspace-dialog').isHidden(),true);
   assert.equal(await page.getByRole('dialog',{name:'One-time file access'}).count(),0);
   assert.equal(await sendButton.isDisabled(),true);assert.equal(grants,0);
@@ -233,7 +238,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
  await scenario('Grant failure or expiry preserves the file and draft without an automatic retry',async page=>{
   await open(page);await launch(page,'files');await upload(page);
   await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const input=page.locator('#prompt-input'),chip=page.locator('#workspace-attachment'),sendButton=page.locator('#send-button');
+  const input=page.locator('#prompt-input'),sendButton=page.locator('#send-button');
   await input.fill('Use these notes');
   let posts=0,release,entered;
   const held=new Promise(resolve=>{release=resolve;});
@@ -251,7 +256,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
    await started;assert.equal(await sendButton.isDisabled(),true);
    await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
   }finally{release();}
-  await chip.getByText('File access could not be confirmed. Try Send again.',{exact:true}).waitFor();
+  await page.locator('#attachment-send-notice').filter({hasText:'File access could not be confirmed. Try Send again.'}).waitFor();
   assert.equal(posts,1);assert.equal(await sendButton.isEnabled(),true);
   await sendButton.click();await page.waitForFunction(()=>!window.tarvxChat.state().busy);
   assert.equal(posts,2);assert.equal(await input.inputValue(),'Use these notes');
@@ -328,7 +333,8 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(await page.locator('#fallback-preview-count').innerText(),'4 model recipients');
   await page.locator('#tools-close').click();await launch(page,'files');await upload(page);await page.locator('#workspace-close').click();
   await page.locator('#prompt-input').fill('One approved file request');await menuLaunch(page);await page.locator('[data-workspace-view="files"]').click();await commonActions(page);await page.getByRole('button',{name:'Use once with AI…'}).click();
-  const preview=await page.locator('.workspace-attachment-recipients').innerText();assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
+  await page.locator('#route-details > summary').click();
+  const preview=(await page.locator('#composer-route-order li').allTextContents()).join(' ');assert(preview.indexOf('Gemini')<preview.indexOf('20B'));assert(preview.indexOf('20B')<preview.indexOf('120B'));assert(preview.indexOf('120B')<preview.indexOf('Qwen'));
   let grants=0;
   page.on('request',r=>{if(r.url()===base+'/workspace/grant')grants++;});
   let release,enter,completed;
@@ -356,7 +362,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
   assert.equal(await page.locator('#send-button').isDisabled(),true);assert.equal(await page.locator('#prompt-input').inputValue(),'One approved file request');
   assert.equal(grants,0);
   const updated=await page.evaluate(()=>chatPageConfig.globalRouting.order);
-  assert.notDeepEqual(updated,saved.order);assert.match(await page.locator('.workspace-attachment-recipients').innerText(),/Gemini 3.8 Flash/);
+  assert.notDeepEqual(updated,saved.order);assert.match(await page.locator('#composer-route-order').innerText(),/Gemini 3.8 Flash/);
   await accept.click();
   const request=page.waitForRequest(r=>r.url()===base+'/workspace/grant');
   await page.locator('#send-button').click();

@@ -2081,24 +2081,50 @@ if (
         savedModel = current;
         showModelDescription();
     }
-    function providerControls() {
+    function providerDisclosure(order) {
+        return (new Set(order.map(providerName)).size > 1 ? "Cross-provider sharing. " : "") +
+            "Prompts and chat context may go to the listed models in order." +
+            (order.some(id => modelCatalog[id]?.provider === "openrouter")
+                ? " OpenRouter upstream policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
+    }
+    function renderComposerRecipients() {
         const order = effectiveOrder();
         const invalid = !order.length || order.some(id => !automaticBackupOrder.includes(id)) || new Set(order).size !== order.length;
-        const crossProvider = new Set(order.map(providerName)).size > 1;
-        const upstream = order.some(id => modelCatalog[id]?.provider === "openrouter");
         const showSavedPlan = !routingStale && !fallbackDirty && !invalid;
+        const attached = Boolean(window.tarvxWorkspace?.selection());
+        const savedRoute = chatPageConfig.globalRouting;
+        const savedOrder = savedRoute?.order;
+        const fileOrder = Array.isArray(savedOrder) && savedOrder.every(id => modelCatalog[id]) ? savedOrder : [];
+        const displayed = attached ? fileOrder : showSavedPlan ? order : [];
+        const upstream = displayed.some(id => modelCatalog[id]?.provider === "openrouter");
         routeSummary.textContent = routingStale ? "Review global settings" : fallbackDirty ? "Unsaved route — review Tools" :
             invalid ? "Review selected route" : order.length + " model recipient" + (order.length === 1 ? "" : "s");
-        composerOrder.replaceChildren(...(showSavedPlan ? order : []).map(id => {
+        composerOrder.replaceChildren(...displayed.map(id => {
             const item = document.createElement("li");
-            item.textContent = modelName(id) + " (" + sourceName(id) + ")";
+            const provider = modelCatalog[id].provider || "gemini";
+            const savedSource = savedRoute?.sources?.[provider];
+            const source = attached && !showSavedPlan && ["app", "personal"].includes(savedSource)
+                ? savedSource === "personal" ? "My Key" : "TARVX Key"
+                : sourceName(id);
+            item.textContent = modelName(id) + " (" + (attached ? providerName(id) + " · " : "") + source + ")";
             return item;
         }));
-        const policy = (crossProvider ? "Cross-provider sharing. " : "") +
-            "Prompts and chat context may go to the listed models in order." +
-            (upstream ? " OpenRouter upstream policies apply, including NVIDIA logging. Avoid confidential or personal data." : "");
-        document.getElementById("provider-note").textContent = showSavedPlan ? policy + " Provider policies and key quotas apply." : "";
-        document.getElementById("fallback-provider-summary").textContent = policy;
+
+        document.getElementById("provider-note").textContent = showSavedPlan && displayed.length
+            ? providerDisclosure(displayed) + " Provider policies and key quotas apply." : "";
+        document.getElementById("fallback-provider-summary").textContent = providerDisclosure(order);
+
+        document.getElementById("attachment-sharing-summary").hidden = !attached;
+        const disclosure = document.getElementById("attachment-sharing-details");
+        disclosure.hidden = !attached;
+        disclosure.textContent = !attached ? "" : !displayed.length
+            ? "File sharing is paused until the recipient plan is verified."
+            : (showSavedPlan ? "Only your next manual Send may share extracted file text with the listed recipients, in order."
+                : "Last known saved recipients shown. File sharing is paused until the plan is verified.") +
+                (upstream && !showSavedPlan ? " OpenRouter upstream policies apply, including NVIDIA logging." : "");
+    }
+    function providerControls() {
+        renderComposerRecipients();
         const busy = isRequestInProgress || modelSaving || fallbackSaving || Boolean(window.tarvxAutomationActive);
         [fallbackModeSelect, fallbackPrimary, ...fallbackModes, ...fallbackLimits, ...fallbackSelectors, fallbackLimit].forEach(control => { control.disabled = busy; });
         fallbackPanel.querySelectorAll("[data-backup-handle], [data-backup-remove]").forEach(button => {
