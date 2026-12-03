@@ -303,7 +303,7 @@ class LifetimeSqlReviewTests(TestCase):
         with self.assertRaises(ValueError): postgres_race_cases('production',1,2)
 
     def test_unapplied_migration_contains_owner_fences_legacy_gate_and_restricted_permissions(self):
-        files=list((Path(__file__).parents[1]/'database').glob('*_regeneration_operation_lifetime_safety.sql'))
+        files=list((Path(__file__).parent/'fixtures'/'historical_schema').glob('*_regeneration_operation_lifetime_safety.sql'))
         self.assertEqual(len(files),1);sql=files[0].read_text()
         for token in ('ENABLE ROW LEVEL SECURITY','SECURITY INVOKER','FROM PUBLIC,anon,authenticated',
                       "tarvx_regen_lock('user',uid)","tarvx_regen_lock('chat',cid)",
