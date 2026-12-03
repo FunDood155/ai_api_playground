@@ -91,7 +91,7 @@ class VoicePreferenceTests(unittest.TestCase):
         self.assertNotIn("private database", response.get_data(as_text=True))
 
     def test_manual_migration_has_additive_schema_and_no_privilege_changes(self):
-        path = Path(__file__).resolve().parents[1] / "database/20261120040000_voice_input_mode.sql"
+        path = Path(__file__).resolve().parents[1] / "tests/fixtures/historical_schema/20261120040000_voice_input_mode.sql"
         sql = path.read_text().lower()
         self.assertIn("add column if not exists voice_transcription_mode text not null default 'auto'", sql)
         self.assertIn("check (voice_transcription_mode in ('auto', 'fast', 'accuracy'))", sql)

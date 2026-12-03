@@ -50,11 +50,11 @@
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/projects-dark.svg">
-    <img src=".github/assets/readme/features/projects.svg" width="370" alt="Projects &amp; memory. Organize chats, scoped memory, and private files.">
+    <img src=".github/assets/readme/features/projects.svg" width="370" alt="Projects &amp; memory. Organize chats and memory. Select or drag and drop private files into the composer.">
   </picture><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/voice-dark.svg">
-    <img src=".github/assets/readme/features/voice.svg" width="370" alt="Voice interaction. Transcribe into drafts and play saved replies with Read Aloud.">
+    <img src=".github/assets/readme/features/voice.svg" width="370" alt="Voice interaction. Transcribe into drafts. Read aloud a full reply or selected text.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/analytics-dark.svg">
@@ -134,37 +134,13 @@
   </picture>
 </p>
 
-<h2 align="center">Quality &amp; Testing</h2>
+## Run locally
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/stats/40-dark.svg">
-    <img src=".github/assets/readme/stats/40.svg" width="230" alt="40 Python test modules">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/stats/31-dark.svg">
-    <img src=".github/assets/readme/stats/31.svg" width="230" alt="31 Browser scripts incl. helpers">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/stats/24-dark.svg">
-    <img src=".github/assets/readme/stats/24.svg" width="230" alt="24 SQL migration files">
-  </picture>
-</p>
+1. Create a fresh Supabase project. In its SQL Editor, run [`database_setup.sql`](database_setup.sql) once as the project database owner. It creates the application schema, server-only permissions and two private Storage buckets.
+2. Use Python 3.12 and install the dependencies with `python -m pip install -r requirements.txt`.
+3. Copy [`.env.example`](.env.example) to `.env`. Set a random Flask secret and the Supabase project URL and backend-only secret key. Set a provider key for AI features and the Supabase publishable key for signed browser uploads. Keep `.env` private.
+4. Run `python app.py` and open `http://127.0.0.1:5000`. Configure an invitation secret for hosted registration. Optional workspace, personal-key and regeneration controls are documented in `.env.example`.
 
-<p align="center">
-  <a href="https://github.com/FunDood155/ai_api_playground/actions/workflows/offline-tests.yml?query=branch%3Afeature%2Fportfolio-readiness">
-    <img src="https://github.com/FunDood155/ai_api_playground/actions/workflows/offline-tests.yml/badge.svg?branch=feature%2Fportfolio-readiness" alt="Offline Python CI on feature/portfolio-readiness">
-  </a><br>
-  <sub>File counts. CI runs the offline Python suite twice. Browser checks run separately.</sub>
-</p>
+TARVX uses its own password-based account tables. The setup starts with no accounts, conversations or provider keys.
 
-<details>
-<summary><strong>Developer Resources</strong></summary>
-
-- **Current layout** · [Setup and activation](https://github.com/FunDood155/ai_api_playground/blob/1c4663bbd59b2ce91f217a960dbe4c3598134e47/README.md#run-locally) · [Offline testing](https://github.com/FunDood155/ai_api_playground/blob/1c4663bbd59b2ce91f217a960dbe4c3598134e47/README.md#test-offline) · [Deployment](https://github.com/FunDood155/ai_api_playground/blob/1c4663bbd59b2ce91f217a960dbe4c3598134e47/README.md#deployment)
-- **Pre-restructure snapshot** · [Technical archive](https://github.com/FunDood155/ai_api_playground/tree/archive/technical-docs) · [Architecture](https://github.com/FunDood155/ai_api_playground/blob/0cff1e52dcc7e4a2a47f5487e06638fb7f38630f/docs/architecture.md) · [Testing guide](https://github.com/FunDood155/ai_api_playground/blob/0cff1e52dcc7e4a2a47f5487e06638fb7f38630f/docs/testing-infrastructure.md)
-- [GitHub contributors](https://github.com/FunDood155/ai_api_playground/graphs/contributors)
-
-Modules live in [`backend/`](backend/) and manual SQL migrations in [`database/`](database/). Local setup requires a compatible Supabase schema. Review the setup guide before applying migrations or enabling optional features. The source and archive require GitHub access.
-
-</details>
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

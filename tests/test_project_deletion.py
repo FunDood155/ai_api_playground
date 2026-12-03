@@ -169,7 +169,7 @@ class ProjectDeletionTests(TestCase):
 class ProjectDeletionMigrationReviewTests(TestCase):
     def test_forward_migration_is_gated_and_covers_writers_without_storage_sql_deletion(self):
         sql = (Path(__file__).resolve().parents[1] /
-            'database/20261117060000_safe_project_deletion.sql').read_text()
+            'tests/fixtures/historical_schema/20261117060000_safe_project_deletion.sql').read_text()
         self.assertIn('VALUES(true,false)', sql)
         for table in ('tarvx_projects', 'tarvx_project_chats', 'tarvx_memories', 'tarvx_files',
                       'tarvx_file_grants', 'conversations', 'messages', 'tarvx_regenerations'):
@@ -185,8 +185,8 @@ class ProjectDeletionMigrationReviewTests(TestCase):
 
     def test_bug05_forward_patch_changes_only_finalize_alias_and_refreshes_exact_contract(self):
         root = Path(__file__).resolve().parents[1]
-        original = (root / 'database/20261117060000_safe_project_deletion.sql').read_text()
-        patch = (root / 'database/20261117080000_fix_project_delete_finalize_alias.sql').read_text()
+        original = (root / 'tests/fixtures/historical_schema/20261117060000_safe_project_deletion.sql').read_text()
+        patch = (root / 'tests/fixtures/historical_schema/20261117080000_fix_project_delete_finalize_alias.sql').read_text()
 
         def function(sql, declaration):
             start = sql.index(declaration)

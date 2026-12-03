@@ -50,7 +50,7 @@ class PersonalizationValidationTests(TestCase):
 
     def test_migration_is_additive_and_not_runtime_executed(self):
         root = Path(__file__).resolve().parents[1]
-        sql = (root / "database/20261113174650_welcome_tones.sql").read_text()
+        sql = (root / "tests/fixtures/historical_schema/20261113174650_welcome_tones.sql").read_text()
         self.assertIn("ADD COLUMN IF NOT EXISTS welcome_messages", sql)
         self.assertIn("DEFAULT 'balanced'", sql)
         self.assertIn("jsonb_array_length", sql)

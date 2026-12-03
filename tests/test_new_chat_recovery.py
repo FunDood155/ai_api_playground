@@ -217,7 +217,7 @@ class ReceiptTests(unittest.TestCase):
             self.assertNotEqual(query.fields, '*')
 
     def test_additive_manual_migration_preserves_existing_contracts(self):
-        sql = (Path(__file__).resolve().parents[1]/'database/20261118004500_new_chat_request_receipt.sql').read_text()
+        sql = (Path(__file__).resolve().parents[1]/'tests/fixtures/historical_schema/20261118004500_new_chat_request_receipt.sql').read_text()
         for required in ('BEGIN;', 'COMMIT;', 'new_chat_request_prompt_id bigint', 'CREATE UNIQUE INDEX', '(user_id, new_chat_request_id)', 'WHERE new_chat_request_id IS NOT NULL'):
             self.assertIn(required, sql)
         for forbidden in ('DROP ', 'GRANT ', 'DELETE ', 'TRUNCATE ', 'REFERENCES ', 'UPDATE public.'):

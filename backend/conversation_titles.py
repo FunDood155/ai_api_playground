@@ -179,7 +179,7 @@ class TitleAttempts:
     """Fail-closed, bounded process-local replay/rename guard. No worker threads.
 
     Signed tickets work across processes, but this guard is not shared. The DB's
-    expected-title predicate remains essential; see docs/ai-chat-titles.md.
+    expected-title predicate protects intervening manual renames.
     """
     def __init__(self, capacity=2048, clock=monotonic):
         self.capacity, self.clock = capacity, clock

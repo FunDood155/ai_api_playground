@@ -59,7 +59,7 @@ class PdfSafetyTests(TestCase):
 class StoragePolicyContractTests(TestCase):
     @classmethod
     def setUpClass(cls):
-        migration=Path(__file__).resolve().parents[1]/'database/20261115165135_memory_projects.sql'
+        migration=Path(__file__).resolve().parents[1]/'database_setup.sql'
         sql=migration.read_text(encoding='utf-8')
         clause='SELECT 1 FROM pg_catalog.pg_policy p'+sql.split('SELECT 1 FROM pg_catalog.pg_policy p',1)[1].split('\n )\n AND',1)[0]
         # Only catalog naming, regclass resolution and ANY-array membership are

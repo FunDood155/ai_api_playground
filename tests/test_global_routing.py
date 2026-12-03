@@ -269,7 +269,7 @@ class AutomaticHttp(TestCase):
 class GlobalMigrationReview(TestCase):
     def test_additive_schema_and_exact_recipient_constraint_only(self):
         from pathlib import Path
-        sql=(Path(__file__).parents[1]/'database/20261117235500_global_fallback.sql').read_text()
+        sql=(Path(__file__).parents[1]/'tests/fixtures/historical_schema/20261117235500_global_fallback.sql').read_text()
         for required in ('BEGIN;', 'COMMIT;', "lock_timeout='5s'", 'default_fallback_max_attempts smallint', 'model_routing_revision bigint', 'IN (3,6)', 'convalidated', 'pg_get_constraintdef', 'BETWEEN 1 AND 6'):
             self.assertIn(required,sql)
         for forbidden in ('DELETE FROM','TRUNCATE','DROP TABLE','GRANT ','DISABLE ROW LEVEL','UPDATE public.conversations','CREATE OR REPLACE FUNCTION'):

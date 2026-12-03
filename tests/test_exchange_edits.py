@@ -420,7 +420,7 @@ class ExchangeEditTests(TestCase):
 
     def test_new_delete_migration_keeps_signature_scope_and_transaction_guards(self):
         from pathlib import Path
-        sql=(Path(__file__).resolve().parents[1]/'database/20261113_delete_empty_conversation_after_exchange.sql').read_text()
+        sql=(Path(__file__).resolve().parents[1]/'tests/fixtures/historical_schema/20261113_delete_empty_conversation_after_exchange.sql').read_text()
         self.assertIn('CREATE OR REPLACE FUNCTION public.tarvx_regen_delete_exchange(uid bigint,cid bigint,pid bigint) RETURNS jsonb',sql)
         self.assertIn("current_setting('transaction_isolation') <> 'read committed'",sql)
         self.assertLess(sql.index("PERFORM public.tarvx_regen_lock('chat',cid)"),sql.index('FOR UPDATE'))

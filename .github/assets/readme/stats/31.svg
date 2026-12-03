@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="230" height="117" viewBox="-5 -0.5 230 117">
-<rect x=".75" y="4.75" width="218.5" height="106.5" rx="15" fill="none" stroke="#9d9d9d" stroke-width="1"/>
-<text x="110" y="52" fill="#252525" font-family="sans-serif" font-size="40" font-weight="700" text-anchor="middle">31</text>
-<path d="M94 65h32" stroke="#777777" stroke-width="2" stroke-linecap="round"/>
-<text x="110" y="86" fill="#575757" font-family="sans-serif" font-size="15" font-weight="400" text-anchor="middle">Browser scripts</text>
-<text x="110" y="104" fill="#575757" font-family="sans-serif" font-size="15" font-weight="400" text-anchor="middle">incl. helpers</text>
-</svg>

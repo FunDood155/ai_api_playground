@@ -1,6 +1,6 @@
 -- MANUAL APPLICATION ONLY. Work has NOT applied this migration.
 -- Prerequisites: Feature 6 + linked edit/delete + cancellation + hidden canceled
--- revision migrations. Review docs/final-regression-fixes.md; pause writes first.
+-- revision migrations. Pause writes before applying the historical migration.
 -- Replaces one existing server-only function; no data sweep/backfill or FK change.
 BEGIN;
 DO $preflight$
