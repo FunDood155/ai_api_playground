@@ -555,6 +555,7 @@
         </form>
     </dialog>
     <main class="chat-main">
+        <p id="composer-drop-hint" aria-hidden="true"></p>
 
         <div class="chat-toolbar">
             <button
@@ -870,7 +871,6 @@
             >
 
             <div class="prompt-composer">
-                <span class="composer-drop-hint" aria-hidden="true">Drop one document to review</span>
 
                 <section class="voice-input is-idle" aria-label="Voice input">
                     <div class="voice-input-launch">
@@ -922,8 +922,9 @@
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                     </button>
                     <div id="composer-attachment-menu" role="menu" aria-label="Add attachment" hidden>
-                        <button type="button" role="menuitem" tabindex="-1" id="composer-choose-file">Upload file</button>
+                        <button type="button" role="menuitem" tabindex="-1" id="composer-choose-file" aria-describedby="composer-document-disclosure">Upload file</button>
                         <button type="button" role="menuitem" tabindex="-1" id="composer-choose-audio">Upload audio</button>
+                        <p id="composer-document-disclosure" role="note"></p>
                     </div>
                     <input id="composer-local-file" class="composer-native-picker" type="file" accept=".txt,.md,.markdown,.csv,.json,.py,.js,.java,.pdf,.docx" tabindex="-1" aria-hidden="true">
                     <input id="composer-local-audio" class="composer-native-picker" type="file" accept=".wav,.ogg,.webm,.mp4,.m4a" tabindex="-1" aria-hidden="true">

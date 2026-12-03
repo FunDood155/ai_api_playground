@@ -123,9 +123,21 @@ def install_workspaces(app,service,database,exporter):
             if pid not in {p['id'] for p in projects}:raise WorkspaceError('Project not found.',404)
         # Existing conversations remain independent; this explicitly creates an empty chat.
         from backend.global_routing import RoutingError
-        try:route,keys,order=current_app.extensions['global_routing'].current(session['user_id'])
-        except RoutingError as error:raise WorkspaceError(str(error),error.status) from None
-        preferences=dict(model=order[0],mode=route['mode'],backups=route['backups'])
+        from backend.user_api_keys import KeySettingsError
+        try:
+            route, _, order = current_app.extensions['global_routing'].current(uid)
+            preferences = dict(model=order[0], mode=route['mode'], backups=route['backups'])
+        except (RoutingError, KeySettingsError) as error:
+            if not receipt:
+                if isinstance(error, RoutingError):
+                    raise WorkspaceError(str(error), error.status) from None
+                raise
+            # An attachment receipt creates only an owned empty row. Send still
+            # requires the normal verified settings, recipients and file grant.
+            account = get_account(database(), uid)
+            if not account:
+                raise WorkspaceError('Account could not be verified. The file remains in Common Dropbox.', 409)
+            preferences = safe_preferences(account)
         values=dict(user_id=uid,title='New chat',model_id=preferences['model'],fallback_mode=preferences['mode'],fallback_models=preferences['backups'])
         if receipt:
             values['new_chat_request_id']=receipt

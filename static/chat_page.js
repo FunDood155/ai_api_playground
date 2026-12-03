@@ -3952,8 +3952,8 @@ if (
     window.tarvxChat = Object.freeze({
         openAttachmentChat: id => {
             if (!/^[1-9]\d{0,18}$/.test(id) || conversationIdInput.value ||
-                isRequestInProgress || routingReviewPending || outcomeUnknown || fallbackDirty ||
-                modelSaving || fallbackSaving || loggingOut || leftNewChat)
+                isRequestInProgress || routingReviewPending || preparingAttachment || outcomeUnknown ||
+                modelSaving || fallbackSaving || loggingOut || leftNewChat || document.querySelector("dialog[open]"))
                 throw Error("The New Chat composer changed. Open the saved chat from the sidebar.");
             if (sessionStorage.getItem(draftKey(id)) !== null)
                 throw Error("The saved chat already has a draft in this tab. Open it from the sidebar.");

@@ -199,13 +199,15 @@
 #composer-attachment-feedback { order:10; flex:1 0 100%; font-size:.85rem; overflow-wrap:anywhere; }
 #composer-attachment-feedback button { padding:4px 8px; margin:2px; }
 
-.prompt-composer .composer-drop-hint { display:none; }
-.prompt-composer.composer-file-drag {
-    outline:2px dashed var(--accent);
-    outline-offset:-3px;
+#composer-document-disclosure {
+    width:min(220px, calc(100vw - 112px)); margin:5px 7px 3px;
+    color:var(--muted); font-size:11px; line-height:1.4;
 }
-.prompt-composer.composer-file-drag .composer-drop-hint {
-    display:block; position:absolute; z-index:4; inset:auto 8px 8px auto;
-    padding:5px 9px; border:1px solid var(--border); border-radius:6px;
-    background:var(--panel-raised); color:var(--text); font-size:12px; pointer-events:none;
+#composer-drop-hint { display:none; }
+.chat-main.composer-file-drag { outline:2px dashed var(--accent); outline-offset:-3px; }
+.chat-main.composer-file-drag #composer-drop-hint {
+    display:block; position:fixed; z-index:40; top:min(100px, 15vh); transform:translateX(-50%);
+    width:max-content; max-width:min(360px, calc(100vw - 80px)); margin:0; padding:7px 10px;
+    border:1px solid var(--border); border-radius:8px; background:var(--panel-raised);
+    color:var(--text); font-size:12px; pointer-events:none;
 }

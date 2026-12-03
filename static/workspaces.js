@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id), cid=()=>String($('conversation-id')?.value||'').trim()||null;
 const dialog=$('workspace-dialog'),active=$('workspace-active'),status=$('workspace-status'),narrow=matchMedia('(max-width:1199px)');
 let available=false,busy=false,uncertain=false,overview={projects:[],chats:[]},view='memory',selectedProject=null,projectTab='memory',memoryPlan=null,responsePlan=null,returnFocus=null,responseReturn=null;
-let boundCid=cid(),overviewPending=null;
+let boundCid=cid(),overviewCid,overviewPending=null;
 let availabilityPending=null;
 let attachment=null,attachmentMessage='';
 const composer=$('prompt-input'),indicator=$('workspace-attachment');
@@ -73,7 +73,7 @@ async function loadOverview(){
  try{
  const result=await api('/workspace/action',{action:'overview',...(context?{cid:context}:{})},false,controller.signal);
  if(context!==cid()){overviewPending=null;return loadOverview();}
- overview=result;
+ overview=result;overviewCid=context;
  if(attachment&&attachment.project!== (overview.project_id||null)){
   if(attachment.fileProject)clearAttachment();
   else{attachment.project=overview.project_id||null;renderAttachment();}
@@ -406,7 +406,10 @@ async function refreshProjects(recovery=false){return perform(async()=>{
 async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
 async function uploadFile(file,project,signal,progress=()=>{}){
  if(!file.size||file.size>maxFileSize)throw Object.assign(Error('Choose a nonempty file no larger than 5 MiB.'),{status:400});
- const plan=await api('/workspace/upload-url',{name:file.name,project_id:project},false,signal);
+ const canceled=()=>Object.assign(Error('Upload canceled.'),{status:409});
+ let plan;
+ try{plan=await api('/workspace/upload-url',{name:file.name,project_id:project},false,signal);}
+ catch(error){if(signal?.aborted)throw canceled();throw error;}
  let completionSubmitted=false;
  try{
   const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store',signal});
@@ -416,18 +419,27 @@ async function uploadFile(file,project,signal,progress=()=>{}){
   completionSubmitted=true;
   return (await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:project,nonce:nonce()},false,signal)).file;
  }catch(error){
-  if(!completionSubmitted)await api('/workspace/upload-abort',{id:plan.id},false,undefined,true).catch(()=>{});
+  if(!completionSubmitted){
+   const result=await api('/workspace/upload-abort',{id:plan.id},false,undefined,true).catch(()=>null);
+   // The temporary upload cannot create an attachment without finalization.
+   if(signal?.aborted&&result?.discarded===true)throw canceled();
+  }
   throw error;
  }
 }
-async function stageCommon(file,expectedCid,isCurrent){
+async function attachmentProject(){
  await loadOverview();
- if(!isCurrent()||cid()!==expectedCid||!available||window.tarvxChat.state().busy||window.tarvxChat.state().unknown)return false;
+ return overview.project_id||null;
+}
+async function stageCommon(file,expectedCid,isCurrent,expectedProject=null){
+ await loadOverview();
+ if(!isCurrent()||cid()!==expectedCid||(overview.project_id||null)!==expectedProject||!available||uncertain||window.tarvxChat.state().busy||window.tarvxChat.state().unknown)return false;
  return stageFile(file,null);
 }
 window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p),true),close:closePanel,available:()=>available,organize,refreshProjects,startProject,attachmentReady,prepareGrant,revokeGrant,clearAttachment,renderAttachment,
  selection:()=>attachment,
  readyForUpload:()=>available?Promise.resolve(true):checkAvailability(),
+ attachmentProject, currentAttachmentProject:()=>overviewCid===cid()?(overview.project_id||null):undefined,
  hasAttachment:()=>attachment!==null,documentValidation,
  uploadCommon:(file,signal,progress)=>perform(()=>uploadFile(file,null,signal,progress),false,true),
  attachmentChat:(request,signal)=>api('/workspace/start-chat',{project_id:null,attachment_request_id:request},false,signal),

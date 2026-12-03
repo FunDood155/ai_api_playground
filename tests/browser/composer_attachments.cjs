@@ -26,11 +26,6 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
     const audioFile = () => ({name:'sample.wav',mimeType:'audio/wav',buffer:execFileSync(
         process.env.TEST_PYTHON||'python3',['-c','from test_voice_input import audio_wav; import sys;sys.stdout.buffer.write(audio_wav())'],
         {env:{...process.env,PYTHONPATH:'tests'}})});
-    async function approveFile(page,label='Upload file') {
-        const box=confirmation(page);
-        assert.match(await box.innerText(),/private Common Dropbox/);
-        await box.getByRole('button',{name:label,exact:true}).click();
-    }
     async function ready(page) {
         await chip(page).getByText('Ready to send',{exact:true}).waitFor();
     }
@@ -42,6 +37,11 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         } else await plus(page).click();
         const chooser=page.waitForEvent('filechooser',{timeout:4500});
         const item=page.getByRole('menuitem',{name,exact:true});
+        if(name==='Upload file') {
+            const disclosure=page.locator('#composer-document-disclosure');
+            assert.match(await disclosure.innerText(),/private Common Dropbox.*manual Send/);
+            if(await chip(page).isVisible())assert.match(await disclosure.innerText(),/replaces the current attachment/);
+        }
         if (gesture==='keyboard') await item.press('Enter');
         else if (gesture==='tap') await item.tap();
         else await item.click();
@@ -58,35 +58,37 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
     }
 
     for(const [theme,cid] of [['graphite',''],['porcelain','1'],['dark','3'],['espresso','1'],['forest','3'],['plum','']]) {
-        await scenario('document drop keeps confirmation and context in '+theme,async page=>{
+        await scenario('direct document drop works across the main chat in '+theme,async page=>{
             await open(page,cid?'/?conversation_id='+cid:'/new-chat');
             await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-            let writes=0,sends=0;
-            page.on('request',r=>{if(r.url()===base+'/workspace/upload-url')writes++;if(r.method()==='POST'&&r.url()===base+'/')sends++;});
+            let writes=0,sends=0,grants=0;
+            page.on('request',r=>{
+                if(r.url()===base+'/workspace/upload-url')writes++;
+                if(r.method()==='POST'&&r.url()===base+'/')sends++;
+                if(r.url()===base+'/workspace/grant')grants++;
+            });
             await prompt(page).fill('Unsent drop draft');
             const files=[{name:'Dropped notes.txt',size:20}];
-            const target='.prompt-composer';
-            assert.deepEqual(await drag(page,'#prompt-input',files,['dragenter','dragover']),[false,false]);
-            const hint=page.getByText('Drop one document to review',{exact:true});
+            const target=cid==='3'?'.ai-response':cid==='1'?'.chat-main':'#prompt-input';
+            assert.deepEqual(await drag(page,target,files,['dragenter','dragover']),[false,false]);
+            const hint=page.locator('#composer-drop-hint');
             await hint.waitFor();
-            if(process.env.PATCH_SCREENSHOTS&&theme==='graphite')
-                await page.screenshot({path:process.env.PATCH_SCREENSHOTS+'/Composer-file-drop.png'});
-            await drag(page,'#prompt-input',files,['dragleave']);await hint.waitFor({state:'hidden'});
-            await drag(page,'#prompt-input',files,['dragenter','drop']);await confirmation(page).waitFor();
-            assert.equal(writes,0);assert.equal(sends,0);
-            await confirmation(page).getByRole('button',{name:'Cancel',exact:true}).click();
-            assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
-            assert.equal((await control(page)).files.length,0);
-            await drag(page,target,files,['dragenter','drop']);await approveFile(page);
+            assert.match(await hint.innerText(),/private Common Dropbox.*manual Send/);
+            assert.equal(writes,0);
+            if(process.env.DIRECT_ATTACHMENT_SCREENSHOTS&&theme==='graphite')
+                await page.screenshot({path:process.env.DIRECT_ATTACHMENT_SCREENSHOTS+'/TARVX-full-chat-drop.png'});
+            await drag(page,target,files,['dragleave']);await hint.waitFor({state:'hidden'});
+            await drag(page,target,files,['dragenter','drop']);
             if(!cid)await page.waitForURL(base+'/?conversation_id=2');
             else assert.equal(await page.locator('#conversation-id').inputValue(),cid);
             await ready(page);
-            assert.equal(writes,1);assert.equal(sends,0);assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
-            await drag(page,target,[{name:'Replacement.txt',size:24}],['dragenter','drop']);
-            await confirmation(page).getByText('Replace the attachment?',{exact:true}).waitFor();
-            await confirmation(page).getByRole('button',{name:'Cancel',exact:true}).click();
-            await ready(page);assert.match(await chip(page).innerText(),/Dropped notes/);
-            assert.equal(writes,1);assert.equal((await control(page)).files.length,1);
+            assert(await confirmation(page).isHidden());
+            assert.equal(writes,1);
+            assert.equal(sends,0);
+            assert.equal(grants,0);
+            assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
+            assert.match(await chip(page).innerText(),/Dropped notes/);
+            assert.equal((await control(page)).files[0].project_id,null);
         });
     }
     await scenario('invalid document drops and outside file drops never upload or navigate',async page=>{
@@ -99,7 +101,12 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             assert.deepEqual(await drag(page,'#prompt-input',files,['drop']),[false]);
             assert(await status(page).isVisible());assert(await confirmation(page).isHidden());
         }
-        assert.deepEqual(await drag(page,'body',[{name:'outside.txt',size:2}],['dragover','drop']),[false,false]);
+        const outside=[{name:'outside.txt',size:2}];
+        assert.deepEqual(await drag(page,'body',outside,['dragover','drop']),[false,false]);
+        assert.deepEqual(await drag(page,'#conversation-sidebar .conversation-row a',outside,['dragover','drop']),[false,false]);
+        await page.locator('#tools-toggle').click();
+        assert.deepEqual(await drag(page,'#tools-window',outside,['dragover','drop']),[false,false]);
+        await page.locator('#tools-close').click();
         assert.deepEqual(await drag(page,'#prompt-input',[],['dragenter','dragover','drop']),[true,true,true]);
         assert.equal(writes,0);assert.equal(page.url(),url);
     });
@@ -122,7 +129,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await route.fulfill({status:503,json:{error:'Upload completion is uncertain.'}});
         });
         try {
-            await drag(page,selector,files,['dragenter','drop']);await approveFile(page);
+            await drag(page,selector,files,['dragenter','drop']);
             await started;
             await drag(page,selector,files,['dragenter','drop']);
             assert(await confirmation(page).isHidden());
@@ -132,6 +139,31 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal(completions,1);
         assert.equal(await prompt(page).inputValue(),'Preserve this draft');
         assert(await chip(page).isHidden());
+    });
+
+    await scenario('a project move during drop upload leaves the file private and unstaged', async page=>{
+        await open(page,'/?conversation_id=3');
+        let release, arrival;
+        const hold=new Promise(resolve=>{release=resolve;}), started=new Promise(resolve=>{arrival=resolve;});
+        await page.route(base+'/workspace/upload-complete',async route=>{
+            const response=await route.fetch();
+            arrival();await hold;await route.fulfill({response});
+        });
+        try{
+            await drag(page,'.ai-response',[{name:'project-race.txt',size:20}],['drop']);
+            await started;
+            const moved=await page.evaluate(async()=>fetch('/workspace/action',{
+                method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken,'Content-Type':'application/json'},
+                body:JSON.stringify({action:'move',cid:'3',project_id:'00000000-0000-0000-0000-000000000002'}),
+            }).then(response=>response.ok));
+            assert.equal(moved,true);
+        }finally{release();}
+        await status(page).getByText(/Open Common Dropbox to attach the saved file/).waitFor();
+        assert(await chip(page).isHidden());
+        const state=await control(page);
+        assert.equal(state.files[0].project_id,null);
+        assert.equal(state.grants.length,0);
+        assert.equal(await page.locator('#conversation-id').inputValue(),'3');
     });
 
     await scenario('native document chooser works while workspace readiness is pending', async page => {
@@ -150,7 +182,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await status(page).filter({hasText:/Checking Common Dropbox/}).waitFor();
             assert.equal((await control(page)).files.length,0);
             release();
-            await approveFile(page);
+
             await page.waitForURL(base+'/?conversation_id=2');
             await ready(page);
             assert.equal(await prompt(page).inputValue(),'Keep this early draft');
@@ -173,7 +205,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await page.locator('#composer-model-gate-reason').getByText('Checking saved model settings. Your draft is kept.',{exact:true}).waitFor();
         try{
             await chooser.setFiles(doc());
-            await approveFile(page);
+
             await chip(page).getByText('Checking recipient settings',{exact:true}).waitFor();
             assert.equal(await page.locator('#send-button').isDisabled(),true);
         }finally{release();}
@@ -183,6 +215,106 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await page.locator('#send-button').click();
         await page.waitForFunction(()=>!window.tarvxChat.state().busy);
         assert.match((await control(page)).history,/Synthetic source text 42/);
+    });
+
+    for(const method of ['drop','picker']) {
+        await scenario('idle project '+method+' works after a changed model revision blocks Send',async page=>{
+            await open(page,'/?conversation_id=3');
+            const modelGate=page.locator('#composer-model-gate-reason');
+            await prompt(page).fill('Private draft during model review');
+            await page.route(base+'/models/settings',async route=>{
+                const response=await route.fetch(), data=await response.json();
+                await route.fulfill({response,json:{...data,revision:data.revision+1}});
+            });
+            await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+            await modelGate.getByText(/Saved model settings changed/).waitFor();
+            if(method==='drop')await drag(page,'.ai-response',[{name:'project-note.txt',size:24}],['dragenter','drop']);
+            else await (await chooseLocal(page,'Upload file')).setFiles(doc('project-note.txt'));
+            await chip(page).getByText('project-note.txt',{exact:true}).waitFor();
+            assert(await confirmation(page).isHidden());
+            assert.equal((await control(page)).files[0].project_id,null);
+            assert(await page.locator('#send-button').isDisabled());
+            assert.equal((await control(page)).grants.length,0);
+            assert.equal(await prompt(page).inputValue(),'Private draft during model review');
+        });
+    }
+
+    await scenario('new chat opens and attaches even when every text provider is unavailable',async page=>{
+        await open(page,'/new-chat');
+        const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+        const keys=data=>page.request.post(base+'/__test__/keys',{headers:{'X-CSRF-Token':csrf},data});
+        await keys({missing_apps:['gemini','groq','openrouter']});
+        try{
+            await page.reload();
+            await page.waitForFunction(()=>tarvxWorkspace.available()&&tarvxChat.state().modelBlocked);
+            await prompt(page).fill('Keep this draft until a model is available');
+            await (await chooseLocal(page,'Upload file')).setFiles(doc('private-while-unavailable.txt'));
+            await page.waitForURL(base+'/?conversation_id=2');
+            await chip(page).getByText('private-while-unavailable.txt',{exact:true}).waitFor();
+            assert.equal(await prompt(page).inputValue(),'Keep this draft until a model is available');
+            assert(await page.locator('#send-button').isDisabled());
+            assert(await confirmation(page).isHidden());
+            assert.equal((await control(page)).grants.length,0);
+        }finally{await keys({reset:true});}
+    });
+
+    await scenario('read-only response verification does not prevent drop but an active operation does',async page=>{
+        await open(page);
+        const routePattern=base+'/conversation/1/regeneration*';
+        const staged=[{name:'ready.txt',size:15}];
+        let release, arrival;
+        const hold=new Promise(resolve=>{release=resolve;}), started=new Promise(resolve=>{arrival=resolve;});
+        await page.route(routePattern,async route=>{
+            if(route.request().method()!=='GET')return route.continue();
+            arrival();await hold;return route.continue();
+        });
+        try{
+            const navigation=page.reload({waitUntil:'domcontentloaded'});
+            await started;
+            await navigation;
+            await prompt(page).fill('Keep waiting for verified sending');
+            await drag(page,'.chat-main',staged,['drop']);
+            await chip(page).getByText('ready.txt',{exact:true}).waitFor();
+            assert(await page.locator('#send-button').isDisabled());
+        }finally{release();}
+        await ready(page);
+        // The genuine pending-send status should still prevent another upload.
+        await page.unroute(routePattern);
+        await page.route(routePattern,async route=>{
+            if(route.request().method()!=='GET')return route.continue();
+            const response=await route.fetch(),data=await response.json();
+            await route.fulfill({response,json:{...data,pending_send:true}});
+        });
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.waitForFunction(()=>window.tarvxResponseOperationActive?.());
+        await drag(page,'.chat-main',staged,['drop']);
+        await status(page).getByText(/current response operation/).waitFor();
+        assert.equal((await control(page)).files.length,1);
+    });
+
+    await scenario('canceling replacement during storage preserves the original attachment and draft',async page=>{
+        await open(page);
+        await prompt(page).fill('Preserve the draft and file');
+        await (await chooseLocal(page,'Upload file')).setFiles(doc('original.txt'));
+        await ready(page);
+        let release, arrival;
+        const hold=new Promise(resolve=>{release=resolve;}), started=new Promise(resolve=>{arrival=resolve;});
+        await page.route('**/object/upload/sign/tarvx-workspaces/**',async route=>{
+            arrival();await hold;
+            await route.abort().catch(()=>{});
+        });
+        try{
+            await drag(page,'.ai-response',[{name:'replacement.txt',size:20}],['drop']);
+            await started;
+            assert.match(await chip(page).innerText(),/original.txt/);
+            await page.getByRole('button',{name:'Cancel upload',exact:true}).click();
+            await status(page).getByText(/Upload canceled/).waitFor();
+        }finally{release();}
+        assert.equal((await control(page)).files.length,1);
+        assert.match(await chip(page).innerText(),/original.txt/);
+        assert.equal(await prompt(page).inputValue(),'Preserve the draft and file');
+        await page.getByRole('button',{name:'Continue without new file',exact:true}).click();
+        await ready(page);
     });
 
     for (const outcome of ['inactive','failed']) {
@@ -204,7 +336,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             assert.equal(await page.locator('#send-button').isEnabled(),true);
             blocked=false;
             await (await chooseLocal(page,'Upload file')).setFiles(doc());
-            await approveFile(page);
+
             await ready(page);
             assert.equal(uploads,1);
             assert.equal(await prompt(page).inputValue(),'Current draft');
@@ -218,12 +350,9 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal(await plus(page).getAttribute('aria-expanded'),'false');
         assert.equal(await confirmation(page).count(),0);
         const file=doc('same.txt');
-        await (await chooseLocal(page,'Upload file','tap')).setFiles(file);
-        await confirmation(page).getByRole('button',{name:'Cancel'}).tap();
-        await confirmation(page).waitFor({state:'hidden'});
         assert.equal((await control(page)).files.length,0);
         await (await chooseLocal(page,'Upload file','tap')).setFiles(file);
-        await approveFile(page);
+
         await ready(page);
         assert.equal((await control(page)).files.length,1);
         assert.equal(await prompt(page).inputValue(),'Unchanged narrow-screen draft');
@@ -244,7 +373,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             if(request.url()===base+'/')sends++;
         });
         await (await chooseLocal(page,'Upload file')).setFiles(doc());
-        await approveFile(page);
+
         await status(page).filter({hasText:/Private Storage rejected/}).waitFor();
         await prompt(page).press('Enter');
         assert.deepEqual([puts,finalizations,aborts,sends],[1,0,1,0]);
@@ -306,8 +435,9 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             const chooser=page.waitForEvent('filechooser');
             await page.getByRole('menuitem',{name:'Upload file'}).click();
             await (await chooser).setFiles(doc());
-            await approveFile(page);
+
             await ready(page);
+            assert(await confirmation(page).isHidden());
             assert.equal((await control(page)).files[0].project_id,null);
             await page.locator('#send-button').click();
             await page.waitForFunction(()=>!window.tarvxChat.state().busy);
@@ -319,17 +449,16 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
     await scenario('composer document cancel and nonextractable uploads keep the draft', async page => {
         await open(page);
         await prompt(page).fill('Keep this exact draft');
-        await page.locator('#composer-local-file').setInputFiles(doc('cancel.txt'));
-        await confirmation(page).getByRole('button',{name:'Cancel'}).click();
+        await (await chooseLocal(page,'Upload file')).setFiles([]);
         assert.equal((await control(page)).files.length,0);
         await page.locator('#composer-local-file').setInputFiles(doc('big.txt','x'.repeat(12001)));
-        await approveFile(page);
+
         await status(page).filter({hasText:/No new attachment.*12,000-character/}).waitFor();
         assert.equal(await chip(page).isHidden(),true);
         assert.equal((await control(page)).files.length,1);
         assert.equal(await prompt(page).inputValue(),'Keep this exact draft');
         await page.locator('#composer-local-file').setInputFiles(doc('different.pdf','Not a PDF'));
-        await approveFile(page);
+
         await status(page).filter({hasText:/could not be safely extracted|Invalid|invalid/i}).waitFor();
         assert.equal((await control(page)).files.length,1);
     });
@@ -338,9 +467,9 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await open(page);
         await prompt(page).fill('Keep this draft');
         await page.locator('#composer-local-file').setInputFiles(doc());
-        await approveFile(page);await ready(page);
+        await ready(page);
         await page.locator('#composer-local-file').setInputFiles(doc('replacement.txt','Replacement file'));
-        await approveFile(page,'Upload and replace');
+
         await ready(page);
         assert.match(await chip(page).innerText(),/replacement.txt/);
         assert.equal(await page.locator('#send-button').isEnabled(),true);
@@ -360,12 +489,12 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await route.abort();
         });
         await page.locator('#composer-local-file').setInputFiles(doc());
-        await approveFile(page);
+
         await status(page).filter({hasText:/Inspect Common Dropbox/}).waitFor();
         assert.equal(await chip(page).isHidden(),true);
         assert.equal((await control(page)).files.length,1);
         await page.locator('#composer-local-file').setInputFiles(doc());
-        await approveFile(page);
+
         await status(page).filter({hasText:/Refresh workspace state/}).waitFor();
         assert.equal(completions,1);
         assert.equal(await prompt(page).inputValue(),'Leave the draft here');
@@ -381,8 +510,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await route.continue();
         });
         await page.locator('#composer-local-file').setInputFiles(doc());
-        assert.match(await confirmation(page).innerText(),/create an empty chat/);
-        await approveFile(page);
+
         const recover=page.getByRole('button',{name:'Open saved attachment chat'});
         await recover.waitFor();
         assert.equal(await page.locator('#send-button').isDisabled(),true);
@@ -472,7 +600,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         await choose(alternate);
         await prompt(page).fill('Use this file only with the approved model and key');
         await (await chooseLocal(page,'Upload file')).setFiles(doc());
-        await approveFile(page);
+
         await order.filter({hasText:'Gemini 3.8 Flash'}).waitFor();
         await choose(original);
         assert.equal(await page.locator('#send-button').isDisabled(),true);

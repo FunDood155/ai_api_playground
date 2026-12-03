@@ -545,6 +545,27 @@ class WorkspaceTests(TestCase):
         self.assertNotEqual(separate.json,first.json)
         self.module.client.chats.create.assert_not_called()
 
+    def test_attachment_chat_can_open_without_verified_recipients(self):
+        from backend.global_routing import RoutingError
+        from backend.user_api_keys import KeySettingsError
+
+        routing = self.module.app.extensions['global_routing']
+        self.db.records['users'][0].update(default_model_id=Q, default_fallback_mode='off')
+        project = self.project()
+        for error in (RoutingError(), KeySettingsError('Key settings unavailable')):
+            with self.subTest(error=error), patch.object(routing, 'current', side_effect=error):
+                fields = {'project_id':None, 'attachment_request_id':str(uuid4())}
+                result = self.post('/workspace/start-chat', fields)
+                self.assertEqual(result.status_code, 200, result.json)
+                self.assertEqual(self.post('/workspace/start-chat', fields).json, result.json)
+                row = self.db.records['conversations'][-1]
+                self.assertEqual((row['id'], row['user_id'], row['model_id']), (int(result.json['conversation_id']), 1, Q))
+                self.assertEqual(row['workspace_title_state'], 'pending')
+                self.assertNotIn(row['id'], self.ws.members)
+        with patch.object(routing, 'current', side_effect=RoutingError()):
+            self.assertEqual(self.post('/workspace/start-chat', {'project_id':project}).status_code, 503)
+        self.module.client.chats.create.assert_not_called()
+
     def test_markdown_alias_returns_finalized_safe_metadata(self):
         result=self.upload_via_signed_url(b'## Synthetic Markdown','notes.MARKDOWN')
         self.assertEqual(result.status_code,200,result.json)

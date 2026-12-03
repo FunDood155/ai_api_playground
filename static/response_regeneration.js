@@ -61,6 +61,7 @@
     let statusRetryCount = 0;
     let ordinarySendVerified = false;
     let storedEditOperation = false;
+    let unverifiedMutation = false;
 
     function watchKey() { return cancelKey() + "-status"; }
     function saveWatch() {
@@ -827,6 +828,7 @@
         clearTimeout(statusRetryTimer);
         if (!conversationIdInput.value) return false;
         const ticket = ++revision;
+        const checksMutation = unverifiedMutation && !busy;
         needsCheck = true;
         syncSendGuard();
         statusLoading = true;
@@ -885,6 +887,7 @@
             }
             snapshot = data;
             needsCheck = false;
+            if (checksMutation && !busy) unverifiedMutation = false;
             const wasCanceling = Boolean(cancelAttempt);
             const cancellationNote = reconcileCancellation(data);
             if (!cancellationWatch && data.active?.cancel_result === "discarded" &&
@@ -980,6 +983,7 @@
         }
         busy = true;
         needsCheck = true;
+        unverifiedMutation = true;
         if (payload.request_id) lastRequest = payload.request_id;
         render();
         showStatus();
@@ -1033,6 +1037,11 @@
             ...(currentExchange(id) ? {revision_id: currentExchange(id).selected.id} : {}),
             ...(replace ? {replace, acknowledged: true} : {})});
     }
+
+    // An ordinary status read gates Send, but by itself does not mutate a chat.
+    window.tarvxResponseOperationActive = () => Boolean(deletedConversation || busy ||
+        unverifiedMutation || cancellationWatch || cancelAttempt || storedEditOperation ||
+        editor || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send);
 
     window.tarvxExistingRecoveryReady = id => conversationIdInput.value === id &&
         snapshot?.state === "ready" && snapshot.pending_send === false && snapshot.active === null &&

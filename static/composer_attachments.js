@@ -15,7 +15,9 @@
     const composer = window.tarvxChat;
     const key = 'tarvx-attachment-chat:' + chatPageConfig.userId;
     const chatId = () => composer.state().conversationId;
-    const dropTarget = toggle.closest('.prompt-composer');
+    const dropTarget = toggle.closest('.chat-main');
+    const dropHint = byId('composer-drop-hint');
+    const disclosure = byId('composer-document-disclosure');
     let dragChat = null;
     let dragDepth = 0;
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -51,14 +53,30 @@
         workspace.renderAttachment();
     }
 
-    function canBegin(allowModelCheck = false) {
+    function uploadBlockReason() {
         const state = composer.state();
+        if (departed || loggingOut) return 'The chat is closing. Open the intended chat and select the file again.';
+        if (state.unknown) return 'Check the previous message outcome before attaching a file.';
+        if (state.busy || window.tarvxAutomationActive) return 'Wait for the current send to finish before attaching a file.';
+        if (window.tarvxResponseOperationActive() || document.querySelector('.exchange-editor'))
+            return 'Finish or check the current response operation before attaching a file.';
         const voicePhase = document.querySelector('.voice-input').dataset.phase;
-        const checkingModels = allowModelCheck && routingStale && !routingNeedsReload &&
-            !conversationSendBlocked() && !document.querySelector('.exchange-editor');
-        return !departed && !loggingOut && !state.busy && !state.unknown && (!state.blocked || checkingModels) &&
-            (!voicePhase || voicePhase === 'idle') && !window.tarvxAutomationActive &&
-            !window.tarvxTourActive && !document.querySelector('dialog[open]');
+        if (voicePhase && voicePhase !== 'idle') return 'Finish the current audio operation before attaching a file.';
+        if (window.tarvxTourActive || document.querySelector('dialog[open], #workspace-dialog[aria-modal="true"]:not([hidden])'))
+            return 'Close the open panel before attaching a file.';
+        return '';
+    }
+
+    function documentDisclosure() {
+        const context = !chatId() ? ' A usable file opens a new chat.' :
+            workspace.selection() ? ' A usable file replaces the current attachment.' : '';
+        return 'Files save to private Common Dropbox. Your next manual Send may share extracted text with the displayed recipients.' + context;
+    }
+
+    function pendingAttachmentChat() {
+        if (chatId() || !pending()) return false;
+        show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
+        return true;
     }
 
     function closeMenu(restore) {
@@ -70,6 +88,7 @@
     function openMenu(index = 0) {
         if (departed || loggingOut || window.tarvxTourActive || document.querySelector('dialog[open]')) return;
         if (busy) return;
+        disclosure.textContent = documentDisclosure();
         menu.hidden = false;
         toggle.setAttribute('aria-expanded', 'true');
         items[index].focus();
@@ -116,9 +135,8 @@
         }
     }
     items[0].addEventListener('click', () => {
-        if (!chatId() && pending()) {
+        if (pendingAttachmentChat()) {
             closeMenu(true);
-            show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
             return;
         }
         documentChat = chatId();
@@ -140,51 +158,44 @@
     }
 
     async function uploadDocument(file, expectedCid) {
-        if (busy) return;
-        if (!live(expectedCid)) return;
-        if (!canBegin(true)) {
-            show('Finish the current chat, model review, or audio operation before attaching a file.');
+        if (busy || !live(expectedCid) || pendingAttachmentChat()) return;
+        const blocked = uploadBlockReason();
+        if (blocked) {
+            show(blocked);
             return;
         }
-        if (workspace.documentValidation(file)) {
-            show('Select a nonempty TXT, MD, Markdown, CSV, JSON, PY, JS, JAVA, PDF or DOCX file up to 5 MiB.');
+        const validation = workspace.documentValidation(file);
+        if (validation) {
+            show(validation);
             return;
         }
-        const replace = workspace.hasAttachment();
-        const size = new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(file.size/1024);
-        const previouslyWaiting = waiting;
+        const previous = workspace.selection();
+        const displayedProject = workspace.currentAttachmentProject();
+        const waitingBeforeUpload = waiting;
         busy = true;
         hold(true);
-        let saved = false, needsDecision = previouslyWaiting, deadline;
+        controller = new AbortController();
+        const signal = controller.signal;
+        const deadline = setTimeout(() => controller?.abort(), 90000);
+        let saved = false, needsDecision = waitingBeforeUpload;
         try {
             if (!workspace.available()) {
-                show('Checking Common Dropbox availability…');
+                show('Checking Common Dropbox availability…', {cancelUpload:true});
                 let ready;
                 try { ready = await workspace.readyForUpload(); }
                 catch (_) { throw Error('Could not check Common Dropbox. Check your connection and select the file again.'); }
                 if (!ready) throw Error('Common Dropbox uploads are unavailable. Ask the workspace owner to check Storage setup.');
-                if (!live(expectedCid)) return;
-                if (!canBegin(true)) throw Error('The chat changed while checking Common Dropbox. Select the file again when the chat is ready.');
-                show('');
             }
-            const agreed = await window.tarvxConfirm({
-                title:replace ? 'Replace the attachment?' : 'Upload to private Common Dropbox?',
-                message:`${file.name} (${size} KiB) will be saved to private Common Dropbox, where you can manage or delete it. After attaching, your next manual Send may share up to 12,000 extracted characters with the displayed recipients (PDF: 100 pages, no OCR, encryption or active content).` +
-                    (expectedCid ? '' : ' A usable file will also create an empty chat. Your draft will move with you.') +
-                    (replace ? ' After validation, this replaces your current attachment and removes its authorization. Both saved files stay in Dropbox.' : ''),
-                confirmLabel:replace ? 'Upload and replace' : 'Upload file', invoker:toggle
-            });
+            show('Checking the attachment destination…', {cancelUpload:true});
+            const project = expectedCid ? await workspace.attachmentProject() : null;
+            signal.throwIfAborted();
             if (!live(expectedCid)) return;
-            if (!agreed) {
-                if (previouslyWaiting) show('The previous file was not attached.', {withoutFile:true});
-                return;
-            }
-            if (!canBegin(true) || workspace.hasAttachment() !== replace) throw Error('The chat or attachment changed. Select the file again.');
+            const reason = uploadBlockReason();
+            if (reason) throw Error(reason);
+            if ((displayedProject !== undefined && displayedProject !== project) || workspace.selection() !== previous)
+                throw Error('The project or attachment changed. Select the file again in the intended chat.');
             needsDecision = true;
-            controller = new AbortController();
-            const signal = controller.signal;
-            deadline = setTimeout(() => controller?.abort(), 90000);
-            show('Uploading to private Common Dropbox…', {cancelUpload:true});
+            show('Uploading '+file.name+' to private Common Dropbox…', {cancelUpload:true});
             const result = await workspace.uploadCommon(file, signal, message => show(message, {cancelUpload:true}));
             signal.throwIfAborted();
             if (!live(expectedCid)) return;
@@ -196,15 +207,16 @@
                 show(`Saved in Common Dropbox. No new attachment: ${result.reason || 'No usable text was extracted.'}`, {withoutFile:true});
                 return;
             }
-            show('Saved in private Common Dropbox.');
             if (expectedCid) {
-                if (!await workspace.stageCommon(result, expectedCid, () => live(expectedCid)))
-                    throw Error('The chat changed. Open Common Dropbox to attach the saved file.');
+                const stillCurrent = () => live(expectedCid) && !uploadBlockReason() && workspace.selection() === previous;
+                if (!await workspace.stageCommon(result, expectedCid, stillCurrent, project))
+                    throw Error('Could not attach to this chat. Open Common Dropbox to attach the saved file.');
                 needsDecision = false;
+                show('');
             } else {
                 const record = {file:result.id, request:crypto.randomUUID()};
                 savePending(record);
-                show('Saved in Common Dropbox. Creating the confirmed empty chat…');
+                show('Saved in Common Dropbox. Opening a new chat…');
                 await openNewChat(record);
             }
         } catch (error) {
@@ -227,6 +239,8 @@
         }
     }
 
+    const isDropTarget = target => target instanceof Element &&
+        dropTarget.contains(target) && !target.closest('dialog, [inert]');
     const carriesFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files') ||
         Boolean(event.dataTransfer?.files.length);
 
@@ -238,11 +252,17 @@
 
     function trackDropTarget() {
         if (dragChat === null) dragChat = chatId();
-        dropTarget.classList.toggle('composer-file-drag', dragChat === chatId() && !busy && canBegin(true));
+        const ready = dragChat === chatId() && !busy && !uploadBlockReason();
+        if (ready && !dropTarget.classList.contains('composer-file-drag')) {
+            const bounds = dropTarget.getBoundingClientRect();
+            dropHint.style.left = (bounds.left + bounds.width / 2) + 'px';
+            dropHint.textContent = 'Drop one document. ' + documentDisclosure();
+        }
+        dropTarget.classList.toggle('composer-file-drag', ready);
     }
 
     document.addEventListener('dragenter', event => {
-        if (!carriesFiles(event) || !dropTarget.contains(event.target)) return;
+        if (!carriesFiles(event) || !isDropTarget(event.target)) return;
         event.preventDefault();
         dragDepth++;
         trackDropTarget();
@@ -250,7 +270,7 @@
     document.addEventListener('dragover', event => {
         if (!carriesFiles(event)) return;
         event.preventDefault();
-        if (dropTarget.contains(event.target)) {
+        if (isDropTarget(event.target)) {
             trackDropTarget();
             event.dataTransfer.dropEffect = dropTarget.classList.contains('composer-file-drag') ? 'copy' : 'none';
         } else {
@@ -274,16 +294,13 @@
         event.preventDefault();
         const expectedCid = dragChat ?? chatId();
         clearDropTarget();
-        if (!dropTarget.contains(event.target) || busy || departed) return;
+        if (!isDropTarget(event.target) || busy || departed) return;
         if (!live(expectedCid)) {
             show('The chat changed. Drop the file again in the intended chat.');
             return;
         }
         closeMenu(false);
-        if (!expectedCid && pending()) {
-            show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
-            return;
-        }
+        if (pendingAttachmentChat()) return;
         const files = event.dataTransfer.files;
         if (files.length !== 1) {
             show('Drop one document at a time. Use Upload audio for recordings.');
@@ -305,7 +322,7 @@
         const file = audioPicker.files[0];
         audioPicker.value = '';
         if (!file || busy) return;
-        if (!canBegin()) {
+        if (uploadBlockReason() || composer.state().blocked) {
             show('Finish the current chat, model review, or audio operation before transcribing a file.');
             return;
         }
@@ -334,7 +351,12 @@
     });
     retry.addEventListener('click', async () => {
         const record = pending();
-        if (busy || chatId() || !record || !canBegin(true)) return;
+        if (busy || chatId() || !record) return;
+        const reason = uploadBlockReason();
+        if (reason) {
+            show(reason, {recover:true});
+            return;
+        }
         busy = true;
         show('Checking the attachment chat…');
         try { await openNewChat(record); }
@@ -364,10 +386,10 @@
         show('Loading the saved attachment…');
         workspace.commonFile(record.file).then(async file => {
             if (!live(record.cid)) return;
-            if (!file || !await workspace.stageCommon(file, record.cid, () => live(record.cid)))
+            if (!file || !await workspace.stageCommon(file, record.cid, () => live(record.cid) && !uploadBlockReason()))
                 throw Error('The file could not be staged. Inspect Common Dropbox before sending.');
             sessionStorage.removeItem(key);
-            show('Saved in private Common Dropbox. This chat will remain in Recent if you leave it unused.');
+            show('');
             hold(false);
         }).catch(error => { if (!departed) show(error.message); })
           .finally(() => { busy = false; cancel.disabled = false; });
