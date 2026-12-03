@@ -13,6 +13,21 @@ const commonSave=$('workspace-common-upload-save'),commonReplace=$('workspace-co
 const memoryTitle=$('workspace-memory-title'),memoryContent=$('workspace-memory-content'),memorySave=$('workspace-memory-save');
 const maxFileSize=5*1024*1024;
 let uploadSelection=null,pickerScope=null,panelVersion=0,uploadRecovery=null;
+const commonRecoveryKey='tarvx-common-upload-recovery:'+chatPageConfig.userId;
+const commonRecoveryMessage='Upload outcome is uncertain. Refresh and inspect Common Dropbox before retrying.';
+function commonRecoveryPending(){
+ try{return sessionStorage.getItem(commonRecoveryKey)==='1';}catch(_){return false;}
+}
+function recordCommonRecovery(pending){
+ try{
+  if(pending)sessionStorage.setItem(commonRecoveryKey,'1');
+  else sessionStorage.removeItem(commonRecoveryKey);
+ }catch(_){/* In-memory workspace recovery still applies in this document. */}
+}
+if(commonRecoveryPending()){
+ uncertain=true;
+ uploadRecovery={project:null,destination:'Common Dropbox',message:commonRecoveryMessage};
+}
 const projectTabs=[...document.querySelectorAll('[data-project-tab]')];
 const nonce=()=>crypto.randomUUID();
 function say(text){status.textContent=text;}
@@ -22,7 +37,7 @@ async function api(url,data,form=false,signal,keepalive=false){
  const r=await fetch(url,options);let value;try{value=await r.json();}catch(_){throw Error('Operation could not be confirmed. Inspect existing items before trying again.');}
  if(!r.ok)throw Object.assign(Error(value.error||'Workspace unavailable.'),{status:r.status,code:value.error_code});return value;
 }
-const action=data=>api('/workspace/action',data);
+const action=(data,signal)=>api('/workspace/action',data,false,signal);
 function btn(text,run,after){
  const button=document.createElement('button');button.type='button';button.textContent=text;
  button.addEventListener('click',()=>perform(run).then(after));return button;
@@ -30,7 +45,27 @@ function btn(text,run,after){
 function option(value,label){const o=document.createElement('option');o.value=value;o.textContent=label;return o;}
 function item(title,body){const box=document.createElement('div');box.className='workspace-item';const strong=document.createElement('strong');strong.textContent=title;box.append(strong);if(body){const p=document.createElement('p');p.textContent=body;box.append(p);}return box;}
 function empty(target,text){const p=document.createElement('p');p.className='workspace-empty';p.textContent=text;target.append(p);}
-async function perform(run,recovery=false,propagate=false){if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}if(uncertain&&!recovery){const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';say(message);window.tarvxProjectOrganization?.recovery(message);if(propagate)throw Object.assign(Error(message),{status:409});return;}busy=true;updateEditorActions();try{return await run();}catch(e){if(!e.status||e.status>=500){uncertain=true;document.querySelectorAll('#workspace-active button:not([role=tab])').forEach(b=>b.disabled=true);$('workspace-response-save').disabled=true;}say(e.message);window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');if(propagate)throw e;}finally{busy=false;updateEditorActions();}}
+async function perform(run,recovery=false,propagate=false){
+ if(busy){if(propagate)throw Object.assign(Error('Another workspace operation is still finishing.'),{status:409});return;}
+ if(uncertain&&!recovery){
+  const message='Refresh workspace state and inspect existing items before repeating an uncertain operation.';
+  say(message);window.tarvxProjectOrganization?.recovery(message);
+  if(propagate)throw Object.assign(Error(message),{status:409,uploadOutcome:'uncertain'});
+  return;
+ }
+ busy=true;updateEditorActions();
+ try{return await run();}
+ catch(error){
+  if(error.uploadOutcome==='uncertain'||(error.uploadOutcome!=='no-workspace-write'&&(!error.status||error.status>=500))){
+   uncertain=true;document.querySelectorAll('#workspace-active button:not([role=tab])').forEach(button=>button.disabled=true);
+   $('workspace-response-save').disabled=true;
+  }
+  say(error.message);
+  if(error.uploadOutcome!=='no-workspace-write')
+   window.tarvxProjectOrganization?.recovery('Workspace state could not be confirmed. Refresh Projects and inspect existing items before repeating an operation.');
+  if(propagate)throw error;
+ }finally{busy=false;updateEditorActions();}
+}
 function pid(){return selectedProject;}
 function hideEditors(){closeFileMenu(false);resetUpload();memoryPlan=null;['workspace-memory-editor','workspace-preview'].forEach(id=>$(id).hidden=true);}
 function chatInert(value){[...document.querySelector('.chat-main').children].filter(n=>!n.matches('.chat-toolbar, dialog')).forEach(n=>n.inert=value);}
@@ -205,7 +240,7 @@ function restoreFileFocus(target,id,project){
 }
 async function files(target,project){
  closeFileMenu(false);target.replaceChildren();
- const version=panelVersion,data=await action({action:'files',project_id:project});
+ const version=panelVersion,data=await action({action:'files',project_id:project},AbortSignal.timeout(15000));
  if(version!==panelVersion)return;
  if(!data.files.length)empty(target,'No files yet.');
  data.files.forEach(f=>{
@@ -267,11 +302,12 @@ async function render(){
 }
 async function finishRecovery(){
  const recovery=uploadRecovery;
- if(recovery&&currentUploadScope()!==recovery.project&&
+ if(recovery&&(dialog.hidden||currentUploadScope()!==recovery.project)&&
     (recovery.project===null||overview.projects.some(project=>project.id===recovery.project))){
-  await action({action:'files',project_id:recovery.project});
+  await action({action:'files',project_id:recovery.project},AbortSignal.timeout(15000));
  }
  if(uncertain)resetUpload();
+ if(recovery?.project===null)recordCommonRecovery(false);
  uncertain=false;
  uploadRecovery=null;
  return recovery?'Refreshed. Inspect '+recovery.destination+' before repeating the upload.':
@@ -427,25 +463,46 @@ async function refreshProjects(recovery=false){return perform(async()=>{
 async function startProject(project){return perform(async()=>{if(window.tarvxChat.state().busy||window.tarvxChat.state().unknown||window.tarvxAutomationActive)throw Object.assign(Error('Finish or resolve the active send first.'),{status:409});const r=await api('/workspace/start-chat',{project_id:project});location.href='/?conversation_id='+r.conversation_id;},false,true);}
 async function uploadFile(file,project,signal,progress=()=>{}){
  if(!file.size||file.size>maxFileSize)throw Object.assign(Error('Choose a nonempty file no larger than 5 MiB.'),{status:400});
- const canceled=()=>Object.assign(Error('Upload canceled.'),{status:409});
+ const noWrite=(error,retryUpload=false)=>Object.assign(error,{uploadOutcome:'no-workspace-write',retryUpload});
+ const canceled=()=>noWrite(Object.assign(Error('Upload canceled.'),{status:409}));
  let plan;
- try{plan=await api('/workspace/upload-url',{name:file.name,project_id:project},false,signal);}
- catch(error){if(signal?.aborted)throw canceled();throw error;}
+ try{
+  // This endpoint only signs a fresh temporary path. Without a response the
+  // browser cannot PUT bytes or complete the upload.
+  plan=await api('/workspace/upload-url',{name:file.name,project_id:project},false,signal);
+  if(!plan?.upload_url||!plan.id||!plan.mime||!plan.publishable_key)
+   throw Error('The upload link was incomplete.');
+ }catch(error){
+  if(signal?.aborted)throw canceled();
+  const retry=!error.status||error.status>=500;
+  const message=!error.status?'Upload link could not be confirmed. No file was sent.':error.message;
+  throw noWrite(Object.assign(Error(message),{status:error.status}),retry);
+ }
  let completionSubmitted=false;
  try{
-  const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store',signal});
-  if(!response.ok)throw Object.assign(Error('Private Storage rejected the upload. No workspace item was created.'),{status:400});
   signal?.throwIfAborted();
-  progress('Validating your document…');
+  progress('Uploading…');
+  const response=await fetch(plan.upload_url,{method:'PUT',headers:{'Content-Type':plan.mime,'apikey':plan.publishable_key},body:file,cache:'no-store',signal});
+  if(!response.ok)throw Object.assign(Error('Private Storage rejected the upload.'),{status:response.status});
+  signal?.throwIfAborted();
+  progress('Processing…');
   completionSubmitted=true;
-  return (await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:project,nonce:nonce()},false,signal)).file;
+  const result=(await api('/workspace/upload-complete',{id:plan.id,name:file.name,project_id:project,nonce:nonce()},false,signal)).file;
+  if(result?.state!=='ready'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(result.id))
+   throw Error('File completion was not confirmed.');
+  return result;
  }catch(error){
-  if(!completionSubmitted){
-   const result=await api('/workspace/upload-abort',{id:plan.id},false,undefined,true).catch(()=>null);
-   // The temporary upload cannot create an attachment without finalization.
-   if(signal?.aborted&&result?.discarded===true)throw canceled();
+  if(completionSubmitted){
+   if(!error.status||error.status===409||error.status>=500)error.uploadOutcome='uncertain';
+   throw error;
   }
-  throw error;
+  const result=await api('/workspace/upload-abort',{id:plan.id},false,AbortSignal.timeout(8000),true).catch(()=>null);
+  if(result?.discarded!==true)throw Object.assign(Error('Temporary upload cleanup was not confirmed.'),{uploadOutcome:'uncertain'});
+  if(signal?.aborted)throw canceled();
+  if(error.status&&error.status<500)throw noWrite(error,true);
+  // A disconnected PUT might still be finishing. Do not retry automatically
+  // or claim its temporary object was never written.
+  throw Object.assign(Error('The Storage transfer was interrupted.'),{uploadOutcome:'uncertain'});
  }
 }
 async function attachmentProject(){
@@ -458,16 +515,36 @@ async function stageCommon(file,expectedCid,isCurrent,expectedProject=null){
  return stageFile(file,null);
 }
 window.tarvxWorkspace={open:(v,p)=>perform(()=>open(v,p),true),close:closePanel,available:()=>available,organize,refreshProjects,startProject,attachmentReady,prepareGrant,revokeGrant,clearAttachment,renderAttachment,
- selection:()=>attachment,
+ selection:()=>attachment,fileSize,
  readyForUpload:()=>available?Promise.resolve(true):checkAvailability(),
  attachmentProject, currentAttachmentProject:()=>overviewCid===cid()?(overview.project_id||null):undefined,
  hasAttachment:()=>attachment!==null,documentValidation,
- uploadCommon:(file,signal,progress)=>perform(()=>uploadFile(file,null,signal,progress),false,true),
+ commonRecoveryPending,
+ uploadCommon:async(file,signal,progress)=>{
+  let storageStarted=false;
+  try{
+   const result=await perform(()=>uploadFile(file,null,signal,label=>{
+    if(!storageStarted){
+     recordCommonRecovery(true);
+     storageStarted=true;
+    }
+    progress(label);
+   }),false,true);
+   recordCommonRecovery(false);
+   return result;
+  }catch(error){
+   if(storageStarted&&error.uploadOutcome==='uncertain'&&!uploadRecovery){
+    uploadRecovery={project:null,destination:'Common Dropbox',message:commonRecoveryMessage};
+    say(commonRecoveryMessage);window.tarvxProjectOrganization?.recovery(commonRecoveryMessage);
+   }else if(storageStarted&&error.uploadOutcome!=='uncertain')recordCommonRecovery(false);
+   throw error;
+  }
+ },
  attachmentChat:(request,signal)=>api('/workspace/start-chat',{project_id:null,attachment_request_id:request},false,signal),
  commonFile:async id=>{
   await initialStatus;
   if(!available)throw Error('Common Dropbox is unavailable. Inspect the saved file when it is available again.');
-  return (await action({action:'files',project_id:null})).files.find(file=>file.id===id);
+  return (await action({action:'files',project_id:null},AbortSignal.timeout(15000))).files.find(file=>file.id===id);
  },
  stageCommon};
 launch.onclick=()=>{
@@ -585,7 +662,7 @@ function checkAvailability(){
  return availabilityPending;
 }
 const initialStatus=checkAvailability().then(async ready=>{
- if(ready){await loadOverview();responseButtons();}
+ if(ready){await loadOverview();responseButtons();if(uploadRecovery)window.tarvxProjectOrganization?.recovery(uploadRecovery.message);}
 }).catch(()=>{
  say('Workspace availability could not be confirmed. Ordinary chat remains available.');
  window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');

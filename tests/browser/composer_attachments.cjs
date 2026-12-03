@@ -21,6 +21,8 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
     const confirmation = page => page.locator('#tarvx-confirm[open]');
     const chip = page => page.locator('#workspace-attachment');
     const status = page => page.locator('#composer-attachment-status');
+    const pendingCard = page => page.locator('.composer-file-cards #composer-attachment-feedback');
+    const progress = page => page.getByRole('progressbar', {name:'Private file upload progress'});
     const doc = (name='notes.markdown', text='Synthetic source text 42') =>
         ({name,mimeType:'text/markdown',buffer:Buffer.from(text)});
     const audioFile = () => ({name:'sample.wav',mimeType:'audio/wav',buffer:execFileSync(
@@ -78,10 +80,33 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             if(process.env.DIRECT_ATTACHMENT_SCREENSHOTS&&theme==='graphite')
                 await page.screenshot({path:process.env.DIRECT_ATTACHMENT_SCREENSHOTS+'/TARVX-full-chat-drop.png'});
             await drag(page,target,files,['dragleave']);await hint.waitFor({state:'hidden'});
-            await drag(page,target,files,['dragenter','drop']);
+            let release, arrive;
+            const preparing = new Promise(resolve=>{arrive=resolve;});
+            const held = new Promise(resolve=>{release=resolve;});
+            await page.route(base+'/workspace/upload-url',async route=>{
+                arrive();
+                await held;
+                await route.continue();
+            });
+            try {
+                await drag(page,target,files,['dragenter','drop']);
+                await preparing;
+                await status(page).filter({hasText:'Preparing upload'}).waitFor();
+                assert.equal(await pendingCard(page).locator('#composer-upload-name').textContent(),'Dropped notes.txt');
+                assert.equal(await pendingCard(page).locator('#composer-upload-meta').textContent(),'TXT · 20 B');
+                assert.equal(await progress(page).getAttribute('value'),null);
+                assert.equal(await progress(page).evaluate(node=>getComputedStyle(node).animationName),
+                    theme==='dark'?'none':'composer-upload-progress');
+                const bounds=await pendingCard(page).boundingBox();
+                assert(bounds.x>=0&&bounds.x+bounds.width<=page.viewportSize().width);
+                if(theme==='dark'&&process.env.ATTACHMENT_FEEDBACK_SCREENSHOTS)
+                    await page.locator('.prompt-composer').screenshot({path:process.env.ATTACHMENT_FEEDBACK_SCREENSHOTS+'/TARVX-preparing-mobile.png'});
+            } finally {release();}
             if(!cid)await page.waitForURL(base+'/?conversation_id=2');
             else assert.equal(await page.locator('#conversation-id').inputValue(),cid);
             await ready(page);
+            assert(await progress(page).isHidden());
+            assert(await pendingCard(page).isHidden());
             assert(await confirmation(page).isHidden());
             assert.equal(writes,1);
             assert.equal(sends,0);
@@ -89,7 +114,8 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             assert.equal(await prompt(page).inputValue(),'Unsent drop draft');
             assert.match(await chip(page).innerText(),/Dropped notes/);
             assert.equal((await control(page)).files[0].project_id,null);
-        });
+        }, {viewport:{width:theme==='dark'?320:1366,height:820},hasTouch:theme==='dark',
+            isMobile:theme==='dark',reducedMotion:theme==='dark'?'reduce':'no-preference'});
     }
     await scenario('invalid document drops and outside file drops never upload or navigate',async page=>{
         await open(page);
@@ -131,11 +157,13 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         try {
             await drag(page,selector,files,['dragenter','drop']);
             await started;
+            await status(page).filter({hasText:'Processing'}).waitFor();
+            await progress(page).waitFor();
             await drag(page,selector,files,['dragenter','drop']);
             assert(await confirmation(page).isHidden());
             assert.equal(preparations,1);
         }finally{release();}
-        await status(page).getByText(/Inspect Common Dropbox before repeating the upload/).waitFor();
+        await status(page).getByText(/Upload outcome is uncertain/).waitFor();
         assert.equal(completions,1);
         assert.equal(await prompt(page).inputValue(),'Preserve this draft');
         assert(await chip(page).isHidden());
@@ -158,7 +186,9 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             }).then(response=>response.ok));
             assert.equal(moved,true);
         }finally{release();}
-        await status(page).getByText(/Open Common Dropbox to attach the saved file/).waitFor();
+        await status(page).getByText(/Saved in Common Dropbox. Could not attach/).waitFor();
+        assert(await pendingCard(page).getByRole('button',{name:'Inspect Dropbox'}).isVisible());
+        assert(await pendingCard(page).getByRole('button',{name:'Retry',exact:true}).isHidden());
         assert(await chip(page).isHidden());
         const state=await control(page);
         assert.equal(state.files[0].project_id,null);
@@ -179,7 +209,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
             await page.goto(base+'/new-chat');
             await prompt(page).fill('Keep this early draft');
             await (await chooseLocal(page,'Upload file')).setFiles(doc('early.txt'));
-            await status(page).filter({hasText:/Checking Common Dropbox/}).waitFor();
+            await status(page).filter({hasText:/Preparing upload/}).waitFor();
             assert.equal((await control(page)).files.length,0);
             release();
 
@@ -306,7 +336,9 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         try{
             await drag(page,'.ai-response',[{name:'replacement.txt',size:20}],['drop']);
             await started;
-            assert.match(await chip(page).innerText(),/original.txt/);
+            await status(page).filter({hasText:'Uploading'}).waitFor();
+            await progress(page).waitFor();
+            assert(await chip(page).isHidden());
             await page.getByRole('button',{name:'Cancel upload',exact:true}).click();
             await status(page).getByText(/Upload canceled/).waitFor();
         }finally{release();}
@@ -453,7 +485,7 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal((await control(page)).files.length,0);
         await page.locator('#composer-local-file').setInputFiles(doc('big.txt','x'.repeat(12001)));
 
-        await status(page).filter({hasText:/No new attachment.*12,000-character/}).waitFor();
+        await status(page).filter({hasText:/12,000-character/}).waitFor();
         assert.equal(await chip(page).isHidden(),true);
         assert.equal((await control(page)).files.length,1);
         assert.equal(await prompt(page).inputValue(),'Keep this exact draft');
@@ -495,10 +527,109 @@ harness({workspaces:true, voice:true, apiKeys:true, run:async({scenario, login, 
         assert.equal((await control(page)).files.length,1);
         await page.locator('#composer-local-file').setInputFiles(doc());
 
-        await status(page).filter({hasText:/Refresh workspace state/}).waitFor();
+        const refresh=page.getByRole('button',{name:'Refresh',exact:true});
+        await refresh.waitFor();
+        assert(await pendingCard(page).getByRole('button',{name:'Retry',exact:true}).isHidden());
+        await page.reload();
+        await refresh.waitFor();
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await refresh.click();
+        await page.locator('#workspace-file-list').getByText('notes.markdown',{exact:true}).waitFor();
+        assert.equal((await control(page)).files.length,1);
         assert.equal(completions,1);
         assert.equal(await prompt(page).inputValue(),'Leave the draft here');
     });
+
+    await scenario('cancel during signing never transfers bytes or reserves an item', async page=>{
+        await open(page,'/new-chat');
+        const before = page.url();
+        await prompt(page).fill('Keep New Chat draft');
+        let arrived,release,puts=0;
+        const reached=new Promise(resolve=>{arrived=resolve;});
+        const hold=new Promise(resolve=>{release=resolve;});
+        page.on('request',request=>{if(request.method()==='PUT')puts++;});
+        await page.route(base+'/workspace/upload-url',async route=>{
+            const response=await route.fetch();
+            arrived();
+            await hold;
+            await route.fulfill({response}).catch(()=>{});
+        });
+        try {
+            await (await chooseLocal(page,'Upload file')).setFiles(doc('canceled.txt'));
+            await reached;
+            await progress(page).waitFor();
+            await page.getByRole('button',{name:'Cancel upload',exact:true}).click();
+            await status(page).getByText(/Upload canceled/).waitFor();
+            assert(await progress(page).isHidden());
+        } finally {release();}
+        assert.equal(page.url(),before);
+        assert.equal(puts,0);
+        assert.equal((await control(page)).files.length,0);
+        assert.equal(await prompt(page).inputValue(),'Keep New Chat draft');
+    });
+
+    await scenario('lost Storage response with unconfirmed cleanup keeps Refresh and blocks repeat', async page=>{
+        await open(page);
+        await prompt(page).fill('Keep this draft');
+        let prepares=0, completions=0;
+        page.on('request',request=>{
+            if(request.url()===base+'/workspace/upload-url')prepares++;
+            if(request.url()===base+'/workspace/upload-complete')completions++;
+        });
+        await page.route('**/object/upload/sign/tarvx-workspaces/**',route=>route.abort());
+        await page.route(base+'/workspace/upload-abort',route=>route.fulfill({status:503,json:{error:'Cleanup uncertain.'}}));
+        await page.locator('#composer-local-file').setInputFiles(doc());
+        const refresh=pendingCard(page).getByRole('button',{name:'Refresh',exact:true});
+        await refresh.waitFor();
+        assert(await pendingCard(page).getByRole('button',{name:'Retry',exact:true}).isHidden());
+        assert(await progress(page).isHidden());
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        await page.locator('#composer-local-file').setInputFiles(doc());
+        await refresh.waitFor();
+        assert.deepEqual([prepares,completions],[1,0]);
+        assert(await page.locator('#sidebar-project-recovery').isVisible());
+        await refresh.click();
+        await page.locator('#workspace-file-list').getByText('No files yet.').waitFor();
+        assert.equal(await prompt(page).inputValue(),'Keep this draft');
+    });
+
+    for(const mode of ['rejected','lost-response']){
+        await scenario('upload preparation '+mode+' permits manual Retry without workspace recovery', async page=>{
+            await open(page);
+            await prompt(page).fill('Keep the upload draft');
+            await page.locator('#composer-local-file').setInputFiles(doc('original.txt'));
+            await ready(page);
+            let preparations=0, puts=0, completions=0;
+            page.on('request',request=>{
+                if(request.method()==='PUT')puts++;
+                if(request.url()===base+'/workspace/upload-complete')completions++;
+            });
+            await page.route(base+'/workspace/upload-url',async route=>{
+                if(++preparations!==1)return route.continue();
+                if(mode==='rejected')return route.fulfill({status:503,
+                    json:{error:'A secure upload could not be prepared. No file was stored.'}});
+                await route.fetch();
+                await route.abort();
+            });
+            await page.locator('#composer-local-file').setInputFiles(doc('replacement.txt'));
+            const retry=pendingCard(page).getByRole('button',{name:'Retry',exact:true});
+            await retry.waitFor();
+            assert.match(await status(page).innerText(),mode==='rejected'?/No file was stored/:/No file was sent/);
+            assert(await progress(page).isHidden());
+            assert.match(await chip(page).innerText(),/original.txt/);
+            assert.equal(await page.locator('#send-button').isDisabled(),true);
+            assert.equal((await control(page)).files.length,1);
+            assert.deepEqual([preparations,puts,completions],[1,0,0]);
+            assert(await page.locator('#sidebar-project-recovery').isHidden());
+            if(mode==='rejected'&&process.env.ATTACHMENT_FEEDBACK_SCREENSHOTS)
+                await page.locator('.prompt-composer').screenshot({path:process.env.ATTACHMENT_FEEDBACK_SCREENSHOTS+'/TARVX-upload-retry.png'});
+            await retry.click();
+            await chip(page).locator('.workspace-attachment-name').filter({hasText:'replacement.txt'}).waitFor();
+            await ready(page);
+            assert.deepEqual([preparations,puts,completions],[2,1,1]);
+            assert.equal(await prompt(page).inputValue(),'Keep the upload draft');
+        });
+    }
 
     await scenario('New Chat recovers lost attachment-chat response with the same receipt and draft', async page => {
         await open(page,'/new-chat');

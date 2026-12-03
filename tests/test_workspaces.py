@@ -55,6 +55,26 @@ class WorkspaceTests(TestCase):
     def send(self,prompt='Question',**more):return self.user.post('/',data=dict(routing_fields(self.module),conversation_id='1',model_id=G,prompt=prompt,**more),headers={'X-CSRF-Token':'token'})
     def grant(self,fid,**more):return self.post('/workspace/grant',{'cid':1,'file_id':fid,'expected_project_id':self.ws.members.get(1),'prompt':'Question','order':[G],'consent':True,**more})
 
+    def test_upload_signing_failure_does_not_store_or_reserve_a_file(self):
+        for signing, diagnostic in (
+            ({'side_effect': RuntimeError('PRIVATE UPSTREAM')}, 'signing request failed'),
+            ({'return_value': {}}, 'signing response missing token'),
+        ):
+            with self.subTest(diagnostic=diagnostic), patch.object(
+                self.ws, 'create_signed_upload_url', **signing
+            ), self.assertLogs('backend.workspace_service', 'WARNING') as logs:
+                response=self.post('/workspace/upload-url', {'name':'private-name.txt'})
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json,{'error':'A secure upload could not be prepared. No file was stored.'})
+                self.assertEqual(self.ws.objects,{})
+                self.assertEqual(self.ws.files,{})
+                self.assertFalse(any(call[1]=='file_prepare' for call in self.ws.calls))
+                self.assertIn(diagnostic, logs.output[0])
+                self.assertNotIn('PRIVATE UPSTREAM', logs.output[0])
+                self.assertNotIn('private-name.txt', logs.output[0])
+        self.assertEqual(self.upload_via_signed_url(b'Private text').status_code,200)
+        self.assertEqual(len(self.ws.files),1)
+
     def test_sidebar_organization_reuses_owner_scoped_project_and_move_routes(self):
         owned=self.project();foreign=self.project(uid=2)
         before=deepcopy(self.ws.projects)

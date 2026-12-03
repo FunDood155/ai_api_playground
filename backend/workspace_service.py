@@ -93,15 +93,19 @@ class WorkspaceService:
         return raw
 
     def create_upload(self,uid,name,project_id=None):
-        validate_name(name)
+        mime=MIMES[validate_name(name)]
         fid=str(uuid4())
         key=f'{uid}/_pending/{fid}'
+        failure='signing request failed'
         try:
             signed=self.client.storage.from_(BUCKET).create_signed_upload_url(key)
+            failure='signing response missing token'
             token=signed.get('token') if isinstance(signed,dict) else getattr(signed,'token',None)
             if not isinstance(token,str) or not token:raise ValueError
-            return {'id':fid,'token':token,'path':key,'mime':MIMES[validate_name(name)]}
-        except Exception:raise WorkspaceError('A secure upload could not be prepared. No file was stored.',503) from None
+            return {'id':fid,'token':token,'path':key,'mime':mime}
+        except Exception:
+            logging.getLogger(__name__).warning('Workspace upload preparation: %s',failure)
+            raise WorkspaceError('A secure upload could not be prepared. No file was stored.',503) from None
 
     def complete_upload(self,uid,fid,name,project_id,nonce):
         fid=opaque(fid);validate_name(name)

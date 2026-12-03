@@ -9,8 +9,18 @@
     const audioPicker = byId('composer-local-audio');
     const feedback = byId('composer-attachment-feedback');
     const status = byId('composer-attachment-status');
+    const auxiliaryStatus = byId('composer-attachment-notice');
     const cancel = byId('composer-attachment-cancel');
     const retry = byId('composer-attachment-retry');
+    const uploadName = byId('composer-upload-name');
+    const uploadMeta = byId('composer-upload-meta');
+    const progress = byId('composer-upload-progress');
+    const icon = feedback.querySelector('.workspace-attachment-icon');
+    const cardSlot = byId('composer-file-cards');
+    const feedbackParent = feedback.parentElement;
+    const feedbackNext = feedback.nextElementSibling;
+    let retryAction = null;
+    let currentUpload = null;
     const workspace = window.tarvxWorkspace;
     const composer = window.tarvxChat;
     const key = 'tarvx-attachment-chat:' + chatPageConfig.userId;
@@ -39,13 +49,48 @@
         if (sessionStorage.getItem(key) !== record) throw Error('The browser could not save the attachment recovery record.');
     }
 
-    function show(message, { recover = false, cancelUpload = false, withoutFile = false } = {}) {
-        status.textContent = message;
+    function show(message, { file = null, loading = false, cancelUpload = false, withoutFile = false, action = null } = {}) {
+        auxiliaryStatus.hidden = true;
+        const card = Boolean(file || loading || withoutFile || action);
+        const focused = feedback.contains(document.activeElement) ? document.activeElement : null;
+        if (card && feedback.parentElement !== cardSlot) cardSlot.append(feedback);
+        if (!card && feedback.parentElement !== feedbackParent) feedbackParent.insertBefore(feedback, feedbackNext);
+        feedback.classList.toggle('composer-upload-card', card);
+        feedback.toggleAttribute('data-loading', loading);
+        uploadName.hidden = uploadMeta.hidden = !file;
+        icon.hidden = !card;
+        uploadName.textContent = uploadName.title = file?.name || '';
+        const type = file?.name.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase() || 'Document';
+        uploadMeta.textContent = file ? type + (file.size > 0 ? ' · ' + workspace.fileSize(file.size) : '') : '';
+        if (status.textContent !== message) status.textContent = message;
         feedback.hidden = !message;
-        retry.hidden = !recover;
+        progress.hidden = !loading;
+        retryAction = action;
+        retry.hidden = !action;
+        retry.textContent = action?.label || '';
+        const label = cancelUpload ? 'Cancel upload' : action?.label === 'Open saved attachment chat' ?
+            'Leave file in Dropbox' : withoutFile ? 'Continue without new file' : 'Dismiss';
         cancel.disabled = busy && !cancelUpload;
-        cancel.textContent = cancelUpload ? 'Cancel upload' : recover ? 'Leave file in Dropbox' :
-            withoutFile ? 'Continue without new file' : 'Dismiss';
+        cancel.classList.toggle('composer-upload-dismiss', card);
+        cancel.textContent = card ? '×' : label;
+        cancel.setAttribute('aria-label', label);
+        cancel.title = label;
+        if (focused && (focused.hidden || feedback.hidden || focused.disabled)) toggle.focus({preventScroll:true});
+    }
+
+    function notice(message) {
+        if (feedback.hidden || !feedback.classList.contains('composer-upload-card')) show(message);
+        else {
+            auxiliaryStatus.hidden = false;
+            auxiliaryStatus.textContent = message;
+        }
+    }
+
+    function recoverAttachmentChat(file = null) {
+        show('Attachment chat needs recovery.', {
+            file, withoutFile:true,
+            action:{label:'Open saved attachment chat', run:resumeAttachmentChat},
+        });
     }
 
     function hold(value) {
@@ -75,7 +120,7 @@
 
     function pendingAttachmentChat() {
         if (chatId() || !pending()) return false;
-        show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
+        recoverAttachmentChat();
         return true;
     }
 
@@ -129,7 +174,7 @@
             if (typeof picker.showPicker === 'function') picker.showPicker();
             else picker.click();
         } catch (_) {
-            show('Your browser could not open the local picker. Activate the upload option again.');
+            notice('Your browser could not open the local picker. Activate the upload option again.');
         } finally {
             closeMenu(true);
         }
@@ -161,12 +206,13 @@
         if (busy || !live(expectedCid) || pendingAttachmentChat()) return;
         const blocked = uploadBlockReason();
         if (blocked) {
-            show(blocked);
+            notice(blocked);
             return;
         }
         const validation = workspace.documentValidation(file);
         if (validation) {
-            show(validation);
+            if (waiting) notice(validation);
+            else show(validation, {file});
             return;
         }
         const previous = workspace.selection();
@@ -175,67 +221,109 @@
         busy = true;
         hold(true);
         controller = new AbortController();
+        currentUpload = expectedCid;
         const signal = controller.signal;
         const deadline = setTimeout(() => controller?.abort(), 90000);
+        const phase = label => show(label, {file, loading:true, cancelUpload:true});
+        phase('Preparing upload…');
         let saved = false, needsDecision = waitingBeforeUpload;
         try {
             if (!workspace.available()) {
-                show('Checking Common Dropbox availability…', {cancelUpload:true});
                 let ready;
                 try { ready = await workspace.readyForUpload(); }
-                catch (_) { throw Error('Could not check Common Dropbox. Check your connection and select the file again.'); }
-                if (!ready) throw Error('Common Dropbox uploads are unavailable. Ask the workspace owner to check Storage setup.');
+                catch (_) { throw Error('Could not check Common Dropbox.'); }
+                if (!ready) throw Error('Common Dropbox uploads are unavailable.');
             }
-            show('Checking the attachment destination…', {cancelUpload:true});
+            signal.throwIfAborted();
             const project = expectedCid ? await workspace.attachmentProject() : null;
             signal.throwIfAborted();
             if (!live(expectedCid)) return;
             const reason = uploadBlockReason();
             if (reason) throw Error(reason);
             if ((displayedProject !== undefined && displayedProject !== project) || workspace.selection() !== previous)
-                throw Error('The project or attachment changed. Select the file again in the intended chat.');
+                throw Error('The project or attachment changed. Select the file again.');
             needsDecision = true;
-            show('Uploading '+file.name+' to private Common Dropbox…', {cancelUpload:true});
-            const result = await workspace.uploadCommon(file, signal, message => show(message, {cancelUpload:true}));
-            signal.throwIfAborted();
+            const result = await workspace.uploadCommon(file, signal, phase);
             if (!live(expectedCid)) return;
             controller = null;
-            if (!result || result.state !== 'ready' || !uuid.test(result.id))
-                throw Error('File completion was not confirmed. Inspect Common Dropbox before retrying.');
             saved = true;
             if (!result.extractable) {
-                show(`Saved in Common Dropbox. No new attachment: ${result.reason || 'No usable text was extracted.'}`, {withoutFile:true});
+                show(result.reason || 'Saved without usable text.', {file, withoutFile:true,
+                    action:{label:'Inspect Dropbox', run:inspectDropbox}});
                 return;
             }
+            show('Attaching…', {file, loading:true});
             if (expectedCid) {
                 const stillCurrent = () => live(expectedCid) && !uploadBlockReason() && workspace.selection() === previous;
                 if (!await workspace.stageCommon(result, expectedCid, stillCurrent, project))
-                    throw Error('Could not attach to this chat. Open Common Dropbox to attach the saved file.');
+                    throw Error('Could not attach to this chat.');
                 needsDecision = false;
                 show('');
             } else {
                 const record = {file:result.id, request:crypto.randomUUID()};
                 savePending(record);
-                show('Saved in Common Dropbox. Opening a new chat…');
                 await openNewChat(record);
             }
         } catch (error) {
-            if (departed) return;
-            const recover = !expectedCid && Boolean(pending());
-            const warning = saved ? 'Saved in Common Dropbox. ' : !needsDecision ? '' :
-                error.status>=400 && error.status<500 ? '' : 'Inspect Common Dropbox before repeating the upload. ';
-            show(warning + (controller?.signal.aborted ? 'Upload canceled or timed out.' :
-                recover ? 'The attachment chat was not confirmed. Use recovery to open the same chat.' :
-                (error.name==='TypeError' ? 'The connection was interrupted.' : error.message)),
-                {recover, withoutFile:needsDecision});
+            if (!live(expectedCid)) return;
+            if (!expectedCid && pending()) {
+                recoverAttachmentChat(file);
+            } else if (error.uploadOutcome === 'uncertain') {
+                showUploadRecovery(file);
+            } else if (saved) {
+                show('Saved in Common Dropbox. Could not attach.', {
+                    file, withoutFile:true, action:{label:'Inspect Dropbox', run:inspectDropbox},
+                });
+            } else {
+                const message = signal.aborted ? 'Upload canceled or timed out.' :
+                    error.name === 'TypeError' ? 'The connection was interrupted.' : error.message;
+                show(message, {file, withoutFile:needsDecision,
+                    action:error.retryUpload && !signal.aborted
+                        ? {label:'Retry', run:() => uploadDocument(file, expectedCid)} : null});
+            }
         } finally {
             clearTimeout(deadline);
             controller = null;
+            currentUpload = null;
             busy = false;
-            if (!feedback.hidden) cancel.disabled = false;
-            hold(needsDecision || (!expectedCid && Boolean(pending())));
+            if (chatId() !== expectedCid) {
+                show('');
+                hold(false);
+            } else {
+                cancel.disabled = false;
+                hold(needsDecision || (!expectedCid && Boolean(pending())));
+            }
             if (!departed && document.activeElement===document.body && !document.querySelector('dialog[open]'))
                 toggle.focus({preventScroll:true});
+        }
+    }
+
+    function inspectDropbox() {
+        workspace.open('files');
+    }
+
+    function showUploadRecovery(file = null) {
+        show('Upload outcome is uncertain. Inspect Common Dropbox.', {
+            file, withoutFile:true, action:{label:'Refresh', run:() => refreshDropbox(file)},
+        });
+    }
+
+    async function refreshDropbox(file) {
+        if (busy) return;
+        busy = true;
+        show('Checking Dropbox…', {file, loading:true, withoutFile:true});
+        try {
+            await workspace.refreshProjects(true);
+            show('Inspect Common Dropbox before uploading again.', {
+                file, withoutFile:true, action:{label:'Inspect Dropbox', run:inspectDropbox},
+            });
+            inspectDropbox();
+        } catch (_) {
+            show('Dropbox could not be refreshed.', {file, withoutFile:true,
+                action:{label:'Refresh', run:() => refreshDropbox(file)}});
+        } finally {
+            busy = false;
+            cancel.disabled = false;
         }
     }
 
@@ -296,14 +384,14 @@
         clearDropTarget();
         if (!isDropTarget(event.target) || busy || departed) return;
         if (!live(expectedCid)) {
-            show('The chat changed. Drop the file again in the intended chat.');
+            notice('The chat changed. Drop the file again in the intended chat.');
             return;
         }
         closeMenu(false);
         if (pendingAttachmentChat()) return;
         const files = event.dataTransfer.files;
         if (files.length !== 1) {
-            show('Drop one document at a time. Use Upload audio for recordings.');
+            notice('Drop one document at a time. Use Upload audio for recordings.');
             return;
         }
         void uploadDocument(files[0], expectedCid);
@@ -323,15 +411,16 @@
         audioPicker.value = '';
         if (!file || busy) return;
         if (uploadBlockReason() || composer.state().blocked) {
-            show('Finish the current chat, model review, or audio operation before transcribing a file.');
+            notice('Finish the current chat, model review, or audio operation before transcribing a file.');
             return;
         }
         try { await window.tarvxLocalAudio(file, toggle); }
-        catch (error) { if (!departed) show(error.message); }
+        catch (error) { if (!departed) notice(error.message); }
     });
     cancel.addEventListener('click', () => {
         if (controller) {
             controller.abort();
+            status.textContent = 'Canceling…';
             cancel.disabled = true;
             return;
         }
@@ -349,19 +438,25 @@
         hold(false);
         toggle.focus({preventScroll:true});
     });
-    retry.addEventListener('click', async () => {
+    retry.addEventListener('click', () => {
+        if (!busy && retryAction) void retryAction.run();
+    });
+    async function resumeAttachmentChat() {
         const record = pending();
         if (busy || chatId() || !record) return;
-        const reason = uploadBlockReason();
-        if (reason) {
-            show(reason, {recover:true});
+        if (uploadBlockReason()) {
+            recoverAttachmentChat();
             return;
         }
         busy = true;
-        show('Checking the attachment chat…');
+        show('Opening saved attachment chat…', {loading:true});
         try { await openNewChat(record); }
-        catch (_) { if (!departed) show('The chat could not be opened. Use recovery again or inspect Recent chats and Common Dropbox.', {recover:true}); }
+        catch (_) { if (!departed) recoverAttachmentChat(); }
         finally { busy = false; cancel.disabled = false; }
+    }
+
+    document.addEventListener('tarvx-chat-updated', () => {
+        if (currentUpload !== null && currentUpload !== chatId()) controller?.abort();
     });
 
     window.tarvxComposerAttachments = {blocksSend: () => waiting};
@@ -379,11 +474,11 @@
     const record = pending();
     if (record && !chatId()) {
         hold(true);
-        show('A saved document is awaiting its attachment chat. Open it or leave the file in Dropbox.', {recover:true});
+        recoverAttachmentChat();
     } else if (record?.cid === chatId()) {
         hold(true);
         busy = true;
-        show('Loading the saved attachment…');
+        show('Attaching…', {loading:true});
         workspace.commonFile(record.file).then(async file => {
             if (!live(record.cid)) return;
             if (!file || !await workspace.stageCommon(file, record.cid, () => live(record.cid) && !uploadBlockReason()))
@@ -391,7 +486,14 @@
             sessionStorage.removeItem(key);
             show('');
             hold(false);
-        }).catch(error => { if (!departed) show(error.message); })
+        }).catch(() => {
+            if (!departed) show('Saved in Common Dropbox. Could not attach.', {
+                withoutFile:true, action:{label:'Inspect Dropbox', run:inspectDropbox},
+            });
+        })
           .finally(() => { busy = false; cancel.disabled = false; });
+    } else if (workspace.commonRecoveryPending()) {
+        hold(true);
+        showUploadRecovery();
     }
 })();

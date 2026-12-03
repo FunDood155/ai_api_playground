@@ -907,7 +907,9 @@
 
 
 
-                <div id="workspace-attachment" role="group" aria-label="Dropbox attachment" hidden></div>
+                <div id="composer-file-cards" class="composer-file-cards">
+                    <div id="workspace-attachment" role="group" aria-label="Dropbox attachment" hidden></div>
+                </div>
                 <textarea
                     id="prompt-input"
                     name="prompt"
@@ -955,10 +957,17 @@
 
                 </div>
                 <div id="composer-attachment-feedback" hidden>
-                    <span id="composer-attachment-status" role="status"></span>
-                    <button type="button" id="composer-attachment-retry" hidden>Open saved attachment chat</button>
+                    <span class="workspace-attachment-icon" aria-hidden="true" hidden>▤</span>
+                    <div class="composer-upload-info">
+                        <strong id="composer-upload-name" hidden></strong>
+                        <span id="composer-upload-meta" hidden></span>
+                        <span id="composer-attachment-status" role="status"></span>
+                        <progress id="composer-upload-progress" aria-label="Private file upload progress" hidden></progress>
+                    </div>
                     <button type="button" id="composer-attachment-cancel">Dismiss</button>
+                    <button type="button" id="composer-attachment-retry" hidden></button>
                 </div>
+                <div id="composer-attachment-notice" role="status" hidden></div>
                 <div class="prompt-assistance" aria-label="Prompt assistance">
                     <button type="button" id="improve-prompt" disabled title="Improves your draft using the highest-priority eligible model and its configured key. This can use the selected provider's quota.">
                         <span aria-hidden="true">✧</span> Improve Prompt

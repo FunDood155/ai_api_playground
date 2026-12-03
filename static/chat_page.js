@@ -1733,7 +1733,7 @@ if (
 
     const chat = document.querySelector(".chat");
     // Keep the attachment and textarea first in both visual and keyboard order.
-    const composerAttachment = document.getElementById("workspace-attachment");
+    const composerAttachment = document.getElementById("composer-file-cards");
     promptInput.parentNode.prepend(...[composerAttachment, promptInput].filter(Boolean));
     const csrfToken = chatPageConfig.csrfToken;
 
