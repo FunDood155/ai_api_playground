@@ -39,7 +39,7 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     assert(!header.bg.startsWith('rgba'));assert.equal(header.position,'sticky');assert.equal(header.top,'0px');assert.equal(header.cover,width<700?14:30);
     const surfaces=await page.locator('.chat-toolbar').evaluate(n=>[getComputedStyle(document.body),getComputedStyle(n),getComputedStyle(n,'::before')].map(s=>({image:s.backgroundImage,position:s.backgroundPosition,size:s.backgroundSize,attachment:s.backgroundAttachment,color:s.backgroundColor})));
     assert(surfaces.every(s=>s.image==='none'&&!s.color.startsWith('rgba')&&s.color===surfaces[0].color));
-    assert(header.boxes.every(b=>Math.abs(b.y+b.h/2-header.boxes[0].y-header.boxes[0].h/2)<2));assert(header.boxes.every(b=>b.x>=0&&b.right<=width+1));
+    assert(header.boxes.every(b=>Math.abs(b.y+b.h/2-header.boxes[0].y-header.boxes[0].h/2)<2),JSON.stringify(header.boxes));assert(header.boxes.every(b=>b.x>=0&&b.right<=width+1));
     const text=('A multiline prompt\n'+('Readable text and https://example.test/a_very_long_path/ '.repeat(18))).trim();await send(page,text);
     const last=page.locator('.user-message').last();assert.equal(await last.locator(':scope > p').innerText(),text);await promptGeometry(page,last);
     const html=await page.locator('.ai-response').last().innerHTML();await page.reload();await promptGeometry(page,page.locator('.user-message').last());assert.equal(await page.locator('.ai-response').last().innerHTML(),html);
@@ -91,10 +91,14 @@ require('./groq_provider.cjs')({workspaces:true,run:async({scenario,login,send,b
     await message.getByRole('button',{name:'Save response to…',exact:true}).focus();await page.keyboard.press('Enter');await page.locator('#workspace-response-dialog').waitFor({state:'visible'});assert.equal(await page.locator('#workspace-response-content').inputValue(),source);await page.keyboard.press('Escape');
   });
   await scenario('UI_12 pending one-send Dropbox attachment is not silently omitted or consumed',async page=>{
-    await open(page);await page.evaluate(()=>document.querySelector('#workspace-attachment').textContent='One manual send: selected.txt');
+    await open(page);
+    await page.locator('#composer-local-file').setInputFiles({
+      name:'selected.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')
+    });
+    await page.locator('#workspace-attachment').getByText('Ready to send',{exact:true}).waitFor();
     let posts=0;page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration'))posts++;});
     await page.locator('#message-2').hover();await page.getByRole('button',{name:'Regenerate Response',exact:true}).click();
-    await page.locator('#tools-sidebar').waitFor({state:'visible'});assert.match(await page.locator('#fallback-status').innerText(),/reserved for a new manual Send/);
+    await page.locator('#model-status').getByText(/shared only through a manual Send/).waitFor();
     assert.equal(posts,0);assert.match(await page.locator('#workspace-attachment').innerText(),/selected.txt/);
   });
   await scenario('UI_12 Copy is persistent, shared, exact and safe across failures and changed content',async page=>{

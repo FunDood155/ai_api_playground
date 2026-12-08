@@ -5,7 +5,7 @@ from uuid import uuid4
 from wp03_postgres import disposable_postgres
 
 
-QUERY = Path(__file__).resolve().parents[1] / 'tools/wp04_temporary_upload_counts.sql'
+QUERY = Path(__file__).resolve().parent / 'fixtures/historical_schema/wp04_temporary_upload_counts.sql'
 
 
 def run(connect):

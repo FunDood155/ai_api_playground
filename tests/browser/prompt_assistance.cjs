@@ -262,7 +262,7 @@ async function main() {
       assert.equal(mutations,0,'idle tour and assistance observers must settle without a render loop');
       await improve(page).evaluate(node=>node.click());await toggle(page).evaluate(node=>node.click());
       assert.equal(await page.locator('#prompt-suggestions-menu').isVisible(),false);
-      await page.locator('#walkthrough-actions').getByRole('button',{name:'Skip',exact:true}).click();
+      await page.locator('#walkthrough-actions').getByRole('button',{name:'Skip tour',exact:true}).click();
       await page.locator('#walkthrough-actions').getByRole('button',{name:'Proceed with Skip',exact:true}).click();
       await page.locator('#walkthrough-dialog').waitFor({state:'hidden'});
       await page.waitForFunction(()=>!document.querySelector('#improve-prompt').disabled);
@@ -377,7 +377,8 @@ async function main() {
         const composer=document.querySelector('.prompt-composer'),input=document.querySelector('#prompt-input');
         const css=getComputedStyle(composer),area=getComputedStyle(input);
         return {display:css.display,radius:css.borderRadius,padding:css.padding,gap:css.gap,
-          inputFirst:composer.firstElementChild===input,inputFont:area.fontSize,inputMin:area.minHeight,
+          inputFirst:input.getBoundingClientRect().bottom<=composer.querySelector('.composer-control-row').getBoundingClientRect().top,
+          inputFont:area.fontSize,inputMin:area.minHeight,
           columns:css.gridTemplateColumns.split(' ').length,
           descriptionHidden:getComputedStyle(document.querySelector('#model-description')).display==='none',
           infoVisible:getComputedStyle(document.querySelector('#model-info-toggle')).display!=='none',
@@ -395,7 +396,7 @@ async function main() {
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
         await draft(page,'Comparable draft');const empty=await compactState(page);
         assert.deepEqual(empty,{display:'grid',radius:'18px',padding:width<=360?'12px':'14px',gap:width<=360?'10px 8px':'12px 10px',
-          inputFirst:true,inputFont:'15px',inputMin:'72px',columns:width>=1000?3:2,descriptionHidden:true,infoVisible:true,hintHidden:true});
+          inputFirst:true,inputFont:'15px',inputMin:'72px',columns:2,descriptionHidden:true,infoVisible:true,hintHidden:true});
         assert.equal(await page.locator('.chat-main').evaluate(node=>getComputedStyle(node).display),'grid');
         await compactKeyboard(page);
         if(process.env.PROMPT_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.PROMPT_SCREENSHOT_DIR,'refine-new-'+theme+'-'+width+'.png')});

@@ -17,7 +17,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 
-ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).resolve().parent / 'fixtures/historical_schema'
 SCHEMA = """
 create role anon;
 create role authenticated;
@@ -70,8 +70,9 @@ def run(uri):
     with connect() as db:
         assert scalar(db, 'show listen_addresses') == '127.0.0.1'
         db.execute(SCHEMA)
-        for pattern in ('20261124000100*', '20261124000200*'):
-            db.execute(next((ROOT / 'database').glob(pattern)).read_text())
+        for name in ('20261124000100_authentication_abuse_protection.sql',
+                     '20261124000200_quota_aware_regeneration.sql'):
+            db.execute((FIXTURES / name).read_text())
         assert scalar(db, 'select session_version from users where id=1') == 1
         assert not scalar(db, "select has_table_privilege('anon','public.tarvx_ai_usage','select')")
         assert not scalar(db, """

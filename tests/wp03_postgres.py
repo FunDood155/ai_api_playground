@@ -16,7 +16,7 @@ from psycopg import errors, sql
 from psycopg.types.json import Jsonb
 
 
-DATABASE = Path(__file__).resolve().parents[1] / 'database'
+FIXTURES = Path(__file__).resolve().parent / 'fixtures/historical_schema'
 PERMISSIONS = '20261124135830_wp03_database_permissions.sql'
 INDEXES = '20261124135833_wp03_chat_foreign_key_indexes.sql'
 CORE = ('users', 'conversations', 'messages')
@@ -118,7 +118,7 @@ def scalar(conn, query, args=()):
 
 def migrate(conn, *names):
     for name in names:
-        conn.execute((DATABASE / name).read_text())
+        conn.execute((FIXTURES / name).read_text())
 
 
 @contextmanager

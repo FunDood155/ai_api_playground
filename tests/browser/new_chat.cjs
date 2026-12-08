@@ -30,7 +30,7 @@ async function main() {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py')],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--regeneration'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -160,6 +160,20 @@ async function main() {
     for(const mode of ['failed','unknown','network','html']) {
       await scenario('first '+mode+' send keeps draft, busy lock and recovery',async(page,context)=>{
         await open(page,context);let calls=0,release,arrived;
+        if(mode==='failed') {
+          const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+          const settings=await (await page.request.get(base+'/models/settings')).json();
+          const saved=await page.request.post(base+'/models/settings',{
+            headers:{'X-CSRF-Token':csrf},
+            data:{primary:settings.primary,mode:'off',backups:[],max_attempts:3,
+              revision:settings.revision,key_revision:settings.key_revision,confirmed_models:[settings.primary]}
+          });
+          assert.equal(saved.status(),200);
+          await page.reload();
+          assert.equal((await page.request.post(base+'/__test__/regeneration',{
+            form:{failed:'1',csrf_token:csrf}
+          })).status(),204);
+        }
         const prompt=mode==='network'?STARTER_SNIPPETS[0][1]:'Synthetic unsaved first prompt';
         const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{arrived=r;});
         await page.route(base+'/',async route=>{
@@ -167,9 +181,8 @@ async function main() {
           calls++;arrived();await gate;
           if(mode==='network')return route.abort();
           if(mode==='html')return route.fulfill({status:502,contentType:'text/html',body:'Synthetic gateway error'});
-          const body=mode==='failed'?{outcome:'failed',retry_allowed:true,error:'Synthetic confirmed failure',user_message:prompt,conversation_id:999,is_new_conversation:true,conversation_title:'Synthetic failed chat'}:
-            {outcome:'unknown',retry_allowed:false,error:'Synthetic unknown'};
-          return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify(body)});
+          if(mode==='failed')return route.continue();
+          return route.fulfill({status:503,json:{outcome:'unknown',retry_allowed:false,error:'Synthetic unknown'}});
         });
         try {
           if(mode==='network')await page.getByRole('button',{name:/^Explain a topic/}).click();
@@ -185,8 +198,16 @@ async function main() {
           assert.equal(await page.locator('#prompt-input').inputValue(),prompt);
           assert.equal(await page.locator('#model-selector').isDisabled(),false);
           if(mode==='failed') {
-            assert.equal(await page.locator('.retry-button').count(),1);
-            assert.equal(await page.locator('#send-button').isDisabled(),false);
+            const retry=page.locator('.retry-button');
+            assert.equal(await retry.count(),1);
+            await page.waitForFunction(()=>!document.querySelector('#send-button').disabled);
+            assert.equal(await retry.isEnabled(),true);
+            const id=await page.locator('#conversation-id').inputValue();
+            assert.match(id,/^[1-9]\d*$/);
+            await retry.click();
+            await page.locator('.ai-message').waitFor();
+            assert.equal(await page.locator('#conversation-id').inputValue(),id);
+            assert.equal(calls,2);
           } else {
             assert.equal(await page.locator('.error-message').count(),0);
             await minimalRecovery(page);

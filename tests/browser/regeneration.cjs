@@ -12,7 +12,7 @@ async function main(exchangeScenarios, options={}) {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),options.final?'--final-regressions':exchangeScenarios?'--exchanges':'--regeneration',...(options.groq?['--groq']:[]),...(options.openrouter?['--openrouter']:[]),...(options.speech?['--speech']:[]),...(options.voice?['--voice']:[])],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),options.final?'--final-regressions':exchangeScenarios?'--exchanges':'--regeneration',...(options.groq?['--groq']:[]),...(options.openrouter?['--openrouter']:[]),...(options.legacyRegeneration?['--legacy-regeneration']:[]),...(options.speech?['--speech']:[]),...(options.voice?['--voice']:[])],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -43,7 +43,7 @@ async function main(exchangeScenarios, options={}) {
         });
         const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
         await run(page,context);assert.deepEqual(errors,[]);passed++;console.log('PASS '+name);
-      } catch(e) {failed++;console.error('FAIL '+name+': '+e.message);}
+      } catch(e) {failed++;console.error('FAIL '+name+': '+e.stack);}
       finally {await context.close();}
     }
     let cookies;
@@ -53,6 +53,12 @@ async function main(exchangeScenarios, options={}) {
         await page.goto(base+'/login');await page.locator('[name=username]').fill('Account 1');
         await page.locator('[name=password]').fill('offline-browser-only');
         await page.locator('.auth-submit').click();await page.waitForURL(base+'/');cookies=await context.cookies();
+      }
+      if(!exchangeScenarios||options.legacyRegeneration) {
+        await page.goto(base+'/');
+        const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
+        const reset=await context.request.post(base+'/__test__/regeneration',{form:{reset:'1',csrf_token:csrf}});
+        assert.equal(reset.status(),204);
       }
       await page.goto(base+(options.final?'/':'/?conversation_id=1'));
     }
@@ -104,20 +110,33 @@ async function main(exchangeScenarios, options={}) {
         await silent(page);assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
         status.release();await settled(page);await silent(page);assert.equal(status.count(),1);
         const position=await page.locator('#prompt-form').boundingBox();
-        for(const type of ['focus','visibility','focus','visibility','online','pageshow']){
+        for(const type of ['focus','visibility','focus','visibility','online']){
           const before=status.count();
           await page.evaluate(type=>{
             if(type==='visibility'){
               Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));
               Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
-            }else if(type==='pageshow')window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
-            else window.dispatchEvent(new Event(type));
+            }else window.dispatchEvent(new Event(type));
           },type);
           await status.next();assert.equal(status.count(),before+1);
           assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
           await silent(page,position);status.release();await settled(page);await silent(page,position);
         }
+        // A persisted pageshow deliberately reloads to revalidate the session.
         assert.equal(status.mutations(),0);
+        await page.unroute('**/conversation/1/regeneration');
+        const requests=[];
+        page.on('request',request=>requests.push(request.method()));
+        await page.evaluate(()=>{
+          window.testRestoreSource=true;
+          setTimeout(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})),0);
+        });
+        await page.waitForFunction(()=>!window.testRestoreSource&&window.tarvxConversationSendGuard);
+        await settled(page);
+        await silent(page);
+        assert.equal(await page.evaluate(()=>performance.getEntriesByName(
+          location.origin+'/conversation/1/regeneration').length),1);
+        assert.equal(requests.includes('POST'),false);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       },{viewport:{width,height:844},hasTouch:width<700});
     }
@@ -262,6 +281,8 @@ async function main(exchangeScenarios, options={}) {
         assert.ok((await control.boundingBox()).height>=44);
         const reply=page.locator('.ai-message').last();
         await sameActionRow(reply);
+        await control.tap();
+        await reply.getByText('2 / 2',{exact:true}).waitFor();
         const navigator=reply.locator('.regeneration-controls');
         assert.equal(await navigator.evaluate(e=>getComputedStyle(e).opacity),'1');
         const previous=reply.getByRole('button',{name:'Previous response version'});
@@ -272,7 +293,7 @@ async function main(exchangeScenarios, options={}) {
       },{viewport:{width:320,height:700},hasTouch:true});
     }
     for(const theme of ['graphite','porcelain']) {
-      await scenario(theme+' desktop version navigation reveals with all reply actions',async(page,context)=>{
+      await scenario(theme+' desktop version navigation reveals below the reply actions',async(page,context)=>{
         await open(page,context);
         const csrf=await page.locator('#prompt-form [name=csrf_token]').inputValue();
         assert.equal((await page.request.post(base+'/dashboard/profile',{
@@ -283,9 +304,14 @@ async function main(exchangeScenarios, options={}) {
         const navigator=reply.locator('.regeneration-controls');
         const copy=reply.getByRole('button',{name:'Copy AI response'});
         const regenerate=reply.getByRole('button',{name:'Regenerate Response',exact:true});
+        const readAloud=reply.getByRole('button',{name:'Read Aloud',exact:true});
         const previous=reply.getByRole('button',{name:'Previous response version'});
         const next=reply.getByRole('button',{name:'Next response version'});
         const opacity=()=>navigator.evaluate(e=>getComputedStyle(e).opacity);
+        await reply.hover();
+        await regenerate.click();
+        await reply.getByText('2 / 2',{exact:true}).waitFor();
+        await page.reload();
         await reply.getByText('2 / 2',{exact:true}).waitFor();
         await reply.scrollIntoViewIfNeeded();
         await page.mouse.move(0,0);
@@ -296,7 +322,7 @@ async function main(exchangeScenarios, options={}) {
         assert.equal(await opacity(),'1');
         await sameActionRow(reply);
         const regenBox=await regenerate.boundingBox(), navBox=await navigator.boundingBox();
-        assert.ok(Math.abs(regenBox.y+regenBox.height/2-navBox.y-navBox.height/2)<=1);
+        assert.ok(navBox.y>=regenBox.y+regenBox.height);
         assert.deepEqual(await reply.boundingBox(),idle);
         await page.mouse.move(0,0);
         assert.equal(await opacity(),'0');
@@ -304,12 +330,16 @@ async function main(exchangeScenarios, options={}) {
         await page.keyboard.press('Tab');
         assert.equal(await regenerate.evaluate(e=>e===document.activeElement),true);
         await page.keyboard.press('Tab');
+        assert.equal(await readAloud.evaluate(e=>e===document.activeElement),true);
+        await page.keyboard.press('Tab');
         assert.equal(await previous.evaluate(e=>e===document.activeElement),true);
         assert.equal(await opacity(),'1');
         assert.equal(await next.getAttribute('aria-disabled'),'true');
         await page.keyboard.press('Enter');
         await reply.getByText('1 / 2',{exact:true}).waitFor();
         assert.equal(await previous.getAttribute('aria-disabled'),'true');
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await readAloud.evaluate(e=>e===document.activeElement),true);
         await page.keyboard.press('Shift+Tab');
         assert.equal(await regenerate.evaluate(e=>e===document.activeElement),true);
         assert.equal(await opacity(),'1');

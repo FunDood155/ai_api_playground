@@ -63,11 +63,17 @@ async function main(options={}) {
     async function login(page,saved=false) {
       if(cookies)await page.context().addCookies(cookies);
       else {await page.goto(base+'/login');await page.locator('[name=username]').fill('Account 1');await page.locator('[name=password]').fill('offline-browser-only');await page.locator('.auth-submit').click();await page.waitForURL(base+'/');cookies=await page.context().cookies();}
-      await page.goto(base+'/');await control(page);
-      await page.evaluate(async()=>{
+      await page.goto(base+'/');
+      const reset=await page.evaluate(async()=>fetch('/__test__/provider-scenario-reset',{
+        method:'POST',headers:{'X-CSRF-Token':chatPageConfig.csrfToken}
+      }).then(r=>r.status));
+      assert.equal(reset,204);
+      await control(page);
+      const savedSettings=await page.evaluate(async()=>{
         const r=await (await fetch('/models/settings')).json();
-        await fetch('/models/settings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({primary:'gemini-3.6-flash',mode:'off',backups:[],max_attempts:3,revision:r.revision,key_revision:r.key_revision,confirmed_models:['gemini-3.6-flash']})});
+        return (await fetch('/models/settings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':chatPageConfig.csrfToken},body:JSON.stringify({primary:'gemini-3.6-flash',mode:'off',backups:[],max_attempts:3,revision:r.revision,key_revision:r.key_revision,confirmed_models:['gemini-3.6-flash']})})).status;
       });
+      assert.equal(savedSettings,200);
       await page.goto(base+(saved?'/?conversation_id=1':'/'));
       await page.waitForFunction(()=>!window.tarvxChat.state().blocked);
     }
@@ -148,7 +154,15 @@ async function main(options={}) {
     for(const model of models)for(const code of (isOpenRouter?['400','401','402','403','404','422','429','500','502','503','504','empty','unknown']:['401','403','404','429','503','empty','unknown'])) await scenario('Groq '+model+' '+code+' failure has one attempt, no cross-provider fallback and safe recovery',async page=>{
       await login(page,true);await choose(page,model);await control(page,code);await send(page,'Synthetic failure request');
       const state=await control(page,'inspect');assert.equal(state.calls,1);
-      if(code==='unknown')assert.equal(await page.locator('.recovery-notice').count(),1);else assert.equal(await page.locator('.status-failed').count()>=1,true);
+      if(code==='unknown') {
+        assert.equal(await page.locator('.recovery-notice').count(),1);
+        await page.reload();
+        await page.locator('.status-pending').waitFor();
+        assert.equal(await page.locator('#send-button').isDisabled(),true);
+        assert.equal((await control(page,'inspect')).calls,1);
+      } else {
+        assert.equal(await page.locator('.status-failed').count()>=1,true);
+      }
       assert.equal(await page.locator('#prompt-input').inputValue(),'Synthetic failure request');
     });
     for(const model of models)await scenario('Quick Prompt and two Auto Repeat steps use Groq and keep draft unchanged '+model,async page=>{

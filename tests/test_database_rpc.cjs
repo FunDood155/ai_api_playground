@@ -11,8 +11,8 @@ const {PGlite} = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
   let checks = 0;
   const check = value => {assert.ok(value); checks++;};
   const rows = async sql => (await db.query(sql)).rows;
-  const migration = fs.readdirSync(path.join(__dirname,'../database')).find(n => n.endsWith('_prepare_owner_checked_completion.sql'));
-  const sql = fs.readFileSync(path.join(__dirname,'../database',migration),'utf8');
+  const migration = '20261030180938_prepare_owner_checked_completion.sql';
+  const sql = fs.readFileSync(path.join(__dirname,'fixtures/historical_schema',migration),'utf8');
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE ROLE backend_test BYPASSRLS;

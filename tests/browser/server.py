@@ -1,5 +1,6 @@
 """Loopback-only disposable fake app for optional browser tests. No real services."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -9,6 +10,8 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from support import load_test_app
+from exchange_fixture import ExchangeDatabase
+from regeneration_fixture import RegenerationDatabase
 from test_authorization import IsolationDatabase, SearchQuery
 from werkzeug.security import generate_password_hash
 from werkzeug.serving import make_server, WSGIRequestHandler
@@ -38,8 +41,8 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False):
-    protected = (regeneration or exchanges or final_regressions) and (groq or openrouter)
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False, legacy_regeneration=False):
+    protected = (regeneration or exchanges or final_regressions) and (groq or openrouter) and not legacy_regeneration
     environment = {'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else {}
     if voice or workspaces:
         environment['SUPABASE_PUBLISHABLE_KEY'] = 'offline-publishable-fixture'
@@ -47,10 +50,8 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     sdk = module.supabase
     signed_stores = {}
     if exchanges or final_regressions:
-        from exchange_fixture import ExchangeDatabase
         db = ExchangeDatabase()
     elif regeneration:
-        from regeneration_fixture import RegenerationDatabase
         db = RegenerationDatabase()
     else:
         db = BrowserDatabase()
@@ -130,6 +131,20 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             else:provider.failure=mode
             return jsonify(calls=len(provider.calls),waiting=provider.started.is_set() and not provider.release.is_set())
     module.supabase = db
+
+    def restore_records(initial):
+        db.records = deepcopy(initial)
+        if isinstance(db, RegenerationDatabase):
+            db.claims = db.records['tarvx_regenerations']
+            db.clock = 0
+            db.lose_finish_response = 0
+            db.fail_finish = False
+        if isinstance(db, ExchangeDatabase):
+            db.fences.clear()
+        if protected:
+            protocol.rows.clear()
+            protocol.calls.clear()
+            protocol.fail = None
     if walkthrough:
         db.tour_migrated = True
         for account in db.records['users']:
@@ -182,7 +197,6 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         return '', 204
 
     if speech:
-        from copy import deepcopy
         from threading import Event
         from test_read_aloud import wav_bytes
         from backend.groq_speech import SpeechError
@@ -227,7 +241,6 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         sdk.storage = voice_store
         voice_calls=[];voice_release=Event();voice_release.set();voice_waiting=Event()
         voice_mode='reset'
-        from copy import deepcopy
         initial_voice_messages=deepcopy(db.records['messages'])
         initial_voice_conversations=deepcopy(db.records['conversations'])
         fake_voice=module.transcription_client=Mock(configured=True)
@@ -276,12 +289,18 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
         provider_started = Event()
         delayed = False
         failed_next = False
+        initial_regeneration_records = deepcopy(db.records)
 
         @module.app.post('/__test__/regeneration')
         def regeneration_control():
             from flask import request
             nonlocal delayed, failed_next
-            if request.form.get('delay'):
+            if request.form.get('reset'):
+                restore_records(initial_regeneration_records)
+                delayed = failed_next = db.timeout_next = False
+                provider_started.clear()
+                release.set()
+            elif request.form.get('delay'):
                 release.clear()
                 provider_started.clear()
                 delayed = True
@@ -327,7 +346,6 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if mixed:
         from flask import request, jsonify
         from backend.model_fallback import MODEL_CATALOG
-        from copy import deepcopy
         from support import PermissiveUsageDatabase
         quota = PermissiveUsageDatabase()
         module.app.extensions['shared_usage'].database = lambda: quota
@@ -369,7 +387,6 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     if workspaces:
         from backend.workspace_service import WorkspaceService
         from workspace_fixture import WorkspaceFixture
-        from copy import deepcopy
         fixture=WorkspaceFixture(db)
         signed_stores['tarvx-workspaces'] = fixture
         module.workspace_service=WorkspaceService(True,fixture)
@@ -379,7 +396,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             from flask import request,jsonify
             data=request.get_json(silent=True) or {}
             if data.get('mode')=='reset':
-                db.records=deepcopy(initial);fixture.projects.clear();fixture.members.clear();fixture.memories.clear();fixture.files.clear();fixture.grants.clear();fixture.objects.clear();fixture.private=True;fixture.schema=True;fixture.role='service_role';module.workspace_service.enabled=True
+                restore_records(initial);fixture.projects.clear();fixture.members.clear();fixture.memories.clear();fixture.files.clear();fixture.grants.clear();fixture.objects.clear();fixture.private=True;fixture.schema=True;fixture.role='service_role';module.workspace_service.enabled=True
                 module.client.chats.create.reset_mock()
                 fixture.upload_tokens.clear()
                 fixture.signed_downloads.clear()
@@ -494,6 +511,16 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('missing'):keys.installed=False
             if data.get('failure'):keys.failure=True
             return jsonify(ok=True,calls=verification['calls'])
+    if groq or openrouter:
+        initial_provider_records = deepcopy(db.records)
+
+        @module.app.post('/__test__/provider-scenario-reset')
+        def provider_scenario_reset():
+            # Each provider scenario uses a new browser context, but the loopback
+            # server stays up. Clear persisted sends, routing and tools together.
+            restore_records(initial_provider_records)
+            return '', 204
+
     return module.app
 
 
@@ -514,10 +541,11 @@ if __name__ == '__main__':
     parser.add_argument('--speech', action='store_true')
     parser.add_argument('--voice', action='store_true')
     parser.add_argument('--api-keys', action='store_true')
+    parser.add_argument('--legacy-regeneration', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys, legacy_regeneration=args.legacy_regeneration), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()
