@@ -507,7 +507,7 @@ def home():
                 consumed_grant = workspace_service.rpc(session["user_id"], "grant_consume", id=opaque(grant_id))
             except WorkspaceError as error:
                 return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
-        prompt = request.form.get("prompt", "").strip()
+        prompt = request.form.get("prompt", "").replace("\r\n", "\n").replace("\r", "\n").strip()
         if not prompt:
             return jsonify({"error": "Please enter a prompt."}), 400
         if len(prompt) > 32000 or "\x00" in prompt:

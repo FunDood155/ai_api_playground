@@ -12,6 +12,15 @@ class ReliabilityTests(unittest.TestCase):
     def provider(self):
         chat=Mock();chat.send_message.return_value=SimpleNamespace(text='safe reply',model_version=None,usage_metadata=None)
         return patch.object(self.module,'create_conversation_chat',return_value=chat)
+    def test_multiline_form_prompt_is_canonical_before_storage_and_dispatch(self):
+        chat=Mock()
+        chat.send_message.return_value=SimpleNamespace(text='safe reply',model_version=None,usage_metadata=None)
+        with patch.object(self.module,'create_conversation_chat',return_value=chat):
+            response=self.post('/',{'conversation_id':1,'prompt':'First\r\nSecond\rThird'})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json['user_message'],'First\nSecond\nThird')
+        self.assertEqual(self.db.records['messages'][0]['content'],'First\nSecond\nThird')
+        chat.send_message.assert_called_once_with('First\nSecond\nThird')
     def test_rpc_commit_then_response_lost_keeps_completed_state(self):
         original=self.db.rpc
         def lost(name,params):

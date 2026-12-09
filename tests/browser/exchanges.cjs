@@ -295,16 +295,19 @@ main(async ({scenario, open, base}) => {
     await user.getByRole('button',{name:editName}).click();
     await user.getByRole('textbox',{name:editName}).fill('Retain this edited text until cancel is confirmed');
     await control({delay:'1'});
+    // Count the original Save as well, so driver event delivery timing can
+    // never mistake it for a replay after cancellation.
+    let editedPosts=0;
+    page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))editedPosts++;});
     await user.getByRole('button',{name:'Save & Resend'}).click();
     await page.waitForFunction(async()=>{
       const response=await fetch('/__test__/regeneration-state');
       return (await response.json()).provider_waiting;
     });
-    let releaseStatus, queuedStatus=false, cancellationPosts=0, editedPosts=0;
+    let releaseStatus, queuedStatus=false, cancellationPosts=0;
     const statusGate=new Promise(resolve=>{releaseStatus=resolve;});
     page.on('request',r=>{
       if(r.method()==='POST'&&r.url().endsWith('/edit/cancel'))cancellationPosts++;
-      if(r.method()==='POST'&&r.url().endsWith('/regeneration/edit'))editedPosts++;
     });
     const pattern='**/conversation/1/regeneration**';
     const handler=async r=>{
@@ -367,7 +370,7 @@ main(async ({scenario, open, base}) => {
     await page.getByText(/Canceling edit…/).waitFor();
     assert.equal(await probe(),true);
     assert.equal(cancellationPosts,1);
-    assert.equal(editedPosts,0,'no extra Save request may be created');
+    assert.equal(editedPosts,1,'exactly the original Save request; no replay after cancellation');
     await control({release:'1'});
     await page.waitForFunction(async token=>{
       const response=await fetch('/conversation/1/regeneration',{headers:{'X-CSRF-Token':token}});
