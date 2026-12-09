@@ -535,10 +535,17 @@ def mixed_workspace_intent(prompt):
 
 def unsafe_mixed_request(prompt):
     import re
-    return bool(re.search(r'\b(?:do not|don.t|never|hypothetical|suppose|what if|plan only|unless|instead|for example)\b|[“”"]',prompt,re.I))
+    return bool(re.search(r'\b(?:do not|don.t|never|hypothetical|suppose|what if|plan only|just plan|no writes?|read[- ]only|no (?:database |record )?changes|without (?:saving|writing|creating|changing|making changes)|unless|instead|for example)\b|[“”"]',prompt,re.I))
 
 
-def mixed_workspace_plan(service,owner,prompt,today,settings):
+def mixed_action_clauses(prompt):
+    """Split only explicit action introductions; commas before dates stay intact."""
+    import re
+    text=prompt.strip().rstrip('.?')
+    return re.split(r'(?:[.;]\s+|,\s*(?:and\s+(?:then\s+)?)?|\s+and\s+(?:then\s+)?)(?=(?:please )?(?:create|add|make|remember|correct|mark|complete|show|list|tell me|delete|remove|update|rename|reopen|extend|change)\b)',text,flags=re.I)
+
+
+def mixed_workspace_plan(service,owner,prompt,today,settings,*,dedupe_creates=True):
     import re
     if not mixed_workspace_intent(prompt) or not settings.get('capture_enabled'):
         return [],False
@@ -546,7 +553,7 @@ def mixed_workspace_plan(service,owner,prompt,today,settings):
         return [],False
     # Split only at explicitly introduced action boundaries, never arbitrary
     # conjunctions inside titles or memories. Every clause must be consumed.
-    chunks=re.split(r'(?:[.;]\s+|\s+and (?:then )?)(?=(?:please )?(?:create|add|make|remember|correct|mark|complete|show|list|tell me)\b)',prompt.strip().rstrip('.?'),flags=re.I)
+    chunks=mixed_action_clauses(prompt)
     if not 2<=len(chunks)<=4:return [],False
     result=[];wants_pending=False
     for index,chunk in enumerate(chunks):
@@ -558,7 +565,9 @@ def mixed_workspace_plan(service,owner,prompt,today,settings):
         else:
             operations,_=task_plan(service,owner,chunk,today)
         if not operations:return [],False
-        result.extend(operations)
+        # Mixed creation uses the existing atomic title-conditional receipt,
+        # avoiding duplicate tasks if the entire explicit workflow is repeated.
+        result.extend(("task_conditional" if dedupe_creates and k=="task_create" else k,v) for k,v in operations)
     if not 1<=len(result)<=4 or not any(k.startswith('memory_') for k,_ in result) or not any(k.startswith('task_') for k,_ in result):return [],False
     # Reject duplicate or dependent updates that cannot be proved before writes.
     identities=[(kind, data.get('id') or data.get('title','').casefold()) for kind,data in result]
@@ -601,6 +610,10 @@ def continuation_plan(service,owner,conversation,origin,today,settings):
     if usage.get('tarvx_assistant') is not True or details.get('continuable') is not True or details.get('request_id')!=str(origin) or details.get('settings_revision')!=settings['revision']:return None
     original_prompt=original[0]['content']
     operations,wants_pending=(mixed_workspace_plan(service,owner,original_prompt,today,settings) if mixed_workspace_intent(original_prompt) else task_plan(service,owner,original_prompt,today))
+    if operations and mixed_workspace_intent(original_prompt) and workflow_digest(operations)!=details.get('plan_digest'):
+        # Pre-QA-04 exact mixed plans recorded task_create, not conditional.
+        # Preserve only a byte-for-byte matching historical digest and receipts.
+        operations,wants_pending=mixed_workspace_plan(service,owner,original_prompt,today,settings,dedupe_creates=False)
     if not operations or len(operations)!=details.get('requested') or workflow_digest(operations)!=details.get('plan_digest'):return None
     if any(kind not in ('task_create','task_conditional','memory_create') for kind,_ in operations):return None
     remaining=[];existing=[]
@@ -663,6 +676,12 @@ def task_create_reply(service, owner, conversation, prompt_id, prompt, plan_prov
                 entry=result.get('entry')
                 if not isinstance(entry,dict) or entry.get('content')!=task['content'] or entry.get('category')!=task['category'] or entry.get('project_id')!=task.get('project_id') or (kind=='memory_update' and entry.get('id')!=task.get('id')):
                     raise AssistantError('Memory outcome could not be confirmed. Review saved records before retrying.',503)
+                if kind=='memory_create' and entry.get('id')!=key:
+                    if not isinstance(entry.get('id'),str) or not entry['id']:
+                        raise AssistantError('Memory identity could not be confirmed. Review saved records.',503)
+                    already+=1
+                    results.append('Memory already exists: '+entry['content']+'. No duplicate created.')
+                    continue
                 applied+=1
                 from flask import has_request_context
                 if has_request_context():
@@ -671,7 +690,7 @@ def task_create_reply(service, owner, conversation, prompt_id, prompt, plan_prov
                 results.append('Memory saved and verified: '+entry['content'])
                 continue
             if result.get('already_exists'):
-                already+=1;results.append(f'Task already exists: {task["title"]}. No duplicate created.');continue
+                already+=1;results.append(f'Task already exists: {task["title"]}. No duplicate created; existing task details were not changed.');continue
             saved=result.get('task')
             if not saved or saved.get('id')!=(task.get('id') or key):
                 if not results:raise AssistantError('Task outcome could not be confirmed. Review Tasks before retrying.',503)

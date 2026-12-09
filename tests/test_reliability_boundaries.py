@@ -15,6 +15,28 @@ class FailureBoundaryTests(unittest.TestCase):
     def send(self):
         return self.post('/', {'conversation_id':1, 'prompt':'Synthetic boundary prompt'})
 
+    def test_pre_admission_failure_is_explicit_and_same_chat_can_send(self):
+        from uuid import uuid4
+        dispatch=str(uuid4())
+        before=deepcopy(self.db.records)
+        with patch.object(self.module.workspace_service,'context',side_effect=RuntimeError('PRIVATE context')), \
+             patch.object(self.module,'create_conversation_chat') as provider:
+            response=self.post('/',dict(conversation_id=1,prompt='Aurora question',chat_dispatch_id=dispatch))
+            provider.assert_not_called()
+        self.assertEqual(response.status_code,500)
+        self.assertEqual(response.json['outcome'],'rejected')
+        self.assertEqual(response.json['error_code'],'pre_dispatch_rejected')
+        self.assertFalse(response.json['retry_allowed'])
+        self.assertNotIn(b'PRIVATE',response.data)
+        self.assertEqual(before,self.db.records)
+        chat=Mock()
+        chat.send_message.return_value=SimpleNamespace(text='Verified answer',model_version=None,usage_metadata=None)
+        with patch.object(self.module,'create_conversation_chat',return_value=chat):
+            success=self.post('/',dict(conversation_id=1,prompt='Aurora question',chat_dispatch_id=str(uuid4())))
+        self.assertEqual(success.status_code,200,success.json)
+        self.assertEqual(success.json['outcome'],'saved')
+        chat.send_message.assert_called_once()
+
     def test_prompt_insert_fails_before_storage_no_generation(self):
         def fail(query):
             if query.name == 'messages' and query.inserts:
@@ -23,6 +45,8 @@ class FailureBoundaryTests(unittest.TestCase):
         with patch.object(self.module, 'create_conversation_chat') as provider:
             response = self.send()
         self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json["outcome"], "unknown")
+        self.assertFalse(response.json["retry_allowed"])
         self.assertEqual(self.db.records['messages'], [])
         provider.assert_not_called()
         self.assertNotIn(b'synthetic private detail', response.data)
@@ -38,10 +62,27 @@ class FailureBoundaryTests(unittest.TestCase):
         with patch.object(SecurityQuery, 'execute', lost), patch.object(self.module, 'create_conversation_chat') as provider:
             response = self.send()
         self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json["outcome"], "unknown")
+        self.assertFalse(response.json["retry_allowed"])
         self.assertEqual(len(self.db.records['messages']), 1)
         self.assertEqual(self.db.records['messages'][0]['status'], 'pending')
         provider.assert_not_called()
         self.assertEqual(self.db.rpc_calls, [])
+
+    def test_duplicate_dispatch_is_unknown_not_rejected(self):
+        from postgrest.exceptions import APIError
+        from uuid import uuid4
+        dispatch=str(uuid4())
+        def duplicate(query):
+            if query.name=='messages' and query.inserts:
+                raise APIError({'code':'23505','message':'duplicate key violates tarvx_chat_dispatch_once'})
+        self.db.before_execute=duplicate
+        with patch.object(self.module,'create_conversation_chat') as provider:
+            result=self.post('/',dict(conversation_id=1,prompt='Exact submitted request',chat_dispatch_id=dispatch))
+            provider.assert_not_called()
+        self.assertEqual(result.status_code,409)
+        self.assertEqual(result.json['outcome'],'unknown')
+        self.assertFalse(result.json['retry_allowed'])
 
     def test_rpc_fails_before_execution_leaves_outcome_unknown(self):
         chat = Mock()

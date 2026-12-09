@@ -64,21 +64,26 @@ def verified_reference_read(service,owner,conversation,spec,first,key_state,allo
 
 def verify_model_mixed_plan(service,owner,prompt,today,calls):
     """Native planner may propose an exact ordered mixed request, never add authority."""
-    from backend.assistant import task_plan,memory_plan,verify_model_task_plan,personal_memory_intent,mixed_workspace_intent
+    from backend.assistant import task_plan,memory_plan,verify_model_task_plan,personal_memory_intent,mixed_workspace_intent,mixed_action_clauses,unsafe_mixed_request
     if not mixed_workspace_intent(prompt) or not isinstance(calls,list) or not 2<=len(calls)<=4:return []
-    if re.search(r'\b(?:do not|don.t|never|hypothetical|suppose|what if|plan only|unless|instead|for example)\b|[“”"]',prompt,re.I):return []
-    clauses=re.split(r'(?:[.;]\s+|\s+and (?:then )?)(?=(?:please )?(?:create|add|make|remember|correct|mark|complete)\b)',prompt.strip().rstrip('.?'),flags=re.I)
+    if unsafe_mixed_request(prompt):return []
+    clauses=mixed_action_clauses(prompt)
     if len(clauses)!=len(calls):return []
     operations=[]
     for clause,call in zip(clauses,calls):
         args=call.get('arguments') if isinstance(call,dict) else None
-        if not isinstance(args,dict) or not isinstance(args.get('evidence'),str) or args['evidence'].strip().rstrip('.?')!=clause:return []
+        if not isinstance(args,dict) or not isinstance(args.get('evidence'),str) or args['evidence'].strip().rstrip('.?,;').strip()!=clause:return []
         if call.get('name')=='propose_memory_action' and set(args)=={'evidence'} and personal_memory_intent(clause):
             planned=memory_plan(service,owner,clause)
         elif call.get('name')=='propose_task_action':
             # Validate the provider's claim against the exact clause; never
             # interpret a model-generated title or date as independent authority.
             planned=verify_model_task_plan(service,owner,clause,today,[{**call,'arguments':{**args,'evidence':clause}}])
+            exact,_=task_plan(service,owner,clause,today)
+            # A tool cannot omit an explicit deadline, priority or substitute a
+            # substring for the complete title; the deterministic plan is authority.
+            if len(exact)!=1 or planned!=exact:return []
+            planned=[('task_conditional' if k=='task_create' else k,v) for k,v in planned]
         else:return []
         if len(planned)!=1:return []
         operations.extend(planned)

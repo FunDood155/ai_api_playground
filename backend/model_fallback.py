@@ -100,7 +100,8 @@ def model_provider(model_id):
     return MODEL_CATALOG[model_id].get("provider", "gemini")
 
 # Reviewed, stable preference list: compatible free-tier text models only.
-# Automatic preserves ranking within provider groups, prioritizing provider diversity.
+# Automatic uses the six established non-Gemini ranks. The trailing Gemini
+# entries remain in the eligible/catalog order for explicit and custom selection.
 AUTO_BACKUP_ORDER = (
     "groq:openai/gpt-oss-20b",
     "openrouter:nvidia/nemotron-3.5-lightning:free",
@@ -118,7 +119,7 @@ FALLBACK_API_CODES = frozenset((404, 429, 500, 502, 503, 504))
 
 def automatic_backup_models(eligible):
     return [model for model in AUTO_BACKUP_ORDER if model in eligible
-            and MODEL_CATALOG[model]["free_tier"]]
+            and MODEL_CATALOG[model]["free_tier"] and model_provider(model) != "gemini"]
 
 
 def validate_attempt_limit(value):
@@ -156,16 +157,7 @@ def resolve_model_attempts(primary, fallback_mode="auto", custom_models=None, el
         raise ValueError("This model is disabled or its selected API key is unavailable. Choose another model or review My API Keys.")
     if fallback_mode == "auto":
         candidates = [model for model in automatic_backup_models(allowed) if model != primary]
-        seen = {model_provider(primary)}
-        diverse, remaining = [], []
-        for model in candidates:
-            provider = model_provider(model)
-            if provider in seen:
-                remaining.append(model)
-            else:
-                diverse.append(model)
-                seen.add(provider)
-        return ([primary] + diverse + remaining)[:max_attempts]
+        return ([primary] + candidates)[:max_attempts]
     if fallback_mode == "off":
         return [primary]
     backups = normalize_backup_models(None, custom_models, max_attempts)

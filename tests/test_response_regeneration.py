@@ -372,7 +372,8 @@ class MultiProviderRegenerationTests(TestCase):
                     self.setUp();order=self.configure(mode='auto',cap=cap)[:cap]
                     self.failures={m:self.failure(429) for m in order[:-1]}
                     self.assert_saved(self.post(editing),order,editing)
-                    self.assertEqual(len({model_provider(m) for m in order}), 3)
+                    self.assertEqual(order, list(AUTO_BACKUP_ORDER[:cap]))
+                    self.assertNotIn("gemini", {model_provider(m) for m in order})
 
     def test_quota_skips_preserve_regeneration_order_and_attempt_trail(self):
         from support import PermissiveUsageDatabase

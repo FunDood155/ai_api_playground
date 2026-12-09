@@ -63,6 +63,9 @@ class AssistantFixture:
         if action=='save':
             key=data.get('id') or data['operation_id']
             row=stored.get(key)
+            if not row and not data.get('id'):
+                existing=next((r for r in stored.values() if r.get('project_id')==data.get('project_id') and r['category']==data['category'] and r['title'].strip().casefold()==data['title'].strip().casefold() and r['content']==data['content']),None)
+                if existing:return {'entry':deepcopy(existing)}
             if row:
                 self.history.setdefault(key,[]).insert(0,deepcopy(row));self.memory_indexes.get(owner,{}).pop(key,None)
                 row.update({k:v for k,v in data.items() if k in ('title','content','category')});row['version']+=1

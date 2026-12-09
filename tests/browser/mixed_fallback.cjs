@@ -202,6 +202,20 @@ require('./groq_provider.cjs')({openrouter:true,mixed:true,run:async({scenario,l
     await send(page,'Bounded Automatic route');assert.deepEqual((await control(page)).calls.map(c=>c.model),order.slice(0,cap));
     await page.reload();assert.equal(await page.locator('#model-selector').inputValue(),G);
   });
+  for(const cap of [3,6])await scenario('Final cuts priority rank Automatic '+cap+' with top-ranked Groq primary',async page=>{
+    await open(page);await choose(page,Q);await configure(page,[],cap,'auto');
+    const rank=AUTO.slice(0,cap);
+    assert.deepEqual(await page.evaluate(()=>effectiveOrder()),rank);
+    const server=await page.evaluate(async()=>(await fetch('/models/settings')).json());
+    assert.deepEqual(server.order,rank);
+    await tools(page);
+    assert.deepEqual(await page.locator('#fallback-order-preview strong').allTextContents(),await page.evaluate(()=>effectiveOrder().map(modelName)));
+    await page.locator('#tools-close').click();
+    await control(page,{failures:Object.fromEntries(rank.slice(0,-1).map(id=>[id,429]))});
+    await send(page,'Final priority route');
+    assert.deepEqual((await control(page)).calls.map(c=>c.model),rank);
+    assert.equal(await page.locator('.ai-model-label').last().textContent(),await page.evaluate(id=>modelName(id),rank.at(-1)));
+  });
   await scenario('shared OpenRouter options recover without rewriting the saved ladder', async page => {
     await open(page);
     const routerModels = AUTO.filter(id => id.startsWith('openrouter:'));

@@ -263,6 +263,7 @@ def unknown_chat_outcome(conversation_id, title, is_new):
         "conversation_id": conversation_id, "conversation_title": title,
         "is_new_conversation": is_new, "outcome": "unknown", "retry_allowed": False,
         "error_code": "outcome_unknown",
+        "correlation": g.get("chat_correlation"),
         "error": "The request outcome could not be confirmed. Review saved history before sending again.",
     }), 503
 
@@ -432,6 +433,31 @@ def automation_retry_ticket():
 
 @app.route("/", methods=["GET", "POST"])
 def home():
+    if request.method != "POST":
+        return chat_home()
+    g.chat_stage = "request_preparation"
+    g.chat_admission_started = False
+    g.chat_correlation = uuid4().hex
+    try:
+        return chat_home()
+    except Exception as error:
+        from werkzeug.exceptions import HTTPException
+        if isinstance(error, HTTPException) and (error.code or 500) < 500:
+            raise
+        app.logger.warning("Chat failure stage=%s category=%s correlation=%s",
+                           g.chat_stage, type(error).__name__, g.chat_correlation)
+        # No database prompt insert, conversation creation, or provider dispatch
+        # has been attempted on this invocation. This is control-flow proof, not
+        # inference from an empty SELECT. Never classify an uncertain write here.
+        if not g.chat_admission_started:
+            return jsonify(error="Request preparation failed before the prompt was sent. Your draft is unchanged. Try again.",
+                           outcome="rejected", retry_allowed=False, error_code="pre_dispatch_rejected",
+                           correlation=g.chat_correlation), 500
+        response, _ = unknown_chat_outcome(g.get("chat_conversation_id"), None, bool(g.get("chat_is_new")))
+        return response, 500
+
+
+def chat_home():
     if "user_id" not in session:
         if request.method == "POST":
             return jsonify({"error": "Please log in again."}), 401
@@ -481,11 +507,13 @@ def home():
             return jsonify(error="This first-send request already exists. Check its saved status; do not resend.", outcome="unknown", retry_allowed=False), 409
 
     # Load profile for chat avatar, personalization and legacy preference display.
+    g.chat_stage = "profile_read"
     user_account = get_account(supabase, session["user_id"])
     g.response_tone = safe_personalization(user_account)["tone"]
 
     preferences = safe_preferences(user_account)
     routing_error = None
+    g.chat_stage = "routing_read"
     try:
         key_service.current()
         routing = global_routing.public(session['user_id'])
@@ -498,6 +526,7 @@ def home():
     conversation_title = None
     view = sidebar_view(request.args)
     if conversation_id is not None:
+        g.chat_stage = "ownership_read"
         ownership = (
             supabase.table("conversations")
             .select("*" if request.method == "GET" else "id, title, model_id, fallback_mode, fallback_models")
@@ -527,6 +556,8 @@ def home():
     error = None
 
     if request.method == "POST":
+        g.chat_conversation_id = conversation_id
+        g.chat_stage = "routing_verification"
         try:
             key_service.current()
             if 'fallback_mode' in request.form or 'backup_models' in request.form:
@@ -545,6 +576,7 @@ def home():
         consumed_grant = None
         grant_id = request.form.get("workspace_grant")
         if grant_id:
+            g.chat_stage = "file_consent"
             try:
                 workspace_service.require_ready()
                 from backend.workspace_service import opaque
@@ -597,10 +629,18 @@ def home():
                             and not retry_token and request.form.get("send_source","manual")=="manual" else None)
         knowledge_search = knowledge_request['query'] if knowledge_request else None
         local_assistant = deterministic_read or deterministic_action or memory_read or memory_capture or bool(knowledge_search) or (native_read and not native_models)
+        g.chat_stage = "usage_preflight"
         usage = None if local_assistant and not knowledge_search else usage_request(session["user_id"], operation)
         preflight = {} if local_assistant else blocked_models(usage, routing_keys, authoritative_order)
         if len(preflight) == len(authoritative_order):
+            if dispatch_id and any(error.reason == "duplicate" for error in preflight.values()):
+                # A matching registered provider attempt is evidence of a prior
+                # admission, not proof that this logical request was rejected.
+                response, _ = unknown_chat_outcome(conversation_id, conversation_title, False)
+                return response, 409
             if new_request_id:
+                g.chat_admission_started = True
+                g.chat_stage = "first_send_rejection_receipt"
                 try:
                     if write_first_send(session["user_id"], new_request_id).get("state") != "rejected":
                         return unknown_chat_outcome(None, None, True)
@@ -610,11 +650,14 @@ def home():
         selected_model = authoritative_order[0]
         model_order = authoritative_order
         is_new_conversation = conversation_id is None
+        g.chat_is_new = is_new_conversation
         if is_new_conversation:
             try:global_routing.verify(session['user_id'], routing, routing_keys.revision)
             except RoutingError as error:return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
             creation = dict(title=fallback_title(prompt), user_id=session['user_id'], model_id=selected_model,
                             fallback_mode=fallback_mode, fallback_models=fallback_models)
+            g.chat_admission_started = True
+            g.chat_stage = "conversation_creation"
             try:
                 if new_request_id:
                     created = write_first_send(session["user_id"], new_request_id, creation)
@@ -623,6 +666,7 @@ def home():
                 else:
                     created = supabase.table('conversations').insert(creation).execute().data[0]
                 conversation_id = created['id']
+                g.chat_conversation_id = conversation_id
                 conversation_title = created['title']
             except Exception:
                 if not new_request_id:
@@ -638,20 +682,12 @@ def home():
                 return jsonify(error="First-send outcome could not be confirmed.", outcome="unknown", retry_allowed=False), 503
             return jsonify({"error": "Conversation not found."}), 404
 
+        g.chat_stage = "workspace_context"
         try:
             g.workspace_context = workspace_service.context(session["user_id"], conversation_id,
                 consumed_grant, model_order, consent_prompt(prompt, [key_service.current().revision, routing['revision']]), request.form.get("send_source", "manual"), request.form.get("workspace_expected") == "1")
         except WorkspaceError as error:
             return jsonify(error=str(error), outcome="rejected", retry_allowed=False), error.status
-
-        if app.config["TARVX_ASSISTANT_ENABLED"] and not local_assistant and not native_read and request.form.get("send_source","manual")=="manual":
-            try:
-                global_routing.verify(session["user_id"],routing,routing_keys.revision)
-                g.assistant_memory_context=personal_context(app.extensions["tarvx_assistant"],session["user_id"],prompt,
-                    conversation_id,(g.workspace_context or {}).get('project_id'),routing_keys,authoritative_order,usage)
-            except Exception:
-                # An unavailable optional recall service must not prevent ordinary chat.
-                g.assistant_memory_context=None
 
         # Save only after rechecking the accepted immutable account/key snapshot.
         try:
@@ -659,6 +695,8 @@ def home():
         except (RoutingError, KeySettingsError) as error:
             return jsonify(error=str(error),outcome='rejected',retry_allowed=False),getattr(error,'status',503)
         # Save the user's prompt
+        g.chat_stage = "prompt_insert"
+        g.chat_admission_started = True
         try:
             pending = {"conversation_id": conversation_id, "role": "user",
                        "content": prompt, "status": "pending"}
@@ -673,7 +711,10 @@ def home():
                     error="This conversation has another message or generation in progress, or needs a status check."
                 ), 409
             if str(e.code) == "23505" and "tarvx_chat_dispatch_once" in str(e):
-                return QuotaBlocked("duplicate").response()
+                # This identity was already admitted by another invocation.
+                # Do not clear the browser recovery lock or start a new send.
+                response, _ = unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
+                return response, 409
             if (
                 str(e.code) == "23505"
                 and "one_pending_prompt_per_conversation" in str(e)
@@ -703,6 +744,16 @@ def home():
                 raise AssistantError("The bounded assistant request deadline was reached. No further provider request was made.",409)
 
         try:
+            g.chat_stage = "admitted_execution"
+            if app.config["TARVX_ASSISTANT_ENABLED"] and not local_assistant and not native_read and request.form.get("send_source","manual")=="manual":
+                try:
+                    global_routing.verify(session["user_id"],routing,routing_keys.revision)
+                    g.assistant_memory_context=personal_context(app.extensions["tarvx_assistant"],session["user_id"],prompt,
+                        conversation_id,(g.workspace_context or {}).get('project_id'),routing_keys,authoritative_order,usage)
+                except Exception:
+                    # An unavailable optional recall service must not prevent ordinary chat.
+                    g.assistant_memory_context=None
+
             def invoke_model(model_id):
                 if model_id in preflight:
                     still_blocked = blocked_models(usage, routing_keys, [model_id])
@@ -890,6 +941,7 @@ def home():
             if rpc_name == "complete_ai_prompt_with_model_v2":
                 completion_params["p_user_id"] = session["user_id"]
             completion_started = True
+            g.chat_stage = "reply_completion"
             try:
                 if rpc_name == "complete_ai_prompt_with_model":
                     try:
@@ -1047,10 +1099,11 @@ def home():
                 "skipped_models": [dict(model_id=model, **error.public()) for model, error in skipped],
             }), http_status
 
-        except Exception:
+        except Exception as error:
             # A transport/DB error may arrive after remote execution committed.
             # Never change the pending state or repeat the provider call here.
-            app.logger.warning("Chat outcome could not be confirmed")
+            app.logger.warning("Chat outcome could not be confirmed stage=%s category=%s correlation=%s",
+                               g.chat_stage, type(error).__name__, g.chat_correlation)
             return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
 
     conversations, messages = load_chat_page_history(

@@ -175,14 +175,13 @@ class RegistrationThrottle:
             return True
 
 def expected_auto_route(primary, eligible, cap=3):
-    """Independent policy oracle: first eligible model per other provider, then stable remaining rank."""
-    from backend.model_fallback import AUTO_BACKUP_ORDER, model_provider
-    ranked = [m for m in AUTO_BACKUP_ORDER if m in eligible and m != primary]
-    leaders = []
-    for provider in ('groq', 'openrouter', 'gemini'):
-        if provider != model_provider(primary):
-            first = next((m for m in ranked if model_provider(m) == provider), None)
-            if first:
-                leaders.append(first)
-    leaders.sort(key=ranked.index)
-    return [primary, *leaders, *(m for m in ranked if m not in leaders)][:cap]
+    """Independent policy oracle: selected primary then established non-Gemini ranks."""
+    ranks = (
+        "groq:openai/gpt-oss-20b",
+        "openrouter:nvidia/nemotron-3.5-lightning:free",
+        "groq:openai/gpt-oss-120b",
+        "groq:qwen/qwen3.8-27b",
+        "openrouter:baidu/ernie-5.5-flash-preview:free",
+        "openrouter:particle-ai/particle-1:free",
+    )
+    return [primary, *(m for m in ranks if m in eligible and m != primary)][:cap]

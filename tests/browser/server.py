@@ -535,10 +535,27 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 return SimpleNamespace(candidates=[SimpleNamespace(finish_reason='STOP',content=content)],usage_metadata=None)
             return base_generate(**kwargs) if callable(base_generate) else SimpleNamespace(text='Synthetic reply',usage_metadata=None)
         module.client.models.generate_content.side_effect=assistant_native
+        # One-shot synthetic failure at a real pre-admission read boundary.
+        fail_context = {'next':False}
+        real_context = module.workspace_service.context
+        def controlled_context(*args, **kwargs):
+            if fail_context.pop('next',False):
+                raise RuntimeError('synthetic pre-admission context read')
+            return real_context(*args, **kwargs)
+        module.workspace_service.context = controlled_context
+
+        @module.app.post('/__test__/assistant-fail-next-context')
+        def assistant_fail_next_context():
+            fail_context['next']=True
+            return '',204
+
         @module.app.get('/__test__/assistant')
         def assistant_state():
             from flask import jsonify,session
             return jsonify(tasks=assistant_fixture.rpc(session['user_id'],'tasks')['tasks'],
+                           memories=assistant_fixture.memory(session['user_id'],'list')['entries'],
+                           reviews=assistant_fixture.review(session['user_id'],'list')['reviews'],
+                           message_count=len(db.records['messages']),
                            generation_calls=chat.send_message.call_count+module.client.models.generate_content.call_count)
     if groq or openrouter:
         initial_provider_records = deepcopy(db.records)
@@ -548,7 +565,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             # Each provider scenario uses a new browser context, but the loopback
             # server stays up. Clear persisted sends, routing and tools together.
             restore_records(initial_provider_records)
-            if assistant:assistant_fixture.reset();chat.send_message.reset_mock();module.client.models.generate_content.reset_mock()
+            if assistant:assistant_fixture.reset();fail_context.clear();chat.send_message.reset_mock();module.client.models.generate_content.reset_mock()
             return '', 204
 
     return module.app

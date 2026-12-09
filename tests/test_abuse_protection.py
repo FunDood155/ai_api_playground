@@ -282,6 +282,22 @@ class RoutingQuotaTests(TestCase):
         self.assertEqual(response.status_code, 429, response.json)
         self.assertEqual(self.calls, [])
 
+    def test_provider_wide_exhaustion_skips_only_authorized_provider_candidates(self):
+        route=expected_auto_route(self.models[0],self.models,6)
+        self.route(route[0],'auto',cap=6)
+        router=[m for m in route if model_provider(m)=='openrouter']
+        groq=[m for m in route if model_provider(m)=='groq']
+        self.usage.blocked=dict.fromkeys(router,'openrouter_app')
+        self.failures=set(groq)
+        response=self.send()
+        self.assertEqual(response.status_code,429,response.json)
+        self.assertEqual(response.json['outcome'],'failed')
+        self.assertEqual(self.calls,groq)
+        self.assertEqual(response.json['attempted_models'],groq)
+        self.assertEqual([r['model_id'] for r in response.json['skipped_models']],router)
+        self.assertTrue(response.json['retry_allowed'])
+        self.assertNotIn('gemini', {model_provider(m) for m in self.calls})
+
     def test_mid_fallback_exhaustion_preserves_custom_order(self):
         groq = self.models[0]
         router = self.models[1]

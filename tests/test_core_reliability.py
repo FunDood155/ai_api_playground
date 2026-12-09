@@ -9,7 +9,7 @@ from httpx import ConnectError
 from backend.assistant import AssistantError, propose_with_receipt
 from backend.model_fallback import (
     GROQ_MODEL, MODEL_CATALOG, ModelAttemptsFailed, model_provider,
-    resolve_model_attempts, run_model_fallback,
+    resolve_model_attempts, run_model_fallback, AUTO_BACKUP_ORDER, DEFAULT_GEMINI_MODEL,
 )
 from backend.user_api_keys import KeySettingsError
 from test_user_api_keys import service
@@ -18,22 +18,44 @@ from support import load_test_app
 
 
 class CoreFallback(TestCase):
-    def test_auto_cross_provider_429_then_503_then_gemini(self):
+    def test_automatic_model_specific_failures_follow_rank_without_implicit_gemini(self):
         for cap in (3, 6):
             order = resolve_model_attempts(GROQ_MODEL, 'auto', max_attempts=cap)
-            seen = []
+            self.assertEqual(order, list(AUTO_BACKUP_ORDER[:cap]))
+            calls = []
             def invoke(model):
-                seen.append(model)
-                provider = model_provider(model)
-                if provider != 'gemini':
+                calls.append(model)
+                if len(calls) < cap:
                     exc = RuntimeError()
-                    exc.code = 429 if provider == 'groq' else 503
+                    exc.code = 429 if model_provider(model) == 'groq' else 503
                     raise exc
                 return SimpleNamespace(text='saved')
             _, used, attempts = run_model_fallback(order, invoke, cap)
-            self.assertEqual([model_provider(model) for model in seen], ['groq','openrouter','gemini'])
-            self.assertEqual(used, seen[-1])
-            self.assertEqual([a['model_id'] for a in attempts], seen)
+            self.assertEqual(calls, order)
+            self.assertEqual(used, order[-1])
+            self.assertEqual([a['model_id'] for a in attempts], order)
+            calls.clear()
+            def exhausted(model):
+                calls.append(model)
+                exc = RuntimeError(); exc.code = 429
+                raise exc
+            with self.assertRaises(ModelAttemptsFailed):
+                run_model_fallback(order, exhausted, cap)
+            self.assertEqual(calls, order)
+
+    def test_explicit_custom_cross_provider_429_then_503_then_gemini(self):
+        order = resolve_model_attempts(GROQ_MODEL, 'custom', [AUTO_BACKUP_ORDER[1], DEFAULT_GEMINI_MODEL])
+        seen = []
+        def invoke(model):
+            seen.append(model)
+            if model != DEFAULT_GEMINI_MODEL:
+                exc = RuntimeError(); exc.code = 429 if model_provider(model) == 'groq' else 503
+                raise exc
+            return SimpleNamespace(text='saved')
+        _, used, attempts = run_model_fallback(order, invoke)
+        self.assertEqual(seen, order)
+        self.assertEqual(used, DEFAULT_GEMINI_MODEL)
+        self.assertEqual([a['model_id'] for a in attempts], seen)
 
     def test_custom_same_provider_never_adds_gemini(self):
         groq = [m for m in MODEL_CATALOG if model_provider(m) == 'groq']

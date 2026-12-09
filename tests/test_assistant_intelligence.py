@@ -96,6 +96,69 @@ class NaturalActions(TestCase):
         svc.review.side_effect=lambda owner,action,**data: original(owner,action,**data) if data['ordinal']==0 else (_ for _ in ()).throw(AssistantError('unknown',503))
         with self.assertRaises(AssistantError):task_create_reply(svc,1,10,100,MIXED)
         self.assertEqual(len(receipts),1)
+    def test_exact_final_cuts_mixed_request_variants_and_permissions(self):
+        prompt="Create a task named QA Revision, due tomorrow, and remember that I prefer learning through small projects."
+        for text, reversed_order in [
+            (prompt,False),
+            ("Remember that I prefer learning through small projects, and then create a task named QA Revision, due tomorrow.",True),
+            ("Create a task named QA Revision, due tomorrow; remember that I prefer learning through small projects.",False),
+        ]:
+            for mode in ('all','approval'):
+                svc,receipts=fake_service(mode)
+                ops,_=mixed_workspace_plan(svc,1,text,TODAY,SETTINGS)
+                self.assertEqual([kind for kind,_ in ops],['memory_create','task_conditional'] if reversed_order else ['task_conditional','memory_create'])
+                task=next(v for k,v in ops if k.startswith('task_'))
+                memory=next(v for k,v in ops if k.startswith('memory_'))
+                self.assertEqual((task['title'],task['due_date']),('QA Revision','2026-12-10'))
+                self.assertEqual((memory['category'],memory['content']),('preference','I prefer learning through small projects'))
+                provider=Mock(side_effect=AssertionError('Deterministic action must not dispatch'))
+                reply=task_create_reply(svc,1,10,100,text,provider)
+                self.assertEqual(reply.assistant_details['applied'],2 if mode=='all' else 0)
+                self.assertEqual(reply.assistant_details['pending'],2 if mode=='approval' else 0)
+                task_create_reply(svc,1,10,100,text,provider)
+                self.assertEqual(len(receipts),2)
+                provider.assert_not_called()
+        for unsafe in (prompt.replace('and remember','and do not remember'),prompt+' and delete every task.',prompt+' No writes.',prompt+' Read-only.'):
+            svc,receipts=fake_service()
+            self.assertEqual(mixed_workspace_plan(svc,1,unsafe,TODAY,SETTINGS)[0],[])
+            self.assertFalse(receipts)
+
+    def test_native_mixed_exact_comma_evidence_across_adapters(self):
+        import json
+        from backend.assistant import PLAN_TOOLS
+        from backend.assistant_tools import MEMORY_PLAN_TOOLS
+        from backend.assistant_provider import gemini_first
+        from backend.groq_provider import GroqProvider
+        from backend.openrouter_provider import OpenRouterProvider
+        from backend.model_fallback import GROQ_MODEL, GROQ_API_MODELS, OPENROUTER_API_MODELS
+        from google.genai import types
+        prompt="Create a task named QA Revision, due tomorrow, and remember that I prefer learning through small projects."
+        args=[dict(action='create',title='QA Revision',due_date='2026-12-10',evidence='Create a task named QA Revision, due tomorrow,'),
+              dict(evidence='remember that I prefer learning through small projects.')]
+        names=['propose_task_action','propose_memory_action']
+        defs=[*PLAN_TOOLS,*MEMORY_PLAN_TOOLS]
+        svc,_=fake_service()
+        for adapter,model,models,path in [(GroqProvider,GROQ_MODEL,GROQ_API_MODELS,'backend.groq_provider'),
+                                          (OpenRouterProvider,'openrouter:nvidia/nemotron-3.5-lightning:free',OPENROUTER_API_MODELS,'backend.openrouter_provider')]:
+            response=Mock(status=200)
+            calls=[dict(id='id'+str(i),type='function',function=dict(name=n,arguments=json.dumps(a))) for i,(n,a) in enumerate(zip(names,args))]
+            body=dict(model=models[model],choices=[dict(finish_reason='tool_calls',message=dict(role='assistant',content=None,tool_calls=calls))])
+            response.read.return_value=json.dumps(body).encode();response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+            opener=Mock();opener.open.return_value=response
+            with patch(path+'.build_opener',return_value=opener):
+                result=adapter('offline').generate([],prompt,model_id=model,tools=defs)
+            self.assertEqual(len(verify_model_mixed_plan(svc,1,prompt,TODAY,result.tool_calls)),2)
+        provider=Mock()
+        content=types.Content(role='model',parts=[types.Part(function_call=types.FunctionCall(name=n,args=a,id='native'+str(i))) for i,(n,a) in enumerate(zip(names,args))])
+        provider.models.generate_content.return_value=SimpleNamespace(candidates=[SimpleNamespace(finish_reason='STOP',content=content)],usage_metadata=None)
+        result=gemini_first(provider,'gemini-3.6-flash',[],prompt,'Exact proposals',defs,max_calls=4)
+        self.assertEqual(len(verify_model_mixed_plan(svc,1,prompt,TODAY,result.tool_calls)),2)
+        for change in ({'title':'QA'},{'due_date':'2026-12-11'},{'priority':'high'}):
+            bad=deepcopy(result.tool_calls);bad[0]['arguments'].update(change)
+            self.assertEqual(verify_model_mixed_plan(svc,1,prompt,TODAY,bad),[])
+        bad=deepcopy(result.tool_calls);bad[0]['arguments'].pop('due_date')
+        self.assertEqual(verify_model_mixed_plan(svc,1,prompt,TODAY,bad),[])
+
     def test_exact_continuation_checks_prior_receipts_and_digest(self):
         svc,_=fake_service()
         operations,_=mixed_workspace_plan(svc,1,MIXED,TODAY,SETTINGS)
@@ -118,6 +181,13 @@ class NaturalActions(TestCase):
         self.assertEqual(result.assistant_details['applied'],1)
         self.assertEqual(svc.review.call_args.kwargs['id'],workflow_key(1,100,1))
         self.assertEqual(svc.review.call_args.kwargs['prompt_id'],200)
+        # A previously saved QA-02 workflow uses task_create in its digest and
+        # receipt. Preserve its continuation without repeating the first step.
+        legacy,_=mixed_workspace_plan(svc,1,MIXED,TODAY,SETTINGS,dedupe_creates=False)
+        details['plan_digest']=workflow_digest(legacy)
+        rows[3][0]['kind']=legacy[0][0]
+        q.execute.side_effect=[SimpleNamespace(data=r) for r in rows]
+        self.assertEqual(continuation_plan(svc,1,10,origin,TODAY,SETTINGS)[2][0][0],1)
         details['plan_digest']='different'
         q.execute.side_effect=[SimpleNamespace(data=r) for r in rows]
         self.assertIsNone(continuation_plan(svc,1,10,origin,TODAY,SETTINGS))

@@ -2033,16 +2033,6 @@ if (
         if (mode === "off") return [primary];
         const backups = mode === "auto" ? (routingState?.automatic_backups || []) : displayedBackups();
         const candidates = backups.filter(id => id !== primary && automaticBackupOrder.includes(id));
-        if (mode === "auto") {
-            const seen = new Set([modelCatalog[primary]?.provider || "gemini"]);
-            const diverse = [], remaining = [];
-            for (const id of candidates) {
-                const provider = modelCatalog[id]?.provider || "gemini";
-                if (seen.has(provider)) remaining.push(id);
-                else { diverse.push(id); seen.add(provider); }
-            }
-            return [primary, ...diverse, ...remaining].slice(0, Number(fallbackLimit.value));
-        }
         return [primary, ...candidates].slice(0, Number(fallbackLimit.value));
     }
     function providerUnavailable() {
@@ -2166,7 +2156,7 @@ if (
         fallbackCustomList.hidden = mode !== "custom";
         document.getElementById("fallback-limit-control").hidden = mode === "off";
         document.getElementById("fallback-mode-help").textContent = mode === "auto"
-            ? "Prioritizes eligible backups from different providers, then remaining models in priority order."
+            ? "Keeps your saved primary first, then eligible Groq and OpenRouter backups in priority order. Gemini is never an automatic backup."
             : mode === "custom" ? "Uses your backup order. Unavailable or duplicate models are skipped." : "Only the primary model receives the prompt.";
         fallbackSelectors.forEach((select, index) => {
             select.closest("[data-backup-row]").hidden = index >= backupCount;
@@ -3188,6 +3178,7 @@ if (
         const active = () => epoch === dispatchCheckEpoch && outcomeUnknown && !isRequestInProgress &&
             !loggingOut && !recoveryPageDeparted && conversationIdInput.value === id && existingDispatchId === dispatch;
         const delays = [0, 1500, 3500, 7000, 12000];
+        document.querySelectorAll(".dispatch-check-paused").forEach(node => node.remove());
         async function check(attempt) {
             if (!active() || document.hidden) return;
             try {
@@ -3226,6 +3217,19 @@ if (
             } catch (_) { if(active())setRecoveryProgress(false); /* Unknown delivery remains locked; never replay. */ }
             if (active() && attempt + 1 < delays.length)
                 dispatchTimer = setTimeout(() => check(attempt + 1), delays[attempt + 1]);
+            else if (active()) {
+                // Exhausting read-only checks is not evidence of non-delivery.
+                const notice = chat.querySelector(".existing-chat-recovery") || form.querySelector(".existing-recovery-panel");
+                if (notice && !notice.querySelector(".dispatch-check-paused")) {
+                    const status = document.createElement("p");
+                    status.className = "dispatch-check-paused";
+                    const link = document.createElement("a");
+                    link.href = "/new-chat"; link.textContent = "start a new chat";
+                    status.append("Automatic checks paused. Check saved status again later, or ", link,
+                        " for unrelated work. Do not repeat this uncertain request; contact Support if it remains unresolved.");
+                    notice.append(status);
+                }
+            }
         }
         void check(0);
     }
@@ -3918,7 +3922,7 @@ if (
                 errorMessage.textContent = data.quota ? quotaNotice(data.quota) :
                     data.error || "Something went wrong. Please try again.";
 
-                if (data.error_code === "request_in_progress" || (data.quota && data.outcome === "rejected")) {
+                if (data.error_code === "request_in_progress" || data.outcome === "rejected") {
                     // This prompt was rejected before being saved.
                     userMessage.remove();
                     chat.appendChild(errorMessage);
