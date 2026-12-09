@@ -168,6 +168,33 @@ require('./groq_provider.cjs')({openrouter:true,apiKeys:true,run:async({scenario
  await scenario('one in-flight authorization survives close without duplicate submit',async page=>{
   await open(page);await control(page,{verification:'slow'});const c=card(page,'GroqCloud');await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();await c.locator('input').fill(secret);await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();assert(await c.getByRole('button',{name:'Authorize & Save',exact:true}).isDisabled());await page.locator('#api-keys-close').click();await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');assert.equal((await control(page,{})).calls,1);
  });
+ await scenario('authorization completed while closed retains verified receipt on reopening',async page=>{
+  await open(page);
+  let release, finished;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const posted=new Promise(resolve=>{finished=resolve;});
+  await page.route('**/account/api-keys',async route=>{
+   if(route.request().method()!=='POST')return route.continue();
+   const response=await route.fetch();
+   finished();
+   await gate;
+   await route.fulfill({response});
+  });
+  const c=card(page,'GroqCloud');
+  try{
+   await c.getByRole('button',{name:'+ Add personal key',exact:true}).click();
+   await c.locator('input').fill(secret);
+   await c.getByRole('button',{name:'Authorize & Save',exact:true}).click();
+   await posted;
+   await page.locator('#api-keys-close').click();
+   await page.evaluate(()=>{window.closedSaveFinished=false;document.addEventListener('tarvx-key-settings-changed',()=>{window.closedSaveFinished=true;},{once:true});});
+   release();await page.waitForFunction(()=>window.closedSaveFinished);
+   await page.evaluate(()=>document.querySelector('[data-api-keys-open]').click());
+   await page.waitForFunction(()=>document.querySelector('#api-keys-status').textContent==='Saved successfully.');
+   assert.equal(await c.getByRole('button',{name:'My Key',exact:true}).getAttribute('aria-pressed'),'true');
+   assert.equal((await control(page,{})).calls,1);
+  }finally{release();}
+ });
  await scenario('lost save acknowledgement reports unknown and reads state without resubmitting',async page=>{
   await open(page);let posts=0;
   await page.route('**/account/api-keys',async route=>{

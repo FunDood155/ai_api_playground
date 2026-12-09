@@ -6,7 +6,7 @@ const names={gemini:'Google Gemini',groq:'GroqCloud',openrouter:'OpenRouter'};
 const errorDialog=document.getElementById('api-key-error-dialog'),errorDismiss=document.getElementById('api-key-error-dismiss');
 const details=dialog.querySelector('.api-keys-details');
 let state=null,busy=false,opener=null,pendingError=null;
-let settingsLoad=null,opening=0,successTimer,progress='';
+let settingsLoad=null,opening=0,successTimer,progress='',recentSave=null;
 function say(text,notification=false){
  clearTimeout(successTimer);
  status.setAttribute('aria-live',notification?'off':'polite');
@@ -22,6 +22,10 @@ async function api(data){
  return value;
 }
 function button(text,run){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=run;return b;}
+function showSaved(){
+ say('Saved successfully.');
+ successTimer=setTimeout(()=>{recentSave=null;say('');},3500);
+}
 function clearSecrets(){area.querySelectorAll('input').forEach(i=>i.value='');}
 function changed(){document.dispatchEvent(new CustomEvent('tarvx-key-settings-changed',{detail:state}));}
 function openEditor(provider){if(busy)return;clearSecrets();const card=area.querySelector('[data-key-provider="'+provider+'"]');const form=card?.querySelector('form');if(form){form.hidden=false;if(!errorDialog.open)form.querySelector('input').focus();}}
@@ -52,16 +56,16 @@ errorDialog.addEventListener('close',()=>{
  candidates.find(n=>n&&!n.disabled&&n.getClientRects().length)?.focus({preventScroll:true});
 });
 async function change(data){
- if(busy)return;pendingError=null;busy=true;const authorization=['authorize','reauthorize'].includes(data.action);
+ if(busy)return;pendingError=null;recentSave=null;busy=true;const authorization=['authorize','reauthorize'].includes(data.action);
  progress=authorization?'Checking '+names[data.provider]+' key… Closing will not cancel an upstream request.':'Saving…';
  say(progress);
  area.querySelectorAll('button,input').forEach(b=>b.disabled=true);
  try{
   state=await api({...data,revision:state.revision});busy=false;
+  recentSave={revision:state.revision,expires:Date.now()+30000};
   if(dialog.open){
    render();
-   say('Saved successfully.');
-   successTimer=setTimeout(()=>say(''),3500);
+   showSaved();
   }
   changed();
  }catch(error){
@@ -133,6 +137,10 @@ async function open(e){
   const current=await settingsLoad;
   if(request!==opening||!dialog.open)return;
   state=current;say('');render();
+  // The save may have finished just before closing, or while closed. Only
+  // display the receipt after a fresh read confirms the same revision.
+  if(recentSave?.revision===current.revision&&recentSave.expires>Date.now())showSaved();
+  else recentSave=null;
  }catch(_){
   if(request===opening&&dialog.open){area.replaceChildren();say("Couldn't load settings. Try again.");}
  }
