@@ -529,7 +529,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
                 mode=str(config.tool_config.function_calling_config.mode).split('.')[-1]
                 if mode=='NONE':return SimpleNamespace(text='Read complete',usage_metadata=None,model_version='offline-native')
                 if declaration=='propose_task_action':
-                    args={'action':'create','title':'Native proposal','evidence':'Add a task for Native proposal with high priority','priority':'high'}
+                    args={'action':'create','title':'Native proposal','evidence':'Add a task about Native proposal with high priority','priority':'high'}
                 else:args={'status':'all'}
                 content=types.Content(role='model',parts=[types.Part(function_call=types.FunctionCall(name=declaration,args=args))])
                 return SimpleNamespace(candidates=[SimpleNamespace(finish_reason='STOP',content=content)],usage_metadata=None)

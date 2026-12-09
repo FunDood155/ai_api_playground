@@ -141,7 +141,7 @@ class NativeProposalSafetyTests(unittest.TestCase):
     def test_model_proposal_evidence_and_forced_review(self):
         from backend.assistant import verify_model_task_plan, native_task_read_intent
         service=Mock()
-        prompt='Add a task for QA API Test with high priority'
+        prompt='Add a task about QA API Test with high priority'
         call={'name':'propose_task_action','arguments':{'action':'create','title':'QA API Test','priority':'high','evidence':prompt}}
         ops=verify_model_task_plan(service,1,prompt,date(2026,12,9),[call])
         self.assertEqual(ops[0][1]['title'],'QA API Test')

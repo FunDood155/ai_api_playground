@@ -1,11 +1,12 @@
 """Explicit persistent consent; verified Dropbox bytes only; bounded vector/keyword search."""
 from math import isfinite
-from flask import current_app, g
+from flask import current_app, g, has_request_context
 from google.genai import types
 from backend.assistant import AssistantError
 from backend.abuse_protection import usage_request
 from backend.workspace_extract import inspect_file
 from backend.workspace_service import WorkspaceError
+from backend.assistant_relevance import rank_passages, keyword_query
 
 MODEL='gemini-embedding-001'
 SPACE='gemini-embedding-001:768:v1'
@@ -99,41 +100,93 @@ def index_file(service,workspace,owner,file_id,version,authorise=False):
                              settings_revision=grant['settings_revision'],claim_token=claim_token,chunks=chunks)
 
 
-def knowledge_query(prompt):
+def knowledge_intent(prompt):
     import re
-    match=re.fullmatch(r'(?:please )?(?:(?:search|look in) my (?:documents|knowledge|files) (?:for|about) |answer (?:using|from) my (?:documents|knowledge|files): )(.{1,500})',prompt.strip(),re.I)
-    return match.group(1).strip() if match else None
+    match=re.fullmatch(r'(?:(?:please|can you|could you) )?(?:(search|look in) (?:my|the) (documents|knowledge|files|memories|memory) (?:for|about) |(answer) (?:using|from) (?:my|the) (documents|knowledge|files|memories|memory)[: ]+)(.{1,500})',prompt.strip(),re.I)
+    if not match:return None
+    action,source,answer,answer_source,query=match.groups()
+    source=(source or answer_source).casefold()
+    return dict(query=query.strip(),scope='combined' if source=='knowledge' else 'memory' if source in ('memory','memories') else 'documents',synthesize=bool(answer))
 
 
-def retrieve(service,owner,conversation,query,key_state,allowed_models,usage=None,include_memory=False):
+def knowledge_query(prompt):
+    intent=knowledge_intent(prompt)
+    return intent['query'] if intent else None
+
+
+def retrieve(service,owner,conversation,query,key_state,allowed_models,usage=None,include_memory=False,scope=None):
     settings=service.rpc(owner,'settings')
     if not settings.get('knowledge_enabled'):
         raise AssistantError('Knowledge retrieval is disabled. Enable it in your profile and explicitly authorize individual Dropbox files.',409)
-    data=dict(conversation_id=conversation,query=query)
-    if any(model.startswith('gemini-') for model in allowed_models):
-        vectors=embed(owner,key_state,[query],'RETRIEVAL_QUERY','knowledge:query:',usage)
-        if vectors is not None:
-            data.update(embedding=vectors[0],embedding_model=SPACE)
-    data['include_memory']=include_memory
+    scope=scope or ('combined' if include_memory else 'documents')
+    data=dict(conversation_id=conversation,query=query,scope=scope)
+    if scope!='memory' or (settings.get('recall_enabled') and settings.get('memory_index_enabled')):
+        if any(model.startswith('gemini-') for model in allowed_models):
+            cache_key=(owner,conversation,query,scope,key_state.revision,tuple(allowed_models))
+            cache=g.setdefault('assistant_query_vectors',{}) if has_request_context() else {}
+            if cache_key not in cache:
+                if has_request_context() and 'routing_snapshot' in g:
+                    current_app.extensions['global_routing'].verify(owner,g.routing_snapshot,g.routing_key_revision)
+                cache[cache_key]=embed(owner,key_state,[query],'RETRIEVAL_QUERY','knowledge:query:',usage)
+            vectors=cache[cache_key]
+            if vectors is not None:
+                data.update(embedding=vectors[0],embedding_model=SPACE)
     return current_passages(service,owner,data),data
 
 
 def current_passages(service,owner,data):
-    files=service.knowledge(owner,'search',**data)['passages']
-    if not data.get('include_memory'):return files
-    memories=service.memory_index(owner,'search',**data)['passages']
-    if not files:return memories[:5]
-    if not memories:return files[:5]
-    return files[:3]+memories[:2]
+    scope=data.get('scope', 'combined' if data.get('include_memory') else 'documents')
+    original=data['query']
+    # Only send parameters understood by the already deployed RPCs.
+    args={k:v for k,v in data.items() if k in ('conversation_id','query','embedding','embedding_model')}
+    args['rank_metadata']=True
+    candidates=[]
+    sources=[]
+    if scope!='memory':sources.append(service.knowledge)
+    if scope!='documents':sources.append(service.memory_index)
+    for search in sources:
+        # First retain the exact existing search (especially phrase/identifier
+        # matches). A second, lexical OR candidate pass handles natural queries
+        # when the current index is keyword-only or semantic evidence is weak.
+        rows=search(owner,'search',**args)['passages']
+        candidates.extend(rows)
+        if not rank_passages(original,rows):
+            fallback={'conversation_id':args.get('conversation_id'),'query':keyword_query(original),'rank_metadata':True}
+            if fallback['query']!=original or 'embedding' in args:
+                candidates.extend(search(owner,'search',**fallback)['passages'])
+    # A consented but not-yet-indexed active global memory can still satisfy an
+    # explicit memory query lexically. This does not create an index or send
+    # memory text to an embedding provider. Project candidates still come
+    # exclusively through the conversation-scoped index RPC.
+    if scope!='documents':
+        try:
+            settings=service.rpc(owner,'settings')
+            if isinstance(settings,dict):
+                if not all(settings.get(k) for k in ('knowledge_enabled','recall_enabled','memory_index_enabled')):
+                    candidates=[row for row in candidates if 'revision' not in row]
+                else:
+                    from backend.assistant import unsafe_memory
+                    entries=service.memory(owner,'list')['entries']
+                    for row in entries:
+                        if row.get('project_id') is not None or row.get('category')=='legacy' or unsafe_memory(row['content']):continue
+                        indexed=[p for p in candidates if p.get('name')==row['title'] and p.get('revision')==row['version']
+                                 and p.get('content','') in row['title']+'\n'+row['content']]
+                        if rank_passages(original,indexed):continue
+                        candidates.append(dict(name=row['title'],content=row['content'],revision=row['version'],mode='keyword'))
+        except AssistantError:
+            pass
+    return rank_passages(original,candidates)
 
 
 def format_passages(passages):
     if not passages:
-        return 'No matching passages were found among your currently authorized indexed files. Check indexing status or try a different search.'
+        return 'No sufficiently relevant passages were found among your currently authorized indexed sources. Check indexing status or try a different search.'
     def literal(s):
         import re
         return re.sub(r'([\\`*_{}\[\]()#+.!|<>~-])',r'\\\1',s)
-    parts=['Retrieved passages from your authorized Dropbox files:']
+    kinds={'memory' if 'revision' in p else 'document' for p in passages}
+    label='saved memories and Dropbox files' if len(kinds)>1 else 'saved memories' if 'memory' in kinds else 'Dropbox files'
+    parts=['Retrieved passages from your authorized '+label+':']
     for index,p in enumerate(passages,1):
         locator=(f'Saved memory revision {p["revision"]}' if 'revision' in p else f'extracted lines {p["line_start"]}–{p["line_end"]}')
         parts.append(f'**Source {index}: {literal(p["name"])}** — {locator} ({p["mode"]})\n\n{literal(p["content"])}')

@@ -47,10 +47,10 @@ def gemini_first(provider,model,history,prompt,instruction,definitions=READ_TOOL
                            native_content=content,native_history=contents)
 
 
-def gemini_finish(provider,model,first,call,rows,instruction):
+def gemini_finish(provider,model,first,call,rows,instruction,definitions=READ_TOOLS):
     # Preserve the complete model content (including opaque thought signature)
     # only for the provider round trip. Never return it to UI or store it.
     original=next(part.function_call for part in first.native_content.parts if part.function_call is not None)
     part=types.Part(function_response=types.FunctionResponse(name=call['name'],id=original.id,response=rows))
     contents=first.native_history+[first.native_content,types.Content(role='user',parts=[part])]
-    return provider.models.generate_content(model=model,contents=contents,config=gemini_config(instruction,allow_call=False))
+    return provider.models.generate_content(model=model,contents=contents,config=gemini_config(instruction,definitions,allow_call=False))

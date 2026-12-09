@@ -48,13 +48,32 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   assert.equal((await records(page)).tasks[0].due_date,'2026-12-31');
   assert.equal((await records(page)).generation_calls,0);
  });
+ await scenario('natural shopping request respects approval and exact polite task listing',async page=>{
+  await login(page,true);await optIn(page,'approval');
+  await page.goto(base+'/?conversation_id=1');
+  const request='I need to pick up vegetables tomorrow evening. Could you add that to my to-do list?';
+  await send(page,request);
+  await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
+  assert.equal((await records(page)).tasks.length,0);
+  await page.goto(base+'/tasks');
+  await page.getByRole('button',{name:'Reject',exact:true}).click();
+  await page.getByText('Assistant review: rejected.',{exact:true}).waitFor();
+  assert.equal((await records(page)).tasks.length,0);
+  await optIn(page,'all');await page.goto(base+'/?conversation_id=1');
+  await send(page,request);
+  await page.locator('.ai-message').last().getByText(/Task created: Pick up vegetables/).waitFor();
+  assert.match((await records(page)).tasks[0].due_date,/^\d{4}-\d{2}-\d{2}$/);
+  await send(page,'Can you show me all the tasks?');
+  await page.locator('.ai-message').last().getByText('Pick up vegetables',{exact:true}).waitFor();
+  assert.equal((await records(page)).generation_calls,0);
+ });
  await scenario('allow all exact action, native proposal requires review and native task read returns real rows',async page=>{
   await login(page,true);await optIn(page,'all');
   await page.goto(base+'/?conversation_id=1');
   await send(page,'Create task named Exact task');
   await page.locator('.ai-message').last().getByText(/Task created: Exact task/).waitFor();
   assert.equal((await records(page)).tasks.length,1);
-  await send(page,'Add a task for Native proposal with high priority');
+  await send(page,'Add a task about Native proposal with high priority');
   await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
   assert.equal((await records(page)).tasks.length,1);
   await send(page,'What tasks do I have?');

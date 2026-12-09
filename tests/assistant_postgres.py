@@ -95,6 +95,9 @@ def run(uri):
         def memory_search(owner,cid):
             return call('assistant_memory_index',owner,'search',dict(conversation_id=cid,query='Tea',embedding=vec,embedding_model='gemini-embedding-001:768:v1'))['passages']
         assert [r['name'] for r in memory_search(1,None)]==['Drink']
+        assert 'score' not in memory_search(1,None)[0]
+        ranked=call('assistant_memory_index',1,'search',dict(query='Tea',embedding=vec,embedding_model='gemini-embedding-001:768:v1',rank_metadata=True))['passages']
+        assert ranked[0]['revision']==2 and ranked[0]['score']>.99
         assert {r['name'] for r in memory_search(1,10)}=={'Drink','Project note'}
         assert memory_search(2,20)==[]
         call('assistant_memory',1,'save',dict(id=updated['id'],version=2,category='preference',title='Drink',content='Tea at 9 PM',operation_id=str(uuid4())))
@@ -114,6 +117,9 @@ def run(uri):
             if embedding:args.update(embedding=vec,embedding_model='gemini-embedding-001:768:v1')
             return call('assistant_knowledge',owner,'search',args)['passages']
         assert {x['name'] for x in search(1,None)}=={'Common'}
+        assert 'score' not in search(1,None)[0]
+        ranked=call('assistant_knowledge',1,'search',dict(query='Maple-83',embedding=vec,embedding_model='gemini-embedding-001:768:v1',rank_metadata=True))['passages']
+        assert ranked[0]['name']=='Common' and ranked[0]['score']>.99
         assert {x['name'] for x in search(1,10)}=={'Common','Private'}
         assert {x['name'] for x in search(2,20)}=={'Foreign'}
         assert {x['mode'] for x in search(1,10,False)}=={'keyword'}
@@ -130,6 +136,49 @@ def run(uri):
             search(1,10)
             raise AssertionError('revoked search')
         except psycopg.errors.InsufficientPrivilege:pass
+        # QA-02 natural input reaches exactly the existing durable review contract.
+        from backend.assistant import task_create_reply
+        class SQLService:
+            def rpc(self,owner,action,**data):return call('assistant',owner,action,data)
+            def review(self,owner,action,**data):return call('assistant_task_review',owner,action,data)
+            def memory(self,owner,action,**data):return call('assistant_memory',owner,action,data)
+        service=SQLService()
+        natural='I need to buy vegetables tomorrow evening. Could you add that to my to-do list?'
+        current=call('assistant',1,'settings')
+        call('assistant',1,'settings_save',{**settings,'operation_id':str(uuid4()),'revision':current['revision'],'permission_mode':'approval'})
+        db.execute("INSERT INTO public.messages VALUES(105,10,'user','pending',%s)",(natural,))
+        response=task_create_reply(service,1,10,105,natural)
+        assert response.assistant_details['pending']==1 and len(call('assistant',1,'tasks')['tasks'])==1
+        review=next(r for r in call('assistant_task_review',1,'list')['reviews'] if r['prompt_id']==105)
+        db.execute("UPDATE public.messages SET status='completed' WHERE id=105")
+        assert call('assistant_task_review',1,'reject',{'id':review['id']})['state']=='rejected'
+        assert len(call('assistant',1,'tasks')['tasks'])==1
+        db.execute("INSERT INTO public.messages VALUES(106,10,'user','pending',%s)",(natural,))
+        response=task_create_reply(service,1,10,106,natural)
+        review=next(r for r in call('assistant_task_review',1,'list')['reviews'] if r['prompt_id']==106)
+        db.execute("UPDATE public.messages SET status='completed' WHERE id=106")
+        approved=call('assistant_task_review',1,'approve',{'id':review['id']})
+        assert approved['state']=='applied' and approved['result']['task']['title']=='Buy vegetables'
+        assert call('assistant_task_review',1,'approve',{'id':review['id']})==approved
+        current=call('assistant',1,'settings')
+        call('assistant',1,'settings_save',{**settings,'operation_id':str(uuid4()),'revision':current['revision'],'permission_mode':'all'})
+        mixed='Create a task named QA mixed and remember that I prefer concise explanations.'
+        db.execute("INSERT INTO public.messages VALUES(107,10,'user','pending',%s)",(mixed,))
+        response=task_create_reply(service,1,10,107,mixed)
+        assert response.assistant_details['applied']==2
+        assert len([r for r in call('assistant',1,'tasks')['tasks'] if r['title']=='QA mixed'])==1
+        assert len([r for r in call('assistant_memory',1,'list')['entries'] if r['content']=='I prefer concise explanations'])==1
+        # The deterministic continuation key cannot create the same step under
+        # a new pending prompt, even if a concurrent continuation raced a read.
+        previous=next(r for r in call('assistant_task_review',1,'list')['reviews'] if r['prompt_id']==107 and r['ordinal']==0)
+        db.execute("UPDATE public.messages SET status='completed' WHERE id=107")
+        db.execute("INSERT INTO public.messages VALUES(108,10,'user','pending','Continue request 107')")
+        try:
+            call('assistant_task_review',1,'propose',dict(id=previous['id'],conversation_id=10,prompt_id=108,ordinal=0,prompt_text='Continue request 107',
+                settings_revision=current['revision']+1,kind=previous['kind'],task_data=previous['task_data']))
+            raise AssertionError('duplicate continuation key')
+        except psycopg.errors.SerializationFailure:pass
+        assert len([r for r in call('assistant',1,'tasks')['tasks'] if r['title']=='QA mixed'])==1
         print('PASS native PostgreSQL/pgvector: migration, legacy records, memory revision, reviewed capture, isolated vector/keyword search, consent, claim, invalidation and revocation')
 
 if __name__=='__main__':
