@@ -13,6 +13,11 @@
     let nextScroll = null;
     const searchInput = document.getElementById("conversation-search");
     let searchPosition = null;
+    // Archived views have no grouped project tree, but their workspace
+    // recovery panel can still change the scrollable height after navigation.
+    let archiveWorkspacePending = archived;
+    const projectLayoutPending = () => archiveWorkspacePending ||
+        Boolean(window.tarvxSidebarProjects && !window.tarvxSidebarProjects.ready());
 
     function searchContext() {
         return {query: searchInput.value.trim().toLowerCase(), role: searchInput.dataset.searchRole || "all"};
@@ -43,8 +48,7 @@
     function applySearchScroll() {
         if (!searchPosition) return;
         if (!sameSearch(searchPosition)) { finishSearchScroll(); return; }
-        const pending = searchInput.dataset.searchPending === "true" ||
-            Boolean(window.tarvxSidebarProjects && !window.tarvxSidebarProjects.ready());
+        const pending = searchInput.dataset.searchPending === "true" || projectLayoutPending();
         // Navigation waits for final results/grouping, not the cached interim pass.
         if (!searchPosition.navigation || !pending) {
             list.scrollTop = Math.min(searchPosition.top, Math.max(0, list.scrollHeight - list.clientHeight));
@@ -58,7 +62,10 @@
     });
     document.addEventListener("sidebar-search-rendered", applySearchScroll);
     document.addEventListener("sidebar-search-settled", applySearchScroll);
-    document.addEventListener("sidebar-projects-settled", applySearchScroll);
+    document.addEventListener("sidebar-projects-settled", () => {
+        archiveWorkspacePending = false;
+        applySearchScroll();
+    });
 
     function restoreActionScroll() {
         let saved;
@@ -92,7 +99,7 @@
 
         // Project grouping arrives asynchronously. Preserve the one-shot offset
         // through that layout change too, but yield immediately to user input.
-        let projectsPending = Boolean(window.tarvxSidebarProjects && !window.tarvxSidebarProjects.ready());
+        let projectsPending = projectLayoutPending();
         let searchPending = document.getElementById("conversation-search").value.trim().length >= 2 &&
             list.scrollHeight - list.clientHeight < saved.top;
         if (!searchPending) apply();

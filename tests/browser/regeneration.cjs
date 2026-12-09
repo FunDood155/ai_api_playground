@@ -154,10 +154,15 @@ async function main(exchangeScenarios, options={}) {
     });
 
     await scenario('Only regeneration is unavailable when ordinary sending is verified clear',async(page,context)=>{
-      let degraded=true;
-      await page.route('**/conversation/1/regeneration',route=>{
-        if(degraded&&route.request().method()==='GET')return route.fulfill({status:503,
-          json:{state:'status_unverified',send_safe:true,error_code:'regeneration_status_unverified'}});
+      let degraded=true,holdRecheck=false,releaseRecheck,arriveRecheck;
+      const recheckArrived=new Promise(resolve=>arriveRecheck=resolve);
+      const recheckGate=new Promise(resolve=>releaseRecheck=resolve);
+      await page.route('**/conversation/1/regeneration',async route=>{
+        if(degraded&&route.request().method()==='GET'){
+          if(holdRecheck){arriveRecheck();await recheckGate;}
+          return route.fulfill({status:503,
+            json:{state:'status_unverified',send_safe:true,error_code:'regeneration_status_unverified'}});
+        }
         return route.continue();
       });
       await open(page,context);
@@ -165,6 +170,14 @@ async function main(exchangeScenarios, options={}) {
       await settled(page);
       await silent(page);
       assert.equal(await page.locator('#send-button').isEnabled(),true);
+      holdRecheck=true;
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await recheckArrived;
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+      assert.equal(await page.locator('.regenerate-response-button').getAttribute('aria-disabled'),'true');
+      holdRecheck=false;
+      releaseRecheck();
+      await settled(page);
       await page.locator('#send-button').click();
       await page.getByText('Ordinary send while response history is unavailable',{exact:true}).first().waitFor();
       await page.waitForFunction(()=>!window.tarvxChat.state().busy);
@@ -173,6 +186,118 @@ async function main(exchangeScenarios, options={}) {
       await page.getByRole('button',{name:'Regenerate Response',exact:true}).waitFor({state:'attached'});
       await settled(page);
       await silent(page);
+    });
+
+    await scenario('Regenerate remains attached and disabled while initial and pending status are unverified',async(page,context)=>{
+      const status=await delayedStatus(page);
+      await open(page,context);
+      await status.next();
+      const reply=page.locator('#message-2'),button=reply.getByRole('button',{name:'Regenerate Response',exact:true});
+      await button.waitFor({state:'attached'});
+      assert.equal(await button.getAttribute('aria-disabled'),'true');
+      await button.evaluate(node=>{window.initialRegenerate=node;node.click();});
+      assert.equal(status.mutations(),0);
+      status.release();await settled(page);
+      assert.equal(await button.getAttribute('aria-disabled'),'false');
+      assert.equal(await button.evaluate(node=>node===window.initialRegenerate),true);
+      await page.unroute('**/conversation/1/regeneration');
+      let pending=true,posts=0;
+      await page.route('**/conversation/1/regeneration',async route=>{
+        if(route.request().method()==='POST'){posts++;return route.continue();}
+        const response=await route.fetch();
+        const data=await response.json();
+        return route.fulfill({response,json:pending?{...data,pending_send:true,answer_id:null,prompt_id:null}:data});
+      });
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await button.waitFor({state:'attached'});
+      await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='true');
+      await page.waitForFunction(()=>document.querySelector('.regenerate-response-button')?.title.includes('pending')||document.querySelector('.regenerate-response-button')?.title.includes('Check saved status'));
+      assert.equal(await button.evaluate(node=>node===window.initialRegenerate&&!node.hidden),true);
+      await page.locator('#prompt-input').fill('Retain a pending draft');
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      await button.evaluate(node=>node.click());
+      assert.equal(posts,0);
+      pending=false;
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await settled(page);
+      assert.equal(await button.getAttribute('aria-disabled'),'false');
+      assert.equal(await button.evaluate(node=>node===window.initialRegenerate),true);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Retain a pending draft');
+    });
+
+    await scenario('Clean transient status failures retry safely and repeated failures expose recovery',async(page,context)=>{
+      await open(page,context);await settled(page);
+      const reply=page.locator('#message-2'),button=reply.getByRole('button',{name:'Regenerate Response',exact:true});
+      await reply.hover();await button.click();
+      await reply.getByText('2 / 2',{exact:true}).waitFor();await settled(page);
+      await button.evaluate(node=>window.confirmedRegenerate=node);
+      let failures=1,reads=0,posts=0;const urls=[];
+      await page.route('**/conversation/1/regeneration**',async route=>{
+        if(route.request().method()==='POST'){posts++;return route.continue();}
+        reads++;urls.push(route.request().url());
+        if(failures>0){failures--;return route.fulfill({status:503,json:{
+          state:'status_unverified',send_safe:false,error_code:'regeneration_status_unverified'
+        }});}
+        return route.continue();
+      });
+      const failed=page.waitForResponse(r=>r.url().includes('/regeneration')&&r.status()===503);
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await failed;
+      await page.waitForFunction(()=>document.querySelector('.regenerate-response-button').getAttribute('aria-disabled')==='true');
+      assert.equal(await page.locator('.regeneration-status:visible').count(),0);
+      assert.equal(await button.evaluate(node=>node===window.confirmedRegenerate&&!node.hidden),true);
+      await page.locator('#prompt-input').fill('Keep draft during retry');
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      await button.evaluate(node=>node.click());assert.equal(posts,0);
+      await settled(page);
+      assert.equal(reads,2);
+      assert.ok(urls.every(url=>!new URL(url).searchParams.has('request_id')));
+      assert.equal(await button.getAttribute('aria-disabled'),'false');
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft during retry');
+      assert.equal(await page.locator('.regeneration-status:visible').count(),0);
+      failures=2;
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await page.getByText('Unable to check saved response status. Check again to continue.',{exact:true}).waitFor();
+      assert.equal(await button.getAttribute('aria-disabled'),'true');
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      await page.getByRole('button',{name:'Check status',exact:true}).click();
+      await settled(page);
+      assert.equal(await button.getAttribute('aria-disabled'),'false');
+      assert.equal(await page.locator('.regeneration-status:visible').count(),0);
+      assert.equal(posts,0);
+      await page.reload();await settled(page);
+      assert.equal(await reply.getByText('2 / 2',{exact:true}).isVisible(),true);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Keep draft during retry');
+    });
+
+    await scenario('Unverified mutation stays locked even if ordinary send readiness reports clear',async(page,context)=>{
+      await open(page,context);await settled(page);
+      const reply=page.locator('#message-2'),button=reply.getByRole('button',{name:'Regenerate Response',exact:true});
+      let outage=false,mutations=0;
+      await page.route('**/conversation/1/regeneration**',async route=>{
+        if(route.request().method()==='POST'){
+          mutations++;outage=true;return route.abort();
+        }
+        if(outage)return route.fulfill({status:503,json:{
+          state:'status_unverified',send_safe:true,error_code:'regeneration_status_unverified'
+        }});
+        return route.continue();
+      });
+      await page.locator('#prompt-input').fill('Draft beside an unresolved regeneration');
+      await reply.hover();await button.click();
+      await page.waitForFunction(()=>document.querySelector('.regeneration-status')?.textContent.includes('result is unclear'));
+      assert.equal(await page.locator('#send-button').isDisabled(),true);
+      assert.equal(await button.getAttribute('aria-disabled'),'true');
+      await button.evaluate(node=>node.click());
+      assert.equal(mutations,1);
+      outage=false;
+      await page.getByRole('button',{name:'Check status',exact:true}).click();
+      await settled(page);
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+      assert.equal(await button.getAttribute('aria-disabled'),'false');
+      assert.equal(await reply.locator('.regeneration-controls').isHidden(),true);
+      assert.equal(await page.locator('#prompt-input').inputValue(),'Draft beside an unresolved regeneration');
+      assert.equal(mutations,1);
     });
 
     await scenario('desktop Regenerate shares the Copy row and reveals on hover or keyboard focus',async(page,context)=>{

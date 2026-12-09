@@ -230,6 +230,22 @@ class RegenerationTests(TestCase):
         self.assertEqual(self.send(1).status_code, 200)
         self.assertEqual(self.status()["state"], "ready")
 
+    def test_history_read_failure_rechecks_owned_pending_state_without_enabling_regeneration(self):
+        with patch("backend.response_regeneration.fetch_pages", side_effect=TimeoutError()):
+            status = self.status()
+            self.assertEqual(status["error_code"], "regeneration_status_unverified")
+            self.assertTrue(status["send_safe"])
+            self.assertFalse(self.status(rid=str(uuid4()))["send_safe"])
+            self.assertEqual(self.status(cid=3)["state"], "missing")
+            self.db.records["messages"].append(dict(id=99, conversation_id=1, role="user",
+                                                   content="Held send", status="pending"))
+            try:
+                self.assertFalse(self.status()["send_safe"])
+            finally:
+                self.db.records["messages"].pop()
+        self.assertEqual(self.status()["state"], "ready")
+        self.assertFalse(self.calls)
+
     def test_effective_search_export_formats_and_usage(self):
         self.assertEqual(self.post().status_code, 200)
         search = self.user.get("/search-messages?q=variant&role=ai").json

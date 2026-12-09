@@ -62,6 +62,7 @@
     let ordinarySendVerified = false;
     let storedEditOperation = false;
     let unverifiedMutation = false;
+    let lastEligibleAnswer;
 
     function watchKey() { return cancelKey() + "-status"; }
     function saveWatch() {
@@ -100,7 +101,11 @@
         if (cancellationWatch) {
             if (pollAttempts >= 30) pollAttempts = 0;
             schedulePoll();
-        } else if (!busy && !refreshWork) { statusRetryCount = 0; refresh(); }
+        } else if (!busy && !refreshWork) {
+            // Focus/online events must not repeatedly restart a quiet retry.
+            if (!needsCheck || statusRetryCount >= 3) statusRetryCount = 0;
+            refresh();
+        }
     }
     window.addEventListener("pagehide", () => {
         leftPage = true;
@@ -149,7 +154,7 @@
         const activeHere = snapshot?.active?.conversation_id === here;
         const terminal = ["saved", "failed", "superseded"].includes(snapshot?.requested);
         window.tarvxConversationSendGuard.update(here,
-            Boolean(deletedConversation || cancellationWatch || cancelAttempt || (needsCheck && !ordinarySendVerified) || storedEditOperation || activeHere || snapshot?.pending_send || (busy && !terminal)));
+            Boolean(deletedConversation || cancellationWatch || cancelAttempt || (needsCheck && !ordinarySendVerified) || unverifiedMutation || storedEditOperation || activeHere || snapshot?.pending_send || (busy && !terminal)));
     }
 
     function forgetRecoveryDraft() {
@@ -288,7 +293,7 @@
         if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
-        if (!pair || id !== snapshot.answer_id || busy || needsCheck || isRequestInProgress) return;
+        if (!pair || id !== snapshot.answer_id || snapshot.pending_send || busy || needsCheck || isRequestInProgress) return;
         if (editor?.id === id) { editor.input.focus(); return; }
         clearEditor();
         const message = document.getElementById("message-" + pair.exchange.prompt_id);
@@ -334,7 +339,7 @@
         if (window.tarvxAutomationActive) return;
         const editing = editor;
         const pair = editing && currentExchange(editing.id);
-        if (!pair || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
+        if (!pair || snapshot.pending_send || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
             modelSaving || fallbackSaving || fallbackDirty || editing.id !== snapshot.answer_id ||
             editing.revision !== pair.selected.id || (snapshot.active && !replace)) return;
         const prompt = editing.input.value.trim();
@@ -344,7 +349,7 @@
             return;
         }
         if (!await reviewRouting("regeneration") || editor !== editing || editing.input.value.trim() !== prompt ||
-            Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
+            Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) || snapshot.pending_send || busy || needsCheck || isRequestInProgress || outcomeUnknown ||
             snapshot.answer_id !== editing.id || currentExchange(editing.id)?.selected.id !== editing.revision ||
             (snapshot.active && !replace)) return;
         editing.request = crypto.randomUUID();
@@ -373,7 +378,7 @@
     async function switchExchange(id, step) {
         if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
-        if (!pair || busy || needsCheck || isRequestInProgress || editor?.id === id) return;
+        if (!pair || snapshot.pending_send || busy || needsCheck || isRequestInProgress || editor?.id === id) return;
         const next = pair.exchange.revisions[pair.exchange.revisions.indexOf(pair.shown) + step];
         if (!next) return;
         previews.delete(id);
@@ -603,7 +608,7 @@
         }
         const response = await fetch(url, options);
         const data = await response.json();
-        return {ok: response.ok, data};
+        return {ok: response.ok, status: response.status, data};
     }
 
     function showStatus(text = "", completedAction = false) {
@@ -721,20 +726,29 @@
 
     function render() {
         syncSendGuard();
-        if (!snapshot) return;
-        const latest = snapshot.answer_id;
+        const latest = snapshot?.answer_id;
+        if (latest) lastEligibleAnswer = latest;
+        // Keep a visible, disabled control during an unresolved status check.
+        // Only an authoritative snapshot can make a response eligible.
+        const tail = Array.from(chat.querySelectorAll(".message")).at(-1);
+        const pending = snapshot?.pending_send || (!snapshot && tail?.querySelector(".status-pending"));
+        const candidateMessage = pending
+            ? Array.from(chat.querySelectorAll(".ai-message[id]")).at(-1)
+            : !snapshot && tail?.matches(".ai-message[id]") ? tail : null;
+        const candidate = (pending && lastEligibleAnswer) || candidateMessage?.id.slice("message-".length);
         if (latest && !document.getElementById("message-" + latest)) {
             for (const message of chat.querySelectorAll("[data-regeneration-prompt]")) {
                 if (message.dataset.regenerationPrompt === snapshot.prompt_id) message.id = "message-" + latest;
             }
         }
-        renderExchanges();
+        if (snapshot) renderExchanges();
         for (const message of chat.querySelectorAll(".ai-message[id]")) {
             const id = message.id.slice("message-".length);
-            const versions = currentExchange(id)?.shown.answers || snapshot.versions[id] || [];
+            const versions = (snapshot && currentExchange(id)?.shown.answers) || snapshot?.versions[id] || [];
             const eligible = id === latest;
+            const checking = id === candidate && !eligible;
             let ui = controls.get(message);
-            if (!eligible && !versions.length) {
+            if (!eligible && !checking && !versions.length) {
                 ui?.regenerate.remove();
                 ui?.bar.remove();
                 controls.delete(message);
@@ -747,7 +761,7 @@
                 count.setAttribute("aria-live", "polite");
                 const previous = button("‹", () => switchVersion(id, -1), "Previous response version");
                 const next = button("›", () => switchVersion(id, 1), "Next response version");
-                const regenerate = button("", () => start(), "Regenerate Response");
+                const regenerate = button("", () => start(undefined, id), "Regenerate Response");
                 regenerate.className = "regenerate-response-button";
                 regenerate.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3A7 7 0 0 0 17.9 17"/></svg>';
                 bar.append(previous, count, next);
@@ -763,18 +777,19 @@
             if (versions[index]) display(message, versions[index]);
             ui.count.textContent = versions.length ? (index + 1) + " / " + versions.length : "";
             ui.bar.hidden = versions.length < 2;
-            const locked = window.tarvxAutomationActive || busy || needsCheck || (eligible && snapshot.active?.conversation_id === conversationIdInput.value);
+            const locked = window.tarvxAutomationActive || busy || needsCheck || snapshot?.pending_send || (eligible && snapshot?.active?.conversation_id === conversationIdInput.value);
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
-            ui.regenerate.hidden = !eligible;
-            const reason = regenerationPlanReason(snapshot?.lifetime_protocol) || (window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
+            ui.regenerate.hidden = !eligible && !checking;
+            const reason = (needsCheck || !snapshot ? "Check saved status before regenerating." :
+                snapshot.pending_send ? "Wait for the pending message to finish." : "") ||
+                regenerationPlanReason(snapshot?.lifetime_protocol) || (window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
                 : busy ? "A response operation is in progress."
-                : needsCheck ? "Check saved status before regenerating."
-                : snapshot.active ? "Resolve the current response operation before regenerating." : "");
+                : snapshot?.active ? "Resolve the current response operation before regenerating." : "");
             ui.regenerate.title = reason || "Regenerate Response";
             if (reason) ui.regenerate.setAttribute("aria-description", reason);
             else ui.regenerate.removeAttribute("aria-description");
-            ui.regenerate.setAttribute("aria-disabled", String(Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) || window.tarvxAutomationActive || busy || needsCheck || Boolean(snapshot.active)));
+            ui.regenerate.setAttribute("aria-disabled", String(!eligible || Boolean(reason)));
         }
     }
 
@@ -805,16 +820,24 @@
         return refreshWork;
     }
 
-    function statusFailed(data) {
-        const needsRecovery = cancellationWatch || cancelAttempt || busy || storedEditOperation ||
-            editor?.request || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send;
-        ordinarySendVerified = data?.send_safe === true && !needsRecovery;
+    function statusFailed(data, status) {
+        const needsRecovery = cancellationWatch || cancelAttempt || busy || storedEditOperation || unverifiedMutation ||
+            outcomeUnknown || editor?.request || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send;
+        ordinarySendVerified = status === 503 && data?.send_safe === true && !needsRecovery &&
+            ["regeneration_schema_missing", "regeneration_status_unverified"].includes(data.error_code);
         if (cancellationWatch) {
             cancellationError = true;
             cancellationExceptionText = "Unable to check saved response status.";
         }
+        // A single clean background read failure may recover automatically.
+        // The composer and response operations remain locked while unverified.
+        // Persisting errors and unresolved operations retain actionable notices.
+        const transient = status === undefined || (status >= 500 && data?.error_code === "regeneration_status_unverified");
+        const retryingQuietly = transient && !needsRecovery && snapshot?.state === "ready" &&
+            !snapshot.active && !snapshot.pending_send && banner.hidden && statusRetryCount === 0 &&
+            !document.hidden;
         if (ordinarySendVerified) showStatus();
-        else showStatus("Unable to check saved response status. Check again to continue.");
+        else if (!retryingQuietly) showStatus("Unable to check saved response status. Check again to continue.");
         render();
         const delays = [1500, 3500, 7000];
         if (!(ordinarySendVerified && data?.error_code === "regeneration_schema_missing") &&
@@ -830,8 +853,13 @@
         const ticket = ++revision;
         const checksMutation = unverifiedMutation && !busy;
         needsCheck = true;
-        syncSendGuard();
+        // A prior independent send-safe result remains usable during a
+        // read-only recheck. A local mutation or a new blocked/unverified
+        // result still revokes that permission before the next dispatch.
+        if (unverifiedMutation || outcomeUnknown || storedEditOperation ||
+            snapshot?.pending_send || snapshot?.active || cancelAttempt || cancellationWatch) ordinarySendVerified = false;
         statusLoading = true;
+        render();
         if (!snapshot && !cancelAttempt) {
             try {
                 const savedEdit = JSON.parse(sessionStorage.getItem(editDraftKey()));
@@ -865,9 +893,13 @@
         }
         try {
             const requestAtStart = lastRequest;
-            const {ok, data} = await readStatus(endpoint() + (requestAtStart ? "?request_id=" + encodeURIComponent(requestAtStart) : ""));
+            const {ok, data, status} = await readStatus(endpoint() + (requestAtStart ? "?request_id=" + encodeURIComponent(requestAtStart) : ""));
             if (leftPage || ticket !== revision || requestAtStart !== lastRequest) return false;
-            if (!ok || data.state !== "ready") return statusFailed(data);
+            if (!ok || data?.state !== "ready" || typeof data.pending_send !== "boolean" ||
+                !data.versions || typeof data.versions !== "object" || Array.isArray(data.versions) ||
+                !Object.hasOwn(data, "answer_id") || (data.active !== null &&
+                    (!data.active || !["running", "unknown"].includes(data.active.state) ||
+                        !/^[1-9][0-9]*$/.test(data.active.conversation_id)))) return statusFailed(data, status);
             statusRetryCount = 0;
             ordinarySendVerified = false;
             storedEditOperation = false;
@@ -945,6 +977,10 @@
             }
             showStatus(cancellationWatch && cancellationError ? cancellationExceptionText :
                 cancellationWatch && !cancellationMessage ? "Canceling edit…" : cancellationNote);
+            // Completed ordinary operations no longer require a request-specific
+            // lookup on every focus/online event. Keep cancellation/edit receipts.
+            if (data.requested === "saved" && !data.requested_cancel && !data.active &&
+                !editor && !recoveryDraft && !cancelAttempt && !cancellationWatch) lastRequest = undefined;
             return true;
         } catch (_) {
             return leftPage || ticket !== revision ? false : statusFailed();
@@ -958,7 +994,7 @@
 
     async function switchVersion(id, step) {
         if (window.tarvxAutomationActive) return;
-        if (busy || needsCheck || isRequestInProgress) return;
+        if (busy || needsCheck || isRequestInProgress || snapshot?.pending_send) return;
         if (id === snapshot?.answer_id && snapshot.active?.conversation_id === conversationIdInput.value) return;
         const pair = currentExchange(id);
         const versions = pair?.shown.answers || snapshot?.versions[id];
@@ -1012,11 +1048,11 @@
         }
     }
 
-    async function start(replace) {
+    async function start(replace, expectedAnswer) {
         if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const id = snapshot?.answer_id;
-        if (!id || busy || needsCheck || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
+        if (!id || (expectedAnswer && expectedAnswer !== id) || snapshot.pending_send || busy || needsCheck || unverifiedMutation || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
         if (replace) {
             const active = snapshot.active;
             if (active?.id !== replace || !active.can_retry ||
@@ -1031,7 +1067,7 @@
             return;
         }
         if (!await reviewRouting("regeneration") || Boolean(regenerationPlanReason(snapshot?.lifetime_protocol)) ||
-            busy || needsCheck || isRequestInProgress || outcomeUnknown || snapshot.answer_id !== id ||
+            busy || needsCheck || unverifiedMutation || isRequestInProgress || outcomeUnknown || snapshot.pending_send || snapshot.answer_id !== id ||
             (replace ? snapshot.active?.id !== replace || !snapshot.active.can_retry : Boolean(snapshot.active))) return;
         await perform(endpoint(), {answer_id: id, request_id: crypto.randomUUID(),
             ...(currentExchange(id) ? {revision_id: currentExchange(id).selected.id} : {}),
@@ -1044,12 +1080,12 @@
         editor || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send);
 
     window.tarvxExistingRecoveryReady = id => conversationIdInput.value === id &&
-        snapshot?.state === "ready" && snapshot.pending_send === false && snapshot.active === null &&
+        snapshot?.state === "ready" && snapshot.pending_send === false && snapshot.active === null && !unverifiedMutation &&
         !leftPage && !deletedConversation && !needsCheck && !statusLoading && !busy &&
         !editor && !recoveryDraft && !cancelAttempt && !cancellationWatch;
 
     document.addEventListener("tarvx-chat-updated", refresh);
-    document.addEventListener("tarvx-provider-changed", () => { if (snapshot) { renderExchanges();render(); } });
+    document.addEventListener("tarvx-provider-changed", render);
     window.addEventListener("focus", resumeChecks);
     refresh();
 })();

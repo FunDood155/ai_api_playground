@@ -667,5 +667,9 @@ const initialStatus=checkAvailability().then(async ready=>{
  say('Workspace availability could not be confirmed. Ordinary chat remains available.');
  window.tarvxSidebarProjects?.notice('Workspace availability could not be confirmed. Existing chats remain available.');
  window.tarvxProjectOrganization?.recovery('Workspace availability could not be confirmed. Refresh Projects to check again.');
+}).finally(()=>{
+ // Archive has no project tree to announce layout settlement, but the
+ // availability/recovery controls may still change sidebar height.
+ if(chatPageConfig.sidebarView==='archived')document.dispatchEvent(new Event('sidebar-projects-settled'));
 });
 })();

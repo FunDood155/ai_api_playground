@@ -302,6 +302,7 @@ button {
     margin-top: 16px;
     overflow-y: auto;
     overflow-x: hidden;
+    overflow-anchor: none;
 }
 
 .conversation-row a {
@@ -804,7 +805,7 @@ html[data-theme] .conversation-row :is(a, button):focus-visible { outline-offset
 .chat-toolbar .tarvx-brand { flex: 0 1 auto; gap: 10px; min-height: 40px; }
 .chat-toolbar .tarvx-subtitle { line-height: 1.4; }
 .chat-toolbar .tools-launcher { flex: 0 0 auto; }
-.chat-toolbar #tools-toggle { box-sizing: border-box; min-height: 40px; padding: 8px 12px; }
+.chat-toolbar #tools-toggle { margin: 0; box-sizing: border-box; min-height: 40px; padding: 8px 12px; }
 .chat-toolbar :is(#sidebar-toggle, #tools-toggle):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: none), (pointer: coarse), (any-pointer: coarse) {
     .chat-toolbar :is(#sidebar-toggle, #tools-toggle) { min-width: 44px; min-height: 44px; }

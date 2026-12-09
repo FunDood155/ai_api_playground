@@ -272,7 +272,12 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
                 requested is None and state is not None and state.get("state") == "ready"
                 and "active" in state and state["active"] is None and state.get("pending_send") is False
             )
-            if requested is None and not send_safe and phase == "operation_status":
+            # A history read may fail before pending_send is known even when
+            # the operation RPC returned clear. Recheck the minimal owned-send
+            # prerequisites independently; never downgrade an unresolved receipt.
+            operation_clear = (state is not None and state.get("state") == "ready"
+                               and "active" in state and state["active"] is None)
+            if requested is None and not send_safe and (phase == "operation_status" or operation_clear):
                 send_safe = ordinary_send_is_clear(uid, conversation_id, missing_contract)
             response = jsonify(state="unavailable" if missing_contract else "status_unverified",
                                error_code="regeneration_schema_missing" if missing_contract else "regeneration_status_unverified",

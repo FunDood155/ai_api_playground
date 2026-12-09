@@ -12,7 +12,7 @@ async function main() {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py')],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--dashboard-loading'],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -117,7 +117,6 @@ async function main() {
     const configs=[
       {action:'display_name',idle:'Save name',busy:'Saving...',fill:async form=>{await form.locator('[name=display_name]').fill('Synthetic Loading Name');},check:data=>assert.equal(data.get('display_name'),'Synthetic Loading Name')},
       {action:'appearance',idle:'Save Theme',busy:'Saving...',fill:async form=>{await form.locator('[name=appearance][value=forest]').check();},check:data=>assert.equal(data.get('appearance'),'forest')},
-      {action:'preferences',idle:'Save preferences',busy:'Saving...',fill:async form=>{await form.locator('[name=default_fallback_mode]').selectOption('auto');},check:data=>{assert.equal(data.get('default_fallback_mode'),'auto');assert.ok(data.get('default_model_id'));}},
       {action:'password',idle:'Update password',busy:'Updating...',fill:async form=>{
         await form.locator('[name=current_password]').fill('offline-browser-only');
         await form.locator('[name=new_password]').fill('synthetic-new-password');await form.locator('[name=confirm_password]').fill('synthetic-new-password');
@@ -143,7 +142,6 @@ async function main() {
         await page.waitForFunction(y=>Math.abs(scrollY-y)<4,scroll);
         if(config.action==='display_name')assert.equal(await fresh.locator('[name=display_name]').inputValue(),'Synthetic Loading Name');
         if(config.action==='appearance')assert.equal(await page.locator('html').getAttribute('data-theme'),'forest');
-        if(config.action==='preferences')assert.equal(await fresh.locator('[name=default_fallback_mode]').inputValue(),'auto');
         if(config.action==='password')assert.equal(await fresh.locator('[name=new_password]').inputValue(),'');
       },{viewport:{width:390,height:844},reducedMotion:'reduce'});
     }
@@ -153,7 +151,6 @@ async function main() {
         const form=postForm(page,config.action),button=form.locator('[data-loading-label]');
         if(config.action==='display_name')await form.locator('[name=display_name]').evaluate(e=>{e.value='x'.repeat(61);});
         if(config.action==='appearance')await form.locator('[name=appearance]:checked').evaluate(e=>{e.value='synthetic-invalid';});
-        if(config.action==='preferences')await form.locator('[name=default_model_id]').evaluate(e=>{e.add(new Option('Synthetic invalid','invalid',true,true));});
         if(config.action==='password'){
           await form.locator('[name=current_password]').fill('synthetic-wrong-password');await form.locator('[name=new_password]').fill('synthetic-new-password');await form.locator('[name=confirm_password]').fill('synthetic-new-password');
         }
@@ -163,6 +160,37 @@ async function main() {
         if(config.action==='password')assert.equal(await page.locator('.profile-password-details').evaluate(e=>e.open),true);
       },{viewport:{width:390,height:844},reducedMotion:'reduce'});
     }
+    await scenario('Profile model settings link opens the current global editor and saves there',async(page,context)=>{
+      await open(page,context);
+      assert.equal(await postForm(page,'preferences').count(),0);
+      await page.getByRole('link',{name:'Open global Models & Fallback in chat',exact:true}).click();
+      await page.getByRole('radio',{name:'Automatic',exact:true}).waitFor();
+      await page.getByRole('radio',{name:'Automatic',exact:true}).check();
+      const saved=page.waitForResponse(r=>r.url()===base+'/models/settings'&&r.request().method()==='POST');
+      await page.locator('#tools-close').click();
+      assert.equal((await saved).status(),200);
+      await page.locator('#tools-window').waitFor({state:'hidden'});
+      const settings=await (await page.request.get(base+'/models/settings')).json();
+      assert.equal(settings.mode,'auto');
+      await page.reload();
+      assert.equal(await page.locator('#fallback-mode').inputValue(),'auto');
+    });
+    await scenario('Legacy profile preference POST is rejected without changing saved routing',async(page,context)=>{
+      await open(page,context);
+      const before=await (await page.request.get(base+'/models/settings')).json();
+      const csrf=await page.locator('form [name=csrf_token]').first().inputValue();
+      const response=await page.request.post(base+'/dashboard/profile',{form:{
+        action:'preferences',csrf_token:csrf,default_model_id:'invalid',default_fallback_mode:'off'
+      }});
+      assert.equal(response.status(),200);
+      await page.goto(base+'/dashboard?tab=profile');
+      // The redirect consumed the flashed notice in the request context.
+      assert.match(await response.text(),/Model settings are now global/);
+      const after=await (await page.request.get(base+'/models/settings')).json();
+      assert.equal(after.revision,before.revision);
+      assert.equal(after.primary,before.primary);
+      assert.equal(after.mode,before.mode);
+    });
     await scenario('native invalid fields never enter loading or send',async(page,context)=>{
       let calls=0;await open(page,context,'overview');
       await page.route(base+'/dashboard**',route=>{if(route.request().isNavigationRequest())calls++;return route.continue();});
@@ -205,7 +233,7 @@ async function main() {
       const reload=page.waitForEvent('load');await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));await reload;
       assert.equal(await postForm(page,'display_name').locator('.is-loading').count(),0);
       assert.equal(await page.locator('#profile-avatar-form [data-loading-label]').count(),0);
-      assert.equal(await page.locator('[data-loading-label]').count(),4);
+      assert.deepEqual(await page.locator('form:has([data-loading-label]) [name=action]').evaluateAll(nodes=>nodes.map(node=>node.value).sort()),['appearance','display_name','password']);
     });
     await scenario('pageshow preserves a server-disabled submit button',async(page,context)=>{
       await open(page,context);
@@ -289,9 +317,11 @@ async function main() {
         assert.equal(root.width,'thin');
         assert.match(root.thumb,/rgba\(0, 0, 0, 0\)$|transparent$/);
       }
-      for(const tab of ['overview','analytics','profile','admin']) {
+      for(const tab of ['overview','analytics','profile']) {
         await page.goto(base+'/dashboard?tab='+tab);assert.deepEqual(await inspect('html'),root);
       }
+      const forbidden=await page.request.get(base+'/dashboard?tab=admin');
+      assert.equal(forbidden.status(),403);
       await context.clearCookies();
       for(const route of ['login','register']) {
         await page.goto(base+'/'+route);
@@ -335,7 +365,7 @@ async function main() {
       await open(page,context,'analytics');
       for(const total of [0,7,27,50]){
         // Replace only the fixture table body in the server response, before dashboard.js runs.
-        const url=base+'/dashboard?tab=analytics&fixture='+total;
+        const url=base+'/dashboard?tab=analytics&range=all&fixture='+total;
         await page.route(url,async route=>{
           const response=await route.fetch();
           const html=(await response.text()).replace(/(<h3>Recent model attempts<\/h3>[\s\S]*?<tbody>)[\s\S]*?(<\/tbody>)/,

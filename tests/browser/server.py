@@ -41,7 +41,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False, legacy_regeneration=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False, legacy_regeneration=False, dashboard_loading=False):
     protected = (regeneration or exchanges or final_regressions) and (groq or openrouter) and not legacy_regeneration
     environment = {'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else {}
     if voice or workspaces:
@@ -81,6 +81,9 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
     db.records['messages'] = [dict(id=1,conversation_id=1,role='user',content='Synthetic saved prompt',
         status='completed',created_at='2026-10-23T10:00:00Z'),dict(id=2,conversation_id=1,role='ai',
         content='Synthetic saved reply',status=None,created_at='2026-10-23T10:00:01Z')]
+    if dashboard_loading:
+        db.records['messages'][1].update(ai_model_id='gemini-3.6-flash',
+                                         ai_preferred_model_id='gemini-3.6-flash')
     if exchanges or final_regressions:
         db.records["messages"][0].update(verified_prompt=True, managed_prompt=True)
         db.records["messages"][1]["reply_to_message_id"] = 1
@@ -542,10 +545,11 @@ if __name__ == '__main__':
     parser.add_argument('--voice', action='store_true')
     parser.add_argument('--api-keys', action='store_true')
     parser.add_argument('--legacy-regeneration', action='store_true')
+    parser.add_argument('--dashboard-loading', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys, legacy_regeneration=args.legacy_regeneration), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys, legacy_regeneration=args.legacy_regeneration, dashboard_loading=args.dashboard_loading), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()
