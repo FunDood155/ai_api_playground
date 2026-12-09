@@ -66,6 +66,10 @@
                 <span>New Chat</span>
             </a>
 
+            {% if assistant_active %}
+            <a class="archive-navigation" href="{{ url_for('assistant_today') }}"><span>Today</span></a>
+            <a class="archive-navigation" href="{{ url_for('assistant_tasks') }}"><span>Tasks</span></a>
+            {% endif %}
             <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
                 {% if sidebar_view %}
                     <svg class="sidebar-control-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
@@ -805,6 +809,13 @@
                             </div>
                             {% endif %}
 
+                            {% if message.ai_model_usage is mapping and message.ai_model_usage.tarvx_assistant %}
+                            {% set detail=message.ai_model_usage.tarvx_assistant_details or {} %}
+                            <div class="assistant-result"><strong>{{ 'Action result' if detail.kind in ['task_action','memory_action'] else 'Assistant result' }}</strong>
+                                {% if detail.requested is defined %}<span>{{ detail.applied or 0 }} applied · {{ detail.pending or 0 }} awaiting approval · {{ detail.requested }} requested</span>{% elif detail.count is defined %}<span>{{ detail.count }} {{ 'sources' if detail.kind=='knowledge' else 'records' }}</span>{% endif %}
+                                {% if assistant_active and detail.kind in ['task_action','memory_action','task_read'] %}<a href="{{ url_for('assistant_tasks') }}">Review tasks &amp; actions</a>{% endif %}
+                            </div>
+                            {% endif %}
                             <div class="ai-response">{{ message.content }}</div>
                         </div>
                     {% endif %}

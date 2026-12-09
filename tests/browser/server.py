@@ -41,11 +41,12 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False, legacy_regeneration=False, dashboard_loading=False):
+def create_app(regeneration=False, exchanges=False, final_regressions=False, walkthrough=False, personalization=False, automation=False, support=False, groq=False, openrouter=False, mixed=False, workspaces=False, speech=False, voice=False, api_keys=False, legacy_regeneration=False, dashboard_loading=False, assistant=False):
     protected = (regeneration or exchanges or final_regressions) and (groq or openrouter) and not legacy_regeneration
     environment = {'TARVX_REGEN_LIFETIME_ENABLED':'1'} if protected else {}
     if voice or workspaces:
         environment['SUPABASE_PUBLISHABLE_KEY'] = 'offline-publishable-fixture'
+    if assistant:environment['TARVX_ASSISTANT_ENABLED']='1'
     module = load_test_app(environment)
     sdk = module.supabase
     signed_stores = {}
@@ -514,6 +515,31 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             if data.get('missing'):keys.installed=False
             if data.get('failure'):keys.failure=True
             return jsonify(ok=True,calls=verification['calls'])
+    if assistant:
+        from assistant_fixture import AssistantFixture
+        assistant_fixture=AssistantFixture()
+        service=module.app.extensions['tarvx_assistant']
+        service.rpc=assistant_fixture.rpc;service.review=assistant_fixture.review;service.memory=assistant_fixture.memory;service.knowledge=assistant_fixture.knowledge;service.memory_index=assistant_fixture.memory_index
+        base_generate=module.client.models.generate_content.side_effect
+        def assistant_native(**kwargs):
+            from google.genai import types
+            config=kwargs.get('config')
+            if config and getattr(config,'tools',None):
+                declaration=config.tools[0].function_declarations[0].name
+                mode=str(config.tool_config.function_calling_config.mode).split('.')[-1]
+                if mode=='NONE':return SimpleNamespace(text='Read complete',usage_metadata=None,model_version='offline-native')
+                if declaration=='propose_task_action':
+                    args={'action':'create','title':'Native proposal','evidence':'Add a task for Native proposal with high priority','priority':'high'}
+                else:args={'status':'all'}
+                content=types.Content(role='model',parts=[types.Part(function_call=types.FunctionCall(name=declaration,args=args))])
+                return SimpleNamespace(candidates=[SimpleNamespace(finish_reason='STOP',content=content)],usage_metadata=None)
+            return base_generate(**kwargs) if callable(base_generate) else SimpleNamespace(text='Synthetic reply',usage_metadata=None)
+        module.client.models.generate_content.side_effect=assistant_native
+        @module.app.get('/__test__/assistant')
+        def assistant_state():
+            from flask import jsonify,session
+            return jsonify(tasks=assistant_fixture.rpc(session['user_id'],'tasks')['tasks'],
+                           generation_calls=chat.send_message.call_count+module.client.models.generate_content.call_count)
     if groq or openrouter:
         initial_provider_records = deepcopy(db.records)
 
@@ -522,6 +548,7 @@ def create_app(regeneration=False, exchanges=False, final_regressions=False, wal
             # Each provider scenario uses a new browser context, but the loopback
             # server stays up. Clear persisted sends, routing and tools together.
             restore_records(initial_provider_records)
+            if assistant:assistant_fixture.reset();chat.send_message.reset_mock();module.client.models.generate_content.reset_mock()
             return '', 204
 
     return module.app
@@ -546,10 +573,11 @@ if __name__ == '__main__':
     parser.add_argument('--api-keys', action='store_true')
     parser.add_argument('--legacy-regeneration', action='store_true')
     parser.add_argument('--dashboard-loading', action='store_true')
+    parser.add_argument('--assistant', action='store_true')
     args = parser.parse_args()
     server = make_server('127.0.0.1', args.port, create_app(
         regeneration=args.regeneration, exchanges=args.exchanges, final_regressions=args.final_regressions,
-        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys, legacy_regeneration=args.legacy_regeneration, dashboard_loading=args.dashboard_loading), threaded=True, request_handler=QuietHandler)
+        walkthrough=args.walkthrough, personalization=args.personalization, automation=args.automation, support=args.support, groq=args.groq, openrouter=args.openrouter, mixed=args.mixed, workspaces=args.workspaces, speech=args.speech, voice=args.voice, api_keys=args.api_keys, legacy_regeneration=args.legacy_regeneration, dashboard_loading=args.dashboard_loading, assistant=args.assistant), threaded=True, request_handler=QuietHandler)
     print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}'}),flush=True)
     try:
         server.serve_forever()

@@ -78,6 +78,55 @@ def install_workspaces(app,service,database,exporter):
         data=request.get_json(silent=True)
         if not isinstance(data,dict):raise WorkspaceError('Invalid workspace request.',400)
         action=data.get('action');allowed={'overview','project_create','project_rename','project_delete','move','memories','memory_save','memory_delete','files','file_rename','grant_revoke'}
+        if action in {'assistant_memory_index_list','assistant_memory_index_retry','assistant_memory_index_revoke'}:
+            if not current_app.config.get('TARVX_ASSISTANT_ENABLED'):raise WorkspaceError('Memory indexing is not activated.',404)
+            from backend.assistant import AssistantError, revision
+            from backend.assistant_knowledge import index_memory
+            assistant=current_app.extensions['tarvx_assistant'];uid=session['user_id']
+            try:
+                if action=='assistant_memory_index_list':return jsonify(assistant.memory_index(uid,'list'))
+                mid=opaque(data.get('id'))
+                if action=='assistant_memory_index_revoke':return jsonify(assistant.memory_index(uid,'revoke',memory_id=mid))
+                return jsonify(state=index_memory(assistant,uid,mid,revision(data.get('version'))))
+            except AssistantError as error:raise WorkspaceError(str(error),error.status) from None
+        if action in {'assistant_knowledge_list','assistant_knowledge_index','assistant_knowledge_retry','assistant_knowledge_revoke'}:
+            if not current_app.config.get('TARVX_ASSISTANT_ENABLED'):
+                raise WorkspaceError('Assistant knowledge is not activated.',404)
+            from backend.assistant import AssistantError, revision
+            from backend.assistant_knowledge import index_file
+            assistant=current_app.extensions['tarvx_assistant']
+            uid=session['user_id']
+            try:
+                if action=='assistant_knowledge_list':return jsonify(assistant.knowledge(uid,'list'))
+                fid=opaque(data.get('file_id'))
+                if action=='assistant_knowledge_revoke':return jsonify(assistant.knowledge(uid,'revoke',file_id=fid))
+                if action=='assistant_knowledge_index' and data.get('consent') is not True:
+                    raise WorkspaceError('Explicit persistent processing consent is required.',400)
+                return jsonify(index_file(assistant,service(),uid,fid,revision(data.get('version')),authorise=action=='assistant_knowledge_index'))
+            except AssistantError as error:raise WorkspaceError(str(error),error.status) from None
+        if action in {'assistant_memory_list','assistant_memory_save','assistant_memory_delete','assistant_memory_history'}:
+            if not current_app.config.get('TARVX_ASSISTANT_ENABLED'):
+                raise WorkspaceError('Assistant memories are not activated.',404)
+            from backend.assistant import AssistantError, revision
+            fields={}
+            if data.get('project_id'):fields['project_id']=opaque(data['project_id'])
+            if data.get('id'):fields['id']=opaque(data['id'])
+            operation=action.removeprefix('assistant_memory_')
+            if operation in {'save','delete'}:
+                fields['operation_id']=opaque(data.get('nonce'))
+                if fields.get('id'):fields['version']=revision(data.get('version'))
+            if operation=='save':
+                fields['title']=text_field(data.get('title'),120,'Memory title')
+                fields['content']=text_field(data.get('content'),MAX_MEMORY_ENTRY,'Memory')
+                fields['category']=data.get('category')
+            try:
+                assistant=current_app.extensions['tarvx_assistant']
+                result=assistant.memory(session['user_id'],operation,**fields)
+                if operation=='save' and result.get('entry'):
+                    from backend.assistant_knowledge import maybe_index_memory
+                    result['index_state']=maybe_index_memory(assistant,session['user_id'],result['entry'])
+                return jsonify(result)
+            except AssistantError as error:raise WorkspaceError(str(error),error.status) from None
         if action=='project_delete':
             raise WorkspaceError('Use the reviewed Project Delete dialog. Destructive deletion requires separate activation.',409)
         if action not in allowed:raise WorkspaceError('Unsupported workspace action.',400)

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" data-theme="{{ appearance }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ view }} · TARVX</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='assistant.css') }}">
+<link rel="icon" href="{{ url_for('static', filename='tarvx-mark.svg') }}">
+</head>
+<body class="tarvx-dashboard-page">
+<main class="dashboard">
+<header class="header">
+<div><div class="tarvx-brand tarvx-dashboard-brand"><img src="{{ url_for('static', filename='tarvx-mark.svg') }}" width="36" height="36" alt=""><img src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" width="122" height="26" alt="TARVX"></div>
+<h1>{{ view }}</h1><p>{{ 'Welcome back, ' ~ (account.display_name or account.username) if view=='Today' else 'Your personal tasks' }} · {{ today.strftime('%A, %d %B %Y') }} ({{ (settings or {}).get('timezone_name','UTC') }})</p></div>
+<a class="button" href="{{ url_for('home') }}">← Back to chat</a>
+</header>
+<nav class="tabs" aria-label="Personal assistant">
+<a class="tab" href="{{ url_for('assistant_today') }}" {% if view=='Today' %}aria-current="page"{% endif %}>Today</a>
+<a class="tab" href="{{ url_for('assistant_tasks') }}" {% if view=='Tasks' %}aria-current="page"{% endif %}>Tasks</a>
+<a class="tab" href="{{ url_for('dashboard',tab='profile') }}#assistant-settings">Settings</a>
+</nav>
+{% for category,message in get_flashed_messages(with_categories=true) %}<p class="notice {{ category }}" role="status">{{ message }}</p>{% endfor %}
+{% if error %}<p class="notice error" role="alert">{{ error }}</p><a class="button" href="{{ url_for('assistant_today' if view=='Today' else 'assistant_tasks') }}">Reload records</a>
+{% elif view=='Today' %}
+<section class="metrics" aria-label="Today's counts">
+{% for label,count in [('Overdue',summary.overdue|length),('Due today',summary.due|length),('Upcoming',summary.upcoming|length),('Pending',summary.pending),('Completed',summary.done),('No deadline',summary.unscheduled|length)] %}
+<div class="metric"><p class="label">{{ label }}</p><p class="value">{{ count }}</p></div>{% endfor %}
+</section>
+{% for label,rows in [('Overdue',summary.overdue),('Due today',summary.due),('Upcoming',summary.upcoming),('No deadline',summary.unscheduled)] %}
+<section class="panel"><h2>{{ label }}</h2>{% for task in rows %}
+<div class="assistant-task-row"><div><strong>{{ task.title }}</strong><p class="muted">{{ task.due_date or 'No deadline' }} · {{ task.priority|capitalize }} priority</p></div>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation_id" value="{{ uuid4() }}"><input type="hidden" name="id" value="{{ task.id }}"><input type="hidden" name="revision" value="{{ task.revision }}">
+{% for key in ['title','description','priority','due_date'] %}<input type="hidden" name="{{ key }}" value="{{ task[key] or '' }}">{% endfor %}
+<input type="hidden" name="status" value="done"><button type="submit" name="action" value="task_update" class="button">Complete</button></form></div>
+{% else %}<p class="muted">Nothing here.</p>{% endfor %}</section>
+{% endfor %}
+{% else %}
+{% if reviews %}
+<section class="panel"><h2>Assistant action reviews</h2>
+{% for review in reviews %}<div class="assistant-task-row"><div><strong>{{ review.task_data.title }}</strong><p class="muted">{% if review.kind in ['memory_create','memory_update'] %}{{ 'Correct' if review.kind=='memory_update' else 'Save' }} memory · {{ review.task_data.category }} · {{ review.task_data.content }}{% elif review.kind=='task_delete' %}Delete this named task{% else %}{{ {'task_create':'Create task','task_update':'Update task','task_conditional':'Create only if absent'}[review.kind] }} · {{ review.task_data.status }} · {{ review.task_data.priority }} priority · {{ review.task_data.due_date or 'No deadline' }}{% endif %} · {{ review.state }}</p></div>
+{% if review.state=='pending' %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ review.id }}"><button class="button primary" name="action" value="approve">Approve</button> <button class="button" name="action" value="reject">Reject</button></form>{% endif %}
+</div>{% endfor %}</section>{% endif %}
+{% macro fields(task) %}
+<div class="assistant-fields">
+<label>Title<input name="title" maxlength="160" required value="{{ task.title or '' }}"></label>
+<label>Deadline<input type="date" name="due_date" value="{{ task.due_date or '' }}"></label>
+<label>Status<select name="status">{% for item in statuses %}<option value="{{ item }}" {% if item==(task.status or 'todo') %}selected{% endif %}>{{ {'todo':'To do','in_progress':'In progress','done':'Done'}[item] }}</option>{% endfor %}</select></label>
+<label>Priority<select name="priority">{% for item in priorities %}<option value="{{ item }}" {% if item==(task.priority or 'normal') %}selected{% endif %}>{{ item|capitalize }}</option>{% endfor %}</select></label>
+<label class="assistant-wide">Description<textarea name="description" maxlength="4000" rows="2">{{ task.description or '' }}</textarea></label>
+</div>
+{% endmacro %}
+<section class="panel"><h2>Add a task</h2><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation_id" value="{{ uuid4() }}">{{ fields({}) }}<button class="button primary" name="action" value="task_create">Create task</button></form></section>
+<nav class="tabs" aria-label="Filter tasks">{% for status in ['all']+statuses|list %}<a class="tab" href="{{ url_for('assistant_tasks',status=status) }}" {% if filter_status==status %}aria-current="page"{% endif %}>{{ status.replace('_',' ')|capitalize }}</a>{% endfor %}</nav>
+{% for task in tasks %}
+<details class="panel"><summary><strong>{{ task.title }}</strong> · {{ task.status.replace('_',' ') }} · {{ task.due_date or 'No deadline' }}</summary>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation_id" value="{{ uuid4() }}"><input type="hidden" name="id" value="{{ task.id }}"><input type="hidden" name="revision" value="{{ task.revision }}">{{ fields(task) }}<button class="button primary" name="action" value="task_update">Save changes</button></form>
+<form method="post" class="assistant-delete"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="operation_id" value="{{ uuid4() }}"><input type="hidden" name="id" value="{{ task.id }}"><input type="hidden" name="revision" value="{{ task.revision }}"><label><input type="checkbox" name="confirm_delete" value="1" required> Confirm deletion of this task</label><button class="button" name="action" value="task_delete">Delete task</button></form>
+</details>
+{% else %}<section class="panel"><p class="muted">No tasks match this filter.</p></section>{% endfor %}
+{% endif %}
+</main>
+</body></html>

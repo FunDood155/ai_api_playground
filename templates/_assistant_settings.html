@@ -1,0 +1,22 @@
+{% if assistant_active %}
+<section class="panel" id="assistant-settings">
+<h3>Personal assistant</h3>
+<p class="panel-intro">Each permission is independent. Changes do not authorize access to private files or bypass existing protections.</p>
+{% if assistant_settings_error %}<p class="notice error" role="alert">{{ assistant_settings_error }}</p>
+{% elif assistant_settings %}
+<form method="post" action="{{ url_for('assistant_settings_save') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="operation_id" value="{{ assistant_request_id }}">
+<input type="hidden" name="revision" value="{{ assistant_settings.revision }}">
+<div class="assistant-settings-controls">
+{% for key,label in [('agent_enabled','Enable assistant tools'),('capture_enabled','Allow memory capture'),('recall_enabled','Allow memory retrieval'),('knowledge_enabled','Allow authorized knowledge retrieval and sharing retrieved passages with confirmed chat recipients when I explicitly ask for a knowledge answer'),('auto_index_enabled','Allow automatic indexing of separately authorized content with Gemini embeddings'),('memory_index_enabled','Authorize indexing new and updated categorized memories with my selected Gemini credential (not legacy records)')] %}
+<label><input type="checkbox" name="{{ key }}" value="1" {% if assistant_settings[key] %}checked{% endif %}> {{ label }}</label>{% endfor %}
+<label>Permission mode <select name="permission_mode">
+{% for key,label in [('approval','Always request approval'),('low_risk','Allow explicit low-risk actions'),('all','Allow all supported explicit actions')] %}<option value="{{ key }}" {% if assistant_settings.permission_mode==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<p>Allow all may create, update and delete exact named supported records without routine approval. Ambiguous and bulk destructive requests remain blocked.</p>
+<label>Timezone (IANA) <input name="timezone_name" required maxlength="100" value="{{ assistant_settings.timezone_name }}" placeholder="Asia/Kolkata"></label>
+</div><button class="button primary">Save assistant settings</button>
+</form>
+{% endif %}
+</section>
+{% endif %}

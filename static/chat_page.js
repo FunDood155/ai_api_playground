@@ -3923,6 +3923,20 @@ if (
                 ].filter(Boolean).join(" ");
             }
 
+            if (data.assistant_result && typeof data.assistant_result === "object") {
+                const detail=data.assistant_result,card=document.createElement("div");
+                card.className="assistant-result";
+                const label=document.createElement("strong");
+                label.textContent=["task_action","memory_action"].includes(detail.kind)?"Action result":"Assistant result";card.append(label);
+                const summary=document.createElement("span");
+                if(Number.isInteger(detail.requested))summary.textContent=(detail.applied||0)+" applied · "+(detail.pending||0)+" awaiting approval · "+detail.requested+" requested";
+                else if(Number.isInteger(detail.count))summary.textContent=detail.count+(detail.kind==="knowledge"?" sources":" records");
+                if(summary.textContent)card.append(summary);
+                if(["task_action","memory_action","task_read"].includes(detail.kind)){
+                    const link=document.createElement("a");link.href="/tasks";link.textContent="Review tasks & actions";card.append(link);
+                }
+                aiMessage.append(card);
+            }
             aiMessage.appendChild(aiResponse);
             ensureMessageCopyButton(aiMessage);
             chat.appendChild(aiMessage);

@@ -51,12 +51,14 @@ class GroqProvider:
             raise ValueError('Unsupported Groq model.')
         return GROQ_API_MODELS[model_id]
 
-    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL, *, max_tokens=None, timeout=TIMEOUT):
+    def generate(self, history, prompt, instruction=None, model_id=GROQ_MODEL, *, max_tokens=None, timeout=TIMEOUT, tools=None, tool_choice="required"):
         api_model = self.api_model(model_id)
         if not self.configured:
             raise ValueError('Groq is not configured on this server.')
-        messages = ([{'role':'system','content':instruction}] if instruction else []) + history + [{'role':'user','content':prompt}]
+        messages = ([{'role':'system','content':instruction}] if instruction else []) + history + ([{'role':'user','content':prompt}] if prompt is not None else [])
         body = {'model':api_model, 'messages':messages, 'stream':False}
+        if tools is not None:
+            body.update(tools=tools,tool_choice=tool_choice)
         # GPT-OSS does not support reasoning_format. Qwen's hidden format
         # returns only the final answer; never combine these two parameters.
         if api_model == 'qwen/qwen3.8-27b':
@@ -98,13 +100,19 @@ class GroqProvider:
             if re.search(r'<\s*/?\s*think\b', text, re.IGNORECASE):
                 # Do not guess where an unexpected inline reasoning trace ends.
                 raise ValueError
+            calls=None
+            if tools is not None:
+                from backend.assistant import normalize_native_calls
+                calls=normalize_native_calls(message,choice['finish_reason'])
             usage=data.get('usage')
             usage=usage if isinstance(usage,dict) else {}
             normalized={}
             for source,target in [('prompt_tokens','prompt_token_count'),('completion_tokens','candidates_token_count'),('total_tokens','total_token_count')]:
                 value=usage.get(source)
                 if type(value) is int and value>=0:normalized[target]=value
-            return SimpleNamespace(text=text, model_version=api_model, finish_reason=choice['finish_reason'], authorization_final=not any(message.get(k) for k in ('refusal','tool_calls','function_call')), usage_metadata=SimpleNamespace(**normalized))
+            result=SimpleNamespace(text=text, model_version=api_model, finish_reason=choice['finish_reason'], authorization_final=not any(message.get(k) for k in ('refusal','tool_calls','function_call')), usage_metadata=SimpleNamespace(**normalized))
+            if tools is not None:result.tool_calls=calls
+            return result
         except HTTPError as error:
             code=error.code
             rejected=http_error_flags(error,"groq")

@@ -128,8 +128,13 @@ function updateMemorySave(){
  $('workspace-project-title-count').textContent=memoryTitle.value.length+' / '+memoryTitle.maxLength;
  $('workspace-project-content-count').textContent=memoryContent.value.length+' / '+memoryContent.maxLength;
 }
+const memoryCategory=$('workspace-memory-category');
+const indexOnUpload=$('workspace-index-on-upload');
+const personalCategories={personal_info:'Personal information',preference:'Personal preference',general_instruction:'General instruction'};
+const projectCategories={legacy:'Uncategorized',project_instruction:'Project instruction',project_fact:'Project fact',confirmed_decision:'Confirmed decision',project_workflow:'Project workflow'};
+const categorized=scope=>Boolean(memoryCategory&&(scope.personal||scope.project_id));
 function editMemory(scope,entry=null){
- if(!scope.cid&&!scope.project_id){say('Open or start a saved conversation first.');return;}
+ if(!scope.cid&&!scope.project_id&&!scope.personal){say('Open or start a saved conversation first.');return;}
  const editor=$('workspace-memory-editor'),project=Boolean(scope.project_id);
  memoryPlan={scope,entry};
  if(project)$('workspace-project-memory-list').before(editor);
@@ -137,6 +142,7 @@ function editMemory(scope,entry=null){
  $('workspace-memory-heading').textContent=entry?'Edit memory':'Add memory';
  $('workspace-memory-content-label').textContent=project?'Exact memory content':'Memory';
  memoryTitle.value=entry?.title||'';memoryContent.value=entry?.content||'';
+ if(memoryCategory){const categories=scope.personal?personalCategories:projectCategories;$('workspace-memory-category-label').hidden=!categorized(scope);memoryCategory.replaceChildren(...Object.entries(categories).map(([k,v])=>option(k,v)));if(entry?.category in categories)memoryCategory.value=entry.category;}
  memorySave.disabled=uncertain;
  editor.hidden=false;updateMemorySave();memoryTitle.focus();
 }
@@ -146,10 +152,11 @@ function hasMemorySource(value){
  return value!==null&&value!==undefined;
 }
 async function memories(target,scope){
- target.replaceChildren();if(!scope.cid&&!scope.project_id){empty(target,'Open or start a saved conversation to manage its private chat memory.');return;}
+ target.replaceChildren();if(!scope.cid&&!scope.project_id&&!scope.personal){empty(target,'Open or start a saved conversation to manage its private chat memory.');return;}
  const project=Boolean(scope.project_id);
  if(project){$('workspace-project-memory-count').textContent='Memory entries';$('workspace-project-memory-add').disabled=true;}
- const version=panelVersion,data=await action({action:'memories',...scope});
+ const version=panelVersion,data=await action({action:categorized(scope)?'assistant_memory_list':'memories',...scope});
+ let indexEntries=null;if(categorized(scope)){try{indexEntries=(await action({action:'assistant_memory_index_list'})).entries||[];}catch(_){indexEntries=null;}}
  if(version!==panelVersion)return;
  if(project){
   $('workspace-project-memory-count').textContent='Memory entries · '+data.entries.length+' / 12';
@@ -159,16 +166,25 @@ async function memories(target,scope){
  if(!data.entries.length)empty(target,'No memories yet.');
  data.entries.forEach(m=>{
   const box=item(m.title,m.content);
+  if(categorized(scope)){const detail=document.createElement('small');detail.textContent=(scope.personal?personalCategories:projectCategories)[m.category]||'Uncategorized';box.append(detail);}
   if(hasMemorySource(m.source)){const details=document.createElement('small');details.textContent='Source: '+JSON.stringify(m.source);box.append(details);}
   const edit=btn('Edit',()=>{closeFileMenu(true);editMemory(scope,m);});
-  const remove=btn('Delete',async()=>{closeFileMenu(true);if(!confirm('Delete this scoped memory entry?'))return;await action({action:'memory_delete',...scope,id:m.id});await render();say('Memory deleted.');});
+  const remove=btn('Delete',async()=>{closeFileMenu(true);if(!confirm('Delete this scoped memory entry?'))return;await action({action:categorized(scope)?'assistant_memory_delete':'memory_delete',...scope,id:m.id,...(categorized(scope)?{version:m.version,nonce:nonce()}: {})});await render();say('Memory deleted.');});
+  const indexEntry=indexEntries?.find(e=>e.memory_id===m.id&&e.memory_version===m.version);
+  let indexRetry=null,indexRevoke=null;
+  if(categorized(scope)&&m.category!=='legacy'){
+   const detail=document.createElement('small');detail.textContent=indexEntries===null?'Memory index status unavailable':indexEntry?'Index: '+indexEntry.state:'Not indexed';box.append(detail);
+   if(indexEntries!==null&&(!indexEntry||indexEntry.state!=='ready'))indexRetry=btn(indexEntry?'Retry indexing':'Index memory…',async()=>{if(!indexEntry&&!confirm('Index this exact memory revision using the persistent Gemini indexing permission in your profile?'))return;const r=await action({action:'assistant_memory_index_retry',id:m.id,version:m.version});await render();say('Memory index: '+r.state);});
+   if(indexEntry)indexRevoke=btn('Revoke memory index',async()=>{if(!confirm('Remove this memory index? The saved memory remains.'))return;await action({action:'assistant_memory_index_revoke',id:m.id});await render();say('Memory index revoked.');});
+  }
+  const historical=categorized(scope)?btn('History',async()=>{const data=await action({action:'assistant_memory_history',...scope,id:m.id});const history=document.createElement('div');history.className='workspace-item';history.append(item('Previous revisions',data.revisions.length?'Choose a previous value to restore through a new revision.':'No previous revisions.'));for(const rev of data.revisions){const old=item('Revision '+rev.version,rev.content);old.append(btn('Restore',()=>editMemory(scope,{...m,title:rev.title,content:rev.content,category:rev.category})));history.append(old);}box.append(history);}):null;
   if(project){
    box.classList.add('project-memory-row');
    const heading=document.createElement('div');heading.className='project-memory-entry-heading';
    const menu=actionMenu(box,m.title,'memory-'+m.id,'Memory');
    heading.append(box.firstElementChild,menu.button);box.prepend(heading);
-   menu.panel.append(edit,remove);box.append(menu.panel);
-  }else box.append(edit,remove);
+   menu.panel.append(edit,remove);if(historical)menu.panel.append(historical);if(indexRetry)menu.panel.append(indexRetry);if(indexRevoke)menu.panel.append(indexRevoke);box.append(menu.panel);
+  }else {box.append(edit,remove);if(historical)box.append(historical);if(indexRetry)box.append(indexRetry);if(indexRevoke)box.append(indexRevoke);}
   target.append(box);
  });
 }
@@ -241,6 +257,7 @@ function restoreFileFocus(target,id,project){
 async function files(target,project){
  closeFileMenu(false);target.replaceChildren();
  const version=panelVersion,data=await action({action:'files',project_id:project},AbortSignal.timeout(15000));
+ let knowledge=[];if(indexOnUpload){try{knowledge=(await action({action:'assistant_knowledge_list'})).files||[];}catch(_){knowledge=null;}}
  if(version!==panelVersion)return;
  if(!data.files.length)empty(target,'No files yet.');
  data.files.forEach(f=>{
@@ -249,6 +266,7 @@ async function files(target,project){
   const heading=document.createElement('div');heading.className='common-file-heading';const icon=document.createElement('span');icon.className='common-file-icon';icon.textContent='▤';icon.setAttribute('aria-hidden','true');const name=document.createElement('strong');name.textContent=f.name;name.title=f.name;
   const metadata=document.createElement('p');metadata.className='common-file-meta';metadata.textContent=fileSize(f.size)+' · '+(f.state==='ready'?'Ready':f.state==='uploading'?'Upload pending':'Deletion pending');
   const info=document.createElement('div');info.className='common-file-info';info.append(name,metadata);
+  const indexed=knowledge?.find(k=>k.file_id===f.id&&k.file_version===f.version);if(indexOnUpload){const note=document.createElement('small');note.textContent=knowledge===null?'Knowledge status unavailable':indexed?'Index: '+indexed.state:'Not authorized for persistent indexing';info.append(note);}
   const menu=actionMenu(box,f.name,'file-'+f.id,'File');heading.append(icon,info,menu.button);box.append(heading);
   if(f.state==='ready'&&!f.extractable){const note=document.createElement('p');note.className='common-file-note';note.textContent=f.reason||'Text extraction is unavailable.';box.append(note);}
   if(f.state==='ready'&&f.extractable&&(!cid()||(!common&&project!==overview.project_id))){const note=document.createElement('p');note.className='common-file-note';note.textContent=common?'Open a saved chat to use this file with AI.':'Open a conversation in this project to attach this file.';box.append(note);}
@@ -264,6 +282,10 @@ async function files(target,project){
   const use=operation(attachLabel,()=>stageFile(f,project));
   if(!f.extractable||!cid()||(project&&project!==overview.project_id)){use.disabled=true;use.dataset.ineligible='true';use.title=!f.extractable?(f.reason||'Text extraction is unavailable.'):'Open a saved chat in this scope first.';}
   controls.append(use);
+  if(indexOnUpload&&f.extractable&&knowledge!==null){
+   if(!indexed){controls.append(operation('Index for assistant…',async()=>{if(!confirm('Authorize persistent indexing of this exact file version? Extracted text may be sent to the selected Gemini credential. This is separate from Use once with AI.'))return;const r=await action({action:'assistant_knowledge_index',file_id:f.id,version:f.version,consent:true});await render();say('Index status: '+r.state);}));}
+   else{if(indexed.state!=='ready')controls.append(operation('Retry indexing',async()=>{const r=await action({action:'assistant_knowledge_retry',file_id:f.id,version:f.version});await render();say('Index status: '+r.state);}));controls.append(operation('Revoke persistent indexing',async()=>{if(!confirm('Revoke persistent indexing and remove the stored index for this file?'))return;await action({action:'assistant_knowledge_revoke',file_id:f.id});await render();say('Persistent index revoked.');}));}
+  }
  }else{
   for(const label of ['Preview','Download','Rename',attachLabel]){const unavailable=document.createElement('button');unavailable.type='button';unavailable.textContent=label;unavailable.disabled=true;unavailable.dataset.ineligible='true';unavailable.title='Unavailable while this file operation is pending. See the visible recovery guidance.';controls.append(unavailable);}
  }
@@ -273,10 +295,11 @@ async function files(target,project){
 async function render(){
  if(dialog.hidden)return;
  closeFileMenu(false);updateEditorActions();
- ['projects','memory','files'].forEach(v=>$('workspace-'+v).hidden=view!==v);
+ ['projects','memory','files'].forEach(v=>$('workspace-'+v).hidden=view!==v&&!(v==='memory'&&view==='personal'));
  $('workspace-general-nav').hidden=view==='projects';
  document.querySelectorAll('[data-workspace-view]').forEach(tab=>tab.setAttribute('aria-pressed',String(view===tab.dataset.workspaceView)));
- $('workspace-chat-memory-add').disabled=!cid();
+ $('workspace-chat-memory-add').disabled=view!=='personal'&&!cid();
+ if($('workspace-chat-memory-label'))$('workspace-chat-memory-label').textContent=view==='personal'?'Personal Memory':'Chat Memory';
  const project=overview.projects.find(p=>p.id===pid());
  const title=$('workspace-title');
  title.textContent=view==='projects'?(project?.name||'Project unavailable'):'Memory';
@@ -294,7 +317,7 @@ async function render(){
   $('workspace-project-upload-slot').append($('workspace-upload-controls'));
   await files($('workspace-project-file-list'),project.id);
  }
- }else if(view==='memory')await memories($('workspace-memory-list'),{cid:cid()});
+ }else if(view==='memory'||view==='personal')await memories($('workspace-memory-list'),view==='personal'?{personal:true}:{cid:cid()});
  else{
   $('workspace-common-upload-slot').append($('workspace-upload-controls'));
   await files($('workspace-file-list'),null);
@@ -574,7 +597,7 @@ for(const tab of projectTabs){
  });
 }
 $('workspace-project-memory-add').onclick=()=>editMemory({project_id:pid()});
-$('workspace-chat-memory-add').onclick=()=>editMemory({cid:cid()});
+$('workspace-chat-memory-add').onclick=()=>editMemory(view==='personal'?{personal:true}:{cid:cid()});
 $('workspace-memory-cancel').onclick=()=>{
  const project=memoryPlan?.scope.project_id,entry=memoryPlan?.entry;
  $('workspace-memory-editor').hidden=true;memoryPlan=null;
@@ -587,8 +610,8 @@ memorySave.onclick=()=>{
  if(!memoryPlan||memorySave.disabled)return;
  return perform(async()=>{
   const {scope,entry}=memoryPlan;
-  await action({action:'memory_save',...scope,...(entry?{id:entry.id,version:entry.version}:{}),title:memoryTitle.value,content:memoryContent.value,nonce:nonce()});
-  $('workspace-memory-editor').hidden=true;memoryPlan=null;await render();say(scope.cid?'Memory saved.':'Memory saved in its selected scope.');
+  const result=await action({action:categorized(scope)?'assistant_memory_save':'memory_save',...scope,...(entry?{id:entry.id,version:entry.version}:{}),title:memoryTitle.value,content:memoryContent.value,nonce:nonce(),...(categorized(scope)?{category:memoryCategory.value}: {})});
+  $('workspace-memory-editor').hidden=true;memoryPlan=null;await render();say((scope.cid?'Memory saved.':'Memory saved in its selected scope.')+(result.index_state?' Index: '+result.index_state+'.':''));
  });
 };
 for(const control of [$('workspace-common-upload-add'),$('workspace-project-upload-add'),commonReplace])control.onclick=pickUpload;
@@ -597,7 +620,7 @@ commonPicker.addEventListener('change',()=>{
  const file=commonPicker.files[0],scope=pickerScope;
  pickerScope=null;
  if(!file||!scope||scope.version!==panelVersion||scope.project!==currentUploadScope()||uncertain)return;
- uploadSelection={file,...scope};
+ uploadSelection={file,...scope};if(indexOnUpload)indexOnUpload.checked=false;
  say('');showUploadSelection();
  (commonSave.disabled?commonReplace:commonSave).focus();
 });
@@ -611,13 +634,15 @@ commonSave.onclick=async()=>{
  const {file,project,version}=selected;
  if(version!==panelVersion||project!==currentUploadScope())return;
  const destination=project===null?'Common Dropbox':overview.projects.find(item=>item.id===project)?.name||'Project Dropbox';
+ const indexRequested=Boolean(indexOnUpload?.checked);
  try{
   await perform(async()=>{
    showUploadSelection('Uploading privately…');
-   await uploadFile(file,project,undefined,message=>{if(uploadSelection===selected)showUploadSelection(message);});
+   const saved=await uploadFile(file,project,undefined,message=>{if(uploadSelection===selected)showUploadSelection(message);});
+   let indexMessage='';if(indexRequested){try{const r=await action({action:'assistant_knowledge_index',file_id:saved.id,version:saved.version,consent:true});indexMessage=' Index: '+r.state+'.';}catch(_){indexMessage=' Indexing not confirmed; review the file index status before retrying.';}}
    if(uploadSelection===selected)resetUpload();
    if(version===panelVersion){
-    await render();say('File uploaded.');
+    await render();say('File uploaded.'+indexMessage);
    }
   },false,true);
   if(version===panelVersion)uploadAdd(project).focus({preventScroll:true});

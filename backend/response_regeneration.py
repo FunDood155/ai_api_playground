@@ -236,6 +236,8 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             phase = "response_history"
             originals = fetch_pages(lambda: database().table("messages").select("*")
                                     .eq("conversation_id", conversation_id).order("id"))
+            state["assistant_results"] = [str(row["id"]) for row in originals if row.get("role")=="ai"
+                and isinstance(row.get("ai_model_usage"),dict) and row["ai_model_usage"].get("tarvx_assistant") is True]
             state["pending_send"] = any(row["role"] == "user" and row.get("status") == "pending"
                                         for row in originals)
             rows = read_versions(database(), uid, conversation_id)
@@ -346,6 +348,10 @@ def install_regeneration_routes(app, database, provider_chat, capture_preference
             owned = database().table("conversations").select("model_id, fallback_mode, fallback_models").eq("id", conversation_id).eq("user_id", uid).execute().data
             if not owned:
                 return jsonify(error="Conversation not found."), 404
+            target_query=database().table("messages").select("ai_model_usage").eq("conversation_id",conversation_id).eq("role","ai")
+            target_rows=(target_query.eq("reply_to_message_id",aid) if editing else target_query.eq("id",aid)).limit(1).execute().data
+            if target_rows and isinstance(target_rows[0].get("ai_model_usage"),dict) and target_rows[0]["ai_model_usage"].get("tarvx_assistant") is True:
+                return jsonify(error="Saved assistant results cannot be regenerated or edited into a new action. Open Tasks or Memory to review the authoritative receipt.",outcome="rejected",retry_allowed=False),409
             from backend.global_routing import RoutingError
             service=current_app.extensions['global_routing']
             route, route_keys, global_order=service.current(uid)

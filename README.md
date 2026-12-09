@@ -144,3 +144,7 @@
 TARVX uses its own password-based account tables. The setup starts with no accounts, conversations or provider keys.
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+### Personal assistant integration (feature branch)
+
+See [Assistant integration and safe activation](docs/assistant-integration.md) for migrations, account permissions, tasks, memory, knowledge indexing, test commands and release gates. The feature is disabled by default; do not enable against a live database until separately authorized.

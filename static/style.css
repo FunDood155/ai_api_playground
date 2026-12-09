@@ -3028,3 +3028,7 @@ html[data-theme] .chat > .user-message > .user-message-actions {
     .chat-toolbar #tools-toggle { width:44px; min-width:44px; height:44px; }
     .existing-chat-recovery button { min-height:44px; }
 }
+
+.assistant-result { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; color:var(--muted); border:1px solid var(--border); border-radius:9px; padding:8px 10px; margin:8px 0; font-size:13px; }
+.assistant-result strong { color:var(--text); }
+.assistant-result a { color:var(--accent); margin-inline-start:auto; }

@@ -68,8 +68,9 @@ class SharedUsage:
     def __init__(self, database, admin, raw_budgets=None):
         self.database, self.admin = database, admin
         self.budgets = {model: dict(rpm=rpm, rpd=rpd) for model, (rpm, rpd) in GROQ_DEFAULTS.items()}
+        self.budgets['gemini-embedding-001'] = dict(rpm=10,rpd=100)
         values = json.loads(raw_budgets) if raw_budgets else {}
-        scopes = set(GROQ_DEFAULTS) | set(MODEL_CATALOG) | {'gemini', 'groq'}
+        scopes = set(GROQ_DEFAULTS) | set(MODEL_CATALOG) | {'gemini', 'groq', 'gemini-embedding-001'}
         if not isinstance(values, dict):
             raise ValueError('TARVX_SHARED_ATTEMPT_LIMITS must be a JSON object.')
         for scope, limits in values.items():

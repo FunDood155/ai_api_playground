@@ -6,6 +6,7 @@
     <title>{{ active_tab }} · TARVX</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='themes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    {% if assistant_active %}<link rel="stylesheet" href="{{ url_for('static', filename='assistant.css') }}">{% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='tarvx.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='scrollbars.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tarvx_confirm.css') }}">
@@ -544,6 +545,7 @@
     </section>
 
     {% include "_personalization.html" %}
+    {% include "_assistant_settings.html" %}
     <section class="panel" id="profile-guided-tour">
         <h3>Guided tour</h3>
         <p class="panel-intro">Explore the chat controls again whenever you need a refresher.</p>

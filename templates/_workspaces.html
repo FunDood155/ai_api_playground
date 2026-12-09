@@ -4,7 +4,7 @@
     <svg id="workspace-project-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" hidden><path d="M3 7V5h7l2 2h9v13H3Z"/></svg>
     <div><small id="workspace-project-label" hidden>PROJECT DETAILS</small><h2 id="workspace-title">Memory</h2></div><button id="workspace-reload" type="button" aria-label="Refresh workspace state">Refresh</button><button id="workspace-tools" type="button">Tools</button><button id="workspace-close" type="button" aria-label="Close memory panel">×</button></header>
   <div id="workspace-run-slot"></div>
-  <nav id="workspace-general-nav" aria-label="Memory destinations"><button type="button" data-workspace-view="memory">Chat Memory</button><button type="button" data-workspace-view="files">Common Dropbox</button></nav>
+  <nav id="workspace-general-nav" aria-label="Memory destinations"><button type="button" data-workspace-view="memory">Chat Memory</button>{% if assistant_active %}<button type="button" data-workspace-view="personal">Personal Memory</button>{% endif %}<button type="button" data-workspace-view="files">Common Dropbox</button></nav>
   <p id="workspace-status" role="status" aria-live="polite">Checking workspace availability…</p>
   <div id="workspace-active" hidden>
     <section id="workspace-projects">
@@ -28,7 +28,7 @@
       </div>
     </section>
     <section id="workspace-memory" hidden>
-        <div class="workspace-section-title"><h3>Chat Memory</h3><button id="workspace-chat-memory-add" type="button">+ Add memory</button></div>
+        <div class="workspace-section-title"><h3 id="workspace-chat-memory-label">Chat Memory</h3><button id="workspace-chat-memory-add" type="button">+ Add memory</button></div>
         <p class="workspace-note">Used automatically in this chat only.</p>
         <div id="workspace-memory-list"></div>
     </section>
@@ -45,6 +45,7 @@
             <h3 id="workspace-common-upload-title">Confirm upload</h3>
             <div class="common-upload-file"><strong id="workspace-common-upload-name"></strong><span id="workspace-common-upload-size"></span></div>
             <p id="workspace-common-upload-status" role="status"></p>
+            {% if assistant_active %}<label><input id="workspace-index-on-upload" type="checkbox"> Also authorize persistent indexing of this exact file version (may send extracted text to your selected Gemini credential; not a one-send attachment).</label>{% endif %}
             <div class="workspace-row">
                 <button id="workspace-common-upload-replace" type="button">Replace</button>
                 <button id="workspace-common-upload-cancel" type="button">Cancel</button>
@@ -60,6 +61,7 @@
         <p class="workspace-note chat-memory-limit">12 entries · Up to 16,000 memory characters per send.</p>
         <label for="workspace-memory-title">Title <small class="chat-memory-limit">120 characters max</small><small id="workspace-project-title-count" class="project-memory-limit"></small></label>
         <input id="workspace-memory-title" maxlength="120">
+        {% if assistant_active %}<label id="workspace-memory-category-label" hidden>Category<select id="workspace-memory-category"></select></label>{% endif %}
         <label for="workspace-memory-content"><span id="workspace-memory-content-label">Exact memory content</span> <small class="chat-memory-limit">4,000 characters max</small><small id="workspace-project-content-count" class="project-memory-limit"></small></label>
         <textarea id="workspace-memory-content" maxlength="4000" rows="5"></textarea>
         <div class="workspace-row"><button id="workspace-memory-save" type="button">Save memory</button><button id="workspace-memory-cancel" type="button">Cancel</button></div>

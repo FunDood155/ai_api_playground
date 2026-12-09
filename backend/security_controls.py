@@ -116,6 +116,10 @@ def configure_security(app, environment, *, preview=False):
             request.max_content_length = (5 * 1024 * 1024 + 65536) if request.endpoint == "workspace_upload" else 128 * 1024
             if request.content_length and request.content_length > request.max_content_length:
                 return jsonify(error="Workspace request exceeds its size limit."), 413
+        if request.endpoint in {"assistant_tasks","assistant_today","assistant_settings_save"}:
+            request.max_content_length = 32000
+            if request.content_length and request.content_length > request.max_content_length:
+                return "Assistant form exceeds its size limit.",413
         # URL converters accept arbitrary-size integers; PostgreSQL bigint does not.
         cid = (request.view_args or {}).get("conversation_id")
         if cid is not None and not 1 <= cid <= 9223372036854775807:

@@ -289,7 +289,10 @@
         if (!preserveDraft) keepEditDraft();
     }
 
+    function assistantReceipt(id){return Boolean(snapshot?.assistant_results?.includes(id));}
+
     function openEditor(id, draft, focus = true) {
+        if (assistantReceipt(id)) return;
         if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const pair = currentExchange(id);
@@ -551,8 +554,8 @@
             }
             displayPrompt(message, pair.shown.prompt, pair.shown.id);
             ui.edit.hidden = id !== snapshot.answer_id;
-            ui.edit.disabled = locked || Boolean(snapshot.active) || Boolean(regenerationPlanReason(snapshot?.lifetime_protocol));
-            ui.edit.title = regenerationPlanReason(snapshot?.lifetime_protocol) || "Edit sent prompt";
+            ui.edit.disabled = assistantReceipt(id) || locked || Boolean(snapshot.active) || Boolean(regenerationPlanReason(snapshot?.lifetime_protocol));
+            ui.edit.title = assistantReceipt(id) ? "Saved assistant result cannot be edited into a new action." : (regenerationPlanReason(snapshot?.lifetime_protocol) || "Edit sent prompt");
             ui.remove.disabled = locked;
             ui.bar.hidden = exchange.revisions.length < 2;
             ui.count.textContent = "Exchange " + pair.shown.number + " / " + exchange.revisions.length +
@@ -781,7 +784,7 @@
             ui.previous.setAttribute("aria-disabled", String(locked || index <= 0));
             ui.next.setAttribute("aria-disabled", String(locked || index >= versions.length - 1));
             ui.regenerate.hidden = !eligible && !checking;
-            const reason = (needsCheck || !snapshot ? "Check saved status before regenerating." :
+            const reason = (assistantReceipt(id) ? "Saved assistant result cannot be regenerated; review the original receipt." : "") || (needsCheck || !snapshot ? "Check saved status before regenerating." :
                 snapshot.pending_send ? "Wait for the pending message to finish." : "") ||
                 regenerationPlanReason(snapshot?.lifetime_protocol) || (window.tarvxAutomationActive ? "Regeneration is unavailable during Auto Repeat."
                 : busy ? "A response operation is in progress."
@@ -1052,7 +1055,7 @@
         if (regenerationPlanReason(snapshot?.lifetime_protocol)) return;
         if (window.tarvxAutomationActive) return;
         const id = snapshot?.answer_id;
-        if (!id || (expectedAnswer && expectedAnswer !== id) || snapshot.pending_send || busy || needsCheck || unverifiedMutation || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
+        if (!id || assistantReceipt(id) || (expectedAnswer && expectedAnswer !== id) || snapshot.pending_send || busy || needsCheck || unverifiedMutation || isRequestInProgress || outcomeUnknown || modelSaving || fallbackSaving || fallbackDirty) return;
         if (replace) {
             const active = snapshot.active;
             if (active?.id !== replace || !active.can_retry ||
