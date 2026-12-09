@@ -1,4 +1,4 @@
-from support import routing_fields
+from support import expected_auto_route, routing_fields
 """Groq boundary tests with synthetic keys/transports; no live services or .env."""
 import io
 import json
@@ -91,7 +91,7 @@ class GroqAdapterTests(TestCase):
         self.assertEqual(run_model_fallback(list(GROQ_API_MODELS),lambda model: SimpleNamespace(text="Success"))[1],next(iter(GROQ_API_MODELS)))
         for internal in GROQ_API_MODELS:
             for mode in ['auto','off']:
-                self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),([internal]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=internal][:2] if mode=="auto" else [internal]))
+                self.assertEqual(resolve_model_attempts(internal,mode,list(GROQ_API_MODELS)),(expected_auto_route(internal, MODEL_CATALOG) if mode=="auto" else [internal]))
             self.assertEqual(resolve_model_attempts(internal,'custom',[mid for mid in GROQ_API_MODELS if mid!=internal]),[internal]+[mid for mid in GROQ_API_MODELS if mid!=internal])
 
     def test_missing_key_never_opens_transport(self):
@@ -133,7 +133,7 @@ class GroqAdapterTests(TestCase):
         self.assertEqual([m for m in MODEL_CATALOG if m.startswith('groq:')],list(GROQ_API_MODELS))
         self.assertNotIn('gemini-3.1-flash-lite',MODEL_CATALOG);self.assertEqual(DEFAULT_GEMINI_MODEL,'gemini-3.6-flash')
         self.assertEqual(len(AUTO_BACKUP_ORDER),9);self.assertEqual(set(AUTO_BACKUP_ORDER),set(MODEL_CATALOG))
-        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(GROQ_MODEL,mode,['gemini-3.8-flash']),[GROQ_MODEL]+([m for m in AUTO_BACKUP_ORDER if m!=GROQ_MODEL][:2] if mode=="auto" else []))
+        for mode in ['auto','off']:self.assertEqual(resolve_model_attempts(GROQ_MODEL,mode,['gemini-3.8-flash']),(expected_auto_route(GROQ_MODEL, MODEL_CATALOG) if mode=="auto" else [GROQ_MODEL]))
         self.assertEqual(resolve_model_attempts(GROQ_MODEL,'custom',['gemini-3.8-flash']),[GROQ_MODEL,'gemini-3.8-flash'])
         for primary,backups in [(DEFAULT_GEMINI_MODEL,[GROQ_MODEL]),(GROQ_MODEL,[DEFAULT_GEMINI_MODEL])]:
             self.assertEqual(normalize_backup_models(primary,backups),backups)

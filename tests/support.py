@@ -173,3 +173,16 @@ class RegistrationThrottle:
                 return False
             self.entries[key] = (expires, count + 1)
             return True
+
+def expected_auto_route(primary, eligible, cap=3):
+    """Independent policy oracle: first eligible model per other provider, then stable remaining rank."""
+    from backend.model_fallback import AUTO_BACKUP_ORDER, model_provider
+    ranked = [m for m in AUTO_BACKUP_ORDER if m in eligible and m != primary]
+    leaders = []
+    for provider in ('groq', 'openrouter', 'gemini'):
+        if provider != model_provider(primary):
+            first = next((m for m in ranked if model_provider(m) == provider), None)
+            if first:
+                leaders.append(first)
+    leaders.sort(key=ranked.index)
+    return [primary, *leaders, *(m for m in ranked if m not in leaders)][:cap]

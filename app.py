@@ -239,6 +239,23 @@ def fail_owned_prompt(message_id, conversation_id, user_id, **metadata):
         return False
 
 
+def confirmed_chat_completion(user_id, conversation_id, message_id, reply_text):
+    """A lost write acknowledgement is not a failed send. Verify the exact linked reply."""
+    try:
+        require_owned_conversation(conversation_id, user_id)
+        prompts = supabase.table("messages").select("id,role,status").eq("conversation_id", conversation_id).eq(
+            "id", message_id).eq("role", "user").limit(2).execute().data
+        answers = supabase.table("messages").select("id,role,status,content,reply_to_message_id").eq(
+            "conversation_id", conversation_id).eq("role", "ai").eq("reply_to_message_id", message_id).limit(2).execute().data
+        return (len(prompts) == len(answers) == 1 and prompts[0].get("id") == message_id
+                and prompts[0].get("role") == "user" and prompts[0].get("status") == "completed"
+                and answers[0].get("role") == "ai" and answers[0].get("status") in (None, "completed")
+                and answers[0].get("reply_to_message_id") == message_id
+                and answers[0].get("content") == reply_text)
+    except Exception:
+        return False
+
+
 def unknown_chat_outcome(conversation_id, title, is_new):
     return jsonify({
         "conversation_id": conversation_id, "conversation_title": title,
@@ -273,7 +290,7 @@ def model_configured(model_id):
 @app.before_request
 def key_routing_snapshot():
     if type(session.get('user_id')) is int and request.endpoint in {
-        'home', 'dashboard', 'generate_conversation_title', 'improve_prompt',
+        'dashboard', 'generate_conversation_title', 'improve_prompt',
         'set_conversation_model', 'set_conversation_fallback', 'model_availability',
         'dashboard_profile_update', 'read_aloud', 'transcribe_audio', 'workspace_grant',
         'regenerate_response', 'edit_prompt'}:
@@ -290,7 +307,7 @@ def selectable_models():
         return dict(selectable_model_labels={m: MODEL_LABELS[m] for m in state.eligible},
                     key_settings_revision=state.revision, key_settings_installed=state.installed,
                     key_settings_sources={p: row['mode'] for p,row in state.rows.items()})
-    return dict(selectable_model_labels=MODEL_LABELS)
+    return dict(selectable_model_labels=MODEL_LABELS, key_settings_revision=None, key_settings_installed=False, key_settings_sources={})
 
 
 def require_configured_models(model_ids):
@@ -462,9 +479,10 @@ def home():
     preferences = safe_preferences(user_account)
     routing_error = None
     try:
+        key_service.current()
         routing = global_routing.public(session['user_id'])
         routing_error = routing.get('error')
-    except RoutingError as e:
+    except (RoutingError, KeySettingsError) as e:
         routing_error = str(e)
         routing = dict(primary=preferences['model'],mode=preferences['mode'],backups=preferences['backups'],max_attempts=3,revision=None)
     conversation_model = routing['primary']
@@ -502,6 +520,7 @@ def home():
 
     if request.method == "POST":
         try:
+            key_service.current()
             if 'fallback_mode' in request.form or 'backup_models' in request.form:
                 raise RoutingError('Conversation fallback overrides are no longer supported. Reload global settings.',409)
             routing, routing_keys, authoritative_order = global_routing.current(session['user_id'])
@@ -513,8 +532,8 @@ def home():
                 raise RoutingError('Review the exact current recipient order before sending.',409)
             g.routing_snapshot, g.routing_key_revision = dict(routing), routing_keys.revision
             conversation_model, fallback_mode, fallback_models = authoritative_order[0],routing['mode'],routing['backups'][:]
-        except RoutingError as error:
-            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
+        except (RoutingError, KeySettingsError) as error:
+            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),getattr(error,'status',503)
         consumed_grant = None
         grant_id = request.form.get("workspace_grant")
         if grant_id:
@@ -625,8 +644,8 @@ def home():
         # Save only after rechecking the accepted immutable account/key snapshot.
         try:
             global_routing.verify(session['user_id'], routing, routing_keys.revision)
-        except RoutingError as error:
-            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),error.status
+        except (RoutingError, KeySettingsError) as error:
+            return jsonify(error=str(error),outcome='rejected',retry_allowed=False),getattr(error,'status',503)
         # Save the user's prompt
         try:
             pending = {"conversation_id": conversation_id, "role": "user",
@@ -829,19 +848,26 @@ def home():
             if rpc_name == "complete_ai_prompt_with_model_v2":
                 completion_params["p_user_id"] = session["user_id"]
             completion_started = True
-            if rpc_name == "complete_ai_prompt_with_model":
-                try:
-                    completion = supabase.rpc("tarvx_regen_complete_linked", {
-                        **completion_params, "p_user_id": session["user_id"],
-                    }).execute()
-                except PostgrestAPIError as error:
-                    # PostgREST did not dispatch the absent RPC. Never fall back
-                    # after an ambiguous write or when v2 was explicitly chosen.
-                    if error.code != "PGRST202":
-                        raise
+            try:
+                if rpc_name == "complete_ai_prompt_with_model":
+                    try:
+                        completion = supabase.rpc("tarvx_regen_complete_linked", {
+                            **completion_params, "p_user_id": session["user_id"],
+                        }).execute()
+                    except PostgrestAPIError as error:
+                        # PostgREST did not dispatch the absent RPC. Never fall back
+                        # after an ambiguous write or when v2 was explicitly chosen.
+                        if error.code != "PGRST202":
+                            raise
+                        completion = supabase.rpc(rpc_name, completion_params).execute()
+                else:
                     completion = supabase.rpc(rpc_name, completion_params).execute()
-            else:
-                completion = supabase.rpc(rpc_name, completion_params).execute()
+            except Exception:
+                # No replay of the completion RPC or assistant action. A confirmed
+                # exact linked response is sufficient to return the saved outcome.
+                if not confirmed_chat_completion(session["user_id"], conversation_id, message_id, str(response.text)):
+                    raise
+                completion = SimpleNamespace(data=True)
 
             if completion.data is not True:
                 return jsonify({
@@ -905,8 +931,16 @@ def home():
                 "skipped_models": [dict(model_id=model, **error.public()) for model, error in skipped],
             })
 
+        except KeySettingsError as error:
+            if completion_started or deterministic_action or memory_capture or not fail_owned_prompt(message_id, conversation_id, session["user_id"]):
+                return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
+            return jsonify(error=str(error), outcome="failed", retry_allowed=True,
+                           conversation_id=conversation_id, conversation_title=conversation_title,
+                           is_new_conversation=is_new_conversation, user_message=prompt,
+                           user_message_id=str(message_id)), getattr(error, "status", 503)
+
         except AssistantError as error:
-            if completion_started or not fail_owned_prompt(message_id, conversation_id, session["user_id"]):
+            if completion_started or (error.status == 503 and (deterministic_action or memory_capture)) or not fail_owned_prompt(message_id, conversation_id, session["user_id"]):
                 return unknown_chat_outcome(conversation_id, conversation_title, is_new_conversation)
             return jsonify(error=str(error), outcome="failed", retry_allowed=False,
                            conversation_id=conversation_id, conversation_title=conversation_title,
@@ -987,6 +1021,7 @@ def home():
     if "dashboard_csrf" not in session:
         session["dashboard_csrf"] = secrets.token_urlsafe(32)
 
+    page_keys = g.get("api_key_snapshot")
     return render_template(
         "index.html",
         messages=messages,
@@ -995,10 +1030,10 @@ def home():
         conversation_id=conversation_id,
         selected_model=conversation_model,
         model_labels=MODEL_LABELS,
-        groq_ready=key_service.current().usable("groq"),
-        openrouter_ready=key_service.current().usable("openrouter"),
+        groq_ready=bool(page_keys and page_keys.usable("groq")),
+        openrouter_ready=bool(page_keys and page_keys.usable("openrouter")),
         model_catalog=MODEL_CATALOG,
-        auto_backup_order=key_service.current().eligible,
+        auto_backup_order=page_keys.eligible if page_keys else [],
         global_routing_state=routing, global_routing_error=routing_error,
         fallback_mode=fallback_mode,
         fallback_models=fallback_models,

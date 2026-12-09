@@ -10,7 +10,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from backend.abuse_protection import AuthAdmission, QuotaBlocked, SharedUsage, blocked_models
 from backend.model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, ModelAttemptsFailed, model_provider, run_model_fallback
-from support import load_test_app, routing_fields
+from support import expected_auto_route, load_test_app, routing_fields
 from test_conversation_titles import TitleDatabase
 
 
@@ -249,7 +249,7 @@ class RoutingQuotaTests(TestCase):
 
     def test_automatic_quota_skips_stay_inside_recipient_cap(self):
         for primary in (self.models[0], self.models[1], next(m for m in MODEL_CATALOG if model_provider(m) == 'gemini')):
-            ranked = [primary, *(m for m in self.models if m != primary)]
+            ranked = expected_auto_route(primary, self.models, 6)
             for cap in (3, 6):
                 with self.subTest(primary=primary, cap=cap):
                     self.calls.clear()
@@ -271,7 +271,7 @@ class RoutingQuotaTests(TestCase):
                     self.assertEqual([row['model_id'] for row in response.json['skipped_models']], approved[:2])
 
     def test_automatic_rejects_extra_recipient_and_does_not_extend_exhausted_plan(self):
-        approved = self.models[:3]
+        approved = expected_auto_route(self.models[0], self.models)
         self.route(approved[0], 'auto')
         forged = dict(routing_fields(self.module), confirmed_models=self.models[:4])
         response = self.user.post('/', data=dict(forged, csrf_token='token', prompt='Synthetic prompt'))

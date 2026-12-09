@@ -115,6 +115,35 @@ class AssistantService:
         return result
 
 
+def propose_with_receipt(service, owner, **data):
+    """Reconcile a lost proposal acknowledgement by exact immutable receipt, never replay."""
+    try:
+        return service.review(owner, 'propose', **data)
+    except AssistantError as error:
+        if error.status != 503:
+            raise
+        from hashlib import sha256
+        try:
+            rows = service.database().table('tarvx_assistant_task_reviews').select('*').eq(
+                'id', data['id']).eq('user_id', owner).eq('conversation_id', data['conversation_id']).eq(
+                'prompt_id', data['prompt_id']).limit(2).execute().data
+            if len(rows) == 1:
+                row = rows[0]
+                if (row.get('id') == data['id'] and row.get('user_id') == owner
+                        and row.get('conversation_id') == data['conversation_id']
+                        and row.get('prompt_id') == data['prompt_id']
+                        and row.get('ordinal') == data.get('ordinal', 0)
+                        and row.get('prompt_sha') == sha256(data['prompt_text'].encode()).hexdigest()
+                        and row.get('settings_revision') == data['settings_revision']
+                        and row.get('kind') == data['kind'] and row.get('task_data') == data['task_data']
+                        and row.get('force_review') == data.get('force_review', False)
+                        and row.get('state') in ('applied', 'pending')):
+                    return row
+        except Exception:
+            pass
+        raise error
+
+
 def today_summary(tasks, local_date):
     pending = [t for t in tasks if t['status'] != 'done']
     today = local_date.isoformat()
@@ -388,10 +417,10 @@ def task_create_reply(service, owner, conversation, prompt_id, prompt, plan_prov
     for ordinal,(kind,task) in enumerate(operations):
         key=str(uuid5(NAMESPACE_URL,f'tarvx-task-action:{owner}:{prompt_id}:{ordinal}'))
         try:
-            receipt=service.review(owner,'propose',id=key,conversation_id=conversation,prompt_id=prompt_id,
+            receipt=propose_with_receipt(service,owner,id=key,conversation_id=conversation,prompt_id=prompt_id,
                ordinal=ordinal,prompt_text=prompt,settings_revision=settings['revision'],kind=kind,task_data=task,force_review=forced)
-        except AssistantError:
-            if not results:raise
+        except AssistantError as error:
+            if error.status == 503 or not results:raise
             results.append(f'Could not confirm action {ordinal+1}; remaining actions were not attempted. Review Tasks before retrying.')
             break
         state=receipt.get('state')
@@ -587,10 +616,10 @@ def memory_capture_reply(service, owner, conversation, prompt_id, prompt):
     for ordinal,(kind,memory) in enumerate(operations):
         key=str(uuid5(NAMESPACE_URL,f'tarvx-memory-action:{owner}:{prompt_id}:{ordinal}'))
         try:
-            receipt=service.review(owner,'propose',id=key,ordinal=ordinal,conversation_id=conversation,prompt_id=prompt_id,
+            receipt=propose_with_receipt(service,owner,id=key,ordinal=ordinal,conversation_id=conversation,prompt_id=prompt_id,
                            prompt_text=prompt,settings_revision=settings['revision'],kind=kind,task_data=memory)
-        except AssistantError:
-            if not results:raise
+        except AssistantError as error:
+            if error.status == 503 or not results:raise
             results.append(f'Action {ordinal+1} could not be confirmed; remaining memories were not attempted. Review Memory and Tasks.')
             break
         if receipt.get('state')=='applied' and (receipt.get('result') or {}).get('entry'):

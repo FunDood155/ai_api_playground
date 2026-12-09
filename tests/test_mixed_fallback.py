@@ -12,7 +12,7 @@ from backend.model_fallback import (AUTO_BACKUP_ORDER,MODEL_CATALOG, GROQ_MODEL,
 from backend.groq_provider import GroqProvider, GroqHTTPError, GroqUnknownOutcome
 from backend.openrouter_provider import OpenRouterProvider, OpenRouterHTTPError, OpenRouterUnknownOutcome
 import test_groq_provider as legacy
-from support import load_test_app
+from support import expected_auto_route, load_test_app
 
 G=DEFAULT_GEMINI_MODEL
 Q=GROQ_MODEL
@@ -33,7 +33,7 @@ class MixedPolicyTests(TestCase):
         for primary in MODEL_CATALOG:
             self.assertEqual(resolve_model_attempts(primary,'off'),[primary])
             auto=resolve_model_attempts(primary)
-            self.assertEqual(len(auto),3);self.assertEqual(auto,[primary]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=primary][:2]);self.assertEqual(len(set(auto)),3)
+            self.assertEqual(len(auto),3);self.assertEqual(auto,expected_auto_route(primary, MODEL_CATALOG));self.assertEqual(len(set(auto)),3)
 
     def test_invalid_plans_fail_closed_before_invoking(self):
         for raw in (None,{},'bad',[Q,Q],[Q,O,G],['paid/model'],['baidu/ernie-5.5-flash-preview:free'],[{}],[None]):

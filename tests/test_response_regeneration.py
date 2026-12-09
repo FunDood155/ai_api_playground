@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from postgrest.exceptions import APIError
 
-from backend.model_fallback import AUTO_BACKUP_ORDER
+from backend.model_fallback import model_provider, AUTO_BACKUP_ORDER
 from regeneration_fixture import RegenerationDatabase
 from support import load_test_app, routing_fields
 from test_authorization import IsolationDatabase
@@ -372,7 +372,7 @@ class MultiProviderRegenerationTests(TestCase):
                     self.setUp();order=self.configure(mode='auto',cap=cap)[:cap]
                     self.failures={m:self.failure(429) for m in order[:-1]}
                     self.assert_saved(self.post(editing),order,editing)
-                    self.assertTrue(all(not m.startswith('gemini') for m in order))
+                    self.assertEqual(len({model_provider(m) for m in order}), 3)
 
     def test_quota_skips_preserve_regeneration_order_and_attempt_trail(self):
         from support import PermissiveUsageDatabase

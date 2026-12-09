@@ -1,6 +1,7 @@
 """Read-only observations for existing-chat recovery; never a delivery receipt."""
 from datetime import datetime, timezone
 import re
+from backend.new_chat_recovery import receipt_id
 
 from flask import jsonify, request, session
 
@@ -70,6 +71,56 @@ def install_chat_recovery_readiness(app, database):
         response = jsonify(payload)
         response.headers["Cache-Control"] = "private, no-store"
         return response, status
+
+    @app.get("/conversation/<int:conversation_id>/dispatch-status")
+    def dispatch_status(conversation_id):
+        uid, cid = _identity(session.get("user_id")), _identity(conversation_id)
+        if uid is None:
+            return respond(401, state="unavailable")
+        if not valid_csrf(session.get("dashboard_csrf"), request.headers.get("X-CSRF-Token")):
+            return respond(403, state="unavailable")
+        try:
+            dispatch = receipt_id(request.args.get("dispatch_id", ""))
+        except (ValueError, TypeError):
+            return respond(400, state="unavailable")
+        if cid is None:
+            return respond(400, state="unavailable")
+        try:
+            db = database()
+            if not _owned(db, uid, cid):
+                return respond(404, state="unavailable")
+            prompt = _one(db.table("messages").select("id,conversation_id,role,status,tarvx_chat_dispatch_id")
+                          .eq("conversation_id", cid).eq("role", "user").eq("tarvx_chat_dispatch_id", dispatch))
+            state = "unknown"
+            committed_actions = 0
+            if prompt:
+                pid = _identity(prompt.get("id"))
+                if not pid or _identity(prompt.get("conversation_id")) != cid or prompt.get("role") != "user" or prompt.get("tarvx_chat_dispatch_id") != dispatch:
+                    raise ValueError("Invalid dispatch identity")
+                if prompt.get("status") == "completed":
+                    answer = _one(db.table("messages").select("id,conversation_id,role,reply_to_message_id")
+                                  .eq("conversation_id", cid).eq("role", "ai").eq("reply_to_message_id", pid))
+                    if answer and _identity(answer.get("conversation_id")) == cid and answer.get("role") == "ai" and _identity(answer.get("reply_to_message_id")) == pid:
+                        state = "saved"
+                elif prompt.get("status") in ("pending", "failed"):
+                    state = prompt["status"]
+                    if app.config.get("TARVX_ASSISTANT_ENABLED"):
+                        receipts = db.table("tarvx_assistant_task_reviews").select("id,user_id,conversation_id,prompt_id,state").eq(
+                            "user_id", uid).eq("conversation_id", cid).eq("prompt_id", pid).limit(17).execute().data
+                        if not isinstance(receipts, list) or len(receipts) > 16 or any(
+                            _identity(row.get("user_id")) != uid or _identity(row.get("conversation_id")) != cid or
+                            _identity(row.get("prompt_id")) != pid for row in receipts):
+                            raise ValueError("Invalid assistant receipt identity")
+                        committed_actions = sum(row.get("state") == "applied" for row in receipts)
+                        if receipts and state == "failed":
+                            state = "unknown"  # Failed chat is not proof of failed mutation.
+            if not _owned(db, uid, cid):
+                return respond(404, state="unavailable")
+            return respond(200, state=state, user_id=uid, conversation_id=cid, dispatch_id=dispatch,
+                           committed_actions=committed_actions)
+        except Exception:
+            app.logger.warning("Chat dispatch reconciliation unavailable")
+            return respond(503, state="unavailable")
 
     @app.get("/conversation/<int:conversation_id>/recovery-readiness")
     def recovery_readiness(conversation_id):

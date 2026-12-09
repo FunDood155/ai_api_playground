@@ -1,5 +1,7 @@
 """Account-only text routing, optimistic saves and immutable send snapshots."""
 from flask import jsonify, session, request
+from time import sleep
+from httpx import TransportError
 from backend.model_fallback import MODEL_CATALOG, DEFAULT_GEMINI_MODEL, FALLBACK_MODES, automatic_backup_models, normalize_backup_models, validate_attempt_limit
 from backend.abuse_protection import QuotaBlocked, blocked_models, usage_request
 
@@ -17,7 +19,15 @@ class GlobalRouting:
     def read(self, uid):
         if type(uid) is not int or uid<1:raise RoutingError('Please log in again.',401)
         try:
-            rows=self.database().table('users').select(COLUMNS).eq('id',uid).limit(2).execute().data
+            for attempt in range(3):
+                try:
+                    rows=self.database().table('users').select(COLUMNS).eq('id',uid).limit(2).execute().data
+                    break
+                except Exception as error:
+                    if attempt == 2 or not (isinstance(error, TransportError) or
+                            str(getattr(error, 'code', '')) in {'502', '503', '504', 'PGRST000', 'PGRST001', 'PGRST002'}):
+                        raise
+                    sleep(0.05 * (attempt + 1))
             if not isinstance(rows,list) or len(rows)!=1 or rows[0].get('id')!=uid:raise ValueError()
             r=rows[0]; revision=r.get('model_routing_revision')
             if type(revision) is not int or not 0<revision<9223372036854775807:raise ValueError()

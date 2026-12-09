@@ -2031,8 +2031,18 @@ if (
         const mode = fallbackModeSelect.value;
         if (mode === "off") return [primary];
         const backups = mode === "auto" ? (routingState?.automatic_backups || []) : displayedBackups();
-        return [primary, ...backups.filter(id => id !== primary && automaticBackupOrder.includes(id))]
-            .slice(0, Number(fallbackLimit.value));
+        const candidates = backups.filter(id => id !== primary && automaticBackupOrder.includes(id));
+        if (mode === "auto") {
+            const seen = new Set([modelCatalog[primary]?.provider || "gemini"]);
+            const diverse = [], remaining = [];
+            for (const id of candidates) {
+                const provider = modelCatalog[id]?.provider || "gemini";
+                if (seen.has(provider)) remaining.push(id);
+                else { diverse.push(id); seen.add(provider); }
+            }
+            return [primary, ...diverse, ...remaining].slice(0, Number(fallbackLimit.value));
+        }
+        return [primary, ...candidates].slice(0, Number(fallbackLimit.value));
     }
     function providerUnavailable() {
         const order = effectiveOrder();
@@ -2155,7 +2165,7 @@ if (
         fallbackCustomList.hidden = mode !== "custom";
         document.getElementById("fallback-limit-control").hidden = mode === "off";
         document.getElementById("fallback-mode-help").textContent = mode === "auto"
-            ? "Adds eligible Groq and OpenRouter backups in priority order."
+            ? "Prioritizes eligible backups from different providers, then remaining models in priority order."
             : mode === "custom" ? "Uses your backup order. Unavailable or duplicate models are skipped." : "Only the primary model receives the prompt.";
         fallbackSelectors.forEach((select, index) => {
             select.closest("[data-backup-row]").hidden = index >= backupCount;
@@ -2206,7 +2216,7 @@ if (
         if (editorHasChanges()) return "Close Tools to save model changes before sending.";
         if (providerUnavailable()) return "The selected model is unavailable. Choose another model or review My API Keys.";
         if (fallbackDirty) return "The saved route could not be verified.";
-        return ignoreQuota ? "" : quotaSelectionMessage();
+        return ""; // Quota display is advisory; server admits generation, not database-only actions.
     }
 
     const composerModelGate = document.getElementById("composer-model-gate");
@@ -2887,6 +2897,9 @@ if (
     let pristineStarter = false;
     let insertingStarter = false;
     let newReceiptId = "";
+    let existingDispatchId = "";
+    let dispatchTimer;
+    let dispatchCheckEpoch = 0;
     let receiptNoticeShown = false;
     let recoveryEdited = false;
     let recoveryInitialText = "";
@@ -2964,6 +2977,7 @@ if (
                 const record = JSON.stringify({
                     id, text, submitted: unknown ? submittedDraft : "", unknown,
                     requestId: unknown && !id ? newReceiptId : "",
+                    dispatchId: unknown && id ? existingDispatchId : "",
                     notificationShown: receiptNoticeShown,
                     editedAfterSubmit: recoveryEdited,
                     initialText: recoveryInitialText,
@@ -3145,10 +3159,64 @@ if (
         resume.textContent = "Resume chat";
         const feedback = document.createElement("span");
         feedback.setAttribute("role", "status");
-        resume.onclick = () => resumeExistingChat(resume, feedback, hint, panel);
+        if (existingDispatchId) {
+            resume.textContent = "Check saved status";
+            resume.onclick = () => { startDispatchChecks(); feedback.textContent = "Checking the exact saved request. Keep this draft until its outcome is confirmed."; };
+        } else resume.onclick = () => resumeExistingChat(resume, feedback, hint, panel);
         hint.replaceWith(panel);
         panel.append(hint, resume, feedback);
     }
+
+    function startDispatchChecks() {
+        clearTimeout(dispatchTimer);
+        const epoch = ++dispatchCheckEpoch;
+        const id = conversationIdInput.value, dispatch = existingDispatchId;
+        if (!id || !validReceipt(dispatch) || !outcomeUnknown || isRequestInProgress) return;
+        const active = () => epoch === dispatchCheckEpoch && outcomeUnknown && !isRequestInProgress &&
+            !loggingOut && !recoveryPageDeparted && conversationIdInput.value === id && existingDispatchId === dispatch;
+        const delays = [0, 1500, 3500, 7000, 12000];
+        async function check(attempt) {
+            if (!active() || document.hidden) return;
+            try {
+                const response = await fetch("/conversation/" + encodeURIComponent(id) + "/dispatch-status?dispatch_id=" + encodeURIComponent(dispatch),
+                    {cache:"no-store", redirect:"error", headers:{"X-CSRF-Token":csrfToken}, signal:AbortSignal.timeout(8000)});
+                const data = await response.json();
+                if (!active()) return;
+                const verifiedIdentity = response.ok && data.user_id === String(chatPageConfig.userId) &&
+                    data.conversation_id === id && data.dispatch_id === dispatch;
+                if (verifiedIdentity && Number.isInteger(data.committed_actions) && data.committed_actions > 0 &&
+                    !["saved", "failed"].includes(data.state)) {
+                    const notice = chat.querySelector(".existing-chat-recovery") || form.querySelector(".existing-recovery-panel");
+                    if (notice && !notice.querySelector(".dispatch-action-confirmed")) {
+                        const confirmation = document.createElement("p");
+                        confirmation.className = "dispatch-action-confirmed";
+                        confirmation.textContent = data.committed_actions + " assistant action(s) confirmed committed. The chat reply is not yet verified. Do not repeat the action; review saved Tasks or Memory.";
+                        notice.append(confirmation);
+                    }
+                }
+                if (verifiedIdentity && ["saved", "failed"].includes(data.state)) {
+                    const before = promptInput.value;
+                    if (data.state === "saved" && !recoveryEdited && recoverySource === "manual" && before === recoveryInitialText)
+                        promptInput.value = "";
+                    if (!rememberDraft(false)) {
+                        promptInput.value = before;
+                        rememberDraft(true);
+                        return;
+                    }
+                    outcomeUnknown = false;
+                    submittedDraft = "";
+                    existingDispatchId = "";
+                    location.reload(); // Render authoritative saved history and normal retry controls.
+                    return;
+                }
+            } catch (_) { /* Unknown delivery remains locked; never replay. */ }
+            if (active() && attempt + 1 < delays.length)
+                dispatchTimer = setTimeout(() => check(attempt + 1), delays[attempt + 1]);
+        }
+        void check(0);
+    }
+    window.addEventListener("focus", startDispatchChecks);
+    window.addEventListener("online", startDispatchChecks);
 
     function showRecovery() {
         outcomeUnknown = true;
@@ -3158,6 +3226,7 @@ if (
         existingRecoveryController?.abort();
         chat.querySelectorAll(".recovery-notice").forEach(notice => notice.remove());
         const newChatRecovery = !conversationIdInput.value;
+        if (!newChatRecovery) startDispatchChecks();
         if (!newChatRecovery && existingNoticeDismissed) {
             showExistingRecoveryStatus(!stored);
             return;
@@ -3466,6 +3535,7 @@ if (
         submittedDraft = typeof restoredDraft.submitted === "string" ? restoredDraft.submitted : "";
         existingNoticeDismissed = Boolean(conversationIdInput.value) && restoredDraft.noticeDismissed === true;
         newReceiptId = !conversationIdInput.value && validReceipt(restoredDraft.requestId) ? restoredDraft.requestId : "";
+        existingDispatchId = conversationIdInput.value && validReceipt(restoredDraft.dispatchId) ? restoredDraft.dispatchId : "";
         receiptNoticeShown = restoredDraft.notificationShown === true;
         recoveryEdited = restoredDraft.editedAfterSubmit === true;
         recoveryInitialText = typeof restoredDraft.initialText === "string" ? restoredDraft.initialText : promptInput.value;
@@ -3626,6 +3696,18 @@ if (
         verifiedRecovery = null;
         receiptNoticeShown = false;
         newReceiptId = "";
+        existingDispatchId = "";
+        if (startedConversationId && !retryTicket) {
+            try {
+                existingDispatchId = crypto.randomUUID();
+                if (!validReceipt(existingDispatchId)) throw new Error();
+            } catch (_) {
+                activeChatRequest = null;
+                submittedDraft = "";
+                preparationError("Secure request tracking is unavailable. Keep your draft and use a secure browser context.");
+                return {outcome:"blocked"};
+            }
+        }
         if (!startedConversationId) {
             try {
                 newReceiptId = crypto.randomUUID();
@@ -3637,12 +3719,13 @@ if (
                 return {outcome:"blocked"};
             }
         }
-        if (!rememberDraft(true) && !startedConversationId) {
+        if (!rememberDraft(true) && (!startedConversationId || existingDispatchId)) {
             newReceiptId = "";
+            existingDispatchId = "";
             submittedDraft = "";
             activeChatRequest = null;
             rememberDraft(false);
-            preparationError("Your browser could not protect this first-send draft. Copy it and enable tab storage before sending.");
+            preparationError("Your browser could not protect this send draft. Copy it and enable tab storage before sending.");
             return {outcome:"blocked"};
         }
         isRequestInProgress = true;
@@ -3708,7 +3791,7 @@ if (
             requestBody.set("prompt", prompt);
             if (!startedConversationId) requestBody.set("new_chat_request_id", newReceiptId);
             else if (retryTicket) requestBody.set("automation_retry_ticket", retryTicket);
-            else if (globalThis.crypto?.randomUUID) requestBody.set("chat_dispatch_id", crypto.randomUUID());
+            else if (existingDispatchId) requestBody.set("chat_dispatch_id", existingDispatchId);
             requestBody.set("send_source", source);
             requestBody.set("credential_revision", keySettingsRevision);
             requestBody.set("routing_revision",String(routingState.revision));
@@ -3882,6 +3965,7 @@ if (
             if (data.user_message_id) {
                 userMessage.id = "message-" + data.user_message_id;
                 aiMessage.dataset.regenerationPrompt = data.user_message_id;
+                aiMessage.id = "message-pending-" + data.user_message_id;
             }
 
             const aiName = document.createElement("strong");
@@ -3962,6 +4046,7 @@ if (
             isRequestInProgress = false;
             refreshQuotaAvailability();
             if (outcomeUnknown && newReceiptId) startReceiptChecks();
+            if (outcomeUnknown && existingDispatchId) startDispatchChecks();
             if (!requestPageCurrent()) return verifiedResult;
             const fresh = chat.querySelector(".recovery-start-fresh");
             if (fresh) fresh.hidden = Boolean(conversationIdInput.value);

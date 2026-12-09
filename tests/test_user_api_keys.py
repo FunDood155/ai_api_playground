@@ -16,7 +16,7 @@ from backend.model_fallback import AUTO_BACKUP_ORDER, MODEL_CATALOG, model_provi
 from backend.user_api_keys import (UserKeyService, KeySettingsError, master_cipher, encrypt_key,
     decrypt_key, consent_prompt)
 from backend.groq_audio_access import AudioAction, AudioAccessDenied, AudioFallbackAvailable, permission_denied
-from support import load_test_app
+from support import expected_auto_route, load_test_app
 
 MASTER=base64.urlsafe_b64encode(b'test'*8).decode()
 KEY='synthetic-personal-provider-key-only'
@@ -158,10 +158,8 @@ class SettingsTests(TestCase):
             active={p for i,p in enumerate(('gemini','groq','openrouter')) if mask & (1<<i)}
             eligible=[m for m in expected if model_provider(m) in active]
             for primary in eligible:
-                backups=[m for m in eligible if m!=primary and model_provider(m)!='gemini']
-                self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),[primary,*backups[:2]])
-                all_backups=[m for m in expected[:6] if m!=primary]
-                self.assertEqual(self.s.read(1).order(primary,'auto'),[primary,*all_backups[:2]])
+                self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible),expected_auto_route(primary, eligible))
+                self.assertEqual(self.s.read(1).order(primary,'auto'),expected_auto_route(primary, expected))
                 self.assertEqual(resolve_model_attempts(primary,'off',eligible=eligible),[primary])
         mutate(self.s,'groq','mode',mode='disabled')
         with self.assertRaises(KeySettingsError):self.s.read(1).client('groq')

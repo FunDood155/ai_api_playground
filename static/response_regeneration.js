@@ -289,7 +289,7 @@
         if (!preserveDraft) keepEditDraft();
     }
 
-    function assistantReceipt(id){return Boolean(snapshot?.assistant_results?.includes(id));}
+    function assistantReceipt(id){return Boolean(snapshot?.assistant_results?.includes(id) || document.getElementById("message-" + id)?.querySelector(".assistant-result"));}
 
     function openEditor(id, draft, focus = true) {
         if (assistantReceipt(id)) return;
@@ -737,7 +737,7 @@
         const pending = snapshot?.pending_send || (!snapshot && tail?.querySelector(".status-pending"));
         const candidateMessage = pending
             ? Array.from(chat.querySelectorAll(".ai-message[id]")).at(-1)
-            : !snapshot && tail?.matches(".ai-message[id]") ? tail : null;
+            : (!snapshot || needsCheck) && tail?.matches(".ai-message[id]") ? tail : null;
         const candidate = (pending && lastEligibleAnswer) || candidateMessage?.id.slice("message-".length);
         if (latest && !document.getElementById("message-" + latest)) {
             for (const message of chat.querySelectorAll("[data-regeneration-prompt]")) {
@@ -749,7 +749,7 @@
             const id = message.id.slice("message-".length);
             const versions = (snapshot && currentExchange(id)?.shown.answers) || snapshot?.versions[id] || [];
             const eligible = id === latest;
-            const checking = id === candidate && !eligible;
+            const checking = id === candidate && !eligible && !assistantReceipt(id);
             let ui = controls.get(message);
             if (!eligible && !checking && !versions.length) {
                 ui?.regenerate.remove();
@@ -762,9 +762,9 @@
                 bar.className = "regeneration-controls";
                 const count = document.createElement("span");
                 count.setAttribute("aria-live", "polite");
-                const previous = button("‹", () => switchVersion(id, -1), "Previous response version");
-                const next = button("›", () => switchVersion(id, 1), "Next response version");
-                const regenerate = button("", () => start(undefined, id), "Regenerate Response");
+                const previous = button("‹", () => switchVersion(message.id.slice("message-".length), -1), "Previous response version");
+                const next = button("›", () => switchVersion(message.id.slice("message-".length), 1), "Next response version");
+                const regenerate = button("", () => start(undefined, message.id.slice("message-".length)), "Regenerate Response");
                 regenerate.className = "regenerate-response-button";
                 regenerate.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-1L20 9M4 15l2.4 3A7 7 0 0 0 17.9 17"/></svg>';
                 bar.append(previous, count, next);
@@ -826,8 +826,13 @@
     function statusFailed(data, status) {
         const needsRecovery = cancellationWatch || cancelAttempt || busy || storedEditOperation || unverifiedMutation ||
             outcomeUnknown || editor?.request || snapshot?.active?.conversation_id === conversationIdInput.value || snapshot?.pending_send;
-        ordinarySendVerified = status === 503 && data?.send_safe === true && !needsRecovery &&
+        const independentProof = status === 503 && data?.send_safe === true &&
             ["regeneration_schema_missing", "regeneration_status_unverified"].includes(data.error_code);
+        // A transport failure that returns no state cannot invalidate a previously
+        // verified ordinary send. Server INSERT guards still fence concurrent work.
+        // An explicit inconclusive/blocked server result revokes that permission.
+        ordinarySendVerified = !needsRecovery && (independentProof ||
+            (ordinarySendVerified && status === undefined && snapshot?.state === "ready"));
         if (cancellationWatch) {
             cancellationError = true;
             cancellationExceptionText = "Unable to check saved response status.";
@@ -839,7 +844,7 @@
         const retryingQuietly = transient && !needsRecovery && snapshot?.state === "ready" &&
             !snapshot.active && !snapshot.pending_send && banner.hidden && statusRetryCount === 0 &&
             !document.hidden;
-        if (ordinarySendVerified) showStatus();
+        if (ordinarySendVerified && independentProof) showStatus();
         else if (!retryingQuietly) showStatus("Unable to check saved response status. Check again to continue.");
         render();
         const delays = [1500, 3500, 7000];
@@ -904,7 +909,7 @@
                     (!data.active || !["running", "unknown"].includes(data.active.state) ||
                         !/^[1-9][0-9]*$/.test(data.active.conversation_id)))) return statusFailed(data, status);
             statusRetryCount = 0;
-            ordinarySendVerified = false;
+            ordinarySendVerified = !data.pending_send && data.active === null;
             storedEditOperation = false;
             const first = !snapshot;
             // A different tab may have canceled the revision being previewed.
@@ -1084,9 +1089,22 @@
 
     window.tarvxExistingRecoveryReady = id => conversationIdInput.value === id &&
         snapshot?.state === "ready" && snapshot.pending_send === false && snapshot.active === null && !unverifiedMutation &&
-        !leftPage && !deletedConversation && !needsCheck && !statusLoading && !busy &&
+        !leftPage && !deletedConversation && (!needsCheck || ordinarySendVerified) && !busy &&
         !editor && !recoveryDraft && !cancelAttempt && !cancellationWatch;
 
+    document.addEventListener("tarvx-chat-request-state", () => {
+        if (!isRequestInProgress) return;
+        ordinarySendVerified = false;
+        revision++; // A read started before dispatch cannot re-authorize this conversation.
+    });
+    document.addEventListener("tarvx-chat-request-complete", event => {
+        if (["saved", "failed"].includes(event.detail?.outcome) &&
+            !unverifiedMutation && !storedEditOperation && !cancelAttempt && !cancellationWatch) {
+            ordinarySendVerified = true;
+            if (snapshot) snapshot.pending_send = false;
+            syncSendGuard();
+        }
+    });
     document.addEventListener("tarvx-chat-updated", refresh);
     document.addEventListener("tarvx-provider-changed", render);
     window.addEventListener("focus", resumeChecks);

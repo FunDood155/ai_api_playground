@@ -7,7 +7,7 @@ from itertools import permutations
 from backend.global_routing import GlobalRouting, RoutingError
 from backend.model_fallback import MODEL_CATALOG, AUTO_BACKUP_ORDER, DEFAULT_GEMINI_MODEL, model_provider, resolve_model_attempts, run_model_fallback, ModelAttemptsFailed
 from test_conversation_titles import TitleDatabase
-from support import load_test_app,routing_fields
+from support import expected_auto_route, load_test_app,routing_fields
 
 class Keys:
     revision='synthetic-keys-1'
@@ -28,7 +28,7 @@ class GlobalContracts(TestCase):
         for primary in MODEL_CATALOG:
             for limit in (3,6):
                 order=resolve_model_attempts(primary,'auto',[],max_attempts=limit)
-                self.assertEqual(order,[primary]+[m for m in AUTO_BACKUP_ORDER[:6] if m!=primary][:limit-1])
+                self.assertEqual(order,expected_auto_route(primary, MODEL_CATALOG, limit))
                 self.assertEqual(resolve_model_attempts(primary,'off',[],max_attempts=limit),[primary])
                 manual=[primary]+[m for m in AUTO_BACKUP_ORDER if m!=primary][:limit-1]
                 self.assertEqual(resolve_model_attempts(primary,'custom',manual[1:],max_attempts=limit),manual)
@@ -103,7 +103,7 @@ class AutomaticPolicy(TestCase):
                         with self.assertRaisesRegex(ValueError,'disabled or'):
                             resolve_model_attempts(primary,'auto',eligible=eligible,max_attempts=cap)
                     else:
-                        expected=[primary]+[m for m in eligible if m in candidates and m!=primary]
+                        expected=expected_auto_route(primary, eligible, cap)
                         self.assertEqual(resolve_model_attempts(primary,'auto',eligible=eligible,max_attempts=cap),expected[:cap])
 
     def test_unavailable_primary_is_reported_without_rewriting_account_or_history(self):

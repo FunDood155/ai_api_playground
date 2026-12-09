@@ -9,6 +9,8 @@ from hashlib import sha256
 import json
 import os
 import secrets
+from time import sleep
+from httpx import TransportError
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -209,7 +211,15 @@ class UserKeyService:
     def read(self, uid):
         uid = owner_id(uid)
         try:
-            rows = self.database().table(TABLE).select('user_id,provider,mode,ciphertext,version').eq('user_id', uid).execute().data
+            for attempt in range(3):
+                try:
+                    rows = self.database().table(TABLE).select('user_id,provider,mode,ciphertext,version').eq('user_id', uid).execute().data
+                    break
+                except Exception as error:
+                    if attempt == 2 or not (isinstance(error, TransportError) or
+                            str(getattr(error, 'code', '')) in {'502', '503', '504', 'PGRST000', 'PGRST001', 'PGRST002'}):
+                        raise
+                    sleep(0.05 * (attempt + 1))
             if not isinstance(rows, list) or len(rows) > 3:
                 raise ValueError
             snapshot = KeySnapshot(self, uid, rows, True)
@@ -222,7 +232,7 @@ class UserKeyService:
             if (getattr(error, 'code', None) in ('42P01', 'PGRST205')
                     and not self.activated and not self._schema_seen):
                 return KeySnapshot(self, uid, [], False)
-            raise KeySettingsError('Provider settings are unavailable. No request was sent. Try again later.') from None
+            raise KeySettingsError('Provider settings are unavailable. Try again later.') from None
 
     def current(self):
         uid = owner_id(session.get('user_id'))

@@ -119,7 +119,7 @@ async function main(exchangeScenarios, options={}) {
             }else window.dispatchEvent(new Event(type));
           },type);
           await status.next();assert.equal(status.count(),before+1);
-          assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
+          assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),false);
           await silent(page,position);status.release();await settled(page);await silent(page,position);
         }
         // A persisted pageshow deliberately reloads to revalidate the session.
@@ -223,6 +223,25 @@ async function main(exchangeScenarios, options={}) {
       assert.equal(await button.getAttribute('aria-disabled'),'false');
       assert.equal(await button.evaluate(node=>node===window.initialRegenerate),true);
       assert.equal(await page.locator('#prompt-input').inputValue(),'Retain a pending draft');
+    });
+
+    await scenario('Verified send stays available while saved-response status is held',async(page,context)=>{
+      await open(page,context);await settled(page);
+      const status=await delayedStatus(page);
+      const input=page.locator('#prompt-input');
+      await input.fill('First QA reliability prompt');
+      await page.locator('#send-button').click();
+      await status.next();
+      await page.waitForFunction(()=>!window.tarvxChat.state().busy);
+      await input.fill('Second QA reliability prompt');
+      assert.equal(await page.locator('#send-button').isEnabled(),true);
+      const latest=page.locator('.ai-message').last().getByRole('button',{name:'Regenerate Response',exact:true});
+      assert.equal(await latest.getAttribute('aria-disabled'),'true');
+      const read=page.waitForResponse(r=>r.url().includes('/regeneration')&&r.request().method()==='GET');
+      status.release();await read;
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ai-message')).at(-1)?.querySelector('.regenerate-response-button')?.getAttribute('aria-disabled')==='false');
+      assert.equal(await input.inputValue(),'Second QA reliability prompt');
+      assert.equal(status.mutations(),0);
     });
 
     await scenario('Clean transient status failures retry safely and repeated failures expose recovery',async(page,context)=>{
