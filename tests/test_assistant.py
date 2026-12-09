@@ -53,6 +53,28 @@ class AssistantRouteTests(unittest.TestCase):
         for url in ['/tasks','/today','/account/assistant-settings']:
             self.assertEqual(self.client.post(url,data={}).status_code,403)
         self.service.rpc.assert_not_called()
+    def test_chat_result_owner_receipt_and_revision(self):
+        self.login()
+        db=self.module.supabase
+        task_id=str(uuid4()); other_id=str(uuid4())
+        db.records['conversations']=[dict(id=1,user_id=1),dict(id=2,user_id=2)]
+        db.records['messages']=[dict(id=12,conversation_id=1,reply_to_message_id=11,role='ai',
+            ai_model_usage={'tarvx_assistant':True,'tarvx_assistant_details':{'kind':'task_read','task_rows':[{'id':task_id}]}})]
+        task=dict(id=task_id,revision=4,title='Owned',status='todo',priority='normal',due_date=None)
+        self.service.rpc.side_effect=lambda owner,action,**data: {'tasks':[task,dict(task,id=other_id)]} if action=='tasks' else {'task':task}
+        url='/assistant/chat-result/1/11'
+        self.assertEqual(self.client.get('/assistant/chat-result/2/11').status_code,404)
+        self.assertEqual(self.client.get('/assistant/chat-result/1/99').status_code,404)
+        self.assertEqual([r['id'] for r in self.client.get(url).json['tasks']],[task_id])
+        headers={'X-CSRF-Token':'token'}
+        def change(target,rev):
+            return self.client.post(url,json=dict(action='task_status',id=target,revision=rev,status='done',operation_id=str(uuid4())),headers=headers)
+        self.assertEqual(change(other_id,4).status_code,404)
+        self.assertEqual(change(task_id,3).status_code,409)
+        self.assertFalse(any(c.args[1]=='task_update' for c in self.service.rpc.call_args_list))
+        self.assertEqual(change(task_id,4).status_code,200)
+        self.assertEqual(sum(c.args[1]=='task_update' for c in self.service.rpc.call_args_list),1)
+
     def test_manual_views_and_create(self):
         self.login()
         self.assertEqual(self.client.get('/today').status_code,200)

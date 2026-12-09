@@ -1749,7 +1749,7 @@ if (
 
     function updateLatestButton() {
         latestFrame = 0;
-        const remaining = Math.max(0, documentBottom() - window.scrollY - window.innerHeight);
+        const remaining = Math.max(0, chat.scrollHeight - chat.scrollTop - chat.clientHeight);
         const bounds = chat.getBoundingClientRect();
         const bottom = Math.min(window.innerHeight - 16, form.getBoundingClientRect().top - 12);
         const topLimit = Math.max(16, chatToolbar.getBoundingClientRect().bottom + 12);
@@ -1770,13 +1770,14 @@ if (
     latestButton.addEventListener("click", function (event) {
         // Restore keyboard focus without opening a touch keyboard on pointer activation.
         latestActivated = event.detail === 0;
-        window.scrollTo({
-            top: documentBottom(),
+        chat.scrollTo({
+            top: chat.scrollHeight,
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
         });
         scheduleLatestButton();
     });
     window.addEventListener("scroll", scheduleLatestButton, { passive: true });
+    chat.addEventListener("scroll", scheduleLatestButton, {passive:true});
     window.addEventListener("resize", scheduleLatestButton);
     window.addEventListener("load", scheduleLatestButton);
     const latestResizeObserver = new ResizeObserver(scheduleLatestButton);
@@ -2297,6 +2298,7 @@ if (
             return;
         }
 
+        if (!chat.querySelector(".empty-state")) return;
         const bounds = form.getBoundingClientRect();
         const toolbar = document.querySelector(".chat-toolbar");
         const topGap = Math.max(
@@ -3167,6 +3169,17 @@ if (
         panel.append(hint, resume, feedback);
     }
 
+    function setRecoveryProgress(confirmed) {
+        chat.classList.toggle("is-confirmed-progress",Boolean(confirmed));
+        form.classList.toggle("is-confirmed-progress",Boolean(confirmed));
+        let row=chat.querySelector(".confirmed-progress");
+        if(confirmed&&!row){
+            row=document.createElement("p");row.className="composer-loading confirmed-progress";row.setAttribute("role","status");
+            const spinner=document.createElement("span");spinner.className="loading-spinner";spinner.setAttribute("aria-hidden","true");
+            row.append(spinner,document.createTextNode(" Generating response…"));chat.append(row);
+        }
+        if(!confirmed)row?.remove();
+    }
     function startDispatchChecks() {
         clearTimeout(dispatchTimer);
         const epoch = ++dispatchCheckEpoch;
@@ -3184,6 +3197,7 @@ if (
                 if (!active()) return;
                 const verifiedIdentity = response.ok && data.user_id === String(chatPageConfig.userId) &&
                     data.conversation_id === id && data.dispatch_id === dispatch;
+                setRecoveryProgress(verifiedIdentity && data.state==="pending" && !data.committed_actions && attempt+1<delays.length);
                 if (verifiedIdentity && Number.isInteger(data.committed_actions) && data.committed_actions > 0 &&
                     !["saved", "failed"].includes(data.state)) {
                     const notice = chat.querySelector(".existing-chat-recovery") || form.querySelector(".existing-recovery-panel");
@@ -3209,7 +3223,7 @@ if (
                     location.reload(); // Render authoritative saved history and normal retry controls.
                     return;
                 }
-            } catch (_) { /* Unknown delivery remains locked; never replay. */ }
+            } catch (_) { if(active())setRecoveryProgress(false); /* Unknown delivery remains locked; never replay. */ }
             if (active() && attempt + 1 < delays.length)
                 dispatchTimer = setTimeout(() => check(attempt + 1), delays[attempt + 1]);
         }
@@ -3219,6 +3233,7 @@ if (
     window.addEventListener("online", startDispatchChecks);
 
     function showRecovery() {
+        setRecoveryProgress(false);
         outcomeUnknown = true;
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
@@ -3516,8 +3531,9 @@ if (
                 if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) throw new Error();
                 const data = await response.json();
                 if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+                setRecoveryProgress(data.state==="pending" && attempt+1<delays.length);
                 if (data.state === "rejected" || savedDestination(data)) { resolveReceipt(data, rid); return; }
-            } catch (_) { /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
+            } catch (_) { if(epoch===receiptEpoch)setRecoveryProgress(false); /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
             finally { clearTimeout(timeout); if (receiptController === controller) receiptController = null; }
             if (epoch !== receiptEpoch || !matchingReceipt(rid) || document.hidden) return;
             attempt++;
@@ -4008,22 +4024,15 @@ if (
             }
 
             if (data.assistant_result && typeof data.assistant_result === "object") {
-                const detail=data.assistant_result,card=document.createElement("div");
+                const card=document.createElement("div");
                 card.className="assistant-result";
-                const label=document.createElement("strong");
-                label.textContent=["task_action","memory_action"].includes(detail.kind)?"Action result":"Assistant result";card.append(label);
-                const summary=document.createElement("span");
-                if(Number.isInteger(detail.requested))summary.textContent=(detail.applied||0)+" applied · "+(detail.pending||0)+" awaiting approval · "+detail.requested+" requested";
-                else if(Number.isInteger(detail.count))summary.textContent=detail.count+(detail.kind==="knowledge"?" sources":" records");
-                if(summary.textContent)card.append(summary);
-                if(["task_action","memory_action","task_read"].includes(detail.kind)){
-                    const link=document.createElement("a");link.href="/tasks";link.textContent="Review tasks & actions";card.append(link);
-                }
+                card.dataset.assistantDetail=JSON.stringify({...data.assistant_result,prompt_id:String(data.user_message_id)});
                 aiMessage.append(card);
             }
             aiMessage.appendChild(aiResponse);
             ensureMessageCopyButton(aiMessage);
             chat.appendChild(aiMessage);
+            if(data.assistant_result)window.tarvxAssistantResult?.render(aiMessage,true);
 
             // Clear the input after a successful response
             if (source === "manual" && draftRevision === submittedRevision) promptInput.value = "";
@@ -4378,83 +4387,61 @@ if (
 // Rename conversation
 // -------------------------
 
-function closeRenameForms() {
-    document.querySelectorAll(".rename-form").forEach(function (form) {
-
-        if (form.style.display === "block") {
-            form.style.display = "none";
-
-            // Discard unsaved edits
-            const input = form.querySelector('input[name="title"]');
-
-            if (input) {
-                input.value = input.defaultValue;
-            }
-        }
+function closeRenameForms(restoreFocus=false) {
+    document.querySelectorAll(".rename-form.is-editing").forEach(form => {
+        if (form.dataset.saving==="true") return;
+        form.classList.remove("is-editing");
+        form.style.display="";
+        const input=form.elements.title;
+        input.value=input.defaultValue;
+        form.querySelector(".rename-error")?.replaceChildren();
+        if(restoreFocus) form.closest(".conversation-item")?.querySelector(".conversation-actions")?.focus({preventScroll:true});
     });
 }
-
 function showRenameForm(conversationId) {
-    const renameForm = document.getElementById(
-        "rename-form-" + conversationId
-    );
-
-    if (!renameForm) {
-        return;
-    }
-
-    const wasOpen = renameForm.style.display === "block";
-
-    // Close any other open rename forms
+    const form=document.getElementById("rename-form-"+conversationId);
+    if(!form || form.dataset.saving==="true")return;
+    const open=form.classList.contains("is-editing");
     closeRenameForms();
-
-    if (!wasOpen) {
-        renameForm.style.display = "block";
-
-        const input = renameForm.querySelector('input[name="title"]');
-        input?.focus();
-    }
+    if(!open){form.classList.add("is-editing");form.elements.title.focus({preventScroll:true});form.elements.title.select();}
 }
-
-// Close rename forms when clicking outside
-document.addEventListener("click", function (event) {
-
-    if (event.target.closest(".rename-form, [data-row-action=rename]")) {
-        return;
-    }
-
-    closeRenameForms();
+document.addEventListener("click",event=>{
+    if(event.target.closest(".rename-cancel")){closeRenameForms(true);return;}
+    if(!event.target.closest(".rename-form, [data-row-action=rename]"))closeRenameForms();
 });
-
-// Escape closes Rename before closing the mobile sidebar
-document.addEventListener("keydown", function (event) {
-
-    if (event.key !== "Escape") {
-        return;
-    }
-
-    const openForm = Array.from(
-        document.querySelectorAll(".rename-form")
-    ).find(function (form) {
-        return form.style.display === "block";
-    });
-
-    if (!openForm) {
-        return;
-    }
-
+document.addEventListener("keydown",event=>{
+    if(event.key!=="Escape" || !document.querySelector(".rename-form.is-editing"))return;
+    event.preventDefault();event.stopImmediatePropagation();closeRenameForms(true);
+},true);
+document.addEventListener("submit",async event=>{
+    const form=event.target.closest(".rename-form");
+    if(!form)return;
     event.preventDefault();
-    event.stopImmediatePropagation();
-
-    closeRenameForms();
-
-    const renameButton = openForm
-        .closest(".conversation-item")
-        ?.querySelector(".conversation-actions");
-
-    renameButton?.focus();
-
-}, true);
+    if(form.dataset.saving==="true")return;
+    const input=form.elements.title,error=form.querySelector(".rename-error");
+    const title=input.value.trim();
+    if(!title){error.textContent="Enter a title.";return;}
+    form.dataset.saving="true";input.readOnly=true;
+    form.querySelectorAll("button").forEach(b=>b.disabled=true);error.textContent="";
+    try {
+        const reply=await fetch(form.action,{method:"POST",headers:{"X-TARVX-Inline-Rename":"1","X-CSRF-Token":csrfToken},body:new FormData(form),cache:"no-store",redirect:"error"});
+        const data=await reply.json();
+        if(!reply.ok||typeof data.title!=="string")throw Error(data.error||"Title was not confirmed.");
+        const id=String(data.conversation_id);
+        document.querySelectorAll(".conversation-item[data-conversation-id]").forEach(item=>{
+            if(item.dataset.conversationId!==id)return;
+            const link=item.querySelector(".conversation-row a");
+            if(link){link.textContent=data.title;link.dataset.searchOriginalTitle=data.title;}
+            item.querySelector(".conversation-actions")?.setAttribute("aria-label","Actions for "+data.title);
+            const field=item.querySelector(".rename-form input[name=title]");
+            if(field){field.defaultValue=data.title;field.value=data.title;}
+        });
+        form.elements.title.defaultValue=data.title;form.elements.title.value=data.title;
+        delete form.dataset.saving;closeRenameForms(true);
+        document.dispatchEvent(new Event("conversation-title-updated"));
+    }catch(e){error.textContent=e.message||"Title save could not be confirmed. Reload before retrying.";}
+    finally{delete form.dataset.saving;input.readOnly=false;form.querySelectorAll("button").forEach(b=>b.disabled=false);}
+});
 
     // Enter = Send
     // Shift + Enter = New line
@@ -4525,5 +4512,6 @@ window.addEventListener("load", function () {
 
     // Saved Markdown/code blocks can change page height during rendering.
     // Wait for layout, then show the composer with a 24px bottom gap.
+    if (!chat.querySelector(".empty-state")) { chat.scrollTop=chat.scrollHeight; return; }
     scheduleComposerAlignment({ instant: true });
 });

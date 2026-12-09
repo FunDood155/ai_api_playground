@@ -776,6 +776,7 @@ def home():
                 assistant_service=app.extensions["tarvx_assistant"]
                 passages, search_data=retrieve(assistant_service,session["user_id"],conversation_id,knowledge_search,routing_keys,authoritative_order,usage,scope=knowledge_request['scope'])
                 source_text=format_passages(passages)
+                presentation_answer=None
                 used_model,attempts=None,[]
                 response=SimpleNamespace(text=source_text)
                 if passages and knowledge_request['synthesize']:
@@ -799,6 +800,7 @@ def home():
                         import re
                         refs=[int(n) for n in re.findall(r"\[(\d+)\]",answer.text)]
                         if refs and all(1<=n<=len(passages) for n in refs):
+                            presentation_answer=answer.text
                             response=SimpleNamespace(text=answer.text+"\n\n"+source_text,model_version=getattr(answer,"model_version",None),usage_metadata=getattr(answer,"usage_metadata",None))
                         else:
                             response=SimpleNamespace(text="The model did not produce verifiable source references. Here are the retrieved passages instead.\n\n"+source_text,usage_metadata=getattr(answer,"usage_metadata",None))
@@ -861,6 +863,12 @@ def home():
                 assistant_details = getattr(response.text, "assistant_details", None) or {
                     "kind":"knowledge" if knowledge_search else "memory_read" if memory_read else "assistant_result",
                     **({"count":len(passages)} if knowledge_search else {})}
+                assistant_details=dict(assistant_details,prompt_id=str(message_id))
+                if assistant_details.get("kind")=="knowledge" and g.workspace_context:
+                    assistant_details["project_context"]=g.workspace_context.get("project_id")
+                if knowledge_search:
+                    assistant_details.update(sources=[{k:v for k,v in p.items() if k in ('name','content','revision','line_start','line_end','mode')} for p in passages],
+                        query=knowledge_search[:500],source_scope=knowledge_request['scope'],answer=presentation_answer)
             model_version = getattr(response, "model_version", None)
 
             # Save response + model attribution in the SAME transaction.
@@ -2031,15 +2039,19 @@ def model_availability():
 
 @app.route("/rename-conversation/<int:conversation_id>", methods=["POST"])
 def rename_conversation(conversation_id):
+    ajax=request.headers.get("X-TARVX-Inline-Rename")=="1"
     if "user_id" not in session:
+        if ajax:return jsonify(error="Please sign in."),401
         return redirect("/login")
 
     new_title = request.form.get("title", "").strip()
 
     if not new_title:
+        if ajax:return jsonify(error="Enter a title."),400
         return redirect("/")
 
     if len(new_title) > 120 or not new_title.isprintable():
+        if ajax:return jsonify(error="Title must be at most 120 characters and contain no control characters."),400
         return "Title must be at most 120 characters and contain no control characters.", 400
 
     def save_manual_title():
@@ -2051,6 +2063,13 @@ def rename_conversation(conversation_id):
             .eq("user_id", session["user_id"])
             .execute()
         )
+    if ajax:
+        try:
+            saved=title_attempts.rename((session["user_id"], conversation_id), save_manual_title)
+            if len(saved.data)!=1 or saved.data[0].get("title")!=new_title:
+                return jsonify(error="Title could not be verified. Reload to check the saved title."),409
+            return jsonify(title=new_title,conversation_id=str(conversation_id))
+        except Exception:return jsonify(error="Title save could not be confirmed. Reload to check before retrying."),503
     title_attempts.rename((session["user_id"], conversation_id), save_manual_title)
 
     return redirect(url_for(

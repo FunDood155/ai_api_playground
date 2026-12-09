@@ -14,7 +14,7 @@
         return {top:visualViewport?.offsetTop || 0, height:visualViewport?.height || innerHeight,
             right:Math.min(document.documentElement.clientWidth, (visualViewport?.offsetLeft || 0) + (visualViewport?.width || innerWidth))};
     }
-    function readingInset() { const view = viewport();return view.top + Math.min(160, view.height * .25); }
+    function readingInset() { const view = viewport();return Math.max(view.top,chat.getBoundingClientRect().top)+Math.min(100,chat.clientHeight*.25); }
     function visible(node) {
         return node && node.isConnected && !node.closest('[hidden], [inert], [aria-hidden="true"]') &&
             node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
@@ -31,7 +31,7 @@
     }
     function current(nodes) {
         if (selected && !nodes.includes(selected.node)) selected = null;
-        if (selected && Math.abs(scrollY-selected.goal) <= 2) {
+        if (selected && Math.abs(chat.scrollTop-selected.goal) <= 2) {
             selected.settled = true;return nodes.indexOf(selected.node);
         }
         if (selected?.settled) selected = null;
@@ -98,18 +98,18 @@
         if (!conversation.value || nodes.length < 2 || !visible(target)) { schedule();return; }
         clearHighlight();marked = target;target.classList.add('prompt-navigation-target');
         highlightTimer = setTimeout(clearHighlight, 1600);
-        const desired = scrollY+target.getBoundingClientRect().top-readingInset();
-        const maximum = Math.max(0, Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)-innerHeight);
+        const desired = chat.scrollTop+target.getBoundingClientRect().top-readingInset();
+        const maximum = Math.max(0,chat.scrollHeight-chat.clientHeight);
         const goal = Math.max(0, Math.min(maximum, desired));
         // A clamped page edge can leave several prompts visible. Remember the
         // explicit target there, but discard it on fresh manual interaction.
         selected = Math.abs(goal-desired)>2 ? {node:target,goal,settled:false} : null;
-        window.scrollTo({top:goal,
+        chat.scrollTo({top:goal,
             behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
         schedule();
     }
     previous.addEventListener('click', () => jump(-1));next.addEventListener('click', () => jump(1));
-    window.addEventListener('scroll', schedule, {passive:true});
+    window.addEventListener('scroll', schedule, {passive:true});chat.addEventListener('scroll',schedule,{passive:true});
     window.addEventListener('resize', resetSelection);
     window.addEventListener('wheel', resetSelection, {passive:true});
     window.addEventListener('touchstart', event => { if (!navigation.contains(event.target)) resetSelection(); }, {passive:true});

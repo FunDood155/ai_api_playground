@@ -37,11 +37,15 @@
 {% else %}<p class="muted">Nothing here.</p>{% endfor %}</section>
 {% endfor %}
 {% else %}
-{% if reviews %}
-<section class="panel"><h2>Assistant action reviews</h2>
-{% for review in reviews %}<div class="assistant-task-row"><div><strong>{{ review.task_data.title }}</strong><p class="muted">{% if review.kind in ['memory_create','memory_update'] %}{{ 'Correct' if review.kind=='memory_update' else 'Save' }} memory · {{ review.task_data.category }} · {{ review.task_data.content }}{% elif review.kind=='task_delete' %}Delete this named task{% else %}{{ {'task_create':'Create task','task_update':'Update task','task_conditional':'Create only if absent'}[review.kind] }} · {{ review.task_data.status }} · {{ review.task_data.priority }} priority · {{ review.task_data.due_date or 'No deadline' }}{% endif %} · {{ review.state }}</p></div>
+{% macro review_row(review) %}
+<div class="assistant-task-row"><div><strong>{{ review.task_data.title }}</strong><p class="muted">{% if review.kind in ['memory_create','memory_update'] %}{{ 'Correct' if review.kind=='memory_update' else 'Save' }} memory · {{ review.task_data.category }} · {{ review.task_data.content }}{% elif review.kind=='task_delete' %}Delete this named task{% else %}{{ {'task_create':'Create task','task_update':'Update task','task_conditional':'Create only if absent'}.get(review.kind,review.kind) }} · {{ review.task_data.status }} · {{ review.task_data.priority }} priority · {{ review.task_data.due_date or 'No deadline' }}{% endif %} · <strong>{{ review.state|capitalize }}</strong></p>
+{% if review.created_at %}<time datetime="{{ review.created_at }}" class="muted">{{ review.created_at }}</time>{% endif %}</div>
 {% if review.state=='pending' %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ review.id }}"><button class="button primary" name="action" value="approve">Approve</button> <button class="button" name="action" value="reject">Reject</button></form>{% endif %}
-</div>{% endfor %}</section>{% endif %}
+</div>{% endmacro %}
+{% set pending_reviews=reviews|selectattr('state','equalto','pending')|list %}
+{% set activity_reviews=reviews|rejectattr('state','equalto','pending')|list %}
+{% if pending_reviews %}<section class="panel" id="assistant-reviews"><h2>Pending approvals · {{ pending_reviews|length }}</h2>{% for review in pending_reviews %}{{ review_row(review) }}{% endfor %}</section>{% endif %}
+{% if activity_reviews %}<details class="panel assistant-activity" id="assistant-activity"><summary><strong>Activity history</strong> · {{ activity_reviews|length }}</summary>{% for review in activity_reviews %}{{ review_row(review) }}{% endfor %}</details>{% endif %}
 {% macro fields(task) %}
 <div class="assistant-fields">
 <label>Title<input name="title" maxlength="160" required value="{{ task.title or '' }}"></label>

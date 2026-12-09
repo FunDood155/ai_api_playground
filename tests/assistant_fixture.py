@@ -35,7 +35,7 @@ class AssistantFixture:
         if action=='propose':
             key=data['id']
             if key in records:return deepcopy(records[key])
-            row=dict(id=key,kind=data.get('kind','task_create'),task_data=data['task_data'],state='pending',settings_revision=state['revision'])
+            row=dict(id=key,kind=data.get('kind','task_create'),task_data=data['task_data'],state='pending',settings_revision=state['revision'],conversation_id=data['conversation_id'],prompt_id=data['prompt_id'],ordinal=data.get('ordinal',0))
             records[key]=row
             if state['permission_mode']=='all' and not data.get('force_review'):
                 return self.review(owner,'approve',id=key)
@@ -45,7 +45,15 @@ class AssistantFixture:
         if action=='reject':row['state']='rejected'
         elif state['revision']!=row['settings_revision'] or not state['agent_enabled']:row['state']='expired'
         else:
-            row['result']=self.rpc(owner,'task_create',id=row['id'],operation_id=row['id'],**row['task_data']);row['state']='applied'
+            kind=row['kind'];values=row['task_data']
+            if kind.startswith('memory_'):
+                row['result']=self.memory(owner,'save',operation_id=row['id'],**values)
+            elif kind=='task_conditional':
+                match=next((r for r in self.tasks.get(owner,{}).values() if r['title'].casefold()==values['title'].casefold()),None)
+                row['result']={'already_exists':True,'task':match} if match else self.rpc(owner,'task_create',id=row['id'],operation_id=row['id'],**values)
+            elif kind=='task_create':row['result']=self.rpc(owner,kind,id=row['id'],operation_id=row['id'],**values)
+            else:row['result']=self.rpc(owner,kind,operation_id=row['id'],**values)
+            row['state']='applied'
         return deepcopy(row)
     def memory(self,owner,action,**data):
         stored=self.memories.setdefault(owner,{})

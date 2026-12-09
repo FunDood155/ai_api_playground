@@ -4,6 +4,7 @@
     const banner = document.createElement("div");
     banner.className = "regeneration-status";
     banner.hidden = true;
+    const spinner=document.createElement("span");spinner.className="loading-spinner";spinner.hidden=true;spinner.setAttribute("aria-hidden","true");
     const note = document.createElement("span");
     note.setAttribute("role", "status");
     const check = button("Check status", () => { pollAttempts = 0; return refresh(); });
@@ -24,10 +25,11 @@
         render();
         showStatus();
     });
-    banner.append(note, check, recover, cancelActive, restoreDraft, other);
+    banner.append(spinner,note, check, recover, cancelActive, restoreDraft, other);
 
     let snapshot;
     let busy = false;
+    let generationWorking=false;
     let needsCheck = Boolean(conversationIdInput.value);
     let lastRequest;
     let revision = 0;
@@ -444,10 +446,10 @@
                 return;
             }
             if (id && editor?.id === id) clearEditor();
-            const scrollTop = window.scrollY;
+            const scrollTop = chat.scrollTop;
             document.getElementById("message-" + promptId)?.remove();
             if (id) document.getElementById("message-" + id)?.remove();
-            window.scrollTo(0, scrollTop);
+            chat.scrollTop=scrollTop;
             const url = new URL(location.href);
             if ([promptId, id].includes(url.searchParams.get("jump_message_id"))) {
                 url.searchParams.delete("jump_message_id");
@@ -636,7 +638,10 @@
             : cancellationMessage || (cancellationWatch && !cancellationError ? "Canceling edit…" : stateText ? stateText + retryTime
             : snapshot?.requested_cancel ? cancelNotice(snapshot.requested_cancel)
             : (busy ? "Working on the generation request…" : "")));
-        note.textContent = textToShow;
+        const generating=!text && !cancellationWatch && !cancelAttempt && !cancellationMessage && ((isHere && active?.state==="running" && !active.cancel_result) || (generationWorking && !active));
+        banner.classList.toggle("is-generating",generating);
+        spinner.hidden=!generating;
+        note.textContent=generating?"Generating response…":textToShow;
         banner.hidden = !textToShow;
         statusCheckControl();
         restoreDraft.hidden = !recoveryDraft || Boolean(editor) || Boolean(cancelAttempt);
@@ -656,7 +661,7 @@
             !outcomeUnknown && !window.tarvxConversationSendGuard.blocked(conversationIdInput.value);
         const normalCancellation = !cancellationError && !cancellationMessage &&
             (Boolean(cancellationWatch || cancelAttempt || (isHere && active?.cancel_result === "discarded")) || safeTerminal);
-        check.hidden = deletedConversation || safeTerminal || normalCancellation;
+        check.hidden = deletedConversation || safeTerminal || normalCancellation || generating;
         if (normalCancellation) {
             recover.hidden = true;
             cancelActive.hidden = true;
@@ -1025,7 +1030,7 @@
             clearTimeout(pollTimer);
             saveWatch();
         }
-        busy = true;
+        busy = true;generationWorking=Boolean(payload.request_id);
         needsCheck = true;
         unverifiedMutation = true;
         if (payload.request_id) lastRequest = payload.request_id;
@@ -1038,7 +1043,7 @@
         } catch (_) {
             error = "The result is unclear. Check saved status before trying again.";
         } finally {
-            busy = false;
+            busy = false;generationWorking=false;
             if (payload.request_id) document.dispatchEvent(new Event("tarvx-generation-settled"));
             const found = await refresh();
             if (found && !cancelAttempt && url.endsWith("/edit") && snapshot?.requested === "saved") clearEditor();

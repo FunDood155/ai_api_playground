@@ -53,8 +53,8 @@ def verified_reference_read(service,owner,conversation,spec,first,key_state,allo
     else:
         args=spec['arguments']
         passages,query_data=retrieve(service,owner,conversation,args['query'],key_state,allowed_models,usage,scope=args['scope'])
-        payload={'sources':[{k:v for k,v in p.items() if k!='score'} for p in passages]}
-        text=AssistantText(format_passages(passages),'knowledge',count=len(passages))
+        payload={'sources':[{k:v for k,v in p.items() if k in ('name','content','revision','line_start','line_end','mode')} for p in passages]}
+        text=AssistantText(format_passages(passages),'knowledge',count=len(passages),sources=[{k:v for k,v in p.items() if k in ('name','content','revision','line_start','line_end','mode')} for p in passages],query=args['query'],source_scope=args['scope'])
         def verify():
             latest=service.rpc(owner,'settings')
             if not latest.get('agent_enabled') or latest['revision']!=settings['revision'] or current_passages(service,owner,query_data)!=passages:

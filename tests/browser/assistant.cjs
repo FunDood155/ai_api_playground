@@ -32,6 +32,13 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.locator('.ai-message').last().getByText('QA manual',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.ai-message:last-of-type .regenerate-response-button')?.getAttribute('aria-disabled')==='true');
   assert.equal(await page.locator('.ai-message').last().locator('.assistant-result').count(),1);
+  const table=page.locator('.ai-message').last().locator('.assistant-task-table');
+  await table.getByRole('button',{name:'Complete QA manual'}).click();
+  await table.getByRole('button',{name:'Reopen QA manual'}).waitFor();
+  assert.equal((await records(page)).tasks[0].status,'done');
+  await table.getByRole('button',{name:'Reopen QA manual'}).click();
+  await table.getByRole('button',{name:'Complete QA manual'}).waitFor();
+  assert.equal((await records(page)).tasks[0].status,'todo');
   await page.goto(base+'/tasks');await page.getByText('QA manual',{exact:true}).click();
   const edit=page.locator('details').filter({hasText:'QA manual'}).locator('form').first();
   await edit.locator('[name=status]').selectOption('done');await edit.getByRole('button',{name:'Save changes'}).click();
@@ -43,8 +50,19 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.goto(base+'/?conversation_id=1');await send(page,'Create a task named QA API Test, high priority, due December 31, 2026.');
   await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
   assert.equal((await records(page)).tasks.length,0);
-  await page.goto(base+'/tasks');await page.getByRole('button',{name:'Approve',exact:true}).click();
-  await page.getByText('Assistant review: applied.',{exact:true}).waitFor();
+  const dialog=page.locator('.assistant-review-dialog');
+  await dialog.waitFor();
+  await dialog.getByText(/Deadline: 2026-12-31/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal((await records(page)).tasks.length,0);
+  await page.getByRole('button',{name:'Review actions',exact:true}).last().click();
+  await dialog.getByRole('button',{name:'Approve',exact:true}).click();
+  await dialog.getByText('Applied',{exact:true}).first().waitFor();
+  await page.reload();
+  await page.getByRole('button',{name:'View activity',exact:true}).last().waitFor();
+  assert.equal(await dialog.isVisible(),false);
+  await page.goto(base+'/tasks');
+  await page.getByText('Activity',{exact:false}).first().waitFor();
   assert.equal((await records(page)).tasks[0].due_date,'2026-12-31');
   assert.equal((await records(page)).generation_calls,0);
  });
@@ -76,6 +94,7 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await send(page,'Add a task about Native proposal with high priority');
   await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
   assert.equal((await records(page)).tasks.length,1);
+  await page.locator('.assistant-review-dialog').getByRole('button',{name:'Dismiss approval dialog'}).click();
   await send(page,'What tasks do I have?');
   await page.locator('.ai-message').last().getByText('Exact task',{exact:true}).waitFor();
   assert.equal((await records(page)).generation_calls,3);
@@ -111,7 +130,7 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.locator('#workspace-close').click();
   await send(page,'Search my documents for Maple-83');
   await page.locator('.ai-message').last().getByText(/QA knowledge.md/).waitFor();
-  await page.locator('.ai-message').last().getByText(/Maple-83 is a synthetic integration reference/).waitFor();
+  await page.locator('.ai-message').last().getByText(/Maple-83 is a synthetic integration reference/).filter({visible:true}).waitFor();
  });
  await scenario('assistant pages fit mobile widths without horizontal overflow',async page=>{
   await login(page);await page.goto(base+'/tasks');

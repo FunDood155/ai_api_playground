@@ -147,7 +147,7 @@ async function main(exchangeScenarios, options={}) {
       assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
       const recovery=page.locator('.regeneration-status').getByRole('button',{name:'Check status',exact:true});await recovery.click();await status.next();
       assert.equal(await page.locator('.regeneration-status').isVisible(),true);
-      assert.equal(await page.locator('.regeneration-status > span').innerText(),'Unable to check saved response status. Check again to continue.');
+      assert.equal(await page.locator('.regeneration-status > [role=status]').innerText(),'Unable to check saved response status. Check again to continue.');
       assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
       status.fail(false);status.release();await settled(page);
       assert.equal(await page.locator('.regeneration-status').isVisible(),false);assert.equal(status.mutations(),0);
@@ -391,7 +391,7 @@ async function main(exchangeScenarios, options={}) {
       await page.getByText(/result is unclear/).waitFor();
       await page.reload();await page.getByText(/result is unclear/).waitFor();
       const status=await delayedStatus(page);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await status.next();
-      assert.match(await page.locator('.regeneration-status > span').innerText(),/result is unclear/);
+      assert.match(await page.locator('.regeneration-status > [role=status]').innerText(),/result is unclear/);
       assert.equal(await page.evaluate(()=>tarvxConversationSendGuard.blocked('1')),true);
       status.release();await page.getByRole('button',{name:'Check status',exact:true}).waitFor();
       await page.unroute('**/conversation/1/regeneration');

@@ -512,7 +512,10 @@ async function main() {
       assert.equal(await page.locator('#model-description').isVisible(),false);
       assert.equal(await page.locator('.composer-hint').isVisible(),false);
       assert.equal(await page.locator('.prompt-composer').evaluate(e=>getComputedStyle(e).display),'grid');
-      assert.notEqual(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
+      assert.equal(await page.locator('.chat-main').evaluate(e=>getComputedStyle(e).display),'grid');
+      const bounds=await page.locator('#prompt-form').boundingBox();
+      assert.ok(bounds.y+bounds.height<=768 && bounds.y+bounds.height>=730);
+      assert.equal(await page.locator('.chat').evaluate(e=>getComputedStyle(e).overflowY),'auto');
       assert.ok((await page.locator('#prompt-input').boundingBox()).y <
                 (await page.locator('.composer-control-row').boundingBox()).y);
       assert.equal(await page.locator('#fallback-settings-toggle').count(),0);

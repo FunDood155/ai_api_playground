@@ -23,8 +23,8 @@
     <form id="rename-form-{{ conversation.id }}" class="rename-form" method="POST"
           action="{{ url_for('rename_conversation', conversation_id=conversation.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="text" name="title" maxlength="120" value="{{ conversation.title }}" required>
-        <button type="submit">Save</button>
+        <input aria-label="Conversation title" type="text" name="title" maxlength="120" value="{{ conversation.title }}" required>
+        <button type="submit" aria-label="Save title" title="Save title">✓</button><button type="button" class="rename-cancel" aria-label="Cancel rename" title="Cancel rename">×</button><p class="rename-error" role="status"></p>
     </form>
 </div>
 {% endmacro %}

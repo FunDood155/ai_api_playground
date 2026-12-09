@@ -226,7 +226,8 @@
         if (action === "rename") {
             const form = document.getElementById("rename-form-" + item.dataset.conversationId);
             if (form && form.parentElement !== clicked) {
-                form.style.display = "none";
+                form.classList.remove("is-editing");
+                form.style.display = "";
                 clicked.append(form);
                 if (clicked !== item) form.dataset.renameHome = item.dataset.conversationId;
                 else delete form.dataset.renameHome;

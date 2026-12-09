@@ -167,7 +167,7 @@ def install_assistant(app, database):
 
     @app.after_request
     def private_assistant(response):
-        if request.endpoint in {'assistant_tasks', 'assistant_today', 'assistant_settings_save'}:
+        if request.endpoint in {'assistant_tasks', 'assistant_today', 'assistant_settings_save','assistant_chat_result'}:
             response.headers['Cache-Control'] = 'private, no-store'
         return response
 
@@ -244,6 +244,67 @@ def install_assistant(app, database):
     def assistant_today():
         return page('Today')
 
+    @app.route('/assistant/chat-result/<int:conversation_id>/<int:prompt_id>', methods=['GET','POST'])
+    def assistant_chat_result(conversation_id,prompt_id):
+        from flask import jsonify
+        if not active():return jsonify(error='Assistant is inactive.'),404
+        if 'user_id' not in session:return jsonify(error='Please sign in.'),401
+        owner=session['user_id']
+        try:
+            db=database()
+            owned=db.table('conversations').select('id').eq('id',conversation_id).eq('user_id',owner).limit(2).execute().data
+            if len(owned)!=1:raise AssistantError('Conversation not found.',404)
+            replies=db.table('messages').select('id,ai_model_usage').eq('conversation_id',conversation_id).eq('reply_to_message_id',prompt_id).eq('role','ai').limit(2).execute().data
+            if len(replies)!=1:raise AssistantError('Saved assistant result is not available.',404)
+            usage=replies[0].get('ai_model_usage') or {}
+            if usage.get('tarvx_assistant') is not True:raise AssistantError('Not an assistant result.',404)
+            detail=usage.get('tarvx_assistant_details') or {}
+            def current_reviews():
+                if detail.get('kind') not in ('task_action','memory_action'):return []
+                rows=service.review(owner,'list')['reviews']
+                return [r for r in rows if str(r.get('conversation_id'))==str(conversation_id) and str(r.get('prompt_id'))==str(prompt_id)]
+            def current_tasks():
+                if detail.get('kind')!='task_read' or not isinstance(detail.get('task_rows'),list):return []
+                ids={str(r.get('id')) for r in detail['task_rows'] if r.get('id')}
+                return [r for r in service.rpc(owner,'tasks')['tasks'] if str(r.get('id')) in ids]
+            result=None
+            if request.method=='POST':
+                if not request.is_json or (request.content_length or 0)>4096:raise AssistantError('Invalid action request.')
+                data=request.get_json(silent=True) or {}
+                if not isinstance(data,dict):raise AssistantError('Invalid action request.')
+                action=data.get('action')
+                if action in ('approve','reject'):
+                    target=uuid_value(data.get('id'))
+                    match=next((r for r in current_reviews() if r['id']==target),None)
+                    if match is None:raise AssistantError('Review not found.',404)
+                    if match['state']=='pending':
+                        result=service.review(owner,action,id=target)
+                        if result.get('state')=='applied' and result.get('kind') in ('memory_create','memory_update'):
+                            from backend.assistant_knowledge import maybe_index_memory
+                            entry=(result.get('result') or {}).get('entry')
+                            if entry:maybe_index_memory(service,owner,entry)
+                    else:result=match
+                elif action=='task_status':
+                    target=uuid_value(data.get('id'))
+                    task=next((r for r in current_tasks() if r['id']==target),None)
+                    if task is None:raise AssistantError('Task not found.',404)
+                    expected=revision(data.get('revision'))
+                    if task['revision']!=expected:raise AssistantError('Task changed. Refresh the table.',409)
+                    status=data.get('status')
+                    if status not in ('done','todo') or status==task['status'] or (status=='todo' and task['status']!='done'):raise AssistantError('Invalid task status.')
+                    fields=task_values({**task,'status':status})
+                    result=service.rpc(owner,'task_update',id=target,revision=expected,operation_id=uuid_value(data.get('operation_id')),**fields)
+                    if not result.get('task'):raise AssistantError('Task outcome could not be confirmed.',503)
+                else:raise AssistantError('Invalid assistant action.')
+            reviews=current_reviews()
+            tasks=current_tasks()
+            # Never return owner IDs or full task descriptions to the table client.
+            clean_tasks=[{k:r.get(k) for k in ('id','revision','title','status','priority','due_date')} for r in tasks]
+            clean_reviews=[{k:r.get(k) for k in ('id','kind','state','task_data','created_at','ordinal')} for r in reviews]
+            return jsonify(reviews=clean_reviews,tasks=clean_tasks,outcome=(result or {}).get('state'))
+        except AssistantError as e:return jsonify(error=str(e)),e.status
+        except Exception:return jsonify(error='Saved status could not be verified. Check again before repeating an action.'),503
+
     @app.post('/account/assistant-settings')
     def assistant_settings_save():
         if not active():
@@ -285,8 +346,9 @@ def task_read_reply(service, owner, prompt):
 
 
 def format_task_rows(rows):
+    records=[{k:r.get(k) for k in ('id','revision','title','status','priority','due_date')} for r in rows[:100]]
     if not rows:
-        return AssistantText('No matching tasks.','task_read',count=0)
+        return AssistantText('No matching tasks.','task_read',count=0,task_rows=[])
     def cell(value):
         import re
         # Literal, bounded user content; not an executable directive or link.
@@ -294,7 +356,7 @@ def format_task_rows(rows):
     lines = ['| Task | Status | Priority | Deadline |', '| --- | --- | --- | --- |']
     for row in rows[:100]:
         lines.append('| ' + ' | '.join(cell(value) for value in (row['title'], row['status'].replace('_',' '),row['priority'],row['due_date'] or 'None')) + ' |')
-    return AssistantText(f'{len(rows)} matching tasks (read directly from your records).\n\n' + '\n'.join(lines) + ('\n\nShowing the first 100; open Tasks for the full list.' if len(rows)>100 else ''),'task_read',count=len(rows))
+    return AssistantText(f'{len(rows)} matching tasks (read directly from your records).\n\n' + '\n'.join(lines) + ('\n\nShowing the first 100; open Tasks for the full list.' if len(rows)>100 else ''),'task_read',count=len(rows),task_rows=records)
 
 
 def exact_task_create(prompt, today=None):

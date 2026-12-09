@@ -811,10 +811,7 @@
 
                             {% if message.ai_model_usage is mapping and message.ai_model_usage.tarvx_assistant %}
                             {% set detail=message.ai_model_usage.tarvx_assistant_details or {} %}
-                            <div class="assistant-result"><strong>{{ 'Action result' if detail.kind in ['task_action','memory_action'] else 'Assistant result' }}</strong>
-                                {% if detail.requested is defined %}<span>{{ detail.applied or 0 }} applied · {{ detail.pending or 0 }} awaiting approval · {{ detail.requested }} requested</span>{% elif detail.count is defined %}<span>{{ detail.count }} {{ 'sources' if detail.kind=='knowledge' else 'records' }}</span>{% endif %}
-                                {% if assistant_active and detail.kind in ['task_action','memory_action','task_read'] %}<a href="{{ url_for('assistant_tasks') }}">Review tasks &amp; actions</a>{% endif %}
-                            </div>
+                            <div class="assistant-result" data-assistant-detail="{{ (dict(detail, prompt_id=detail.prompt_id or message.reply_to_message_id or ''))|tojson|forceescape }}"></div>
                             {% endif %}
                             <div class="ai-response">{{ message.content }}</div>
                         </div>
@@ -1169,6 +1166,7 @@
 <script src="{{ url_for('static', filename='tarvx_confirm.js') }}"></script>
 <script src="{{ url_for('static', filename='welcome_messages.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
+<script src="{{ url_for('static', filename='assistant_results.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar_scroll.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar_projects.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>

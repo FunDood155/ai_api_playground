@@ -439,7 +439,9 @@ async function main() {
       await page.locator('[data-conversation-id="1"] .conversation-row').hover();
       await openActions(page,page.locator('[data-conversation-id="1"] .conversation-row'));
       await popup(page).getByRole('button',{name:'Rename'}).click();const form=page.locator('#rename-form-1');assert.equal(await form.isVisible(),true);
-      await form.locator('[name=title]').fill(longTitle);await form.getByRole('button',{name:'Save',exact:true}).click();await page.waitForLoadState('domcontentloaded');
+      await form.locator('[name=title]').fill('Discard me');await form.locator('[name=title]').press('Escape');assert.equal(await form.isVisible(),false);
+      await openActions(page,page.locator('[data-conversation-id="1"] .conversation-row'));await popup(page).getByRole('button',{name:'Rename'}).click();
+      await form.locator('[name=title]').fill(longTitle);await form.locator('[name=title]').press('Enter');await form.waitFor({state:'hidden'});
       assert.equal((await page.locator('[data-conversation-id="1"] .conversation-row > a').textContent()).trim(),longTitle);
       await page.locator('[data-conversation-id="1"] .conversation-row').hover();
       await checkDelete(page,page.locator('[data-conversation-id="1"] .conversation-row'),'1','1');

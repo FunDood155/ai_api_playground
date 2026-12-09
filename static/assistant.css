@@ -9,3 +9,7 @@
 .assistant-task-row form { flex:none; }
 .assistant-settings-controls { display:grid; gap:12px; margin:16px 0; }
 @media(max-width:600px) { .assistant-fields { grid-template-columns:1fr; } .assistant-task-row { align-items:flex-start; } }
+.assistant-activity summary { cursor:pointer; color:var(--text); }
+.assistant-activity time { font-size:12px; display:block; margin-top:5px; }
+#assistant-reviews .assistant-task-row form { display:flex; gap:6px; flex-wrap:wrap; }
+@media(max-width:600px){.assistant-task-row{flex-wrap:wrap}.assistant-task-row form{flex-shrink:1}}
