@@ -300,7 +300,16 @@ def install_assistant(app, database):
             tasks=current_tasks()
             # Never return owner IDs or full task descriptions to the table client.
             clean_tasks=[{k:r.get(k) for k in ('id','revision','title','status','priority','due_date')} for r in tasks]
-            clean_reviews=[{k:r.get(k) for k in ('id','kind','state','task_data','created_at','ordinal')} for r in reviews]
+            clean_reviews=[]
+            for r in reviews:
+                clean={k:r.get(k) for k in ('id','kind','state','task_data','created_at','ordinal')}
+                receipt=r.get('result') or {}
+                if r.get('state')=='applied' and isinstance(receipt,dict):
+                    entry=receipt.get('entry')
+                    clean['already_exists']=receipt.get('already_exists') is True or (
+                        r.get('kind')=='memory_create' and isinstance(entry,dict) and
+                        isinstance(entry.get('id'),str) and entry['id']!=r.get('id'))
+                clean_reviews.append(clean)
             return jsonify(reviews=clean_reviews,tasks=clean_tasks,outcome=(result or {}).get('state'))
         except AssistantError as e:return jsonify(error=str(e)),e.status
         except Exception:return jsonify(error='Saved status could not be verified. Check again before repeating an action.'),503

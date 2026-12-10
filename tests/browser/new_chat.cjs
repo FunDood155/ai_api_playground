@@ -672,7 +672,7 @@ async function main() {
       assert.equal(posts,0);assert.equal(await page.locator('#prompt-input').inputValue(),'Keep this unprotected draft');
       assert.equal(await page.locator('.chat-send-error').isVisible(),true);
     });
-    await scenario('five second alert disappears once while submitted snippet stays locked and durable',async(page,context)=>{
+    await scenario('identified first-send recovery stays compact while submitted snippet stays locked and durable',async(page,context)=>{
       await open(page,context);await page.clock.install({time:new Date('2026-11-18T00:00:00Z')});
       await page.clock.pauseAt(new Date('2026-11-18T00:00:01Z'));let posts=0;
       await page.route(base+'/chat/new-request-status?*',r=>r.fulfill({json:{state:'pending'}}));
@@ -680,15 +680,16 @@ async function main() {
         if(r.request().method()!=='POST')return r.continue();posts++;return r.abort();
       });
       await page.locator('.starter-prompts button').first().click();
-      await page.locator('#prompt-input').press('Enter');await minimalRecovery(page);
-      assert.equal(await page.locator('.recovery-alert').count(),1);
-      await page.clock.fastForward(4900);assert.equal(await page.locator('.recovery-alert').count(),1);
+      await page.locator('#prompt-input').press('Enter');await page.locator('.confirmed-progress').waitFor();
+      assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.equal(await page.locator('.recovery-notice').isVisible(),false);
+      await page.clock.fastForward(4900);assert.equal(await page.locator('.recovery-alert').count(),0);
       await page.clock.fastForward(300);assert.equal(await page.locator('.recovery-alert').count(),0);
       assert.equal(await page.locator('#send-button').isDisabled(),true);
       const record=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('chat-draft-v1:1:new')));
       assert.equal(record.submitted,STARTER_SNIPPETS[0][1]);assert.equal(record.unknown,true);
-      assert.match(record.requestId,/^[0-9a-f-]{36}$/);assert.equal(record.notificationShown,true);
-      await page.reload();await minimalRecovery(page);assert.equal(await page.locator('.recovery-alert').count(),0);
+      assert.match(record.requestId,/^[0-9a-f-]{36}$/);assert.equal(record.notificationShown,false);
+      await page.reload();await page.locator('.confirmed-progress').waitFor();assert.equal(await page.locator('.recovery-alert').count(),0);
       assert.equal(await page.locator('#prompt-input').inputValue(),STARTER_SNIPPETS[0][1]);
       assert.equal(posts,1);
     });

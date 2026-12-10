@@ -35,6 +35,7 @@
             selected.settled = true;return nodes.indexOf(selected.node);
         }
         if (selected?.settled) selected = null;
+        else if (selected) return nodes.indexOf(selected.node);
         return nearest(nodes);
     }
     function resetSelection() { selected = null;schedule(); }
@@ -48,6 +49,8 @@
         if (visible(composer) && overlaps(box, composer.getBoundingClientRect())) return true;
         if (visible(latest) && overlaps(box, latest.getBoundingClientRect())) return true;
         const chatBox = chat.getBoundingClientRect();
+        const toolbar = document.querySelector(".chat-toolbar");
+        if (visible(toolbar) && overlaps(box, toolbar.getBoundingClientRect())) return true;
         if (box.left >= chatBox.right+4 || box.right <= chatBox.left-4) return false;
         for (const message of chat.querySelectorAll(':scope > .message')) {
             if (!visible(message)) continue;
@@ -82,11 +85,13 @@
         const view = viewport();
         navigation.hidden = false;
         const width = navigation.offsetWidth, height = navigation.offsetHeight;
+        const history = chat.getBoundingClientRect();
+        const start = Math.max(view.top, history.top), end = Math.min(view.top+view.height, history.bottom);
         const inset = matchMedia('(max-width: 700px)').matches ? 2 : 8;
-        const right = view.right - Math.max(inset, parseFloat(getComputedStyle(navigation).getPropertyValue('--prompt-nav-safe-right')) || 0);
-        const top = view.top + (view.height-height)/2;
-        Object.assign(navigation.style, {left:Math.max(0, right-width)+'px', top:Math.max(view.top+4, top)+'px'});
-        navigation.hidden = height > view.height-8 || obscuresContent(navigation.getBoundingClientRect());
+        const right = Math.min(view.right,history.right) - Math.max(inset+7, parseFloat(getComputedStyle(navigation).getPropertyValue('--prompt-nav-safe-right')) || 0);
+        const top = start + (end-start-height)/2;
+        Object.assign(navigation.style, {left:Math.max(0, right-width)+'px', top:Math.max(start+4, top)+'px'});
+        navigation.hidden = height > end-start-8 || obscuresContent(navigation.getBoundingClientRect());
     }
     function schedule() { if (!stopped && frame === null) frame = requestAnimationFrame(update); }
     function clearHighlight() {
@@ -103,7 +108,7 @@
         const goal = Math.max(0, Math.min(maximum, desired));
         // A clamped page edge can leave several prompts visible. Remember the
         // explicit target there, but discard it on fresh manual interaction.
-        selected = Math.abs(goal-desired)>2 ? {node:target,goal,settled:false} : null;
+        selected = {node:target,goal,settled:false};
         chat.scrollTo({top:goal,
             behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
         schedule();

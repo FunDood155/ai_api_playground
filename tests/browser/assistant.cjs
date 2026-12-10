@@ -48,7 +48,7 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
  await scenario('default approval retains exact review and only commits after user approves',async page=>{
   await login(page,true);await optIn(page);
   await page.goto(base+'/?conversation_id=1');await send(page,'Create a task named QA API Test, high priority, due December 31, 2026.');
-  await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
+  await page.locator('.ai-message').last().getByText(/requires your approval/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,0);
   const dialog=page.locator('.assistant-review-dialog');
   await dialog.waitFor();
@@ -58,9 +58,13 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.getByRole('button',{name:'Review actions',exact:true}).last().click();
   await dialog.getByRole('button',{name:'Approve',exact:true}).click();
   await dialog.getByText('Applied',{exact:true}).first().waitFor();
+  await page.locator('.ai-message').last().locator('.assistant-action-summary').getByText(/Task created: QA API Test/).filter({visible:true}).waitFor();
+  assert.equal(await page.locator('.ai-message').last().locator('.ai-response').getByText(/requires your approval/).filter({visible:true}).count(),0);
+  assert.match(await page.locator('.ai-message').last().locator('.ai-response').evaluate(n=>originalAiMarkdown.get(n)),/requires your approval/);
   await page.reload();
   await page.getByRole('button',{name:'View activity',exact:true}).last().waitFor();
   assert.equal(await dialog.isVisible(),false);
+  await page.locator('.ai-message').last().locator('.assistant-action-summary').getByText(/Task created: QA API Test/).filter({visible:true}).waitFor();
   await page.goto(base+'/tasks');
   await page.getByText('Activity',{exact:false}).first().waitFor();
   assert.equal((await records(page)).tasks[0].due_date,'2026-12-31');
@@ -71,7 +75,7 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.goto(base+'/?conversation_id=1');
   const request='I need to pick up vegetables tomorrow evening. Could you add that to my to-do list?';
   await send(page,request);
-  await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
+  await page.locator('.ai-message').last().getByText(/requires your approval/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,0);
   await page.goto(base+'/tasks');
   await page.getByRole('button',{name:'Reject',exact:true}).click();
@@ -79,7 +83,7 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   assert.equal((await records(page)).tasks.length,0);
   await optIn(page,'all');await page.goto(base+'/?conversation_id=1');
   await send(page,request);
-  await page.locator('.ai-message').last().getByText(/Task created: Pick up vegetables/).waitFor();
+  await page.locator('.ai-message').last().getByText(/Task created: Pick up vegetables/).filter({visible:true}).waitFor();
   assert.match((await records(page)).tasks[0].due_date,/^\d{4}-\d{2}-\d{2}$/);
   await send(page,'Can you show me all the tasks?');
   await page.locator('.ai-message').last().getByText('Pick up vegetables',{exact:true}).waitFor();
@@ -89,10 +93,10 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await login(page,true);await optIn(page,'all');
   await page.goto(base+'/?conversation_id=1');
   await send(page,'Create task named Exact task');
-  await page.locator('.ai-message').last().getByText(/Task created: Exact task/).waitFor();
+  await page.locator('.ai-message').last().getByText(/Task created: Exact task/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,1);
   await send(page,'Add a task about Native proposal with high priority');
-  await page.locator('.ai-message').last().getByText(/requires your approval/).waitFor();
+  await page.locator('.ai-message').last().getByText(/requires your approval/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,1);
   await page.locator('.assistant-review-dialog').getByRole('button',{name:'Dismiss approval dialog'}).click();
   await send(page,'What tasks do I have?');
@@ -139,14 +143,14 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   await page.goto(base+'/?conversation_id=1');
   const prompt='Create a task named QA Revision, due tomorrow, and remember that I prefer learning through small projects.';
   await send(page,prompt);
-  await page.locator('.ai-message').last().getByText(/Task created: QA Revision/).waitFor();
+  await page.locator('.ai-message').last().getByText(/Task created: QA Revision/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,1);
   assert.equal((await records(page)).memories.length,1);
   assert.equal((await records(page)).memories[0].category,'preference');
   const due=(await records(page)).tasks[0].due_date;
   assert.match(due,/^\d{4}-\d{2}-\d{2}$/);
   await send(page,prompt);
-  await page.locator('.ai-message').last().getByText(/Task already exists: QA Revision/).waitFor();
+  await page.locator('.ai-message').last().getByText(/Task already exists: QA Revision/).filter({visible:true}).waitFor();
   assert.equal((await records(page)).tasks.length,1);
   assert.equal((await records(page)).memories.length,1);
   await optIn(page,'approval',true,true);
@@ -163,6 +167,10 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   assert.equal((await records(page)).tasks.length,2);
   assert.equal((await records(page)).memories.length,1);
   await page.reload();assert.equal(await dialog.isVisible(),false);
+  const summary=page.locator('.ai-message').last().locator('.assistant-action-summary');
+  await summary.getByText(/Task created: QA Approval/).filter({visible:true}).waitFor();
+  await summary.getByText(/Memory not saved: I prefer concise examples/).waitFor();
+  assert.equal(await summary.getByText(/requires your approval/).count(),0);
  });
  await scenario('final cuts pre-admission 500 preserves draft and same conversation remains usable',async page=>{
   await login(page,true);await optIn(page,'all',true,true);
@@ -201,6 +209,75 @@ require('./groq_provider.cjs')({assistant:true,workspaces:true,run:async({scenar
   assert.equal((await records(page)).tasks.length,1);
   assert.equal((await records(page)).memories.length,1);
   assert.equal(await page.locator('.existing-chat-recovery').count(),0);
+ });
+ await scenario('QA05 delayed recovery shows checking then generating without warning flicker and reconciles actual saved reply',async page=>{
+  await login(page,true);
+  let received,release;const started=new Promise(r=>received=r),gate=new Promise(r=>release=r);
+  let posts=0,checks=0;
+  await page.route(base+'/',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    posts++;const response=await route.fetch();assert.equal((await response.json()).outcome,'saved');received();await gate;
+    try{await route.abort();}catch(_){}
+  });
+  await page.route('**/conversation/1/dispatch-status?*',async route=>{
+    checks++;
+    if(checks===1){
+      await new Promise(r=>setTimeout(r,500));
+      const dispatch=new URL(route.request().url()).searchParams.get('dispatch_id');
+      return route.fulfill({json:{state:'pending',user_id:'1',conversation_id:'1',dispatch_id:dispatch,committed_actions:0}});
+    }
+    await new Promise(r=>setTimeout(r,300));return route.continue();
+  });
+  await page.locator('#prompt-input').fill('QA05 exact recovery fixture');await page.locator('#send-button').click();await started;
+  await page.locator('#prompt-input').fill('Independent next draft');
+  await page.reload();
+  await page.getByText('Checking saved response…',{exact:false}).waitFor();
+  assert.equal(await page.locator('.recovery-notice').isVisible(),false);
+  await page.locator('.confirmed-progress').getByText('Generating response…',{exact:false}).waitFor();
+  assert.equal(await page.locator('.recovery-notice').isVisible(),false);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(()=>!window.tarvxChat.state().unknown&&document.querySelector('#prompt-input').value==='Independent next draft');
+  release();
+  assert.equal(posts,1);
+  await page.locator('.user-message').getByText('QA05 exact recovery fixture',{exact:true}).waitFor();
+  assert.equal(await page.locator('.user-message').getByText('QA05 exact recovery fixture',{exact:true}).count(),1);
+  await page.waitForFunction(()=>!document.querySelector('#send-button').disabled);
+  assert.equal(await page.locator('.recovery-notice').count(),0);
+  assert.ok(checks>=2);
+  await page.unroute(base+'/');
+  await send(page,'QA05 independent follow-up');
+  await page.locator('.user-message').getByText('QA05 independent follow-up',{exact:true}).waitFor();
+ });
+ for(const outcome of ['failed','unknown','committed','unavailable','pending'])await scenario('QA05 exact recovery '+outcome+' keeps safe distinction',async page=>{
+  await login(page,true);
+  const dispatch='9f5dc718-1bf3-4820-959a-117a2ff24f8d';
+  let calls=0,posts=0;
+  page.on('request',r=>{if(r.method()==='POST'&&r.url()===base+'/')posts++;});
+  await page.route('**/conversation/1/dispatch-status?*',async route=>{
+    calls++;await new Promise(r=>setTimeout(r,200));
+    if(outcome==='unavailable')return route.fulfill({status:503,json:{state:'unavailable'}});
+    return route.fulfill({json:{state:outcome==='committed'?'pending':outcome,user_id:'1',conversation_id:'1',dispatch_id:dispatch,committed_actions:outcome==='committed'?1:0}});
+  });
+  await page.evaluate(dispatch=>sessionStorage.setItem('chat-draft-v1:1:1',JSON.stringify({id:'1',text:'Independent draft',submitted:'Original action',unknown:true,dispatchId:dispatch})),dispatch);
+  await page.reload();
+  await page.locator('.confirmed-progress').waitFor();
+  assert.equal(await page.locator('.recovery-notice').isVisible(),false);
+  if(outcome==='failed'){
+    await page.waitForFunction(()=>!window.tarvxChat.state().unknown);
+    await page.waitForFunction(()=>!document.querySelector('#send-button').disabled);
+  }else{
+    await page.locator('.existing-chat-recovery').waitFor({timeout:35000});
+    if(outcome==='pending')await page.getByText(/Automatic checks paused/).waitFor();
+    assert.equal(await page.locator('#send-button').isDisabled(),true);
+    if(outcome==='committed')await page.getByText(/1 assistant action\(s\) confirmed committed/).waitFor();
+    if(outcome==='unavailable')assert.ok(calls>=2);
+    await page.locator('#prompt-form').evaluate(form=>form.requestSubmit());
+  }
+  assert.equal(await page.locator('#prompt-input').inputValue(),'Independent draft');
+  assert.equal(posts,0);
  });
  await scenario('assistant pages fit mobile widths without horizontal overflow',async page=>{
   await login(page);await page.goto(base+'/tasks');

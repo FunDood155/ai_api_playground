@@ -2929,7 +2929,11 @@ if (
     document.addEventListener("visibilitychange", () => {
         stopReceiptChecks();
         if (document.hidden) existingRecoveryController?.abort();
-        if (!document.hidden && !loggingOut && !leftNewChat) startReceiptChecks();
+        if (document.hidden) { clearTimeout(dispatchTimer); ++dispatchCheckEpoch; }
+        if (!document.hidden && !loggingOut && !leftNewChat) {
+            startReceiptChecks();
+            startDispatchChecks();
+        }
     });
     window.addEventListener("pageshow", event => {
         if (event.persisted && leftNewChat) location.reload();
@@ -3159,16 +3163,22 @@ if (
         panel.append(hint, resume, feedback);
     }
 
-    function setRecoveryProgress(confirmed) {
-        chat.classList.toggle("is-confirmed-progress",Boolean(confirmed));
-        form.classList.toggle("is-confirmed-progress",Boolean(confirmed));
+    function setRecoveryProgress(phase) {
+        const progress=Boolean(phase);
+        chat.classList.toggle("is-confirmed-progress",progress);
+        form.classList.toggle("is-confirmed-progress",progress);
         let row=chat.querySelector(".confirmed-progress");
-        if(confirmed&&!row){
+        if(progress&&!row){
             row=document.createElement("p");row.className="composer-loading confirmed-progress";row.setAttribute("role","status");
             const spinner=document.createElement("span");spinner.className="loading-spinner";spinner.setAttribute("aria-hidden","true");
-            row.append(spinner,document.createTextNode(" Generating response…"));chat.append(row);
+            const text=document.createElement("span");text.className="recovery-progress-text";
+            row.append(spinner,text);chat.append(row);
         }
-        if(!confirmed)row?.remove();
+        if(progress){
+            const label=phase==="checking"?" Checking saved response…":phase==="reconciling"?" Restoring saved conversation…":" Generating response…";
+            const text=row.querySelector(".recovery-progress-text");
+            if(text.textContent!==label)text.textContent=label;
+        }else row?.remove();
     }
     function startDispatchChecks() {
         clearTimeout(dispatchTimer);
@@ -3178,6 +3188,8 @@ if (
         const active = () => epoch === dispatchCheckEpoch && outcomeUnknown && !isRequestInProgress &&
             !loggingOut && !recoveryPageDeparted && conversationIdInput.value === id && existingDispatchId === dispatch;
         const delays = [0, 1500, 3500, 7000, 12000];
+        let readFailures=0;
+        if(!chat.classList.contains("is-confirmed-progress"))setRecoveryProgress("checking");
         document.querySelectorAll(".dispatch-check-paused").forEach(node => node.remove());
         async function check(attempt) {
             if (!active() || document.hidden) return;
@@ -3188,7 +3200,10 @@ if (
                 if (!active()) return;
                 const verifiedIdentity = response.ok && data.user_id === String(chatPageConfig.userId) &&
                     data.conversation_id === id && data.dispatch_id === dispatch;
-                setRecoveryProgress(verifiedIdentity && data.state==="pending" && !data.committed_actions && attempt+1<delays.length);
+                if(!verifiedIdentity)throw Error("Status not verified");
+                readFailures=0;
+                if(["saved","failed"].includes(data.state))setRecoveryProgress("reconciling");
+                else setRecoveryProgress(data.state==="pending" && !data.committed_actions && attempt+1<delays.length);
                 if (verifiedIdentity && Number.isInteger(data.committed_actions) && data.committed_actions > 0 &&
                     !["saved", "failed"].includes(data.state)) {
                     const notice = chat.querySelector(".existing-chat-recovery") || form.querySelector(".existing-recovery-panel");
@@ -3206,6 +3221,7 @@ if (
                     if (!rememberDraft(false)) {
                         promptInput.value = before;
                         rememberDraft(true);
+                        setRecoveryProgress(false);
                         return;
                     }
                     outcomeUnknown = false;
@@ -3214,7 +3230,7 @@ if (
                     location.reload(); // Render authoritative saved history and normal retry controls.
                     return;
                 }
-            } catch (_) { if(active())setRecoveryProgress(false); /* Unknown delivery remains locked; never replay. */ }
+            } catch (_) { if(active()){readFailures++;if(readFailures>=2||attempt+1>=delays.length)setRecoveryProgress(false);else setRecoveryProgress("checking");} /* Unknown delivery remains locked; never replay. */ }
             if (active() && attempt + 1 < delays.length)
                 dispatchTimer = setTimeout(() => check(attempt + 1), delays[attempt + 1]);
             else if (active()) {
@@ -3237,7 +3253,7 @@ if (
     window.addEventListener("online", startDispatchChecks);
 
     function showRecovery() {
-        setRecoveryProgress(false);
+        setRecoveryProgress(validReceipt(conversationIdInput.value?existingDispatchId:newReceiptId)?"checking":false);
         outcomeUnknown = true;
         sendButton.disabled = true;
         chat.querySelectorAll(".retry-button").forEach(button => { button.disabled = true; });
@@ -3263,7 +3279,7 @@ if (
             const alert = document.createElement("div");
             alert.className = "recovery-alert";
             description.textContent = "Checking whether your response was saved. Your draft is preserved.";
-            if (!receiptNoticeShown) {
+            if (!receiptNoticeShown && !validReceipt(newReceiptId)) {
                 alert.append(heading, description);
                 notice.append(alert);
                 receiptNoticeShown = true;
@@ -3405,6 +3421,12 @@ if (
                 }
             };
             notice.append(refresh, status);
+            if(validReceipt(existingDispatchId)){
+                const checkSaved=document.createElement("button");
+                checkSaved.type="button";checkSaved.textContent="Check saved status";
+                checkSaved.onclick=()=>startDispatchChecks();
+                notice.append(checkSaved);
+            }
         }
         notice.append(fresh, freshStatus);
         chat.appendChild(notice);
@@ -3522,7 +3544,7 @@ if (
         if (document.hidden || isRequestInProgress || !validReceipt(newReceiptId) || !matchingReceipt(newReceiptId)) return;
         const epoch = receiptEpoch, rid = newReceiptId;
         const delays = [0, 1500, 2500, 4000, 6000, 8000, 8000];
-        let attempt = 0;
+        let attempt = 0, readFailures=0;
         async function check() {
             if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
             const controller = new AbortController();
@@ -3535,9 +3557,15 @@ if (
                 if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) throw new Error();
                 const data = await response.json();
                 if (epoch !== receiptEpoch || document.hidden || !matchingReceipt(rid)) return;
+                readFailures=0;
+                if(data.state==="rejected"||savedDestination(data)){
+                    setRecoveryProgress("reconciling");
+                    resolveReceipt(data, rid);
+                    if(!leftNewChat)setRecoveryProgress(false);
+                    return;
+                }
                 setRecoveryProgress(data.state==="pending" && attempt+1<delays.length);
-                if (data.state === "rejected" || savedDestination(data)) { resolveReceipt(data, rid); return; }
-            } catch (_) { if(epoch===receiptEpoch)setRecoveryProgress(false); /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
+            } catch (_) { if(epoch===receiptEpoch){readFailures++;setRecoveryProgress(readFailures<2&&attempt+1<delays.length?"checking":false);} /* Absence, timeout, login wall and DB errors all preserve the unknown lock. */ }
             finally { clearTimeout(timeout); if (receiptController === controller) receiptController = null; }
             if (epoch !== receiptEpoch || !matchingReceipt(rid) || document.hidden) return;
             attempt++;

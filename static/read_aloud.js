@@ -156,8 +156,16 @@
             document.querySelector('dialog[open]') || window.tarvxTourActive) return hideSelection();
         const range = selection.getRangeAt(0);
         const ancestor = range.commonAncestorContainer;
-        const response = (ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement)?.closest('.ai-response');
+        let response = (ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement)?.closest('.ai-response');
         const message = response?.closest('.ai-message'), view = ui.get(message);
+        // A verified action summary is a live receipt view, not stored reply
+        // text. Selection offsets must still be measured against the original
+        // Markdown projection; the whole-response speaker is unchanged.
+        if(response?.querySelector('.assistant-action-summary')){
+            const original=response.querySelector('.assistant-original-response');
+            if(!original?.contains(ancestor))return hideSelection();
+            response=original;
+        }
         const markdown = message && source(message);
         if (!view || !markdown || !response.contains(range.startContainer) || !response.contains(range.endContainer) ||
             [...response.querySelectorAll(skipped)].some(node => range.intersectsNode(node))) return hideSelection();

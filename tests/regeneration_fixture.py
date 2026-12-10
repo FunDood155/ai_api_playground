@@ -12,6 +12,13 @@ from test_authorization import IsolationDatabase, SearchQuery
 
 
 class RegenerationQuery(SearchQuery):
+    def eq(self, key, value):
+        # PostgREST compares textual bigint filter values using column types.
+        # Model those comparisons for the exact dispatch-status read.
+        if key in ("id","user_id","conversation_id","prompt_id","reply_to_message_id") and isinstance(value,str) and value.isdecimal():
+            value=int(value)
+        return super().eq(key,value)
+
     def lt(self, key, value):
         self.filters.append(lambda row: row[key] < value)
         return self

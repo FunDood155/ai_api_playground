@@ -26,6 +26,13 @@ def _one(query):
     return rows[0] if rows else None
 
 
+def _exact_one(query):
+    rows = query.limit(2).execute().data
+    if not isinstance(rows,list) or len(rows)>1 or any(not isinstance(row,dict) for row in rows):
+        raise ValueError("Ambiguous recovery identity")
+    return rows[0] if rows else None
+
+
 def _owned(database, user_id, conversation_id):
     row = _one(database.table("conversations").select("id,user_id")
                .eq("id", conversation_id).eq("user_id", user_id))
@@ -89,7 +96,7 @@ def install_chat_recovery_readiness(app, database):
             db = database()
             if not _owned(db, uid, cid):
                 return respond(404, state="unavailable")
-            prompt = _one(db.table("messages").select("id,conversation_id,role,status,tarvx_chat_dispatch_id")
+            prompt = _exact_one(db.table("messages").select("id,conversation_id,role,status,tarvx_chat_dispatch_id")
                           .eq("conversation_id", cid).eq("role", "user").eq("tarvx_chat_dispatch_id", dispatch))
             state = "unknown"
             committed_actions = 0
@@ -98,22 +105,24 @@ def install_chat_recovery_readiness(app, database):
                 if not pid or _identity(prompt.get("conversation_id")) != cid or prompt.get("role") != "user" or prompt.get("tarvx_chat_dispatch_id") != dispatch:
                     raise ValueError("Invalid dispatch identity")
                 if prompt.get("status") == "completed":
-                    answer = _one(db.table("messages").select("id,conversation_id,role,reply_to_message_id")
+                    answer = _exact_one(db.table("messages").select("id,conversation_id,role,reply_to_message_id")
                                   .eq("conversation_id", cid).eq("role", "ai").eq("reply_to_message_id", pid))
                     if answer and _identity(answer.get("conversation_id")) == cid and answer.get("role") == "ai" and _identity(answer.get("reply_to_message_id")) == pid:
                         state = "saved"
                 elif prompt.get("status") in ("pending", "failed"):
                     state = prompt["status"]
-                    if app.config.get("TARVX_ASSISTANT_ENABLED"):
-                        receipts = db.table("tarvx_assistant_task_reviews").select("id,user_id,conversation_id,prompt_id,state").eq(
-                            "user_id", uid).eq("conversation_id", cid).eq("prompt_id", pid).limit(17).execute().data
-                        if not isinstance(receipts, list) or len(receipts) > 16 or any(
-                            _identity(row.get("user_id")) != uid or _identity(row.get("conversation_id")) != cid or
-                            _identity(row.get("prompt_id")) != pid for row in receipts):
-                            raise ValueError("Invalid assistant receipt identity")
-                        committed_actions = sum(row.get("state") == "applied" for row in receipts)
-                        if receipts and state == "failed":
-                            state = "unknown"  # Failed chat is not proof of failed mutation.
+                # A completed prompt without a linked reply may still have
+                # committed assistant receipts. Report them, never infer success.
+                if state != "saved" and app.config.get("TARVX_ASSISTANT_ENABLED"):
+                    receipts = db.table("tarvx_assistant_task_reviews").select("id,user_id,conversation_id,prompt_id,state").eq(
+                        "user_id", uid).eq("conversation_id", cid).eq("prompt_id", pid).limit(17).execute().data
+                    if not isinstance(receipts, list) or len(receipts) > 16 or any(
+                        _identity(row.get("user_id")) != uid or _identity(row.get("conversation_id")) != cid or
+                        _identity(row.get("prompt_id")) != pid for row in receipts):
+                        raise ValueError("Invalid assistant receipt identity")
+                    committed_actions = sum(row.get("state") == "applied" for row in receipts)
+                    if state == "failed" and any(row.get("state") not in ("rejected","expired") for row in receipts):
+                        state = "unknown"  # Failed chat is not proof of failed mutation.
             if not _owned(db, uid, cid):
                 return respond(404, state="unavailable")
             return respond(200, state=state, user_id=uid, conversation_id=cid, dispatch_id=dispatch,

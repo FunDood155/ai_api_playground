@@ -3037,13 +3037,19 @@ html[data-theme] .chat > .user-message > .user-message-actions {
    viewport tracks rather than document scrolling or fixed pixel offsets. */
 .chat-main:not(:has(.chat > .empty-state)) {
     display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+    --history-edge:28px;
     height:100vh; height:100dvh; min-height:0; overflow:hidden;
     padding-bottom:max(16px,env(safe-area-inset-bottom));
 }
-.chat-main:not(:has(.chat > .empty-state)) > .chat-toolbar { grid-row:1; min-width:0; }
+.chat-main:not(:has(.chat > .empty-state)) > .chat-toolbar { grid-row:1; width:100%; min-width:0; }
 .chat-main:not(:has(.chat > .empty-state)) > .chat {
-    grid-row:2; width:100%; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden;
-    overscroll-behavior-y:contain; margin-block:0; padding-block:8px 12px;
+    grid-row:2; width:calc(100% + 2 * var(--history-edge)); max-width:none;
+    min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden;
+    overscroll-behavior-y:contain; margin-block:0; margin-inline:calc(-1 * var(--history-edge));
+    /* Main uses an 800px centered column and 7px native scrollbars. */
+    scrollbar-gutter:stable both-edges;
+    padding-inline:max(calc(var(--history-edge) - 7px), calc((100% - 800px)/2 + var(--history-edge) - 7px));
+    padding-block:8px 12px;
     scroll-padding-block:12px; box-sizing:border-box;
 }
 .chat-main:not(:has(.chat > .empty-state)) > #prompt-form {
@@ -3112,3 +3118,21 @@ html[data-theme] .chat > .user-message > .user-message-actions {
 .regeneration-status .loading-spinner[hidden]{display:none}
 .container:has(.chat-main:not(:has(.chat > .empty-state))) { min-height:100dvh; }
 .rename-error:empty { display: none; }
+
+/* QA-05: reuse main's 800px toolbar/message alignment and native scrollbar
+   palette, moving the history track to the main-pane edge rather than the
+   middle of the message column. The header and composer remain grid tracks. */
+@media (min-width:701px) and (max-width:1120px) {
+    .chat-main:not(:has(.chat > .empty-state)) > .chat:has(> .user-message ~ .user-message) {
+        padding-inline-end:max(43px, calc((100% - 800px)/2 + var(--history-edge) - 7px));
+    }
+}
+@media (max-width:700px) {
+    .chat-main:not(:has(.chat > .empty-state)) { --history-edge:16px; }
+    .chat-main:not(:has(.chat > .empty-state)) > .chat:has(> .user-message ~ .user-message) {
+        padding-inline: max(7px, calc(var(--history-edge) - 7px)) 31px;
+    }
+}
+.assistant-action-summary { display:grid; gap:6px; margin:6px 0; }
+.assistant-action-summary p { margin:0; overflow-wrap:anywhere; }
+.assistant-action-summary .assistant-action-state { color:var(--muted); font-size:12px; }

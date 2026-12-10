@@ -142,27 +142,69 @@
             list.append(details);
         });node.append(list);
     }
+    function renderActionSummary(state) {
+        const d=state.detail, response=state.response;
+        // Keep the original Markdown mapping intact for copy/read-aloud/export.
+        // Only receipts returned by the authenticated endpoint authorize the view.
+        const source=originalAiMarkdown.get(response);
+        if(!state.verified||!state.reviews.length){
+            if(state.summaryShown){
+                renderAiMarkdown(response,source||"");
+                state.summaryShown=false;
+            }
+            return;
+        }
+        const rows=[...state.reviews].sort((a,b)=>(a.ordinal??0)-(b.ordinal??0));
+        const complete=Number.isInteger(d.requested)&&rows.length===d.requested;
+        const preserveMemory=d.kind==="memory_action"&&complete&&!d.pending&&rows.every(r=>r.state==="applied"&&!r.already_exists);
+        if(preserveMemory)return; // Original compact memory + index status is intentional.
+        response.replaceChildren();
+        state.summaryShown=true;
+        const summary=make("div",undefined,"assistant-action-summary");
+        for(const r of rows){
+            const fields=r.task_data||{};
+            const isMemory=r.kind?.startsWith("memory_");
+            const target=isMemory?fields.content||fields.title:fields.title;
+            const applied={task_create:"Task created",task_conditional:"Task created",task_update:"Task updated",task_delete:"Task deleted",memory_create:"Memory saved and verified",memory_update:"Memory corrected"};
+            const label=r.state==="applied"?(r.already_exists?(isMemory?"Memory already exists":"Task already exists"):(applied[r.kind]||"Action applied")):
+                r.state==="pending"?(isMemory?"Memory requires your approval":"Task requires your approval"):
+                r.state==="rejected"?(isMemory?"Memory not saved":"Task action rejected"):
+                r.state==="expired"?"Approval expired":"Action outcome unconfirmed";
+            const line=make("p");
+            line.append(make("strong",label+": "),document.createTextNode(String(target||"Saved record")));
+            if(!isMemory&&fields.due_date&&r.kind!=="task_delete"&&!r.already_exists)
+                line.append(make("small"," · Due "+fields.due_date,"assistant-action-state"));
+            if(!isMemory&&r.state==="applied"&&r.kind==="task_update"&&fields.status)
+                line.append(make("small"," · "+statusText(fields.status),"assistant-action-state"));
+            summary.append(line);
+        }
+        if(!complete)summary.append(make("p","Only the listed actions could be verified. Other requested actions are not confirmed.","assistant-secondary"));
+        response.append(summary);
+        if(source){
+            const historical=make("details",undefined,"assistant-execution-details");
+            historical.append(make("summary","Original response details"));
+            const text=make("div",undefined,"assistant-original-response");renderAiMarkdown(text,source);historical.append(text);response.append(historical);
+        }
+    }
     function renderControls(state){
         const d=state.detail, box=state.box;box.replaceChildren();
         const taskAction=d.kind==="task_action",memoryAction=d.kind==="memory_action";
         if(taskAction||memoryAction){
-            if(Number.isInteger(d.requested)){
+            renderActionSummary(state);
+            if(Number.isInteger(d.requested)&&!state.summaryShown){
                 const details=make("details",undefined,"assistant-execution-details");
                 details.append(make("summary","Execution details"),make("p",(d.applied||0)+" applied · "+(d.pending||0)+" awaiting approval at time of reply · "+d.requested+" requested"));
                 box.append(details);
             }
             if(state.verified&&state.reviews.length){
                 const pending=state.reviews.filter(r=>r.state==="pending").length;
-                const labels=state.reviews.map(r=>statusText(r.state));
-                box.append(make("span",pending?pending+" awaiting approval":labels.join(" · "),"assistant-current-state"));
                 box.append(button(pending?"Review actions":"View activity",e=>openReview(state,e.currentTarget)));
-                if(d.pending&&!pending)box.append(make("small","The saved reply above describes the original review status.","assistant-secondary"));
-            }else if(d.pending){
-                box.append(make("span","Saved reply reflects status at the time of the action; current review status not verified.","assistant-secondary"));
+            }else if(!state.busy){
+                box.append(make("span","Saved response · current action status not verified.","assistant-secondary"));
             }
             const memory=memoryAction||state.reviews.some(r=>r.kind?.startsWith("memory_"));
-            const task=taskAction||state.reviews.some(r=>r.kind?.startsWith("task_"));
-            if(task||d.pending)box.append(link("Tasks & reviews","/tasks"));
+            const task=state.reviews.some(r=>r.kind?.startsWith("task_"))||(!state.verified&&taskAction);
+            if(task||state.reviews.some(r=>r.state==="pending")||(!state.verified&&d.pending))box.append(link("Open Tasks","/tasks"));
             if(memory){
                 const project=state.reviews.find(r=>r.kind?.startsWith("memory_")&&r.task_data?.project_id)?.task_data.project_id;
                 box.append(workspaceButton("Open Memory",project?"memory":"personal",project||null));
@@ -207,7 +249,7 @@
         try{
             const result=await api(state,data);
             if(!active(state))return;
-            state.reviews=result.reviews;state.tasks=result.tasks;state.feedback=result.outcome?statusText(result.outcome):"Saved status verified.";
+            state.reviews=result.reviews;state.tasks=result.tasks;state.feedback="";
             state.verified=true;
         }catch(e){
             // No automatic mutation replay. Read the server before allowing an explicit retry.
@@ -216,6 +258,26 @@
             catch(_){state.feedback="Outcome unconfirmed. Check status before trying again.";}
         }finally{state.busy=false;if(active(state))renderControls(state);}
     }
+    const historicalQueue=[];
+    let historyActive=0;
+    function drainHistory(){
+        while(historyActive<2&&historicalQueue.length){
+            const state=historicalQueue.shift();
+            if(!active(state)||state.verified||state.busy)continue;
+            historyActive++;
+            refresh(state,false).finally(()=>{historyActive--;drainHistory();});
+        }
+    }
+    const historicalStates=new WeakMap();
+    const observer=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{
+        for(const entry of entries){
+            if(!entry.isIntersecting)continue;
+            observer.unobserve(entry.target);
+            const state=historicalStates.get(entry.target);
+            if(state)historicalQueue.push(state);
+        }
+        drainHistory();
+    },{root:document.querySelector(".chat")}):null;
     function render(message,fresh=false){
         const box=message.querySelector(".assistant-result[data-assistant-detail]"),response=message.querySelector(".ai-response");
         if(!box||!response||box.dataset.hydrated)return;
@@ -225,7 +287,10 @@
         const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:""};
         if(detail.kind==="knowledge")presentKnowledge(state);
         renderControls(state);
-        if(["task_action","memory_action","task_read"].includes(detail.kind)&&detail.prompt_id && (fresh||message===document.querySelector(".ai-message:last-of-type")||message===Array.from(document.querySelectorAll(".ai-message")).at(-1)))void refresh(state,fresh);
+        if(["task_action","memory_action","task_read"].includes(detail.kind)&&detail.prompt_id){
+            if(fresh||message===Array.from(document.querySelectorAll(".ai-message")).at(-1))void refresh(state,fresh);
+            else if(observer){historicalStates.set(message,state);observer.observe(message);}
+        }
     }
     window.tarvxAssistantResult={render};
     document.querySelectorAll(".ai-message").forEach(message=>render(message));

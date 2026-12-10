@@ -149,6 +149,31 @@ class DispatchStatus(TestCase):
         self.assertEqual(self.client.get('/conversation/5/dispatch-status?dispatch_id='+dispatch,
                                          headers={'X-CSRF-Token':'test-token'}).status_code,503)
 
+    def test_rejected_receipts_are_safe_failed_but_missing_reply_commits_remain_unknown(self):
+        dispatch=str(uuid4())
+        self.app.config['TARVX_ASSISTANT_ENABLED']=True
+        review=Mock()
+        review.select.return_value=review.eq.return_value=review.limit.return_value=review
+        receipt=dict(id=str(uuid4()),user_id=7,conversation_id=5,prompt_id=10,state='rejected')
+        review.execute.return_value.data=[receipt]
+        self.queries['tarvx_assistant_task_reviews']=review
+        prompt=dict(id=10,conversation_id=5,role='user',status='failed',tarvx_chat_dispatch_id=dispatch)
+        query=self.queries['messages']
+        path='/conversation/5/dispatch-status?dispatch_id='+dispatch
+        headers={'X-CSRF-Token':'test-token'}
+        query.execute.return_value.data=[prompt]
+        self.assertEqual(self.client.get(path,headers=headers).json['state'],'failed')
+        receipt['state']='pending'
+        self.assertEqual(self.client.get(path,headers=headers).json['state'],'unknown')
+        receipt['state']='applied'
+        query.execute.side_effect=[SimpleNamespace(data=[{**prompt,'status':'completed'}]), SimpleNamespace(data=[])]
+        result=self.client.get(path,headers=headers).json
+        self.assertEqual(result['state'],'unknown')
+        self.assertEqual(result['committed_actions'],1)
+        query.execute.side_effect=[SimpleNamespace(data=[prompt,prompt])]
+        self.assertEqual(self.client.get(path,headers=headers).status_code,503)
+
+
 
 class CompletionRead(TestCase):
     def test_lost_completion_ack_requires_exact_link_and_text(self):

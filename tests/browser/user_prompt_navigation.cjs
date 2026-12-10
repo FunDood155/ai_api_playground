@@ -72,13 +72,15 @@ async function main() {
         }
         document.dispatchEvent(new Event('tarvx-chat-updated'));
       },count);
-      await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+      await page.evaluate(()=>document.querySelector('.chat').scrollTo({top:0,behavior:'instant'}));
       await page.waitForFunction(n=>document.querySelector('#user-prompt-position').textContent==='1 / '+n,count);
     }
     async function position(page,index) {
       await page.evaluate(index=>{
         const target=document.querySelectorAll('.chat > .user-message')[index];
-        window.scrollTo({top:Math.max(0,scrollY+target.getBoundingClientRect().top-Math.min(160,innerHeight*.25)),behavior:'instant'});
+        const history=document.querySelector('.chat');
+        history.dispatchEvent(new WheelEvent('wheel',{bubbles:true}));
+        history.scrollTo({top:Math.max(0,history.scrollTop+target.getBoundingClientRect().top-history.getBoundingClientRect().top-Math.min(100,history.clientHeight*.25)),behavior:'instant'});
       },index);
       await page.waitForFunction(i=>document.querySelector('#user-prompt-position').textContent.startsWith((i+1)+' / '),index);
     }
@@ -123,19 +125,19 @@ async function main() {
       assert.equal(await page.locator('.prompt-navigation-target').count(),0);
       await down(page).click();await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent==='5 / 6');
       await position(page,1);await up(page).click();await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent==='1 / 6');
-      await page.evaluate(()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'}));
+      await page.evaluate(()=>document.querySelector('.chat').scrollTo({top:document.querySelector('.chat').scrollHeight,behavior:'instant'}));
       await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent==='6 / 6');
     },{reducedMotion:'reduce'});
     await scenario('initial rendering and observer changes never initiate unsolicited scrolling',async(page)=>{
-      await page.addInitScript(()=>{window.navScrolls=[];const original=window.scrollTo;window.scrollTo=function(...args){window.navScrolls.push(args);return original.apply(this,args);};});
+      await page.addInitScript(()=>{window.navScrolls=[];const original=Element.prototype.scrollTo;Element.prototype.scrollTo=function(...args){if(this.matches('.chat'))window.navScrolls.push(args);return original.apply(this,args);};});
       await login(page);await fixture(page,4);await position(page,2);
-      const before=await page.evaluate(()=>({y:scrollY,calls:window.navScrolls.length}));
+      const before=await page.evaluate(()=>({y:document.querySelector('.chat').scrollTop,calls:window.navScrolls.length}));
       await page.evaluate(()=>{
         const user=document.createElement('div');user.className='message user-message';user.innerHTML='<p>New pending prompt</p>';
         document.querySelector('.chat').append(user);document.dispatchEvent(new Event('tarvx-effective-history-changed'));
       });
       await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent.endsWith('/ 5'));
-      assert.deepEqual(await page.evaluate(()=>({y:scrollY,calls:window.navScrolls.length})),before);
+      assert.deepEqual(await page.evaluate(()=>({y:document.querySelector('.chat').scrollTop,calls:window.navScrolls.length})),before);
       assert.equal(await page.locator('.prompt-navigation-target').count(),0);
     });
     await scenario('hidden prompts, appended failed/pending prompts, edits, deletions and replaced history update without detached targets',async(page)=>{
@@ -166,7 +168,7 @@ async function main() {
       await page.waitForFunction(()=>!document.querySelector('#message-fixture-2').classList.contains('prompt-navigation-target'));
       assert.equal(await page.locator('#message-fixture-2').evaluate(node=>node.classList.contains('search-jump-target')),true);
       await page.locator('#jump-to-latest').waitFor();await page.locator('#jump-to-latest').click();
-      await page.waitForFunction(()=>scrollY+innerHeight>=document.documentElement.scrollHeight-160);
+      await page.waitForFunction(()=>{const h=document.querySelector('.chat');return h.scrollTop+h.clientHeight>=h.scrollHeight-160;});
     },{reducedMotion:'reduce'});
     await scenario('actual search-result landing keeps native search highlights and initial scroll ownership',async(page)=>{
       await login(page);
@@ -191,7 +193,7 @@ async function main() {
       await login(page);await fixture(page,123);await position(page,122);await nav(page).waitFor();
       assert.equal(await counter(page).textContent(),'123 / 123');
       assert.equal(await counter(page).evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
-      const box=await nav(page).boundingBox();assert.ok(Math.abs(box.y+box.height/2-768/2)<2);
+      const box=await nav(page).boundingBox();assert.ok(Math.abs(box.y+box.height/2-(await page.locator('.chat').boundingBox()).y-(await page.locator('.chat').boundingBox()).height/2)<2);
       assert.equal(await down(page).isDisabled(),true);
     },{reducedMotion:'reduce'});
     await scenario('native keyboard activation, accessible counter descriptions and reduced-motion instant scroll',async(page)=>{
@@ -203,7 +205,7 @@ async function main() {
     },{reducedMotion:'reduce'});
     await scenario('smooth mode is used only for explicit activation; resize and manual scrolling never flash',async(page)=>{
       await login(page);await fixture(page,3);
-      await page.evaluate(()=>{window.scrollOptions=[];const original=window.scrollTo;window.scrollTo=function(options){window.scrollOptions.push(options);return original.call(this,options);};});
+      await page.evaluate(()=>{window.scrollOptions=[];const history=document.querySelector('.chat'),original=history.scrollTo;history.scrollTo=function(options){window.scrollOptions.push(options);return original.call(this,options);};});
       await down(page).click();assert.equal(await page.evaluate(()=>window.scrollOptions[0].behavior),'smooth');
       await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent==='2 / 3');
       await page.waitForFunction(()=>!document.querySelector('.prompt-navigation-target'));
@@ -212,10 +214,10 @@ async function main() {
     });
     await scenario('Help, shortcuts, export and active tour overlays suspend controls and restore them without moving the page',async(page)=>{
       await login(page);await fixture(page);await nav(page).waitFor();
-      const y=await page.evaluate(()=>scrollY);
+      const y=await page.evaluate(()=>document.querySelector('.chat').scrollTop);
       await page.locator('#tools-toggle').click();await page.locator('#tools-tab-keyboard-shortcuts-guide').click();await page.locator('#keyboard-shortcuts-guide').waitFor();
       await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
-      await page.keyboard.press('Escape');await nav(page).waitFor();assert.equal(await page.evaluate(()=>scrollY),y);
+      await page.keyboard.press('Escape');await nav(page).waitFor();assert.equal(await page.evaluate(()=>document.querySelector('.chat').scrollTop),y);
       await page.locator('#tools-toggle').click();await page.locator('#tools-tab-export-menu').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
       await page.keyboard.press('Escape');await page.keyboard.press('Escape');await nav(page).waitFor();
       await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
@@ -239,27 +241,42 @@ async function main() {
       const requestsBefore=requests(page);
       await page.evaluate(()=>{
         const form=document.querySelector('#prompt-form');
-        const spacer=document.createElement('div');spacer.style.height='1000px';form.after(spacer);
-        window.scrollTo({top:scrollY+form.getBoundingClientRect().top-(innerHeight-form.offsetHeight)/2,behavior:'instant'});
+        form.style.height='65vh';form.style.maxHeight='none';
       });
-      await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
+      await page.waitForFunction(()=>{const nav=document.querySelector('#user-prompt-navigation'),form=document.querySelector('#prompt-form');return nav.hidden||nav.getBoundingClientRect().bottom<=form.getBoundingClientRect().top;});
+      await page.locator('#prompt-form').evaluate(form=>{form.style.height='';form.style.maxHeight='';});
       await position(page,0);await nav(page).waitFor();
       await page.locator('#message-fixture-0 p').evaluate(node=>{node.textContent='A long, visible user prompt '.repeat(200);});
       await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent.startsWith('1 / '));
-      await page.locator('.ai-message').first().evaluate(node=>{
-        node.querySelector('p').textContent='W'.repeat(2000);
-        window.scrollTo({top:scrollY+node.getBoundingClientRect().top-60,behavior:'instant'});
-      });
-      await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);
+      const safe=await page.evaluate(()=>{const nav=document.querySelector('#user-prompt-navigation'),history=document.querySelector('.chat');return nav.hidden||nav.getBoundingClientRect().left>=history.getBoundingClientRect().right-parseFloat(getComputedStyle(history).paddingRight)-7;});
+      assert.equal(safe,true);
       assert.deepEqual(requestsBefore,[]);
     },{viewport:{width:320,height:700},reducedMotion:'reduce'});
+    for(const [theme,width] of [['dark',1366],['porcelain',390],['forest',320]])await scenario('QA05 aligned header, history track and composer '+theme+' '+width,async page=>{
+      await login(page);await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+      await fixture(page,5);await nav(page).waitFor();
+      const geometry=()=>page.evaluate(()=>{
+        const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+        const history=document.querySelector('.chat'),header=document.querySelector('.chat-toolbar'),form=document.querySelector('#prompt-form');
+        return {history:rect(history),header:rect(header),form:rect(form),message:rect(history.querySelector('.ai-message')),width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,scrollWidth:history.offsetWidth-history.clientWidth,scrollHeight:history.scrollHeight,clientHeight:history.clientHeight};
+      });
+      let g=await geometry();
+      assert.ok(Math.abs(g.header.left-g.form.left)<2&&Math.abs(g.header.right-g.form.right)<2,JSON.stringify(g));
+      assert.ok(g.header.bottom<=g.history.top&&g.history.bottom<=g.form.top&&g.form.bottom<=g.height,JSON.stringify(g));
+      assert.ok(g.documentWidth<=g.width+1&&g.scrollHeight>g.clientHeight,JSON.stringify(g));
+      assert.ok(g.scrollWidth<=16&&g.history.right>=g.width-1,JSON.stringify(g));
+      await down(page).click();await page.waitForFunction(()=>document.querySelector('#user-prompt-position').textContent==='2 / 5');
+      if(width>700){await page.locator('#sidebar-toggle').click();await page.waitForTimeout(260);g=await geometry();assert.ok(Math.abs(g.header.left-g.form.left)<2&&Math.abs(g.header.right-g.form.right)<2);}
+      else {await page.locator('#sidebar-toggle').click();await page.waitForFunction(()=>document.querySelector('#user-prompt-navigation').hidden);await page.locator('#sidebar-close').click();await nav(page).waitFor();}
+      await page.setViewportSize({width,height:600});g=await geometry();assert.ok(g.form.bottom<=g.height&&g.header.bottom<=g.history.top);
+    },{viewport:{width,height:844},reducedMotion:'reduce'});
     for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) for(const width of [1648,1366,320,390]) {
       await scenario(theme+' right-edge centered controls fit at '+width+'px and sidebar/modal behavior stays independent',async(page)=>{
         await login(page);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);await fixture(page,4);await nav(page).waitFor();
         const before=await nav(page).boundingBox();
         const client=await page.evaluate(()=>document.documentElement.clientWidth);
-        assert.ok(before.x+before.width<=client&&client-before.x-before.width<=12,'not immediately inside scrollbar edge');
-        assert.ok(Math.abs(before.y+before.height/2-844/2)<2,'not vertically centered');
+        assert.ok(before.x+before.width<=client&&client-before.x-before.width<=16,'not immediately inside scrollbar edge');
+        assert.ok(Math.abs(before.y+before.height/2-(await page.locator('.chat').boundingBox()).y-(await page.locator('.chat').boundingBox()).height/2)<2,'not vertically centered');
         assert.ok(before.x>=width-60,'must not sit beside the chat header');
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
         assert.equal(await up(page).getAttribute('aria-label'),'Previous user prompt');assert.equal(await down(page).getAttribute('aria-label'),'Next user prompt');
@@ -287,7 +304,7 @@ async function main() {
         if(process.env.PROMPT_NAV_SCREENSHOT_DIR&&['graphite','porcelain'].includes(theme))await page.screenshot({path:path.join(process.env.PROMPT_NAV_SCREENSHOT_DIR,'navigation-'+theme+'-'+width+'.png')});
         await page.setViewportSize({width,height:500});
         await page.waitForFunction(()=>{
-          const node=document.querySelector('#user-prompt-navigation');return node.hidden||Math.abs(node.getBoundingClientRect().y+node.getBoundingClientRect().height/2-innerHeight/2)<2;
+          const node=document.querySelector('#user-prompt-navigation');return node.hidden||Math.abs(node.getBoundingClientRect().y+node.getBoundingClientRect().height/2-document.querySelector('.chat').getBoundingClientRect().top-document.querySelector('.chat').clientHeight/2)<2;
         });
       },{viewport:{width,height:844},reducedMotion:'reduce',hasTouch:width<700});
     }
