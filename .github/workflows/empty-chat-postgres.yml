@@ -17,6 +17,9 @@ jobs:
       - name: Verify PostgreSQL 17 runtime
         run: |
           if [ ! -x "$TARVX_TEST_PG_BIN/postgres" ]; then
+            sudo install -d /usr/share/postgresql-common/pgdg
+            sudo curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+            echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
             sudo apt-get update
             sudo apt-get install -y postgresql-17
           fi
