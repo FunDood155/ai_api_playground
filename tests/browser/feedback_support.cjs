@@ -337,7 +337,16 @@ async function main() {
         'Messages & Productivity','Memory & Dropbox','Today, Tasks & Assistant','Assistant Settings & Approvals',
         'Personal & Project Memory','Knowledge & Document Retrieval','File Attachments','Voice & Audio','Personalization','Keyboard Shortcuts','Support & Privacy'];
       const launch=async()=>{
+        // setViewportSize may resolve before the matchMedia change handler runs.
+        await page.waitForFunction(()=>{
+          const open=matchMedia('(max-width:700px)').matches
+            ? document.body.classList.contains('sidebar-open')
+            : !document.body.classList.contains('sidebar-collapsed');
+          return document.getElementById('conversation-sidebar').inert===!open &&
+            document.getElementById('sidebar-toggle').getAttribute('aria-expanded')===String(open);
+        });
         if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
+        await page.waitForFunction(()=>Math.abs(document.getElementById('conversation-sidebar').getBoundingClientRect().left)<1);
         await launcher.click();await page.locator('#help-about-launcher').click();
         await dialog.waitFor();
       };
