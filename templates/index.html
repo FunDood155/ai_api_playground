@@ -34,6 +34,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js" integrity="sha384-fGlgqlm/GUgiVEyV6lvBJbxjprBPT1g0VoE9o/FjCWntEwOQYGqANQdFeFlqbObP" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous"></script>
+    <script src="{{ url_for('static', filename='markdown_render.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='prompt_automation.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='support_context.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='read_aloud.css') }}">
@@ -813,7 +814,8 @@
                             {% set detail=message.ai_model_usage.tarvx_assistant_details or {} %}
                             <div class="assistant-result" data-assistant-detail="{{ (dict(detail, prompt_id=detail.prompt_id or message.reply_to_message_id or ''))|tojson|forceescape }}"></div>
                             {% endif %}
-                            <div class="ai-response">{{ message.content }}</div>
+                            <div class="ai-response"{% if message.ai_model_usage is mapping and message.ai_model_usage.tarvx_assistant %} data-assistant-pending{% endif %}><template class="markdown-source">{{ message.content }}</template></div>
+                            <noscript><div class="ai-response markdown-fallback">{{ message.content }}</div></noscript>
                         </div>
                     {% endif %}
 
@@ -865,6 +867,23 @@
             </p>        
 
         </div>
+
+        <script nonce="{{ csp_nonce() }}">
+            if (typeof renderSavedAiMarkdown === "function") {
+                renderSavedAiMarkdown();
+            } else {
+                window.originalAiMarkdown = new WeakMap();
+                window.renderAiMarkdown = (response, markdown) => {
+                    const source = String(markdown ?? "");
+                    originalAiMarkdown.set(response, source);
+                    response.textContent = source;
+                    response.classList.add("markdown-fallback");
+                };
+                document.querySelectorAll(".ai-response > template.markdown-source").forEach(template => {
+                    renderAiMarkdown(template.parentElement, template.content.textContent);
+                });
+            }
+        </script>
 
         <form method="POST" id="prompt-form"
               data-recovery-user="{{ session.get('user_id') }}"
@@ -1167,6 +1186,14 @@
 <script src="{{ url_for('static', filename='welcome_messages.js') }}"></script>
 <script src="{{ url_for('static', filename='chat_page.js') }}"></script>
 <script src="{{ url_for('static', filename='assistant_results.js') }}"></script>
+<script nonce="{{ csp_nonce() }}">
+    // If assistant hydration itself failed, leave the safe rendered response accessible.
+    document.querySelectorAll(".ai-response[data-assistant-pending]").forEach(response => {
+        if (!response.closest(".ai-message").querySelector(".assistant-result[data-hydrated]")) {
+            response.removeAttribute("data-assistant-pending");
+        }
+    });
+</script>
 <script src="{{ url_for('static', filename='sidebar_scroll.js') }}"></script>
 <script src="{{ url_for('static', filename='sidebar_projects.js') }}"></script>
 <script src="{{ url_for('static', filename='conversation_actions.js') }}"></script>
