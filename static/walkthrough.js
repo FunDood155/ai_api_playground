@@ -27,7 +27,11 @@
     const restore = [];
     const summaryActions = new Map();
     let cancelDemo;
-    const steps = window.tarvxTourSteps || [];
+    // Assistant destinations are rendered only when the deployment enables them.
+    const assistantAvailable = Boolean(document.getElementById("sidebar-today") &&
+        document.getElementById("sidebar-tasks"));
+    const steps = (window.tarvxTourSteps || []).filter(stage =>
+        !stage.assistantOnly || (assistantAvailable && document.querySelector(stage.target)));
     meter.replaceChildren(...steps.map(() => document.createElement("li")));
     const launch = document.getElementById("guided-tour-launcher");
     const parameters = new URLSearchParams(location.search);

@@ -334,7 +334,8 @@ async function main() {
       const dialog=page.locator('#help-about-dialog'), guide=dialog.getByRole('region',{name:'Guide content'});
       const launcher=page.locator('#account-trigger'), topics=dialog.locator('.help-topic');
       const names=['Getting started','Conversations & Projects','Models & Fallback','Personal API Keys',
-        'Messages & Productivity','Memory & Dropbox','File Attachments','Voice & Audio','Personalization','Keyboard Shortcuts','Support & Privacy'];
+        'Messages & Productivity','Memory & Dropbox','Today, Tasks & Assistant','Assistant Settings & Approvals',
+        'Personal & Project Memory','Knowledge & Document Retrieval','File Attachments','Voice & Audio','Personalization','Keyboard Shortcuts','Support & Privacy'];
       const launch=async()=>{
         if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
         await launcher.click();await page.locator('#help-about-launcher').click();
@@ -382,8 +383,8 @@ async function main() {
           await help.click();
         }
         await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===320?'porcelain':'graphite');
-        const fileTopic=topics.nth(6);
-        const voiceTopic=topics.nth(7);
+        const fileTopic=topics.filter({hasText:"File Attachments"});
+        const voiceTopic=topics.filter({hasText:"Voice & Audio"});
         await fileTopic.locator('summary').press('Enter');
         assert(await fileTopic.evaluate(e=>e.open));
         assert.match(await fileTopic.innerText(),/12,000 extracted characters/);
@@ -411,8 +412,8 @@ async function main() {
         assert.deepEqual(await dialog.boundingBox(),before);
         assert.equal(await guide.evaluate(n=>n.scrollTop),0);
         assert.deepEqual(await dialog.locator('.about-providers strong').allTextContents(),['Gemini','Groq','OpenRouter']);
-        assert.equal(await dialog.locator('.about-features li').count(),10);
-        assert.deepEqual(await dialog.locator('.about-stack strong').allTextContents(),['Python','Flask','JavaScript','Supabase','Vercel','GitHub']);
+        assert.equal(await dialog.locator('.about-features li').count(),14);
+        assert.deepEqual(await dialog.locator('.about-stack strong').allTextContents(),['Python','Flask','JavaScript','Supabase','Vercel','GitHub','Gemini embeddings']);
         assert.deepEqual(await dialog.locator('img').evaluateAll(images=>images.map(i=>[new URL(i.src).pathname,i.naturalWidth>0])),
           [['/static/tarvx-mark.svg',true],['/static/tarvx-wordmark.svg',true]]);
         const engineering=dialog.locator('.about-engineering');

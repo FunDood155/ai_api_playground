@@ -52,5 +52,35 @@ window.tarvxTourSteps = [
         target: "#account-menu",
         text: "Use Dashboard → Profile to choose your theme, response tone and welcome messages. Settings lets you choose the voice transcription model. Feedback & Support is in the account menu.",
         demo: "preferences", reveal: "account"
+    },
+    {
+        title: "Plan Your Day",
+        target: "#sidebar-today",
+        text: "Today shows your overdue, due-today, upcoming and completed tasks. Set your timezone in Profile so date-based requests use your local day.",
+        reveal: "sidebar", assistantOnly: true
+    },
+    {
+        title: "Manage Tasks & Approvals",
+        target: "#sidebar-tasks",
+        text: "Create, update and complete tasks directly in Tasks, or ask the assistant: ‘Create a task named Review notes, due tomorrow.’ Review pending approvals and activity in Tasks. Proposals expire after 15 minutes.",
+        reveal: "sidebar", assistantOnly: true
+    },
+    {
+        title: "Choose Assistant Permissions",
+        target: "#account-dashboard",
+        text: "Dashboard → Profile → Personal assistant lets you enable tools, capture, recall, retrieval and indexing separately. Writes request approval by default. Other modes permit eligible explicit actions; model-interpreted writes still require review.",
+        reveal: "account", assistantOnly: true
+    },
+    {
+        title: "Remember What Matters",
+        target: "#workspace-launch",
+        text: "Open Memory → Personal Memory for preferences, personal facts and general instructions. Project Memory stores project facts, instructions, decisions and workflows. With capture consent, try ‘Remember that I prefer concise explanations.’ Recall is opt-in.",
+        reveal: "account", assistantOnly: true
+    },
+    {
+        title: "Find Answers in Your Knowledge",
+        target: "#workspace-launch",
+        text: "In Common or Project Dropbox, separately authorize indexing of an exact file version. With knowledge retrieval enabled, ask ‘Search my documents for the exam schedule’ or request a cited answer. Indexed memories need separate consent. Uploading or attaching alone does not authorize indexing.",
+        reveal: "account", assistantOnly: true
     }
 ];

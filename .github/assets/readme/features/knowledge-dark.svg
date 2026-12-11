@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="370" height="122" viewBox="-5 -0.5 370 122">
+<rect x=".75" y="4.75" width="358.5" height="111.5" rx="15" fill="none" stroke="#656565" stroke-width="1"/>
+<g transform="translate(20 16) scale(1.3333)"><rect width="24" height="24" rx="6" fill="none" stroke="#656565" stroke-width=".7"/><g fill="none" stroke="#c7c7c7" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h9l5 5v13H5zM14 3v5h5M8 12h7m-7 4h7"/></g></g>
+<text x="64" y="38" fill="#ededed" font-family="sans-serif" font-size="18" font-weight="700">Knowledge &amp; RAG</text>
+<text x="21" y="76" fill="#aaaaaa" font-family="sans-serif" font-size="16" font-weight="400">Index authorized files and memories.</text>
+<text x="21" y="98" fill="#aaaaaa" font-family="sans-serif" font-size="16" font-weight="400">Retrieve relevant cited excerpts.</text>
+</svg>

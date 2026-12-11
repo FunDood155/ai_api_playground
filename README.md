@@ -3,7 +3,8 @@
 </p>
 
 <h1 align="center">Multi-Provider AI Workspace</h1>
-<p align="center">One workspace. Multiple AI providers.</p>
+<p align="center">One workspace. Multiple AI providers. Your tasks, memory and knowledge.<br>
+  <sub>v2.0.0</sub></p>
 
 <p align="center">
   <img src=".github/assets/readme/badges/python.svg" width="112" height="28" alt="Python 3.12">
@@ -50,7 +51,7 @@
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/projects-dark.svg">
-    <img src=".github/assets/readme/features/projects.svg" width="370" alt="Projects &amp; memory. Organize chats and memory. Select or drag and drop private files into the composer.">
+    <img src=".github/assets/readme/features/projects.svg" width="370" alt="Projects &amp; private files. Organize chats, scoped memory and private attachments.">
   </picture><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/voice-dark.svg">
@@ -75,10 +76,26 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/protection-dark.svg">
     <img src=".github/assets/readme/features/protection.svg" width="370" alt="Account protection. Password-based sign-in and signed sessions.">
+  </picture><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/assistant-dark.svg">
+    <img src=".github/assets/readme/features/assistant.svg" width="370" alt="Agentic AI. Native function calling for supported read tools and reviewed action plans.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/tasks-dark.svg">
+    <img src=".github/assets/readme/features/tasks.svg" width="370" alt="Today &amp; Tasks. Track priorities, due dates and status. Review exact assistant proposals.">
+  </picture><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/memory-dark.svg">
+    <img src=".github/assets/readme/features/memory.svg" width="370" alt="Persistent memory. Categorized personal and project memory with relevant opt-in recall.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/features/knowledge-dark.svg">
+    <img src=".github/assets/readme/features/knowledge.svg" width="370" alt="Knowledge &amp; RAG. Index authorized files and memories. Retrieve relevant cited excerpts.">
   </picture>
 </p>
 
-<sub>Workspaces, personal keys, and Groq audio require the relevant setup or activation.</sub>
+<sub>Assistant tools, recall and knowledge retrieval require activation and account permissions. Indexing requires separate consent; model availability, quotas and workspace setup apply. Personal keys and Groq audio are optional.</sub>
 
 <h2 align="center">Built with</h2>
 
@@ -93,7 +110,7 @@
   </picture><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/stack/database-storage-dark.svg">
-    <img src=".github/assets/readme/stack/database-storage.svg" width="370" alt="Database &amp; storage. PostgreSQL, Supabase Storage">
+    <img src=".github/assets/readme/stack/database-storage.svg" width="370" alt="Database &amp; storage. PostgreSQL, pgvector, Supabase Storage">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/stack/testing-ci-dark.svg">
@@ -131,12 +148,20 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/engineering/persistent-conversations-dark.svg">
     <img src=".github/assets/readme/engineering/persistent-conversations.svg" width="370" alt="Persistent conversations. Save exchanges and model attribution.">
+  </picture><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/engineering/bounded-agent-dark.svg">
+    <img src=".github/assets/readme/engineering/bounded-agent.svg" width="370" alt="Bounded agent execution. Server-validated steps and approvals. Stable receipts prevent duplicate writes.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/engineering/retrieval-dark.svg">
+    <img src=".github/assets/readme/engineering/retrieval.svg" width="370" alt="Semantic retrieval. Gemini embeddings, pgvector search and keyword fallback within scope.">
   </picture>
 </p>
 
 ## Run locally
 
-1. Create a fresh Supabase project. In its SQL Editor, run [`database_setup.sql`](database_setup.sql) once as the project database owner. It creates the application schema, server-only permissions and two private Storage buckets.
+1. Create a fresh Supabase project. In its SQL Editor, run [`database_setup.sql`](database_setup.sql) once as the project database owner. It creates the application schema, server-only permissions and two private Storage buckets. For optional assistant knowledge support, follow the additional pgvector and relevance migration steps in [the assistant guide](docs/assistant-integration.md).
 2. Use Python 3.12 and install the dependencies with `python -m pip install -r requirements.txt`.
 3. Copy [`.env.example`](.env.example) to `.env`. Set a random Flask secret and the Supabase project URL and backend-only secret key. Set a provider key for AI features and the Supabase publishable key for signed browser uploads. Keep `.env` private.
 4. Run `python app.py` and open `http://127.0.0.1:5000`. Configure an invitation secret for hosted registration. Optional workspace, personal-key and regeneration controls are documented in `.env.example`.
@@ -145,6 +170,6 @@ TARVX uses its own password-based account tables. The setup starts with no accou
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-### Personal assistant integration (feature branch)
+### Personal assistant & knowledge
 
-See [Assistant integration and safe activation](docs/assistant-integration.md) for migrations, account permissions, tasks, memory, knowledge indexing, test commands and release gates. The feature is disabled by default; do not enable against a live database until separately authorized.
+Use Today and Tasks to manage work directly, or ask the assistant to read tasks and propose supported actions. Enable the independent permissions in Dashboard → Profile; explicit low-risk or supported actions can run under the selected permission mode, while model-interpreted writes require review. Categorized personal and project memory, consent-based indexing and retrieval-augmented generation (RAG) use Gemini embeddings and PostgreSQL pgvector when available, with keyword fallback. See [Assistant integration and safe activation](docs/assistant-integration.md) for configuration, limitations, migrations and test commands. The assistant is disabled by default in a fresh environment; enable only after reviewing prerequisites.

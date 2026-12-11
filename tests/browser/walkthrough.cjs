@@ -12,7 +12,7 @@ async function main() {
   try {({chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'));}
   catch (_) {console.error('NOT RUN: existing Playwright module required.');return 2;}
   const server=spawn(process.env.TEST_PYTHON||(process.platform==='win32'?'python':'python3'),
-    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization'],{stdio:['ignore','pipe','pipe']});
+    ['-u',path.join(__dirname,'server.py'),'--walkthrough','--personalization',...(process.env.TOUR_ASSISTANT==='1'?['--assistant','--workspaces']:[])],{stdio:['ignore','pipe','pipe']});
   let browser,timer,stderr='';let passed=0,failed=0;
   server.stderr.on('data',b=>{stderr+=b;});
   try {
@@ -27,6 +27,8 @@ async function main() {
       args:process.env.CHROMIUM_ARGS_JSON?JSON.parse(process.env.CHROMIUM_ARGS_JSON):[]});}
     catch (_) {console.error('NOT RUN: existing Chromium binary required.');return 2;}
     async function scenario(name,run,options={}) {
+      if(process.env.TOUR_ASSISTANT==='1' && !name.startsWith('assistant portfolio ')) return;
+      if(process.env.TOUR_ASSISTANT!=='1' && name.startsWith('assistant portfolio ')) return;
       if(process.env.TOUR_CASE_FILTER&&!name.includes(process.env.TOUR_CASE_FILTER)) return;
       const context=await browser.newContext({viewport:{width:1366,height:768},...options});
       const errors=[];
@@ -630,6 +632,68 @@ async function main() {
       assert.equal(await page.locator('#prompt-input').inputValue(),draft);
       assert.equal((await state(page)).status,null);
     });
+    for(const [width,height] of [[1366,768],[390,720],[320,300]]) {
+      await scenario('assistant portfolio tour and help at '+width+'×'+height,async(page)=>{
+        await login(page);await control(page,{status:'pending'});await page.reload();
+        await action(page,'Explore TARVX').click();
+        await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 14'}).waitFor();
+        const expected=[
+          ['Plan Your Day','#sidebar-today'],
+          ['Manage Tasks & Approvals','#sidebar-tasks'],
+          ['Choose Assistant Permissions','#account-dashboard'],
+          ['Remember What Matters','#workspace-launch'],
+          ['Find Answers in Your Knowledge','#workspace-launch']
+        ];
+        const requests=watchMutations(page);
+        const initialURL=page.url();
+        await nextTo(page,10);
+        for(let i=0;i<expected.length;i++){
+          const [title,target]=expected[i];
+          assert.equal(await page.locator('#walkthrough-title').textContent(),title);
+          assert.equal(await page.locator(target).count(),1);
+          assert(await page.locator(target).isVisible());
+          await geometry(page);
+          // Live anchors must remain non-interactive in the native modal.
+          await page.evaluate(target=>document.querySelector(target).click(),target);
+          assert.equal(page.url(),initialURL);
+          await action(page,'Skip tour').click();await action(page,'Cancel').click();
+          assert.equal(await page.locator('#walkthrough-title').textContent(),title);
+          if(i<expected.length-1)await action(page,'Next').click();
+        }
+        await action(page,'Back').click();
+        assert.equal(await page.locator('#walkthrough-title').textContent(),expected[3][0]);
+        await action(page,'Next').click();await action(page,'Done').click();
+        await dialog(page).waitFor({state:'hidden'});
+        assert.equal((await state(page)).status,'completed');
+        assert.deepEqual(requests,[]);
+        if(await page.locator('#conversation-sidebar').evaluate(n=>n.inert))await page.locator('#sidebar-toggle').click();
+        await page.locator('#account-trigger').click();await page.locator('#help-about-launcher').click();
+        const help=page.locator('#help-about-dialog');await help.waitFor();
+        for(const [label,example] of [
+          ['Today, Tasks & Assistant','Show my tasks'],
+          ['Assistant Settings & Approvals','Always request approval'],
+          ['Personal & Project Memory','Remember that I prefer concise explanations'],
+          ['Knowledge & Document Retrieval','Search my documents']
+        ]){
+          const topic=help.locator('.help-topic').filter({has:page.getByText(label,{exact:true})});
+          await topic.locator('summary').click();
+          assert((await topic.innerText()).includes(example));
+          assert(await topic.evaluate(n=>n.open));
+        }
+        await help.getByRole('button',{name:'About',exact:true}).click();
+        assert.match(await help.locator('#about-section').innerText(),/v2\.0\.0/);
+        assert.match(await help.locator('#about-section').innerText(),/pgvector/);
+        assert(await help.locator('.help-about-content').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await help.getByRole('button',{name:'Close'}).click();
+        await page.goto(base+'/dashboard?tab=profile');
+        assert.equal(await page.locator('#assistant-settings').count(),1);
+        await page.locator('#profile-guided-tour a').click();
+        await page.locator('#walkthrough-progress').filter({hasText:'Step 1 of 14'}).waitFor();
+        await action(page,'Skip tour').click();await action(page,'Proceed with Skip').click();
+        await dialog(page).waitFor({state:'hidden'});
+        assert.equal((await state(page)).status,'completed');
+      },{viewport:{width,height},reducedMotion:'reduce'});
+    }
     for(const theme of ['graphite','porcelain','dark','espresso','forest','plum']) {
       await scenario(theme+' mobile spotlight, keyboard focus, short viewport and sidebar cleanup',async(page)=>{
         await login(page);await control(page);

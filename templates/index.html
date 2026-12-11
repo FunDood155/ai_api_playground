@@ -70,8 +70,8 @@
             </a>
 
             {% if assistant_active %}
-            <a class="archive-navigation" href="{{ url_for('assistant_today') }}"><span>Today</span></a>
-            <a class="archive-navigation" href="{{ url_for('assistant_tasks') }}"><span>Tasks</span></a>
+            <a id="sidebar-today" class="archive-navigation" href="{{ url_for('assistant_today') }}"><span>Today</span></a>
+            <a id="sidebar-tasks" class="archive-navigation" href="{{ url_for('assistant_tasks') }}"><span>Tasks</span></a>
             {% endif %}
             <a class="archive-navigation" href="{{ url_for('home', view=none if sidebar_view else 'archived') }}">
                 {% if sidebar_view %}
@@ -163,7 +163,7 @@
         <div class="account-menu" id="account-menu" hidden>
             <button type="button" class="account-menu-item" data-api-keys-open><span aria-hidden="true">🔑</span> My API Keys</button>
 
-            <a href="{{ url_for('dashboard') }}" class="account-menu-item">
+            <a id="account-dashboard" href="{{ url_for('dashboard') }}" class="account-menu-item">
                 <span>📊</span>
                 Dashboard
             </a>

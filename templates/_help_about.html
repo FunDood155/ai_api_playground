@@ -50,7 +50,7 @@
             </header>
             <button type="button" id="guided-tour-launcher">
                 <span class="guide-icon-box">{{ icon('play') }}</span>
-                <span class="guide-row-label"><strong>Take a guided tour</strong><span>Explore the composer, sidebar and Tools step by step.</span></span>
+                <span class="guide-row-label"><strong>Take a guided tour</strong><span>Explore the composer, sidebar, Tools and available assistant features step by step.</span></span>
             </button>
             <p id="guided-tour-launch-feedback" role="status"></p>
             <div class="help-topics">
@@ -73,7 +73,19 @@
                     <ul><li>Copy messages, edit or delete sent prompts, and regenerate or browse saved response versions where available.</li><li>Use <strong>Improve Prompt</strong>, <strong>Quick Prompts</strong> and <strong>Auto Repeat</strong> to refine or reuse prompts. Open <strong>Tools → Export</strong> to download a conversation.</li></ul>
                 {% endcall %}
                 {% call topic('box', 'Memory & Dropbox', 'Manage scoped memory and private files.') %}
-                    <ul><li>Chat Memory is used automatically only in the current chat. Project Memory applies to chats in that project.</li><li>Common Dropbox stores private files for your account. Project Dropbox files are scoped to that project.</li><li>In Common Dropbox, <strong>Upload file</strong> opens the native picker. Select a file and confirm the private upload. You can attach an eligible saved file for your next manual send.</li></ul>
+                    <ul><li>Chat Memory is used automatically only in the current chat. Project Memory applies to chats in that project; categorized personal and project recall is explained below.</li><li>Common Dropbox stores private files for your account. Project Dropbox files are scoped to that project.</li><li>In Common Dropbox, <strong>Upload file</strong> opens the native picker. Select a file and confirm the private upload. You can attach an eligible saved file for your next manual send.</li></ul>
+                {% endcall %}
+                {% call topic('spark', 'Today, Tasks & Assistant', 'Manage tasks directly or ask the assistant for supported actions.') %}
+                    <ul><li>When the assistant is available, open <strong>Today</strong> for overdue, due-today, upcoming and completed task counts. Open <strong>Tasks</strong> to create, edit, complete, reopen or delete your own tasks and review assistant activity.</li><li>Try “Show my tasks” or “Create a high-priority task named Review notes, due tomorrow.” Dates use your saved timezone. A time in a request is a note, not a scheduled reminder.</li><li>Try “Check whether Review notes exists. Create it only if absent.” Supported multi-step actions are bounded and checked by the server; ambiguous requests need clarification or review.</li></ul>
+                {% endcall %}
+                {% call topic('shield', 'Assistant Settings & Approvals', 'Choose independent permissions and review proposed changes.') %}
+                    <ul><li>Open <strong>Dashboard → Profile → Personal assistant</strong> when available. Enable assistant tools, memory capture, memory retrieval, authorized knowledge retrieval, automatic indexing and categorized-memory indexing independently. Set your IANA timezone (for example, Asia/Kolkata) and save.</li><li><strong>Always request approval</strong> is the default for writes. <strong>Allow explicit low-risk actions</strong> permits eligible low-risk requests; <strong>Allow all supported explicit actions</strong> may create, change or delete exact named records. Ambiguous or bulk destructive requests remain blocked. Model-interpreted write proposals require review even in permissive modes.</li><li>Open <strong>Tasks → Pending approvals</strong> when a proposal appears. Review the exact change and approve or reject it within 15 minutes; stale or changed targets cannot silently be replayed. Saved action receipts show the outcome and prevent duplicate execution.</li><li>Native function calling can select supported read tools or propose actions on eligible models. It does not grant arbitrary system access or run background agents.</li></ul>
+                {% endcall %}
+                {% call topic('box', 'Personal & Project Memory', 'Save categorized facts, preferences and instructions with scope controls.') %}
+                    <ul><li>Open <strong>Memory → Personal Memory</strong> for personal information, preferences and general instructions. Open a project’s <strong>Project Memory</strong> for instructions, facts, decisions and workflows. Add, edit or restore entries through their revision history.</li><li>With assistant tools and capture permission enabled, try “Remember that I prefer concise explanations.” With recall enabled, try “What do you remember about my preferences?” Relevant active memories may be recalled in chat; project memories remain scoped to their project.</li><li>Capture requires explicit user-stated information and the applicable approval or permission. Categorized-memory indexing is a separate choice for new or updated versions, not a bulk import of old memories.</li></ul>
+                {% endcall %}
+                {% call topic('file', 'Knowledge & Document Retrieval', 'Index authorized content for semantic or keyword search and cited answers.') %}
+                    <ul><li>In Common or Project Dropbox, upload a private file. Separately authorize persistent indexing of that exact version, or choose <strong>Index for assistant</strong> on an eligible saved file. Review the Gemini credential and extracted-text disclosure. Upload and one-send attachment consent alone do not authorize indexing.</li><li>Enable authorized knowledge retrieval in Profile. Automatic indexing also needs its own permission; memory indexing and recall require separate opt-ins. Index states include pending, ready, keyword and error. Retry eligible failed indexes manually or revoke consent to remove indexed content.</li><li>Try “Search my documents for the exam schedule” to see relevant excerpts, or “Answer using my documents: What are the submission requirements?” for an answer with numbered references. “Search my knowledge for my study preferences” can include authorized indexed memories.</li><li>When Gemini embeddings or generation are unavailable, TARVX can use keyword retrieval or show excerpts. References point to extracted lines; verify important details against the source. Only authorized current content in your scope is retrieved.</li></ul>
                 {% endcall %}
                 {% call topic('file', 'File Attachments', 'Share one document with the listed models on Send.') %}
                     <ol><li>In the composer, choose <strong>+ → Upload file</strong>, select a document and confirm the private upload. In New Chat, attaching an eligible document can create an empty chat with your agreement.</li><li>Review the recipients shown on the attachment, type your message and select <strong>Send</strong>. Send authorizes one use with those recipients. Accept an updated recipient or key plan before sending, and reattach a file if it changes.</li></ol>
@@ -104,9 +116,9 @@
                     <img src="{{ url_for('static', filename='tarvx-mark.svg') }}" alt="" width="44" height="44">
                     <img class="tarvx-wordmark" src="{{ url_for('static', filename='tarvx-wordmark.svg') }}" alt="TARVX" width="140" height="24">
                 </div>
-                <p class="about-kicker">AI API PLAYGROUND</p>
+                <p class="about-kicker">AI API PLAYGROUND · v2.0.0</p>
                 <h3 id="about-title">Multi-Provider AI Workspace</h3>
-                <p class="about-tagline">One workspace. Multiple AI providers.</p>
+                <p class="about-tagline">One workspace. Multiple AI providers. Your tasks, memory and knowledge.</p>
                 <p class="about-access">Personal project · Access for invited testers</p>
             </header>
 
@@ -123,7 +135,11 @@
                     ('layers', 'Multi-model AI', 'Choose supported models across three providers.'),
                     ('route', 'Smart fallback', 'Use automatic or ordered backups, or turn fallback off.'),
                     ('chat', 'Conversations', 'Search, reopen and organize saved chats.'),
-                    ('box', 'Projects & Memory', 'Group chats with scoped memory and private files.'),
+                    ('box', 'Projects & private files', 'Group chats with scoped memory and private files.'),
+                    ('spark', 'Agentic AI', 'Native tool calling and bounded, permission-checked assistant actions.'),
+                    ('edit', 'Today & Tasks', 'Manage due dates, priorities and assistant approvals.'),
+                    ('box', 'Persistent memory', 'Categorized personal and project memory with opt-in recall.'),
+                    ('file', 'Knowledge & RAG', 'Index authorized content and retrieve relevant cited passages.'),
                     ('voice', 'Voice interaction', 'Transcribe speech and use Read Aloud where available.'),
                     ('chart', 'Analytics', 'Review usage, model activity and recorded attempts.'),
                     ('key', 'Personal API keys', 'Use your own provider credentials where configured.'),
@@ -134,13 +150,13 @@
                     <li><span class="guide-icon-box">{{ icon(symbol) }}</span><span class="guide-row-label"><strong>{{ title }}</strong><span>{{ detail }}</span></span></li>
                 {% endfor %}
             </ul>
-            <p class="about-note">Workspaces, personal keys and Groq audio depend on setup and availability.</p>
+            <p class="about-note">Assistant capabilities require activation, independent permissions and any applicable indexing consent. Workspaces, provider keys and audio depend on setup and availability.</p>
 
             <h4>Built with</h4>
             <ul class="about-grid about-stack" aria-label="Technology stack">
                 {% for title, detail in [
                     ('Python', 'Application logic'), ('Flask', 'Web app & Jinja2'), ('JavaScript', 'UI with HTML & CSS'),
-                    ('Supabase', 'PostgreSQL & Storage'), ('Vercel', 'Hosting'), ('GitHub', 'Source & CI')
+                    ('Supabase', 'PostgreSQL, pgvector & Storage'), ('Vercel', 'Hosting'), ('GitHub', 'Source & CI'), ('Gemini embeddings', 'Semantic document and memory search')
                 ] %}
                     <li><strong>{{ title }}</strong><span>{{ detail }}</span></li>
                 {% endfor %}
@@ -154,6 +170,8 @@
                         <li>Optional personal API keys use AES-GCM protection at rest.</li>
                         <li>The server checks ownership and validates CSRF tokens on protected actions.</li>
                         <li>Private file transfers use signed URLs. An attachment grant applies to one send.</li>
+                        <li>Supported native tools and multi-step actions use server validation, permission checks, bounded execution and durable operation receipts.</li>
+                        <li>Gemini embeddings and PostgreSQL pgvector support scoped semantic retrieval with keyword fallback; retrieved text is reference data, not action authority.</li>
                         <li>Request recovery checks saved outcomes. Conversations persist with model attribution where recorded.</li>
                     </ul>
                 </div>
