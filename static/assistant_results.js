@@ -35,7 +35,7 @@
         return "/assistant/chat-result/"+encodeURIComponent(state.cid)+"/"+encodeURIComponent(state.detail.prompt_id);
     }
     async function api(state,data){
-        // Historical status checks must eventually reveal the readable saved response.
+        // Bound historical status checks without delaying saved response visibility.
         const controller=data?null:new AbortController();
         const deadline=controller?setTimeout(()=>controller.abort(),15000):null;
         try {
@@ -212,9 +212,8 @@
         }
     }
     function renderControls(state){
-        // While the first receipt check is outstanding, avoid painting a stale
-        // action summary that would immediately be replaced by verified details.
-        if(state.awaitingInitial)return;
+        // The saved, sanitized response is readable before any status request.
+        // Only verified receipts can replace it or enable actions.
         const d=state.detail, box=state.box;box.replaceChildren();
         const taskAction=d.kind==="task_action",memoryAction=d.kind==="memory_action";
         if(taskAction||memoryAction){
@@ -227,8 +226,10 @@
             if(state.verified&&state.reviews.length){
                 const pending=state.reviews.filter(r=>r.state==="pending").length;
                 box.append(button(pending?"Review actions":"View activity",e=>openReview(state,e.currentTarget)));
-            }else if(!state.busy){
-                box.append(make("span","Saved response · current action status not verified.","assistant-secondary"));
+            }else{
+                const status=make("span",state.busy?"Saved response · checking current action status…":"Saved response · current action status not verified.","assistant-secondary");
+                status.setAttribute("role","status");
+                box.append(status);
             }
             const memory=memoryAction||state.reviews.some(r=>r.kind?.startsWith("memory_"));
             const task=state.reviews.some(r=>r.kind?.startsWith("task_"))||(!state.verified&&taskAction);
@@ -267,8 +268,8 @@
             state.reviews=data.reviews;state.tasks=data.tasks;state.verified=true;state.feedback="";
         }catch(e){state.verified=false;state.feedback="Current status unavailable. Check status before taking action.";}
         finally{
-            const wasInitial=state.awaitingInitial;
-            state.awaitingInitial=false;state.busy=false;
+            const wasInitial=state.initialStatusPending;
+            state.initialStatusPending=false;state.busy=false;
             if(active(state)){
                 const chat=state.message.closest(".chat");
                 const pinned=wasInitial&&chat&&chat.scrollHeight-chat.scrollTop-chat.clientHeight<=2
@@ -324,8 +325,8 @@
         if(!detail||typeof detail!=="object")return;
         response.after(box);
         const canRefresh=["task_action","memory_action","task_read"].includes(detail.kind)&&/^\d+$/.test(detail.prompt_id||"");
-        const awaitingInitial=canRefresh&&["task_action","memory_action"].includes(detail.kind)&&response.hasAttribute("data-assistant-pending");
-        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:"",awaitingInitial};
+        const initialStatusPending=canRefresh&&["task_action","memory_action"].includes(detail.kind)&&response.hasAttribute("data-assistant-pending");
+        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:"",initialStatusPending};
         if(detail.kind==="knowledge")presentKnowledge(state);
         renderControls(state);
         box.dataset.hydrated="true";

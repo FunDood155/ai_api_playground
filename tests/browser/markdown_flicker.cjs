@@ -55,7 +55,10 @@ const server=http.createServer((req,res)=>{
     release();await page.locator('#task .assistant-task-table').waitFor();
     assert.equal(await page.locator('#task .assistant-task-table button').isDisabled(),true);
     await page.locator('#task select').evaluate(n=>window.savedFilter=n);
-    assert.equal(await page.locator('#receipt .ai-response').isVisible(),false);
+    await page.locator('#receipt .ai-response strong').waitFor();
+    assert.equal(await page.locator('#receipt .ai-response strong').innerText(),'Historical receipt');
+    await page.locator('#receipt .assistant-result').getByText('Saved response · checking current action status…',{exact:true}).waitFor();
+    assert.equal(await page.locator('#receipt .assistant-result').getByRole('button',{name:'Review actions'}).count(),0);
     await page.waitForFunction(()=>document.querySelector('#receipt .assistant-result[data-hydrated]'));
     for(let i=0;i<100&&pending.length<2;i++)await new Promise(r=>setTimeout(r,20));
     assert.equal(pending.length,2);pending.splice(0).forEach(fn=>fn());
@@ -70,6 +73,8 @@ const server=http.createServer((req,res)=>{
     await page.route('**/assistant/chat-result/**',r=>r.abort());
     await page.reload();await page.locator('#receipt .ai-response').waitFor();
     assert.equal(await page.locator('#receipt .ai-response strong').innerText(),'Historical receipt');
+    await page.locator('#receipt .assistant-result').getByText('Current status unavailable. Check status before taking action.',{exact:true}).waitFor();
+    assert.equal(await page.locator('#receipt .assistant-result').getByRole('button',{name:'Review actions'}).count(),0);
     await page.goto(base+'/?conversation_id=2');
     await page.locator('#markdown h1').waitFor();
     assert.equal(await page.locator('#markdown .ai-response').evaluate(n=>originalAiMarkdown.get(n)),source);
