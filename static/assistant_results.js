@@ -35,12 +35,17 @@
         return "/assistant/chat-result/"+encodeURIComponent(state.cid)+"/"+encodeURIComponent(state.detail.prompt_id);
     }
     async function api(state,data){
-        const reply=await fetch(endpoint(state),{method:data?"POST":"GET",cache:"no-store",credentials:"same-origin",redirect:"error",
+        // Bound historical status checks without delaying saved response visibility.
+        const controller=data?null:new AbortController();
+        const deadline=controller?setTimeout(()=>controller.abort(),15000):null;
+        try {
+        const reply=await fetch(endpoint(state),{signal:controller?.signal,method:data?"POST":"GET",cache:"no-store",credentials:"same-origin",redirect:"error",
             headers:{"X-CSRF-Token":csrfToken,...(data?{"Content-Type":"application/json"}:{})},
             ...(data?{body:JSON.stringify(data)}:{})});
         const result=await reply.json();
         if(!reply.ok||!Array.isArray(result.reviews)||!Array.isArray(result.tasks))throw Error(result.error||"Saved status could not be verified.");
         return result;
+        } finally { if(deadline!==null)clearTimeout(deadline); }
     }
     function reviewDescription(r){
         const box=make("div",undefined,"assistant-review-description"), fields=r.task_data||{};
@@ -84,27 +89,44 @@
         const node=state.response;
         const rows=state.verified?state.tasks:state.detail.task_rows;
         if(!Array.isArray(rows))return;
-        node.replaceChildren();
         const shown=rows.filter(r=>state.filter==="all"||r.status===state.filter||(state.filter==="pending"&&r.status!=="done"));
+        const key=JSON.stringify([state.filter,shown.map(task=>[task.title,task.status,task.priority,task.due_date])]);
+        state.renderedTasks=shown;
+        const label=shown.length+" "+(state.verified?"current":"saved")+" task(s)";
+        const syncButtons=()=>{
+            node.querySelectorAll(".assistant-task-table button").forEach((toggle,i)=>{
+                const task=state.renderedTasks[i];
+                toggle.disabled=!state.verified||state.busy||!task?.id||!Number.isInteger(task.revision)||!globalThis.crypto?.randomUUID;
+            });
+        };
+        if(state.tableKey===key){
+            node.querySelector(".assistant-table-summary strong").textContent=label;
+            syncButtons();
+            return;
+        }
+        state.tableKey=key;
         const bar=make("div",undefined,"assistant-table-summary");
-        bar.append(make("strong",shown.length+" "+(state.verified?"current":"saved")+" task(s)"));
+        bar.append(make("strong",label));
         const filter=make("select");filter.setAttribute("aria-label","Filter displayed tasks");
         for(const [v,t] of [["all","All"],["pending","Pending"],["done","Done"]]){const o=make("option",t);o.value=v;filter.append(o);}
-        filter.value=state.filter;filter.onchange=()=>{state.filter=filter.value;renderTable(state);state.response.querySelector("select")?.focus();};bar.append(filter);node.append(bar);
-        if(!shown.length){node.append(make("p","No matching tasks."));return;}
+        filter.value=state.filter;filter.onchange=()=>{state.filter=filter.value;renderTable(state);state.response.querySelector("select")?.focus();};bar.append(filter);
+        if(!shown.length){node.replaceChildren(bar,make("p","No matching tasks."));return;}
         const wrap=make("div",undefined,"assistant-table-scroll"), table=make("table",undefined,"assistant-task-table"), head=make("thead"), tr=make("tr");
         for(const h of ["Task","Status","Priority","Due date","Action"]){const th=make("th",h);th.scope="col";tr.append(th);}
         head.append(tr);table.append(head);const body=make("tbody");
-        for(const task of shown){
+        for(const [index,task] of shown.entries()){
             const row=make("tr");
             for(const val of [task.title,statusText(task.status),task.priority,task.due_date||"None"])row.append(make("td",String(val||"—")));
             const action=make("td"), done=task.status==="done";
-            const toggle=button(done?"Reopen":"Complete",()=>mutate(state,{action:"task_status",id:task.id,revision:task.revision,status:done?"todo":"done",operation_id:crypto.randomUUID()}));
+            const toggle=button(done?"Reopen":"Complete",()=>{
+                const current=state.renderedTasks[index];
+                mutate(state,{action:"task_status",id:current.id,revision:current.revision,status:done?"todo":"done",operation_id:crypto.randomUUID()});
+            });
             toggle.setAttribute("aria-label",(done?"Reopen ":"Complete ")+task.title);
             toggle.disabled=!state.verified||state.busy||!task.id||!Number.isInteger(task.revision)||!globalThis.crypto?.randomUUID;
             action.append(toggle);row.append(action);body.append(row);
         }
-        table.append(body);wrap.append(table);node.append(wrap);
+        table.append(body);wrap.append(table);node.replaceChildren(bar,wrap);syncButtons();
     }
     function presentKnowledge(state){
         const d=state.detail;if(!Array.isArray(d.sources))return; // historical text stays readable
@@ -158,6 +180,9 @@
         const complete=Number.isInteger(d.requested)&&rows.length===d.requested;
         const preserveMemory=d.kind==="memory_action"&&complete&&!d.pending&&rows.every(r=>r.state==="applied"&&!r.already_exists);
         if(preserveMemory)return; // Original compact memory + index status is intentional.
+        const summaryKey=JSON.stringify(rows);
+        if(state.summaryShown&&state.summaryKey===summaryKey)return;
+        state.summaryKey=summaryKey;
         response.replaceChildren();
         state.summaryShown=true;
         const summary=make("div",undefined,"assistant-action-summary");
@@ -187,6 +212,8 @@
         }
     }
     function renderControls(state){
+        // The saved, sanitized response is readable before any status request.
+        // Only verified receipts can replace it or enable actions.
         const d=state.detail, box=state.box;box.replaceChildren();
         const taskAction=d.kind==="task_action",memoryAction=d.kind==="memory_action";
         if(taskAction||memoryAction){
@@ -199,8 +226,10 @@
             if(state.verified&&state.reviews.length){
                 const pending=state.reviews.filter(r=>r.state==="pending").length;
                 box.append(button(pending?"Review actions":"View activity",e=>openReview(state,e.currentTarget)));
-            }else if(!state.busy){
-                box.append(make("span","Saved response · current action status not verified.","assistant-secondary"));
+            }else{
+                const status=make("span",state.busy?"Saved response · checking current action status…":"Saved response · current action status not verified.","assistant-secondary");
+                status.setAttribute("role","status");
+                box.append(status);
             }
             const memory=memoryAction||state.reviews.some(r=>r.kind?.startsWith("memory_"));
             const task=state.reviews.some(r=>r.kind?.startsWith("task_"))||(!state.verified&&taskAction);
@@ -228,6 +257,7 @@
         if(state.busy)box.setAttribute("aria-busy","true");else box.removeAttribute("aria-busy");
         if(d.kind==="task_read")renderTable(state);
         renderDialog(state);
+        state.response.removeAttribute("data-assistant-pending");
     }
     async function refresh(state,fresh=false){
         if(!active(state)||state.busy||!/^\d+$/.test(state.detail.prompt_id||""))return;
@@ -237,7 +267,17 @@
             if(!active(state))return;
             state.reviews=data.reviews;state.tasks=data.tasks;state.verified=true;state.feedback="";
         }catch(e){state.verified=false;state.feedback="Current status unavailable. Check status before taking action.";}
-        finally{state.busy=false;if(active(state))renderControls(state);}
+        finally{
+            const wasInitial=state.initialStatusPending;
+            state.initialStatusPending=false;state.busy=false;
+            if(active(state)){
+                const chat=state.message.closest(".chat");
+                const pinned=wasInitial&&chat&&chat.scrollHeight-chat.scrollTop-chat.clientHeight<=2
+                    && !new URLSearchParams(location.search).has("jump_message_id");
+                renderControls(state);
+                if(pinned)chat.scrollTop=chat.scrollHeight;
+            }
+        }
         if(fresh&&active(state)&&state.verified&&state.reviews.some(r=>r.state==="pending")){
             const invoker=state.box.querySelector("button");
             openReview(state,invoker);
@@ -283,13 +323,17 @@
         if(!box||!response||box.dataset.hydrated)return;
         let detail;try{detail=JSON.parse(box.dataset.assistantDetail);}catch(_){return;}
         if(!detail||typeof detail!=="object")return;
-        box.dataset.hydrated="true";response.after(box);
-        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:""};
+        response.after(box);
+        const canRefresh=["task_action","memory_action","task_read"].includes(detail.kind)&&/^\d+$/.test(detail.prompt_id||"");
+        const initialStatusPending=canRefresh&&["task_action","memory_action"].includes(detail.kind)&&response.hasAttribute("data-assistant-pending");
+        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:"",initialStatusPending};
         if(detail.kind==="knowledge")presentKnowledge(state);
         renderControls(state);
-        if(["task_action","memory_action","task_read"].includes(detail.kind)&&detail.prompt_id){
+        box.dataset.hydrated="true";
+        if(canRefresh){
             if(fresh||message===Array.from(document.querySelectorAll(".ai-message")).at(-1))void refresh(state,fresh);
             else if(observer){historicalStates.set(message,state);observer.observe(message);}
+            else void refresh(state,false);
         }
     }
     window.tarvxAssistantResult={render};

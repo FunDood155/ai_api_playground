@@ -36,9 +36,9 @@ class VercelStaticPreparationTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 sync_static(Path(temporary) / "missing", Path(temporary) / "public" / "static")
 
-    def test_vercel_configuration_uses_singapore_and_supported_function_timeout(self):
+    def test_vercel_configuration_uses_mumbai_and_supported_function_timeout(self):
         config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
-        self.assertEqual(config["regions"], ["sin1"])
+        self.assertEqual(config["regions"], ["bom1"])
         self.assertEqual(config["functions"]["app.py"]["maxDuration"], 300)
         self.assertEqual(config["buildCommand"], "python scripts/prepare_vercel.py")
         self.assertEqual(config["outputDirectory"], "public")

@@ -1348,6 +1348,10 @@ body.sidebar-collapsed .conversation-menu {
     overflow-wrap: anywhere;
 }
 
+/* Saved source is inert until formatting; assistant results reveal only once ready. */
+.ai-response[data-assistant-pending] { display: none; }
+.ai-response.markdown-fallback { white-space: pre-wrap; }
+
 /* Paragraphs */
 
 .ai-response p {
