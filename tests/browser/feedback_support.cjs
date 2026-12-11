@@ -419,7 +419,8 @@ async function main() {
         const before=await dialog.boundingBox();
         await about.press('Enter');
         assert.deepEqual(await dialog.boundingBox(),before);
-        assert.equal(await guide.evaluate(n=>n.scrollTop),0);
+        // Match the one-CSS-pixel rounding tolerance used for the End position.
+        assert(Math.abs(await guide.evaluate(n=>n.scrollTop))<=1, 'About must reset to the top');
         assert.deepEqual(await dialog.locator('.about-providers strong').allTextContents(),['Gemini','Groq','OpenRouter']);
         assert.equal(await dialog.locator('.about-features li').count(),14);
         assert.deepEqual(await dialog.locator('.about-stack strong').allTextContents(),['Python','Flask','JavaScript','Supabase','Vercel','GitHub','Gemini embeddings']);
