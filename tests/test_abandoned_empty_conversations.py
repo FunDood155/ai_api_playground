@@ -50,6 +50,16 @@ class AbandonedEmptyConversationTests(unittest.TestCase):
         visible, _ = load_chat_page_history(db, 1, None, lambda x: x, archived=True)
         self.assertEqual([x["id"] for x in visible], [3])
 
+    def test_current_only_or_empty_view_skips_redundant_lookup(self):
+        db = Database([{"conversation_id": 1}])
+        db.conversations = [db.conversations[0]]
+        visible, _ = load_chat_page_history(db, 1, 1, lambda x: x)
+        self.assertEqual([x["id"] for x in visible], [1])
+        self.assertEqual(db.calls, [])
+        visible, _ = load_chat_page_history(db, 1, None, lambda x: x, archived=True)
+        self.assertEqual(visible, [])
+        self.assertEqual(db.calls, [])
+
     def test_failed_or_invalid_classification_preserves_sidebar(self):
         for result in (RuntimeError("synthetic missing migration"), None, [{"conversation_id": "1"}]):
             visible, _ = load_chat_page_history(Database(result), 1, None, lambda x: x)

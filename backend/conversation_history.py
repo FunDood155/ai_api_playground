@@ -92,15 +92,18 @@ def load_chat_page_history(database, user_id, conversation_id, filter_messages, 
     # The database classifies using physical messages and associations; never
     # infer emptiness from filtered/rendered history. A missing or failed
     # optional migration must not hide intentional or unverified conversations.
+    visible = [row for row in conversations if bool(row.get("is_archived")) == archived]
     hidden = set()
     rpc = getattr(database, "rpc", None)
-    if callable(rpc):
+    # No lookup when the only displayed chat is the current one (which is
+    # deliberately retained), or this sidebar view contains no chats.
+    if callable(rpc) and any(row["id"] != conversation_id for row in visible):
         try:
             rows = rpc("tarvx_abandoned_empty_chat_ids", {"p_uid": user_id}).execute().data
             if isinstance(rows, list) and all(isinstance(row, dict) and type(row.get("conversation_id")) is int for row in rows):
                 hidden = {row["conversation_id"] for row in rows}
         except Exception:
             LOG.debug("Abandoned chat classification unavailable; preserving sidebar entries")
-    visible = [row for row in conversations if bool(row.get("is_archived")) == archived
-               and (row["id"] == conversation_id or row["id"] not in hidden)]
+    visible = [row for row in visible
+               if row["id"] == conversation_id or row["id"] not in hidden]
     return visible, messages
