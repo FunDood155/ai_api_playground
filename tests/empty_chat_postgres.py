@@ -4,12 +4,12 @@ Never accepts an external database URL.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import os
 import secrets
 import socket
 import subprocess
 import time
 
-import pgserver
 import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +26,13 @@ def run(uri):
             GRANT USAGE ON SCHEMA storage TO service_role,anon,authenticated;
             GRANT SELECT ON storage.buckets TO service_role;
         """)
-        db.execute((ROOT / "database_setup.sql").read_text())
+        setup = (ROOT / "database_setup.sql").read_text()
+        marker = "-- 20261211000100_abandoned_empty_conversations"
+        assert setup.count(marker) == 1
+        db.execute(setup.split(marker, 1)[0] + "\nCOMMIT;")
+        migration = (ROOT / "migrations/20261211000100_abandoned_empty_conversations.sql").read_text()
+        db.execute(migration)
+        db.execute(migration)  # Verify installation is idempotent.
         db.execute("""
             INSERT INTO public.users(id,username,password_hash) VALUES(1,'Synthetic owner','offline');
             INSERT INTO public.conversations(id,user_id,title,created_at) VALUES
@@ -53,7 +59,11 @@ def run(uri):
 
 
 if __name__ == "__main__":
-    binaries = Path(pgserver.__file__).with_name("pginstall") / "bin"
+    if os.environ.get("TARVX_TEST_PG_BIN"):
+        binaries = Path(os.environ["TARVX_TEST_PG_BIN"])
+    else:
+        import pgserver
+        binaries = Path(pgserver.__file__).with_name("pginstall") / "bin"
     with TemporaryDirectory(prefix="tarvx-cleanup-pg-") as tmp:
         root = Path(tmp)
         password = secrets.token_urlsafe(24)

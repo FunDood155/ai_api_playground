@@ -1,0 +1,29 @@
+name: Empty chat PostgreSQL concurrency
+on:
+  push:
+    branches: ['feature/conversation-stabilization']
+permissions:
+  contents: read
+jobs:
+  concurrency:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TARVX_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify PostgreSQL 17 runtime
+        run: |
+          if [ ! -x "$TARVX_TEST_PG_BIN/postgres" ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-17
+          fi
+          "$TARVX_TEST_PG_BIN/postgres" --version
+      - name: Install test dependency
+        run: |
+          python3.12 -m venv .test-postgres-venv
+          .test-postgres-venv/bin/python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Run disposable two-session test
+        run: .test-postgres-venv/bin/python tests/empty_chat_postgres.py
