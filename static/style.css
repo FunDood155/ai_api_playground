@@ -1350,6 +1350,8 @@ body.sidebar-collapsed .conversation-menu {
 
 /* Saved source is inert until formatting; assistant results reveal only once ready. */
 .ai-response[data-assistant-pending] { display: none; }
+/* Keep initial history geometry measurable while the shell remains visible. */
+.initializing-history .chat[data-initial-history] { visibility: hidden; }
 .ai-response.markdown-fallback { white-space: pre-wrap; }
 
 /* Paragraphs */

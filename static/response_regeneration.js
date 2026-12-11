@@ -489,13 +489,16 @@
     }
 
     function userActions(message, remove, edit) {
-        const actions = document.createElement("div");
-        actions.className = "user-message-actions";
-        const copy = message.querySelector(":scope > .copy-message-button");
-        if (copy) actions.append(copy);
+        let actions = message.querySelector(":scope > .user-message-actions");
+        if (!actions) {
+            actions = document.createElement("div");
+            actions.className = "user-message-actions";
+            const copy = message.querySelector(":scope > .copy-message-button");
+            if (copy) actions.append(copy);
+            message.append(actions);
+        }
         if (edit) actions.append(edit);
         actions.append(remove);
-        message.append(actions);
         return actions;
     }
 
@@ -713,26 +716,37 @@
             time.setAttribute("datetime", stamp);
             formatTimestampElement(time);
         }
-        message.querySelector(".ai-model-line")?.remove();
-        if (version.ai_model_id) {
-            const line = document.createElement("div");
+        let line = message.querySelector(".ai-model-line");
+        if (!version.ai_model_id) { line?.remove(); return; }
+        if (!line) {
+            line = document.createElement("div");
             line.className = "ai-model-line";
-            const label = document.createElement("span");
-            label.className = "ai-model-label";
-            label.textContent = chatPageConfig.modelCatalog[version.ai_model_id]?.label || version.ai_model_id;
-            label.title = "API model version: " + (version.ai_model_version || "Not reported");
-            line.append(label);
-            if (version.ai_preferred_model_id && version.ai_preferred_model_id !== version.ai_model_id) {
-                const fallback = document.createElement("span");
-                fallback.className = "fallback-label";
-                fallback.textContent = "Backup response";
-                line.append(fallback);
-            }
             response.before(line);
         }
+        let label = line.querySelector(".ai-model-label");
+        if (!label) {
+            label = document.createElement("span");
+            label.className = "ai-model-label";
+            line.append(label);
+        }
+        const labelText = chatPageConfig.modelCatalog[version.ai_model_id]?.label || version.ai_model_id;
+        const title = "API model version: " + (version.ai_model_version || "Not reported");
+        if (label.textContent !== labelText) label.textContent = labelText;
+        if (label.title !== title) label.title = title;
+        const backup = version.ai_preferred_model_id && version.ai_preferred_model_id !== version.ai_model_id;
+        let fallback = line.querySelector(".fallback-label");
+        if (backup && !fallback) {
+            fallback = document.createElement("span");
+            fallback.className = "fallback-label";
+            fallback.textContent = "Backup response";
+            line.append(fallback);
+        } else if (!backup) fallback?.remove();
     }
 
     function render() {
+        return (window.tarvxPreserveHistoryPosition || (fn=>fn()))(renderHistory);
+    }
+    function renderHistory() {
         syncSendGuard();
         const latest = snapshot?.answer_id;
         if (latest) lastEligibleAnswer = latest;

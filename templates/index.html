@@ -8,6 +8,8 @@
     <title>TARVX</title>
 
     <script nonce="{{ csp_nonce() }}">
+    // Only the history waits for synchronous initialization, never the page shell.
+    document.documentElement.classList.add("initializing-history");
     // Hide the unfiltered conversation list during search restoration.
     try {
         const key =
@@ -752,7 +754,7 @@
                     aria-describedby="user-prompt-position" title="Next user prompt" disabled>↓</button>
         </nav>
 
-        <div class="chat">
+        <div class="chat"{% if messages %} data-initial-history{% endif %}>
 
             {% if messages %}
 
@@ -1218,6 +1220,15 @@
 <script src="{{ url_for('static', filename='workspaces.js') }}" defer></script>
 <script src="{{ url_for('static', filename='composer_attachments.js') }}" defer></script>
 {% include "_api_keys.html" %}
+<script nonce="{{ csp_nonce() }}">
+    document.addEventListener("DOMContentLoaded", () => {
+        try {
+            if (typeof initializeHistoryPosition === "function") initializeHistoryPosition();
+        } finally {
+            document.documentElement.classList.remove("initializing-history");
+        }
+    }, {once:true});
+</script>
 </body>
 
 </html>

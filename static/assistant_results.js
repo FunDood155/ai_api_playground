@@ -212,9 +212,19 @@
         }
     }
     function renderControls(state){
+        return (window.tarvxPreserveHistoryPosition || (fn=>fn()))(()=>renderControlsContent(state));
+    }
+    function renderControlsContent(state){
         // The saved, sanitized response is readable before any status request.
         // Only verified receipts can replace it or enable actions.
-        const d=state.detail, box=state.box;box.replaceChildren();
+        const d=state.detail, box=state.box;
+        const key=JSON.stringify([state.verified,state.busy,state.feedback,state.reviews]);
+        if(state.controlsKey===key){
+            if(d.kind==="task_read")renderTable(state);
+            return;
+        }
+        state.controlsKey=key;
+        box.replaceChildren();
         const taskAction=d.kind==="task_action",memoryAction=d.kind==="memory_action";
         if(taskAction||memoryAction){
             renderActionSummary(state);
@@ -268,15 +278,8 @@
             state.reviews=data.reviews;state.tasks=data.tasks;state.verified=true;state.feedback="";
         }catch(e){state.verified=false;state.feedback="Current status unavailable. Check status before taking action.";}
         finally{
-            const wasInitial=state.initialStatusPending;
-            state.initialStatusPending=false;state.busy=false;
-            if(active(state)){
-                const chat=state.message.closest(".chat");
-                const pinned=wasInitial&&chat&&chat.scrollHeight-chat.scrollTop-chat.clientHeight<=2
-                    && !new URLSearchParams(location.search).has("jump_message_id");
-                renderControls(state);
-                if(pinned)chat.scrollTop=chat.scrollHeight;
-            }
+            state.busy=false;
+            if(active(state))renderControls(state);
         }
         if(fresh&&active(state)&&state.verified&&state.reviews.some(r=>r.state==="pending")){
             const invoker=state.box.querySelector("button");
@@ -325,8 +328,7 @@
         if(!detail||typeof detail!=="object")return;
         response.after(box);
         const canRefresh=["task_action","memory_action","task_read"].includes(detail.kind)&&/^\d+$/.test(detail.prompt_id||"");
-        const initialStatusPending=canRefresh&&["task_action","memory_action"].includes(detail.kind)&&response.hasAttribute("data-assistant-pending");
-        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:"",initialStatusPending};
+        const state={message,box,response,detail,cid:conversationIdInput.value,reviews:[],tasks:[],verified:false,busy:false,filter:"all",feedback:""};
         if(detail.kind==="knowledge")presentKnowledge(state);
         renderControls(state);
         box.dataset.hydrated="true";

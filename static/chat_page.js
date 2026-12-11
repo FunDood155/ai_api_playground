@@ -1600,42 +1600,13 @@ if (
             return;
         }
 
-        // Wait until the browser has completed initial
-        // layout after rendering the saved AI messages.
-        requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-
-                target.scrollIntoView({
-                    behavior: "auto",
-                    block: "center",
-                    inline: "nearest"
-                });
-
-                // Highlight the matching message and its keywords.
-                target.classList.add("search-jump-target");
-
-                const highlight = highlightJumpKeywords(target, keyword);
-
-                // Scroll to the first matching word when available.
-                if (highlight.firstMatch) {
-                    highlight.firstMatch.scrollIntoView({
-                        behavior: "auto",
-                        block: "center",
-                        inline: "nearest"
-                    });
-                }
-
-                setTimeout(function () {
-                    highlight.cleanup();
-                    target.classList.remove("search-jump-target");
-                }, 5000);
-            });
-        });
+        // All synchronous message hydration has completed before this runs.
+        target.scrollIntoView({behavior:"auto",block:"center",inline:"nearest"});
+        target.classList.add("search-jump-target");
+        const highlight = highlightJumpKeywords(target, keyword);
+        if (highlight.firstMatch) highlight.firstMatch.scrollIntoView({behavior:"auto",block:"center",inline:"nearest"});
+        setTimeout(() => { highlight.cleanup(); target.classList.remove("search-jump-target"); }, 5000);
     }
-
-    jumpToSearchedMessage();
-
-
 
     // -------------------------
     // Chat form + loading state
@@ -1666,6 +1637,24 @@ if (
     }
 
     const chat = document.querySelector(".chat");
+    // Capture at the mutation boundary, not when the network request starts.
+    // Keep the visible message anchored unless the reader is already at the end.
+    let preservingHistory = false;
+    window.tarvxPreserveHistoryPosition = function (update) {
+        if (preservingHistory || document.documentElement.classList.contains("initializing-history")) return update();
+        const bounds = chat.getBoundingClientRect();
+        const atEnd = chat.scrollHeight - chat.scrollTop - chat.clientHeight <= 2;
+        const jump = new URLSearchParams(location.search).has("jump_message_id");
+        const anchor = Array.from(chat.querySelectorAll(":scope > .message")).find(m => m.getBoundingClientRect().bottom > bounds.top);
+        const offset = anchor?.getBoundingClientRect().top;
+        preservingHistory = true;
+        try { return update(); }
+        finally {
+            preservingHistory = false;
+            if (atEnd && !jump) chat.scrollTop = chat.scrollHeight;
+            else if (anchor?.isConnected) chat.scrollTop += anchor.getBoundingClientRect().top - offset;
+        }
+    };
     // Keep the attachment and textarea first in both visual and keyboard order.
     const composerAttachment = document.getElementById("composer-file-cards");
     promptInput.parentNode.prepend(...[composerAttachment, promptInput].filter(Boolean));
@@ -1720,14 +1709,12 @@ if (
 
     function ensureMessageCopyButton(message) {
         const isAi = message.classList.contains("ai-message");
-        let actions = message;
-        if (isAi) {
-            actions = message.querySelector(":scope > .ai-message-actions");
-            if (!actions) {
-                actions = document.createElement("div");
-                actions.className = "ai-message-actions";
-                message.append(actions);
-            }
+        const rowClass = isAi ? "ai-message-actions" : "user-message-actions";
+        let actions = message.querySelector(":scope > ." + rowClass);
+        if (!actions) {
+            actions = document.createElement("div");
+            actions.className = rowClass;
+            message.append(actions);
         }
         if (actions.querySelector(":scope > .copy-message-button")) return;
         const button = document.createElement("button");
@@ -4465,19 +4452,16 @@ document.addEventListener("submit",async event=>{
 
 window.history.scrollRestoration = "manual";
 
-window.addEventListener("load", function () {
+function initializeHistoryPosition() {
     const params = new URLSearchParams(window.location.search);
-
-    // Never override a search-result jump, even on a long conversation.
     if (params.has("jump_message_id")) {
+        jumpToSearchedMessage();
         return;
     }
-
-    // On short New Chat views, start at the examples and let the page scroll naturally.
     if (document.querySelector(".starter-prompts") && !promptInput.value) return;
-
-    // Saved Markdown/code blocks can change page height during rendering.
-    // Wait for layout, then show the composer with a 24px bottom gap.
-    if (!chat.querySelector(".empty-state")) { chat.scrollTop=chat.scrollHeight; return; }
-    scheduleComposerAlignment({ instant: true });
-});
+    if (!chat.querySelector(".empty-state")) {
+        chat.scrollTop = chat.scrollHeight;
+        return;
+    }
+    scheduleComposerAlignment({instant:true});
+}

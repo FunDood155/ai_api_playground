@@ -39,7 +39,7 @@ def run(uri):
             db.execute("INSERT INTO public.tarvx_files VALUES(%s,%s,%s,%s,1,'synthetic','ready',true)",(identifier,owner,project,name))
         legacy=str(uuid4())
         db.execute("INSERT INTO public.tarvx_memories(id,user_id,conversation_id,title,content,nonce) VALUES(%s,1,10,'Legacy','Old',%s)",(legacy,legacy))
-        for migration in sorted((ROOT/'migrations').glob('*.sql')):
+        for migration in sorted((ROOT/'migrations').glob('*_assistant_*.sql')):
             db.execute(migration.read_text())
         def call(name,owner,action,data=None):
             assert name in ('assistant','assistant_task_review','assistant_memory','assistant_knowledge','assistant_memory_index')

@@ -3,6 +3,9 @@
 
 from backend.response_regeneration import effective_query
 from backend.dashboard_metrics import PAGE_SIZE
+import logging
+
+LOG = logging.getLogger(__name__)
 
 
 def load_completed_pairs(database, conversation_id, user_id, before_id=None):
@@ -86,5 +89,18 @@ def load_chat_page_history(database, user_id, conversation_id, filter_messages, 
                                  .eq("conversation_id", conversation_id).order("created_at"))
         messages = filter_messages(result.data)
 
-    visible = [row for row in conversations if bool(row.get("is_archived")) == archived]
+    # The database classifies using physical messages and associations; never
+    # infer emptiness from filtered/rendered history. A missing or failed
+    # optional migration must not hide intentional or unverified conversations.
+    hidden = set()
+    rpc = getattr(database, "rpc", None)
+    if callable(rpc):
+        try:
+            rows = rpc("tarvx_abandoned_empty_chat_ids", {"p_uid": user_id}).execute().data
+            if isinstance(rows, list) and all(isinstance(row, dict) and type(row.get("conversation_id")) is int for row in rows):
+                hidden = {row["conversation_id"] for row in rows}
+        except Exception:
+            LOG.debug("Abandoned chat classification unavailable; preserving sidebar entries")
+    visible = [row for row in conversations if bool(row.get("is_archived")) == archived
+               and (row["id"] == conversation_id or row["id"] not in hidden)]
     return visible, messages
